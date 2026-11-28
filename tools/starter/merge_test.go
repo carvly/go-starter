@@ -145,3 +145,54 @@ func TestStarterFileDriftIgnoresFilesMatchingTarget(t *testing.T) {
 		t.Fatalf("drift = %v, want [custom.txt]（synced.txt 已与目标版本相同，合并不会丢东西）", drift)
 	}
 }
+
+// 目标版本新增的模块，项目可以在升级前就写进 starter-removed.yaml 表示不要它（重放阶段删掉，不会建表）。漂移检查在
+// 基线上计算，基线还没有这个模块，不能把它当成"不存在的模块"报错。
+func TestStarterFileDriftAcceptsRemovalOfModuleNewInTarget(t *testing.T) {
+	root := t.TempDir()
+	g := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g("init", "-q")
+	write("starter-owned.txt", "internal/modules/alpha/\n")
+	write("internal/app/modules.go", "package app\nfunc build() {\n\talphaM := alpha.New()\n}\n")
+	write("internal/modules/alpha/module.go", "package alpha\n")
+	write("internal/modules/alpha/module.yaml", "web_paths: []\n")
+	g("add", "-A")
+	g("commit", "-qm", "base")
+	g("tag", "v0.1.0")
+	g("checkout", "-q", "-b", "starter")
+	write("starter-owned.txt", "internal/modules/alpha/\ninternal/modules/beta/\n")
+	write("internal/app/modules.go", "package app\nfunc build() {\n\talphaM := alpha.New()\n\tbetaM := beta.New(alphaM)\n}\n")
+	write("internal/modules/beta/module.go", "package beta\n")
+	write("internal/modules/beta/module.yaml", "web_paths: []\n")
+	g("add", "-A")
+	g("commit", "-qm", "starter adds beta")
+	g("tag", "v0.2.0")
+	g("checkout", "-q", "-")
+	write("starter-removed.yaml", "removed_modules: [beta]\n")
+	g("add", "-A")
+	g("commit", "-qm", "project does not want beta")
+
+	drift, err := starterFileDrift(upgradeOptions{version: "v0.2.0", projectRoot: root, targetRoot: root}, "v0.1.0")
+	if err != nil {
+		t.Fatalf("预先声明删除目标版本新增的模块：%v", err)
+	}
+	if len(drift) != 0 {
+		t.Fatalf("drift = %v, want none", drift)
+	}
+}

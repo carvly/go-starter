@@ -47,7 +47,8 @@ make starter-upgrade VERSION=v0.1.0 CONTINUE=1
 上游修复）不会丢东西，不算漂移。共享 spec 里被项目改过的 starter 操作和 schema 也会列出，但 spec 是共享文件，保留
 三方合并结果、不会恢复，需要合并后人工与目标版本对齐。停下时状态里记下 `pending`，`CONTINUE=1` 只确认这一个点，下一个有内容的确认点照样
 会停；停下时会再打印该小节的升级说明。`starter-removed.yaml` 里有目标版本不存在的模块（比如被改名）时，重放直接
-报错，不会把模块悄悄加回来。
+报错，不会把模块悄悄加回来。目标版本新增的模块，项目不想要时可以在升级前就写进 `starter-removed.yaml`：漂移检查
+在基线上计算、跳过基线还没有的模块，重放在合并后把它删掉，不会走到建表迁移。
 
 停下和完成都以 0 退出，故障以非 0 退出（make 会把非 0 统一改成 2）。脚本和 Agent 读输出里以
 `starter-upgrade-status:` 开头的一行判断结果：`stopped point=<停点>`（停点为上面的小节名、`drift` 或
@@ -82,7 +83,8 @@ make 入口。只想要某个修复时可以 `git cherry-pick`。
 （`TestUpgradeRestoresCleanlyMergedStarterFiles`）；业务代码需要修改时停在"合并后迁移前"而不是 tidy 失败
 （`TestUpgradeStopsForCodeFixBeforeBuild`）；spec 漂移提示不说会恢复（`TestUpgradeDriftMessageKeepsSpecMergeResult`）；
 派生文件和 `go.sum` 冲突不拦住升级（`TestUpgradeResolvesRegeneratedConflicts`）；目标工具发生变化；starter 文件与 spec 漂移；merge 非冲突失败；共享 spec
-冲突解决后续跑；删除 user/staff 后重放；不同目标拒绝续跑；副本权限和可执行脚本正确。测试必须区分
+冲突解决后续跑；删除 user/staff 后重放；升级前预先删除目标版本新增的模块
+（`TestStarterFileDriftAcceptsRemovalOfModuleNewInTarget`）；不同目标拒绝续跑；副本权限和可执行脚本正确。测试必须区分
 “发现漂移”和“工具故障”，不能只验证正常路径。
 
 ## 部署后

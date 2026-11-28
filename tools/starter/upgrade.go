@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"app.local/tools/internal/modinfo"
 )
 
 // upgradeState 保存在项目的 git 目录里（starter-upgrade/state.json），中断后用同一版本续跑。
@@ -355,6 +357,14 @@ func starterFileDrift(options upgradeOptions, base string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 漂移在基线上算。基线还没有的模块（目标版本新增、项目在升级前就声明不要的）在基线没有文件，谈不上漂移，不参与
+	// 基线的删除闭包；目标版本里也不存在的模块照旧由重放报错。
+	baseFiles, err := repository{root: options.targetRoot, target: base}.Files()
+	if err != nil {
+		return nil, err
+	}
+	baseModules := modinfo.List(baseFiles)
+	removed = slices.DeleteFunc(removed, func(m string) bool { return !slices.Contains(baseModules, m) })
 	paths, err := starterOwnedPaths(options.targetRoot, base, removed)
 	if err != nil {
 		return nil, err
