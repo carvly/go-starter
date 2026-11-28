@@ -62,9 +62,13 @@ if [ "$#" -eq 0 ]; then
 	set -- ./...
 fi
 
+# 默认 10 分钟不够：tools/starter 的升级测试在仓库副本上走完整升级，校验阶段对每个模块都跑一遍全量测试，
+# 耗时随模块数增长。与 .github/workflows/ci.yml 的 integration job 保持一致；参数里另写 -timeout 时以参数为准。
+timeout=-timeout=25m
+
 platform="$(docker version --format '{{.Server.Platform.Name}}' 2>/dev/null || true)"
 if [ "$platform" != "socktainer" ]; then
-	exec go test -tags=integration "$@"
+	exec go test -tags=integration "$timeout" "$@"
 fi
 
 flags=()
@@ -92,10 +96,10 @@ done <<<"$list"
 echo "test-integration: socktainer 下 ${#alone[@]} 个用容器的包逐个运行" >&2
 failed=()
 if [ "${#shared[@]}" -gt 0 ]; then
-	go test -tags=integration ${flags[@]+"${flags[@]}"} "${shared[@]}" || failed+=("（不用容器的包）")
+	go test -tags=integration "$timeout" ${flags[@]+"${flags[@]}"} "${shared[@]}" || failed+=("（不用容器的包）")
 fi
 for pkg in ${alone[@]+"${alone[@]}"}; do
-	go test -tags=integration ${flags[@]+"${flags[@]}"} "$pkg" || failed+=("$pkg")
+	go test -tags=integration "$timeout" ${flags[@]+"${flags[@]}"} "$pkg" || failed+=("$pkg")
 done
 
 if [ "${#failed[@]}" -gt 0 ]; then

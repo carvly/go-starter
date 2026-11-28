@@ -91,7 +91,7 @@ jobs:
   # GitHub 托管的 runner 自带 Docker）。
   integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
@@ -111,7 +111,8 @@ jobs:
           cache-dependency-path: web/admin/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
         working-directory: web/admin
-      - run: go test -tags=integration ./...
+      # 超时与 scripts/test-integration.sh 一致：tools/starter 的升级测试耗时随模块数增长，默认 10 分钟不够。
+      - run: go test -tags=integration -timeout=25m ./...
 
   # 密钥泄露扫描，独立 job 并行跑。
   # 用开源的 gitleaks CLI（版本以 Makefile 的 GITLEAKS 为准），不用 gitleaks-action：后者对组织账号要求付费许可证。
