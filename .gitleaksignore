@@ -1,0 +1,13 @@
+# gitleaks 的误报，按指纹（提交:文件:规则:行号）逐条登记。gitleaks 扫描全部历史，误报一旦提交就只能在这里忽略；
+# 按指纹而不是按路径或正则放宽，测试里将来出现真密钥照样会被拦下。新增一条前先确认它确实不是密钥。
+
+# 测试用的 JWT 签名密钥常量 "test-signing-key-0123456789abcdef"
+14827f27ca266d9d87252098a3dbf6b8894e4ecb:internal/app/command_test.go:generic-api-key:16
+14827f27ca266d9d87252098a3dbf6b8894e4ecb:internal/app/infra_test.go:generic-api-key:39
+14827f27ca266d9d87252098a3dbf6b8894e4ecb:internal/modules/user/config_test.go:generic-api-key:14
+
+# 微信支付假服务器（wechatpaytest）的测试 APIv3 密钥 "0123456789abcdef0123456789abcdef"
+e5c1fc754f8d1c50f4ac9874c994157c8bf9642d:internal/platform/payment/wechatpay/wechatpaytest/wechatpaytest.go:generic-api-key:32
+
+# 生成代码里 Idempotency-Key 参数的示例 UUID（变量名带 key 被误判）
+e5c1fc754f8d1c50f4ac9874c994157c8bf9642d:internal/modules/billing/httpapi/oapi/api.gen.go:generic-api-key:604
