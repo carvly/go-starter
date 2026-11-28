@@ -1,0 +1,14 @@
+DROP TABLE IF EXISTS quota_debts;
+DROP TABLE IF EXISTS quota_allocations;
+DROP TABLE IF EXISTS quota_usages;
+DROP TABLE IF EXISTS quota_buckets;
+DROP TABLE IF EXISTS quota_allowances;
+DROP TABLE IF EXISTS entitlement_states;
+DROP TABLE IF EXISTS entitlement_segments;
+DROP TABLE IF EXISTS channel_notifications;
+DROP TABLE IF EXISTS orders;
+DROP TABLE IF EXISTS meter_rates;
+DROP TABLE IF EXISTS meters;
+DROP TABLE IF EXISTS listing_prices;
+DROP TABLE IF EXISTS product_listings;
+DROP TABLE IF EXISTS products;

@@ -142,8 +142,13 @@ internal/
     cache/                 RedisCache[T] / NoopCache[T]
     redis/                 Redis 客户端与探活
     ratelimit/             Echo 限流的计数存储（Redis GCRA / 内存）
-    crypto/                Argon2id、JWT 签发与校验、网关鉴权的 ES256 身份断言
+    crypto/                Argon2id、JWT 签发与校验、网关鉴权的 ES256 身份断言、配置里 RSA 密钥（base64 DER）的解析
+    httpclient/            调用外部 HTTP 服务的统一出口：client span 和出站指标只记低基数属性、错误不带 URL、应答体上限、
+                           默认不跟随重定向、不传播 traceparent
     oauth/                 第三方登录：浏览器 OAuth 流程与原生 code 换身份（目前只有微信）
+    payment/               支付渠道的协议实现（出站经 httpclient），只做协议、不认识订单（wechatpay：微信支付 APIv3 的签名、验签、通知解密、
+                           下单、查单、关单；alipay：支付宝开放平台的签名、验签、支付串、查单、关单；
+                           wechatpaytest、alipaytest 是测试用的假服务器）
     httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、错误渲染、网关身份中间件、HTTP 指标、健康检查、API 文档、排空与关停
     systemd/               socket activation（继承 systemd 绑定的监听 socket）与就绪通知 sd_notify，只用标准库
     logger/                slog 构造：根 Handler 从 ctx 补关联字段和 trace_id、span_id
@@ -158,7 +163,9 @@ internal/
     user/                  前台用户：登录（微信四个入口）、会话、重新验证、注销（发布
                            user_deleted 事件），后台的用户管理，提供前台鉴权中间件
     staff/                 后台员工：账号、会话、角色权限、操作日志，提供后台鉴权
-  archtest/                依赖方向的架构测试
+    billing/               计费：商品目录、订单、档位与功能开关、额度账本（周期发放、按量计价扣减、欠额），
+                           消费入站的用量事件、发布权益变化
+  archtest/                架构测试：依赖方向、表归属、接入包的写入口、出站 HTTP 只经 httpclient
   config/                  配置加载
 api/openapi.yaml           前台接口唯一真相源，operation 用 tag 归属到模块
 api/admin.yaml             后台接口唯一真相源，每个操作带 x-permission
@@ -214,6 +221,7 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 | 后台员工：账号、服务端会话、登录退避、角色与权限码、操作日志、CLI 创建管理员 | 已实现（`staff` 模块） |
 | 后台前端：登录、强制改密、员工、角色、操作日志、个人设置，嵌入二进制 | 已实现（`web/admin/`）；TOTP、文件上传、任务面板等未实现，按需扩展 |
 | 定时任务、模块子命令 | 已实现（模块的 `PeriodicJobs()` / `Commands()`），staff 是第一个使用者 |
+| 计费：商品与上架项、订单（幂等、入账即发放、查单与关单、渠道通知收件箱）、档位与功能开关、额度账本、计量计价、权益变化事件 | 核心已实现（`billing` 模块）；支付渠道已接微信支付、支付宝；退款、订阅、优惠、后台未实现 |
 | 集成测试（Repository 契约、dbtx、入队） | 已实现，需要 Docker |
 | 日志、Prometheus 指标、OpenTelemetry tracing（trace_id 贯穿网关、日志、trace，HTTP/SQL/Redis/微信/river 插桩）、健康检查 | 已实现；连接池、队列积压指标未接入 |
 | Docker 镜像、compose、CI、提交钩子、dependabot | 已实现；镜像漏洞扫描（trivy）未接入 |

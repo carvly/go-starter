@@ -13,6 +13,8 @@ const (
 	HeaderClientOS       = "X-Client-OS"
 	HeaderClientVersion  = "X-Client-Version"
 	HeaderInstallationID = "X-Installation-Id"
+	// HeaderIdempotencyKey 是不能重复执行的写接口（如下单）要求的请求头，在 spec 里声明为操作的参数。
+	HeaderIdempotencyKey = "Idempotency-Key"
 )
 
 var (

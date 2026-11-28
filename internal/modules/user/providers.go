@@ -14,29 +14,29 @@ var nativeClients = map[string]string{
 
 // wechatRegistry 只登记配了凭据的入口，subject 一律是 unionid。user_identities.provider 取 Identity.Provider
 // （微信各入口都是 oauth.ProviderWeChat）。
-func wechatRegistry(cfg WeChatConfig) oauth.Registry {
+func wechatRegistry(cfg WeChatConfig, opts oauth.WeChatOptions) oauth.Registry {
 	app := func(c WeChatAppCredentials) oauth.WeChatApp {
 		return oauth.WeChatApp{AppID: c.AppID, Secret: c.Secret}
 	}
 	r := oauth.Registry{}
 	if cfg.Web.Enabled() {
 		r["wechat-web"] = oauth.Entry{
-			Provider: oauth.WeChatWeb(app(cfg.Web), ""),
+			Provider: oauth.WeChatWeb(app(cfg.Web), opts),
 		}
 	}
 	if cfg.MP.Enabled() {
 		r["wechat-mp"] = oauth.Entry{
-			Provider: oauth.WeChatMP(app(cfg.MP), ""),
+			Provider: oauth.WeChatMP(app(cfg.MP), opts),
 		}
 	}
 	if cfg.Mini.Enabled() {
 		r["wechat-miniprogram"] = oauth.Entry{
-			Native: oauth.WeChatMiniprogram(app(cfg.Mini), ""),
+			Native: oauth.WeChatMiniprogram(app(cfg.Mini), opts),
 		}
 	}
 	if cfg.App.Enabled() {
 		r["wechat-app"] = oauth.Entry{
-			Native: oauth.WeChatAppNative(app(cfg.App), ""),
+			Native: oauth.WeChatAppNative(app(cfg.App), opts),
 		}
 	}
 	return r

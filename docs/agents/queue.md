@@ -26,6 +26,10 @@ river 不做逐任务的心跳续租：`Work` 的 ctx 在任务超时后取消�
   `internal/modules/user/jobs/` 的测试锁死 `user_deleted`。`internal/app` 的测试只检查
   每个 Kind 都有 worker，不检查值。
 - JSON 字段名同样是存量任务的格式：只能新增可选字段，不能改名或删除。
+- **入站事件**是例外：多个发布方、唯一的消费方时，事件类型放在**消费方**的 `events/` 包
+  （`internal/modules/billing/events/events.go` 的 `UsageRecorded`，kind `billing_usage_recorded`），发布方只依赖自己
+  domain 的端口，由组合根适配器在发布方的事务里入队。做法和理由见 [modules.md](modules.md) 的"跨模块协作"。
+  `Kind()` 同样由消费方 `jobs/` 的测试锁死（`internal/modules/billing/jobs/jobs_test.go`）。
 - 日志关联字段和 trace 由 `internal/platform/queue` 的中间件统一处理，事件和 worker 都不用管：otelriver 在最外层，入队时
   把入队 span 的 `traceparent` 写进任务 metadata，执行时建这次执行的 span 并以 link 指向入队方；里面的执行中间件在 ctx
   里写入 `job_kind`、`job_id`、`attempt` 和 `link_trace_id`（入队时所在 trace 的 trace_id），任务返回的错误和 panic 也由它
@@ -61,6 +65,9 @@ river 不做逐任务的心跳续租：`Work` 的 ctx 在任务超时后取消�
   发布方的 domain。登记行不是构造依赖；业务模块的每日清扫经适配器调用 user 时才形成
   真实依赖。worker 逐个调用，任一失败整体重试，每个实现必须幂等。每个持有用户数据的
   模块还必须有每日清扫，补偿滚动部署和重试耗尽造成的遗漏。
+- **一个事件有多个模块关心**时同样由发布方编排：river 一个 kind 只能注册一个 worker，各模块不能各自注册。
+  billing 的 `billing_entitlement_changed` 由 billing 的 `jobs.EntitlementChangedWorker` 消费，逐个调用组合根用
+  `billingM.AddEntitlementListener(...)` 登记的监听方，任一失败整体重试；没有登记监听方时任务直接完成。
 
 ## 定时任务
 
@@ -83,6 +90,17 @@ river 只在选出的 leader 上调度，不会重复入队。例子：
   和 `user_sessions`，worker 在 `internal/modules/user/jobs/cleanup.go`。
 
 两者都设了 `RunOnStart`。
+
+**批量处理的定时任务，单条失败不挡住其它条**：每条一个事务，失败的记一条带记录标识的错误日志后跳过，全部处理完再返回
+一条只带失败条数的错误（交给 river 记录和重试）。不要遇到第一个失败就整体返回：出错的那条按排序下次还在最前面，后面的
+永远轮不到；也不要用 `errors.Join` 把每条的错误再返回一遍，river 会把它们重复记进日志。每次取的条数有上限时，一直失败的
+记录积到上限以上同样会挡住后面的，所以每轮都要报告失败条数，持续出现就要人工处理。例子是
+`internal/modules/billing/domain/service.go` 的 `sweep`。
+
+**处理外部输入的任务，重试用完时把结果落到可见的状态**：比如渠道通知，最后一次执行（`job.Attempt >= job.MaxAttempts`）
+仍然失败时，把最后的错误记到业务表里给人工处理，不要只让 river 丢弃任务，否则这条输入停在"处理中"，谁也看不到。
+`MaxAttempts` 显式设置，与业务里的等待时限有关时用测试把关系固定下来。例子是
+`internal/modules/billing/jobs/jobs.go` 的 `ChannelNotificationWorker`。
 
 **间隔每次 worker 重启都重新计时**：`river.PeriodicInterval` 从新 leader 启动时开始计时，不记得上一次执行的时间
 （river 的 `NewPeriodicJob` 文档："without regard for the state of the last scheduler"）。发布会重启 worker，

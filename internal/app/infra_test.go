@@ -10,6 +10,7 @@ import (
 
 	"app.local/internal/config"
 	"app.local/internal/platform/crypto"
+	"app.local/internal/platform/httpclient"
 	"app.local/internal/platform/process"
 )
 
@@ -58,6 +59,13 @@ func TestNewInfra_WithoutRedis(t *testing.T) {
 	}
 	if len(in.Pingers) != 1 {
 		t.Errorf("len(Pingers) = %d, want 1（只有数据库）", len(in.Pingers))
+	}
+	// 出站指标只有一份，注册在进程的 Registry 上：再注册一次必然冲突。
+	if in.HTTPClientMetrics == nil {
+		t.Fatal("出站指标没有构造")
+	}
+	if _, err := httpclient.NewMetrics(in.Metrics); err == nil {
+		t.Error("出站指标应当已经注册进进程的 Registry")
 	}
 }
 

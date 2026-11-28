@@ -1,0 +1,88 @@
+// Package billing 是计费模块：商品目录、订单、档位与功能开关、额度账本（周期发放、按量扣减、欠额）。module.go 是
+// 它对组合根暴露的唯一入口。
+package billing
+
+import (
+	"log/slog"
+	"time"
+
+	"github.com/labstack/echo/v5"
+	"github.com/riverqueue/river"
+
+	"app.local/internal/modules/billing/channel"
+	"app.local/internal/modules/billing/domain"
+	"app.local/internal/modules/billing/httpapi"
+	"app.local/internal/modules/billing/jobs"
+	"app.local/internal/modules/billing/postgres"
+	"app.local/internal/platform/dbtx"
+	"app.local/internal/platform/queue"
+)
+
+// Deps 是 billing 模块的全部依赖，由组合根注入。
+type Deps struct {
+	DB     *dbtx.Handle
+	Config Config
+	Queue  *queue.Inserter
+	Logger *slog.Logger
+	// Auth 是前台的登录检查。
+	Auth echo.MiddlewareFunc
+	// Users 判断用户是否仍然存在且没有注销，每日清扫用；由组合根用 user 模块适配。
+	Users domain.UserDirectory
+	// Channels 是支付渠道的运行期依赖（如微信 JSAPI 支付查 openid），由组合根用其它模块适配；渠道新增依赖只改 ChannelDeps。
+	Channels ChannelDeps
+}
+
+// ChannelDeps 是支付渠道的运行期依赖，见 channel.Deps。
+type ChannelDeps = channel.Deps
+
+type Module struct {
+	Service   *domain.Service
+	auth      echo.MiddlewareFunc
+	listeners []EntitlementListener
+}
+
+func New(d Deps) *Module {
+	loc, err := time.LoadLocation(d.Config.Timezone)
+	if err != nil {
+		panic("billing: BILLING_TIMEZONE passed LoadConfig but does not load: " + err.Error())
+	}
+	deps := postgres.Deps(d.DB)
+	deps.Users, deps.Publisher, deps.Logger = d.Users, publisher{q: d.Queue}, d.Logger
+	deps.Channels = channel.Registry(d.Config.channels, d.Channels)
+	deps.Config = domain.Config{Location: loc, OrderTTL: d.Config.OrderTTL, DefaultChannels: d.Config.defaultChannels()}
+	svc := domain.NewService(deps)
+	return &Module{Service: svc, auth: d.Auth}
+}
+
+// RegisterHTTP 挂载 api/openapi.yaml 中 tag=billing 的全部操作。
+func (m *Module) RegisterHTTP(g *echo.Group) {
+	httpapi.Register(g, httpapi.NewHandler(m.Service), httpapi.Middlewares{Auth: m.auth})
+}
+
+// RegisterJobs 注册 river worker：用量扣减（入站事件）、权益变化的编排（逐个调用登记的监听方）、渠道通知的处理、查单、
+// 定时任务。
+func (m *Module) RegisterJobs(workers *queue.Workers) {
+	queue.AddWorker(workers, jobs.NewUsageRecordedWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewEntitlementChangedWorker(m.listeners))
+	queue.AddWorker(workers, jobs.NewChannelNotificationWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewOrderSyncWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewOrderSweepWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewAllowanceWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewEntitlementSweepWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewCleanupWorker(m.Service))
+}
+
+// PeriodicJobs：每分钟处理过期订单，每 10 分钟发放到期的周期额度，每分钟重新计算到期的权益快照，每天清理（已注销用户的
+// 数据、处理完的渠道通知）。间隔可能长于发布周期的任务设 RunOnStart（见 docs/agents/queue.md 的"定时任务"）：按天的
+// 清理，以及停机或频繁发布后要尽快补发周期的额度发放。
+func (m *Module) PeriodicJobs() []queue.Periodic {
+	return []queue.Periodic{
+		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.OrderSweepArgs{}},
+		{Schedule: river.PeriodicInterval(10 * time.Minute), Args: jobs.AllowanceArgs{}, Opts: &river.PeriodicJobOpts{RunOnStart: true}},
+		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.EntitlementSweepArgs{}},
+		{Schedule: river.PeriodicInterval(24 * time.Hour), Args: jobs.CleanupArgs{}, Opts: &river.PeriodicJobOpts{RunOnStart: true}},
+	}
+}
+
+// UserDataCleaner 是注销清理器，由组合根登记到 user：userM.AddDataCleaner(billingM.UserDataCleaner())。
+func (m *Module) UserDataCleaner() *domain.Service { return m.Service }

@@ -19,6 +19,7 @@ import (
 	"app.local/internal/modules/user/postgres"
 	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/dbtx"
+	"app.local/internal/platform/httpclient"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/oauth"
 	"app.local/internal/platform/queue"
@@ -38,6 +39,8 @@ type Deps struct {
 	AssertionVerifier *crypto.AssertionVerifier
 	// Metrics 是进程的 Registry，网关校验端点的结果指标注册进去；为 nil 时不输出。
 	Metrics prometheus.Registerer
+	// HTTPClientMetrics 是出站调用（微信登录）的指标，进程里一份，由组合根构造；为 nil 时不记。
+	HTTPClientMetrics *httpclient.Metrics
 }
 
 type Module struct {
@@ -76,7 +79,7 @@ func New(d Deps) *Module {
 	m := &Module{
 		Service:  svc,
 		cfg:      d.Config,
-		oauth:    wechatRegistry(d.Config.WeChat),
+		oauth:    wechatRegistry(d.Config.WeChat, oauth.WeChatOptions{Metrics: d.HTTPClientMetrics}),
 		redis:    d.Redis,
 		logger:   d.Logger,
 		verifier: d.AssertionVerifier,

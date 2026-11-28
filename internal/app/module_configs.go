@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"app.local/internal/config"
+	"app.local/internal/modules/billing"
 	"app.local/internal/modules/staff"
 	"app.local/internal/modules/user"
 )
@@ -11,8 +12,9 @@ import (
 // moduleConfigs 汇总各模块的配置。每个模块在下面三处各占一行（字段、loadModuleConfigs、Redacted），
 // 删除演练按行删除。
 type moduleConfigs struct {
-	User  user.Config
-	Staff staff.Config
+	User    user.Config
+	Staff   staff.Config
+	Billing billing.Config
 }
 
 // loadModuleConfigs 一次报出所有模块的配置错误，再检查配置文件里有没有不认识的段。
@@ -21,6 +23,7 @@ func loadModuleConfigs(src *config.Source) (moduleConfigs, error) {
 	if err := errors.Join(
 		loadInto(&c.User, user.LoadConfig, src),
 		loadInto(&c.Staff, staff.LoadConfig, src),
+		loadInto(&c.Billing, billing.LoadConfig, src),
 	); err != nil {
 		return moduleConfigs{}, err
 	}
@@ -45,6 +48,7 @@ func (c moduleConfigs) Redacted(infra *config.Config) map[string]any {
 	for _, m := range []map[string]any{
 		c.User.Redacted(),
 		c.Staff.Redacted(),
+		c.Billing.Redacted(),
 	} {
 		config.MergeRedacted(out, m)
 	}

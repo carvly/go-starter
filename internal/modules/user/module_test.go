@@ -12,11 +12,12 @@ import (
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/httpserver"
+	"app.local/internal/platform/oauth"
 )
 
 func TestWeChatRegistry_OnlyEnabledEntries(t *testing.T) {
 	cred := WeChatAppCredentials{AppID: "appid", Secret: "secret"}
-	r := wechatRegistry(WeChatConfig{MP: cred, Mini: cred})
+	r := wechatRegistry(WeChatConfig{MP: cred, Mini: cred}, oauth.WeChatOptions{})
 
 	var names []string
 	for name := range r {
@@ -91,7 +92,7 @@ func TestModule_MiddlewareFollowsAuthMode(t *testing.T) {
 // 每个原生入口都要登记会话属于哪个客户端，否则登录时一律当作未知入口。
 func TestNativeClients_CoverEveryNativeEntry(t *testing.T) {
 	cred := WeChatAppCredentials{AppID: "appid", Secret: "secret"}
-	r := wechatRegistry(WeChatConfig{Web: cred, MP: cred, Mini: cred, App: cred})
+	r := wechatRegistry(WeChatConfig{Web: cred, MP: cred, Mini: cred, App: cred}, oauth.WeChatOptions{})
 	for name, entry := range r {
 		if entry.Native == nil {
 			continue

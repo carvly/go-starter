@@ -86,7 +86,9 @@
   `USER_PUBLIC_BASE_URL` 是必需项，缺了 api 和 worker 都起不来；`WECHAT_*` 四个入口按产品
   需要组合，每个入口的 `_APP_ID` / `_SECRET` 成对配置才启用，只配一半启动失败；其余 `USER_*`
   时长有默认值，`USER_COOKIE_DELIVERY_ORIGINS`、`USER_AUTH_MODE` 与断言密钥（网关鉴权，见下文"网关鉴权"）、`USER_SESSION_SLOT_LIMIT`（按设备类别互踢，默认不启用，见 user.md 的"会话策略"）可选。`HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、`HTTP_REQUEST_TIMEOUT`、
-  `HTTP_BODY_LIMIT_BYTES` 必须为正数，否则启动失败；默认值只在 `internal/config` 一处。
+  `HTTP_BODY_LIMIT_BYTES` 必须为正数，否则启动失败；默认值只在 `internal/config` 一处。计费的 `BILLING_*` 都有默认值
+  （见 `internal/modules/billing/docs/billing.md`），`BILLING_TIMEZONE` 不是合法时区、`BILLING_DEFAULT_CHANNELS` 写了没有实现的渠道时启动失败。支付渠道的凭证按外部系统
+  命名（如 `WECHATPAY_*`，见 `configs/.env.example`）：全部不配时渠道不启用，只配了一部分或格式不对时启动失败。
   `USER_PUBLIC_BASE_URL` 和 `USER_COOKIE_DELIVERY_ORIGINS` 里的每一项都必须是规范的 origin
   （小写 `scheme://host[:port]`，不带默认端口和路径），否则启动失败。compose 在 `x-user-env` 里给了开发默认值（微信各入口默认不启用，
   要用的入口在 compose 文件同级的 `.env` 里配上凭据），新增必需配置时同样要在 compose 里补默认值。compose 里

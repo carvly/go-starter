@@ -9,11 +9,14 @@
 package healthcheck
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
 	"time"
+
+	"app.local/internal/platform/httpclient"
 )
 
 // Run 对 addr（形如 ":8080" 或 "0.0.0.0:8080"）的 /healthz 发一次 GET，
@@ -26,16 +29,14 @@ func Run(addr string) int {
 		return 1
 	}
 
-	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:" + port + "/healthz")
+	// 经 httpclient（项目里出站 HTTP 的唯一出口）：探的是本机，这里没有 span 和指标的收益，但不为它开例外。
+	client, err := httpclient.New(httpclient.Config{Service: "healthcheck", BaseURL: "http://127.0.0.1:" + port, Timeout: 3 * time.Second})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "healthcheck: request failed: %v\n", err)
+		fmt.Fprintf(os.Stderr, "healthcheck: %v\n", err)
 		return 1
 	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(os.Stderr, "healthcheck: unexpected status %d\n", resp.StatusCode)
+	if err := client.Do(context.Background(), httpclient.Request{Method: http.MethodGet, Template: "/healthz", Path: "/healthz"}, nil); err != nil {
+		fmt.Fprintf(os.Stderr, "healthcheck: %v\n", err)
 		return 1
 	}
 	return 0

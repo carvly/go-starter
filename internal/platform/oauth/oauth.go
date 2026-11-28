@@ -41,8 +41,8 @@ var (
 	ErrNoUnionID = errors.New("wechat: unionid missing")
 	// ErrSnapshotUser：服务号网页快照页的虚拟账号（is_snapshotuser=1），一律拒绝。
 	ErrSnapshotUser = errors.New("wechat: snapshot user")
-	// ErrHighRiskUser：code2session 返回 40226，高风险用户被微信拦截。
-	ErrHighRiskUser = errors.New("wechat: high risk user intercepted")
+	// ErrHighRiskUser：code2session 返回 40226，高风险用户被微信拦截。只经 httpclient.Do 返回，不自带前缀。
+	ErrHighRiskUser = errors.New("high risk user intercepted")
 )
 
 // BrowserCapabilities 是浏览器路径的 provider 对通用流程的要求；零值表示都不需要（微信）。

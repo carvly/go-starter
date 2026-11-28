@@ -1,0 +1,45 @@
+package domain
+
+import (
+	"context"
+	"log/slog"
+)
+
+// DeleteUserData 删除已注销用户在 billing 里的权益和额度数据（档位与功能时段、快照、发放计划、额度桶、欠额）。订单和
+// 用量记录是财务记录，只存 user_id，保留。幂等：注销事件的 worker 和每日清扫共用它。
+func (s *Service) DeleteUserData(ctx context.Context, userID string) error {
+	return s.userData.DeleteUserData(ctx, userID)
+}
+
+// SweepDeletedUsers 分批遍历有权益或额度数据的用户，删除其中已注销或已不存在的，补偿注销事件因滚动部署或重试耗尽
+// 漏掉的清理。返回删除了多少个用户的数据。
+func (s *Service) SweepDeletedUsers(ctx context.Context) (int, error) {
+	const batch = 500
+	after, n := "", 0
+	for {
+		ids, err := s.userData.UserIDsAfter(ctx, after, batch)
+		if err != nil || len(ids) == 0 {
+			return n, err
+		}
+		live, err := s.users.LiveUsers(ctx, ids)
+		if err != nil {
+			return n, err
+		}
+		for _, id := range ids {
+			if live[id] {
+				continue
+			}
+			if err := s.userData.DeleteUserData(ctx, id); err != nil {
+				return n, err
+			}
+			n++
+		}
+		if len(ids) < batch {
+			if n > 0 {
+				s.log().InfoContext(ctx, "billing: swept data of deleted users", slog.Int("users", n))
+			}
+			return n, nil
+		}
+		after = ids[len(ids)-1]
+	}
+}

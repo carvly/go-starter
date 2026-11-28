@@ -158,7 +158,7 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
   goroutine，handler 里的 panic 仍在 Recover 的调用栈上；
 - CORS 必须在限流前面，否则预检请求会被拦。前台 CORS 开了 `AllowCredentials: true`
   （refresh token 按 Origin 经 cookie 交付，见 [user.md](../../internal/modules/user/docs/user.md) 的"会话"），所以 `AllowOrigins`
-  必须显式列出，不能用 `*`；`AllowHeaders` 只放行 `Authorization`、`Content-Type` 和客户端请求头，
+  必须显式列出，不能用 `*`；`AllowHeaders` 只放行 `Authorization`、`Content-Type`、客户端请求头和 `Idempotency-Key`（不能重复执行的写接口要求它，如下单，在 spec 里声明为操作参数 `#/components/parameters/IdempotencyKey`），
   新增自定义请求头要同时加进这个白名单（`server.go` 的 `New`）；`ExposeHeaders` 放行 `X-Trace-Id`，跨域的前端才能读到它。
   客户端每个请求都带自定义头，跨域时连公开的 GET 也要预检，所以预检结果缓存 `corsPreflightMaxAge`（600 秒）：改了白名单后，
   已打开的页面最多 10 分钟才生效。
@@ -224,7 +224,8 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 
 ## 客户端约定
 
-客户端怎么处理令牌和错误（前台的四端都适用）：
+客户端怎么处理令牌和错误（前台的四端都适用；各端注册/登录步骤和授权信息存储见
+[user.md](../../internal/modules/user/docs/user.md) 的"客户端接入：注册、登录与授权信息保存"）：
 
 - 每个响应读 `X-Trace-Id`，出错时写进客户端日志，反馈问题时提供；429 读响应体的 `retry_after`（跨域读不到
   `Retry-After` 头）；
@@ -253,10 +254,12 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 
 - 数据库、Redis：ctx 一路透传，请求超时或任务超时取消 ctx 时调用随之取消；请求路径上不用
   `context.Background()` 另起调用；
-- 第三方 HTTP：用 `http.NewRequestWithContext` 构造请求，客户端显式设置 `Timeout`（参照
-  `internal/platform/oauth/wechat.go`），不用不带超时的默认客户端。客户端 `Timeout` 是脱离请求 ctx
-  时（如 worker 里）的兜底上限，请求路径上真正起作用的是 ctx 的截止时间；第三方的正常耗时接近请求预算的，
-  按上一条改成异步；
+- 第三方 HTTP：一律经 `internal/platform/httpclient`（ctx 透传、默认 10 秒的 `Timeout`、span、指标和错误不带 URL、
+  应答体上限、默认不跟随重定向，见 [observability.md](observability.md) 的"tracing"和"出站 HTTP 指标"），不自己建
+  `http.Client`、不用不带超时的默认客户端（`internal/archtest/outbound_test.go` 强制）；它不重试，要不要重试由调用方按
+  幂等性决定（见下一条）。
+  `Timeout` 是脱离请求 ctx 时（如 worker 里）的兜底上限，请求路径上真正起作用的是 ctx 的截止时间；第三方的正常耗时
+  接近请求预算的，按上一条改成异步；
 - 只重试幂等调用，且重试的总耗时仍在调用方的预算内。
 
 ## API 文档

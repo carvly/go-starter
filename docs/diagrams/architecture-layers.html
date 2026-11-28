@@ -169,7 +169,7 @@
   </g>
   </svg>
   </div>
-  <p class="note">依赖只向下走，规则由 <code>internal/archtest</code> 从包路径推导并强制：domain 只依赖标准库、kit 和本模块 events，不碰 platform 和 <code>internal/config</code>；接入包（httpapi、adminapi、jobs）只经本模块 Service 读写数据，不引用 postgres；模块之间只能引用对方的 events，其余协作经 <code>internal/app</code> 的适配器；platform 不认识模块。图里省略了几条不影响规则的边：模块根包会引用本模块 domain 和 platform，接入包也会引用 platform，cmd、app、platform 和模块根包会引用 <code>internal/config</code>。</p>
+  <p class="note">依赖只向下走，规则由 <code>internal/archtest</code> 从包路径推导并强制：domain 只依赖标准库、kit 和本模块 events，不碰 platform 和 <code>internal/config</code>；接入包（httpapi、adminapi、jobs）只经本模块 Service 读写数据，不引用 postgres；模块之间只能引用对方的 events，其余协作经 <code>internal/app</code> 的适配器；platform 不认识模块；出站 HTTP 一律经 <code>platform/httpclient</code>，运行时代码不自己建 <code>http.Client</code>。图里省略了几条不影响规则的边：模块根包会引用本模块 domain 和 platform，接入包也会引用 platform，cmd、app、platform 和模块根包会引用 <code>internal/config</code>。</p>
 </div>
 </body>
 </html>

@@ -1,0 +1,235 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+)
+
+// 查单、关单与渠道通知：到账以渠道为准（通知或查单），本地状态向渠道现在的状态对齐，所以同一笔支付不管从哪条路径先到、
+// 到几次，都只入账一次（ConfirmPayment 幂等）。渠道调用都在事务外。
+
+const (
+	// NotificationOrphanTimeout 是通知找不到订单时重试多久：超过后记为 failed 人工处理。处理通知的任务的重试次数要让
+	// 退避覆盖这段时间（jobs 的测试按 river 的默认退避检查）。
+	NotificationOrphanTimeout = 24 * time.Hour
+	// notificationRetention 是处理完的通知保留多久。
+	notificationRetention = 180 * 24 * time.Hour
+)
+
+// orderCheckout 返回订单所在渠道的支付能力。渠道没有启用（凭证已撤下）时返回 nil，查不了单也关不了单；订单只会建在
+// Checkout 渠道上，不是就是数据或代码有误。
+func (s *Service) orderCheckout(o *Order) (Checkout, error) {
+	ch, ok := s.channels.enabledChannel(o.Channel)
+	if !ok {
+		return nil, nil
+	}
+	c, ok := ch.(Checkout)
+	if !ok {
+		return nil, fmt.Errorf("billing: order %s is on channel %s, which cannot query payments", o.ID, o.Channel)
+	}
+	return c, nil
+}
+
+// queryPayment 向渠道查单，是查单的唯一入口：渠道报"已支付"却没给支付结果时按错误处理，调用方只需要看 State。
+func queryPayment(ctx context.Context, c Checkout, o *Order) (PaymentStatus, error) {
+	st, err := c.QueryPayment(ctx, paymentQuery(o))
+	if err != nil {
+		return PaymentStatus{}, err
+	}
+	if st.State == PaymentPaid && st.Result == nil {
+		return PaymentStatus{}, fmt.Errorf("billing: channel %s reports order %s paid without a payment result", o.Channel, o.ID)
+	}
+	return st, nil
+}
+
+func paymentQuery(o *Order) PaymentQuery {
+	return PaymentQuery{OrderID: o.ID, OrderNumber: o.Number(), ChannelApp: o.ChannelApp}
+}
+
+// SyncOrder 对 pending 订单查一次单，已支付就入账。客户端轮询时由查单任务调用；渠道没有启用时什么也不做，由关单扫描处理。
+func (s *Service) SyncOrder(ctx context.Context, orderID string) error {
+	o, err := s.orders.Get(ctx, orderID)
+	if err != nil {
+		return err
+	}
+	if o.Status != OrderPending {
+		return nil
+	}
+	c, err := s.orderCheckout(o)
+	if err != nil || c == nil {
+		return err
+	}
+	st, err := queryPayment(ctx, c, o)
+	if err != nil || st.State != PaymentPaid {
+		return err
+	}
+	return s.ConfirmPayment(ctx, o.Channel, o.ID, *st.Result)
+}
+
+// CloseExpiredOrders 处理过期的 pending 订单，由定时任务调用：先查单，已支付就入账；渠道里待支付的先在渠道关单（关单后
+// 用户不能再付），再把订单改为 closed；关单失败的留给下一轮重新查单。渠道没有启用的（凭证已撤下）只关本地订单。每个订单
+// 单独处理，按 sweep 的做法跳过失败的订单。返回成功处理的订单数。
+func (s *Service) CloseExpiredOrders(ctx context.Context) (int, error) {
+	due, err := s.orders.DueOrders(ctx, s.now(), dueBatch)
+	if err != nil {
+		return 0, err
+	}
+	return sweep(ctx, due, func(ctx context.Context, o *Order) error {
+		err := s.closeExpired(ctx, o)
+		if err != nil {
+			s.log().ErrorContext(ctx, "billing: close expired order failed", slog.String("order_id", o.ID),
+				slog.String("channel", o.Channel), slog.Any("error", err))
+		}
+		return err
+	})
+}
+
+func (s *Service) closeExpired(ctx context.Context, o *Order) error {
+	c, err := s.orderCheckout(o)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		s.log().WarnContext(ctx, "billing: closing order of a disabled channel locally", slog.String("order_id", o.ID), slog.String("channel", o.Channel))
+	} else {
+		paid, err := s.closeAtChannel(ctx, c, o)
+		if err != nil {
+			return err
+		}
+		if paid != nil {
+			return s.ConfirmPayment(ctx, o.Channel, o.ID, *paid)
+		}
+	}
+	_, err = s.orders.MarkClosed(ctx, o.ID, s.now())
+	return err
+}
+
+// closeAtChannel 查单，渠道里待支付的再关单。返回非 nil 的支付表示订单其实已支付，应当入账而不是关单；渠道里没有这笔
+// 订单或已经关闭的不用关。关单失败返回错误，这一轮不关本地订单，下一轮重新查单。
+func (s *Service) closeAtChannel(ctx context.Context, c Checkout, o *Order) (*PaymentResult, error) {
+	st, err := queryPayment(ctx, c, o)
+	if err != nil || st.State == PaymentPaid {
+		return st.Result, err
+	}
+	closer, ok := c.(Closer)
+	if !ok || st.State != PaymentPending {
+		return nil, nil
+	}
+	return nil, closer.ClosePayment(ctx, paymentQuery(o))
+}
+
+// ReceiveNotification 接收一条渠道通知：验签、解密、归一化后写进收件箱并入队，再按渠道要求应答。验签失败不落库；
+// 落库失败应答失败，由渠道重发。同一条通知重复到达只入库一次。渠道没有启用或不发通知时返回 ErrUnknownChannel，
+// 其它情况都返回渠道要求的应答。
+func (s *Service) ReceiveNotification(ctx context.Context, channel string, raw RawNotification) (NotificationAck, error) {
+	ch, ok := s.channels.enabledChannel(channel)
+	if !ok {
+		return NotificationAck{}, ErrUnknownChannel
+	}
+	parser, ok := ch.(NotificationParser)
+	if !ok {
+		return NotificationAck{}, ErrUnknownChannel
+	}
+	n, err := parser.ParseNotification(ctx, raw)
+	if err != nil {
+		s.log().WarnContext(ctx, "billing: rejected channel notification", slog.String("channel", channel), slog.Any("error", err))
+		return parser.Ack(false), nil
+	}
+	ev := &ChannelNotification{ID: newID(), Channel: channel, Notification: *n, Status: NotificationPending, ReceivedAt: s.now()}
+	err = s.uow.Run(ctx, func(ctx context.Context) error {
+		inserted, err := s.notifications.InsertNotification(ctx, ev)
+		if err != nil || !inserted {
+			return err
+		}
+		return s.publisher.EnqueueChannelNotification(ctx, ev.ID)
+	})
+	if err != nil {
+		s.log().ErrorContext(ctx, "billing: store channel notification failed", slog.String("channel", channel), slog.Any("error", err))
+		return parser.Ack(false), nil
+	}
+	return parser.Ack(true), nil
+}
+
+// HandleChannelNotification 处理收件箱里的一条通知，由队列调用：支付成功的通知入账，其它状态什么也不做。入账和通知的状态在
+// 同一个事务里提交。渠道、金额不符或重复支付记为 failed 人工处理；找不到订单时返回错误交给队列重试，超过
+// NotificationOrphanTimeout 记为 failed。收件箱里没有这条通知（已清理）时什么也不做。
+func (s *Service) HandleChannelNotification(ctx context.Context, id string) error {
+	return s.uow.Run(ctx, func(ctx context.Context) error {
+		n, err := s.notifications.LockNotification(ctx, id)
+		if errors.Is(err, ErrChannelNotificationNotFound) {
+			return nil
+		}
+		if err != nil || n.Status != NotificationPending {
+			return err
+		}
+		reason, err := s.applyNotification(ctx, n)
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return s.failNotification(ctx, n, reason)
+		}
+		return s.notifications.FinishNotification(ctx, n.ID, NotificationDone, "", s.now())
+	})
+}
+
+// FailChannelNotification 把还没处理完的通知记为 failed，reason 是最后一次处理的错误。队列重试用完时调用：每条通知最终
+// 一定落到 done 或 failed，failed 的进人工处理。
+func (s *Service) FailChannelNotification(ctx context.Context, id, reason string) error {
+	return s.uow.Run(ctx, func(ctx context.Context) error {
+		n, err := s.notifications.LockNotification(ctx, id)
+		if errors.Is(err, ErrChannelNotificationNotFound) {
+			return nil
+		}
+		if err != nil || n.Status != NotificationPending {
+			return err
+		}
+		return s.failNotification(ctx, n, reason)
+	})
+}
+
+func (s *Service) failNotification(ctx context.Context, n *ChannelNotification, reason string) error {
+	s.log().ErrorContext(ctx, "billing: channel notification needs manual handling", slog.String("channel", n.Channel),
+		slog.String("channel_notification_id", n.ID), slog.String("reason", reason))
+	return s.notifications.FinishNotification(ctx, n.ID, NotificationFailed, reason, s.now())
+}
+
+// applyNotification 把通知对齐到本地状态。返回非空的 reason 表示需要人工处理；返回错误表示稍后重试。
+func (s *Service) applyNotification(ctx context.Context, ev *ChannelNotification) (string, error) {
+	n := ev.Notification
+	if n.Payment == nil {
+		return "", nil
+	}
+	orderID, ok := ParseOrderNumber(n.OrderNumber)
+	if !ok {
+		return "order number " + n.OrderNumber + " is malformed", nil
+	}
+	err := s.ConfirmPayment(ctx, ev.Channel, orderID, *n.Payment)
+	switch {
+	case err == nil:
+		return "", nil
+	case errors.Is(err, ErrOrderNotFound):
+		if s.now().Sub(ev.ReceivedAt) < NotificationOrphanTimeout {
+			return "", err
+		}
+		return "order " + n.OrderNumber + " not found", nil
+	case errors.Is(err, ErrPaymentMismatch), errors.Is(err, ErrPaidByAnotherTransaction), errors.Is(err, ErrChannelTxnTaken):
+		return err.Error(), nil
+	}
+	return "", err
+}
+
+// PurgeChannelNotifications 删除处理完超过 notificationRetention 的通知，由每日清理任务调用。返回删除的条数。
+func (s *Service) PurgeChannelNotifications(ctx context.Context) (int, error) {
+	before, n := s.now().Add(-notificationRetention), 0
+	for {
+		k, err := s.notifications.PurgeNotifications(ctx, before, dueBatch)
+		n += k
+		if err != nil || k < dueBatch {
+			return n, err
+		}
+	}
+}

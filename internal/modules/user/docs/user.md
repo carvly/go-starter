@@ -122,6 +122,92 @@
 - **不做的事**：不按邮箱自动合并账号，第三方声明的邮箱永远不成为 email 登录方式（攻击者可以用
   别人的邮箱抢先建号）；不做新设备登录通知；不保存第三方的 token；不做 App 内的网页授权。
 
+## 客户端接入：注册、登录与授权信息保存
+
+接口字段以 `api/openapi.yaml` 为准；所有端都要携带的 `X-Client-*` 请求头、429 和 5xx 的处理见
+`docs/agents/http.md`。当前只实现微信登录，没有手机号、邮箱或用户名密码注册。
+
+### 注册与登录是同一个流程
+
+没有独立的注册接口，客户端也不要先查询账号是否存在。同一个微信身份第一次登录成功时服务端自动建号，之后登录同一账号；
+客户端始终走下面各端的登录流程。服务端只保存自己的会话，不下发也不要求客户端保存微信的 access token、session_key 等凭据。
+
+登录和刷新成功都返回 `TokenResponse`：
+
+- `access_token`：短期 JWT，默认 15 分钟有效。调用需要登录的接口时放在 `Authorization: Bearer <access_token>`，
+  不要拼进 URL；`expires_in` 是它的有效秒数；
+- `refresh_token`：长期凭据，只在 `refresh_delivery=body` 时出现在响应体；每次刷新都会轮换，必须用返回值替换旧值；
+- `refresh_delivery=cookie`：refresh token 只在 HttpOnly Cookie 中，响应体没有 `refresh_token`，页面 JS 不能也不应读取它。
+
+| 端 | access token | refresh token |
+|---|---|---|
+| Web | 只放页面运行时内存，刷新页面后通过 refresh 重新获取 | 只放服务端设置的 HttpOnly + Secure + SameSite=Strict Cookie；不写 `localStorage`、`sessionStorage` 或 JS 可读 Cookie |
+| App | 只放进程内存，冷启动时通过 refresh 重新获取 | iOS 用 Keychain；Android 用 Keystore 保护的应用私有存储；鸿蒙用系统关键资产存储（Asset Store）。排除云备份和换机恢复 |
+| 微信小程序 | 只放运行时变量，冷启动时通过 refresh 重新获取 | 放当前小程序隔离的本地缓存，如 `wx.setStorageSync`；不写代码包、页面参数、日志、埋点或 WebView 的 Web 存储 |
+
+App 不要把 refresh token 明文放进 UserDefaults、SharedPreferences、DataStore 或普通文件，也不要把令牌写进崩溃报告、事件埋点和调试日志。
+
+### Web：浏览器 OAuth
+
+按使用场景选入口：普通浏览器扫码用 `wechat-web`，微信内服务号网页授权用 `wechat-mp`。整个流程必须在同一个浏览器中完成：
+
+1. 整页跳转，不用 XHR/fetch 代替跳转：
+   `GET /v1/auth/oauth/{provider}/authorize?return_to=/orders`，其中 `return_to` 可省略，只能是单个 `/` 开头的站内路径；
+2. 微信授权后，API 回调校验一次性 state 和浏览器绑定 Cookie，再 302 到
+   `/auth/complete?intent=login&code=<一次性兑换码>`。兑换码 60 秒有效、只能用一次，不要保存或重复使用；
+3. 该页面立即发同站请求 `POST /v1/auth/oauth/exchange`，JSON 请求体为 `{"code":"<兑换码>"}`。
+   请求必须带浏览器凭据，例如 fetch 使用 `credentials: "include"`；成功后从 URL 移除兑换码，再按 `return_to` 跳转；
+4. 预期 `refresh_delivery=cookie`。只在内存保存 access token，浏览器自动管理 refresh Cookie，前端不需要知道它的值。
+
+Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 `USER_COOKIE_DELIVERY_ORIGINS`，生产环境使用 HTTPS。
+如果 Web 收到 `refresh_delivery=body`，说明 Origin 配置或请求方式不符合预期；修正配置，不能退化成把 refresh token 写进 Web 存储。
+
+页面 reload、access token 丢失或失效时，发 `POST /v1/auth/session/refresh`，请求体为 `{}`，同样带
+`credentials: "include"`。refresh Cookie 的 Path 是 `/v1/auth/session`，只会随刷新和登出请求发送，不会随业务 API 发送。
+同一浏览器的多个标签页用 Web Locks API 串行刷新，并共享刷新后的 access token，避免各自轮换 refresh token。
+
+### App：微信移动应用 SDK
+
+不要在 App 内改用网页授权。使用微信移动应用 SDK 完成授权并取得 `code`，然后调用
+`POST /v1/auth/native/wechat-app/login`：
+
+```json
+{
+  "code": "<SDK 返回的授权码>",
+  "device_class": "phone",
+  "device_name": "iPhone 16"
+}
+```
+
+- `X-Client-Platform` 必填，取 `android`、`ios` 或 `harmonyos`；`device_class` 必填，取 `phone` 或 `tablet`；
+  `device_name` 可省略。`X-Client-Version`、`X-Installation-Id` 按 `docs/agents/http.md` 的通用约定发送；
+- 预期 `refresh_delivery=body`。access token 只留内存，立即把 refresh token 写入上表所列的系统安全存储；
+- 冷启动不持久化恢复 access token：读取 refresh token，调用刷新接口获取新的 access token；没有本地 refresh token 时才发起登录。
+
+当前微信入口只需要 `code`，不要调用 nonce 接口。以后接入要求 OIDC `id_token` 的 provider 时，先调用
+`POST /v1/auth/native/{provider}/nonce`，把取得的一次性 nonce 交给 SDK，并将 SDK 返回的 `id_token` 和这个 nonce
+一起提交登录接口。
+
+### 微信小程序
+
+调用 `wx.login` 取得 `code`，然后调用 `POST /v1/auth/native/wechat-miniprogram/login`，请求体只需
+`{"code":"<wx.login 返回的 code>"}`。该入口不需要 `device_class`，登录也不要求用户先填昵称头像。
+
+请求头按通用约定发送 `X-Client-Platform: wechat-miniprogram`、`X-Client-OS`、`X-Client-Version` 和
+`X-Installation-Id`。预期响应为 `refresh_delivery=body`：access token 放运行时变量，refresh token 用
+`wx.setStorageSync` 等 API 存入当前小程序的本地缓存；冷启动读取 refresh token 并刷新，不依赖微信是否自动携带 Cookie。
+
+### 刷新、登出和失效
+
+- App、小程序刷新：`POST /v1/auth/session/refresh`，请求体为 `{"refresh_token":"<当前值>"}`；
+  Web 的对应请求体为 `{}`。刷新成功后立即替换 access token，App、小程序还要持久化新的 refresh token；
+- 多个业务请求同时遇到 access token 失效时只刷新一次，其它请求等待同一个结果。App、小程序在进程内实现
+  single-flight，Web 使用 Web Locks；宽限期不是允许并发刷新的理由；
+- 登出：`POST /v1/auth/session/logout`。App、小程序的请求体带当前 refresh token，Web 用 `{}` 并携带浏览器凭据；
+  204 后清除本地 access token 和 refresh token。登出只认 refresh token，access token 已过期也能登出；
+- 刷新接口返回 401 `invalid_token` 时清除本地授权信息并重新登录；任何接口返回 401 `session_replaced` 时清除授权信息、
+  提示账号已在其它设备登录，等用户确认后再登录，不能自动刷新或静默登录；网络错误和 5xx 保留本地令牌，稍后重试。
+
 ## 微信平台要点
 
 这些是微信平台的行为，代码里看不出来，接入和上线前逐条核对：

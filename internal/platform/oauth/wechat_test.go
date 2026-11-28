@@ -52,7 +52,7 @@ func TestWeChatWeb_Exchange(t *testing.T) {
 		"/sns/oauth2/access_token": tokenResp,
 		"/sns/userinfo":            userInfoResp(""),
 	})
-	p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, srv.URL)
+	p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 	if p.Capabilities() != (oauth.BrowserCapabilities{}) {
 		t.Error("微信不支持 PKCE 和 nonce，Capabilities 应为零值")
 	}
@@ -69,7 +69,7 @@ func TestWeChatWeb_Exchange(t *testing.T) {
 }
 
 func TestWeChatMP_AuthorizeURL(t *testing.T) {
-	p := oauth.WeChatMP(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, "")
+	p := oauth.WeChatMP(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, oauth.WeChatOptions{})
 	u := p.AuthorizeURL(oauth.AuthorizeParams{State: "abc123", RedirectURI: "https://api.example.com/v1/auth/oauth/wechat-mp/callback"})
 	if !strings.HasPrefix(u, "https://open.weixin.qq.com/connect/oauth2/authorize?") {
 		t.Errorf("authorize url = %q", u)
@@ -93,7 +93,7 @@ func TestWeChatMP_AuthorizeURL(t *testing.T) {
 }
 
 func TestWeChatWeb_AuthorizeURL(t *testing.T) {
-	p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, "")
+	p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, oauth.WeChatOptions{})
 	u := p.AuthorizeURL(oauth.AuthorizeParams{State: "s", RedirectURI: "https://api.example.com/cb"})
 	if !strings.Contains(u, "connect/qrconnect?") || !strings.Contains(u, "scope=snsapi_login") {
 		t.Errorf("authorize url = %q", u)
@@ -104,7 +104,7 @@ func TestWeChatMiniprogram_VerifyNative(t *testing.T) {
 	srv, _ := wechatAPI(t, map[string]string{
 		"/sns/jscode2session": `{"openid":"om","session_key":"sk","unionid":"UNION-MINI"}`,
 	})
-	n := oauth.WeChatMiniprogram(oauth.WeChatApp{AppID: "mini-appid", Secret: "s"}, srv.URL)
+	n := oauth.WeChatMiniprogram(oauth.WeChatApp{AppID: "mini-appid", Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 	idn, err := n.VerifyNative(context.Background(), oauth.NativeCredential{Code: "c"})
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +119,7 @@ func TestWeChatAppNative_VerifyNative(t *testing.T) {
 		"/sns/oauth2/access_token": tokenResp,
 		"/sns/userinfo":            userInfoResp(""),
 	})
-	n := oauth.WeChatAppNative(oauth.WeChatApp{AppID: "app-appid", Secret: "s"}, srv.URL)
+	n := oauth.WeChatAppNative(oauth.WeChatApp{AppID: "app-appid", Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 	idn, err := n.VerifyNative(context.Background(), oauth.NativeCredential{Code: "c"})
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestWeChat_Errors(t *testing.T) {
 			"/sns/oauth2/access_token": `{"access_token":"AT","openid":"o1"}`,
 			"/sns/userinfo":            `{"openid":"o1","nickname":"x"}`,
 		})
-		p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, srv.URL)
+		p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 		_, err := p.Exchange(context.Background(), oauth.ExchangeParams{Code: "c"})
 		if !errors.Is(err, oauth.ErrNoUnionID) {
 			t.Errorf("error = %v, want ErrNoUnionID", err)
@@ -147,7 +147,7 @@ func TestWeChat_Errors(t *testing.T) {
 			"/sns/oauth2/access_token": tokenResp,
 			"/sns/userinfo":            userInfoResp(`,"is_snapshotuser":1`),
 		})
-		p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, srv.URL)
+		p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 		_, err := p.Exchange(context.Background(), oauth.ExchangeParams{Code: "c"})
 		if !errors.Is(err, oauth.ErrSnapshotUser) {
 			t.Errorf("error = %v, want ErrSnapshotUser", err)
@@ -160,7 +160,7 @@ func TestWeChat_Errors(t *testing.T) {
 			"/sns/oauth2/access_token": `{"access_token":"AT","openid":"o1","unionid":"UNION-1","is_snapshotuser":1}`,
 			"/sns/userinfo":            userInfoResp(""),
 		})
-		p := oauth.WeChatMP(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, srv.URL)
+		p := oauth.WeChatMP(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 		_, err := p.Exchange(context.Background(), oauth.ExchangeParams{Code: "c"})
 		if !errors.Is(err, oauth.ErrSnapshotUser) {
 			t.Errorf("error = %v, want ErrSnapshotUser", err)
@@ -174,7 +174,7 @@ func TestWeChat_Errors(t *testing.T) {
 		srv, _ := wechatAPI(t, map[string]string{
 			"/sns/jscode2session": `{"errcode":40226,"errmsg":"high risk"}`,
 		})
-		n := oauth.WeChatMiniprogram(oauth.WeChatApp{AppID: "mini", Secret: "s"}, srv.URL)
+		n := oauth.WeChatMiniprogram(oauth.WeChatApp{AppID: "mini", Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 		_, err := n.VerifyNative(context.Background(), oauth.NativeCredential{Code: "c"})
 		if !errors.Is(err, oauth.ErrHighRiskUser) {
 			t.Errorf("error = %v, want ErrHighRiskUser", err)
@@ -185,17 +185,17 @@ func TestWeChat_Errors(t *testing.T) {
 		srv, _ := wechatAPI(t, map[string]string{
 			"/sns/oauth2/access_token": `{"errcode":40029,"errmsg":"invalid code"}`,
 		})
-		p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, srv.URL)
+		p := oauth.WeChatWeb(oauth.WeChatApp{AppID: testAppID, Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 		_, err := p.Exchange(context.Background(), oauth.ExchangeParams{Code: "bad"})
-		if err == nil || !strings.Contains(err.Error(), "40029") {
-			t.Errorf("error = %v, want 含 errcode=40029", err)
+		if err == nil || !strings.Contains(err.Error(), "40029") || strings.Count(err.Error(), "wechat") != 1 {
+			t.Errorf("error = %v, want 含 errcode=40029，服务名只出现一次", err)
 		}
 	})
 }
 
 // 快照页虚拟账号在回调参数里就能识别，不用换 token。
 func TestWeChatBrowser_RejectsSnapshotCallback(t *testing.T) {
-	p := oauth.WeChatMP(oauth.WeChatApp{AppID: "a", Secret: "s"}, "http://127.0.0.1:1")
+	p := oauth.WeChatMP(oauth.WeChatApp{AppID: "a", Secret: "s"}, oauth.WeChatOptions{APIBase: "http://127.0.0.1:1"})
 	_, err := p.Exchange(context.Background(), oauth.ExchangeParams{Code: "c", Callback: url.Values{"is_snapshotuser": {"1"}}})
 	if !errors.Is(err, oauth.ErrSnapshotUser) {
 		t.Fatalf("err = %v, want ErrSnapshotUser", err)
@@ -204,10 +204,10 @@ func TestWeChatBrowser_RejectsSnapshotCallback(t *testing.T) {
 
 func TestWeChat_MissingCode(t *testing.T) {
 	app := oauth.WeChatApp{AppID: "a", Secret: "s"}
-	if _, err := oauth.WeChatWeb(app, "http://127.0.0.1:1").Exchange(context.Background(), oauth.ExchangeParams{}); !errors.Is(err, oauth.ErrMissingCredential) {
+	if _, err := oauth.WeChatWeb(app, oauth.WeChatOptions{APIBase: "http://127.0.0.1:1"}).Exchange(context.Background(), oauth.ExchangeParams{}); !errors.Is(err, oauth.ErrMissingCredential) {
 		t.Errorf("浏览器缺 code: err = %v", err)
 	}
-	for name, n := range map[string]oauth.Native{"mini": oauth.WeChatMiniprogram(app, "http://127.0.0.1:1"), "app": oauth.WeChatAppNative(app, "http://127.0.0.1:1")} {
+	for name, n := range map[string]oauth.Native{"mini": oauth.WeChatMiniprogram(app, oauth.WeChatOptions{APIBase: "http://127.0.0.1:1"}), "app": oauth.WeChatAppNative(app, oauth.WeChatOptions{APIBase: "http://127.0.0.1:1"})} {
 		if _, err := n.VerifyNative(context.Background(), oauth.NativeCredential{IDToken: "x"}); !errors.Is(err, oauth.ErrMissingCredential) {
 			t.Errorf("%s 缺 code: err = %v", name, err)
 		}
@@ -218,7 +218,7 @@ func TestWeChat_MissingCode(t *testing.T) {
 func TestWeChat_NetworkErrorHidesSecret(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	srv.Close() // 连接被拒绝
-	p := oauth.WeChatWeb(oauth.WeChatApp{AppID: "wx-app", Secret: "TOP-SECRET-VALUE"}, srv.URL)
+	p := oauth.WeChatWeb(oauth.WeChatApp{AppID: "wx-app", Secret: "TOP-SECRET-VALUE"}, oauth.WeChatOptions{APIBase: srv.URL})
 	_, err := p.Exchange(context.Background(), oauth.ExchangeParams{Code: "c"})
 	if err == nil {
 		t.Fatal("连不上时应返回错误")
@@ -243,7 +243,7 @@ func TestWeChat_SpanHasNoQueryOrPropagation(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	const secret = "app-secret-must-not-leak"
-	n := oauth.WeChatMiniprogram(oauth.WeChatApp{AppID: "mini-appid", Secret: secret}, srv.URL)
+	n := oauth.WeChatMiniprogram(oauth.WeChatApp{AppID: "mini-appid", Secret: secret}, oauth.WeChatOptions{APIBase: srv.URL})
 	if _, err := n.VerifyNative(ctx, oauth.NativeCredential{Code: "c"}); err != nil {
 		t.Fatal(err)
 	}
@@ -266,30 +266,42 @@ func TestWeChat_SpanHasNoQueryOrPropagation(t *testing.T) {
 
 // 微信的业务错误 HTTP 状态恒为 200，errcode≠0 和非 2xx 都要让 span 标错，尾部采样才会保留失败的登录。
 func TestWeChat_FailedCallMarksSpanError(t *testing.T) {
-	cases := map[string]http.HandlerFunc{
-		"errcode": func(w http.ResponseWriter, _ *http.Request) {
+	cases := map[string]struct {
+		h        http.HandlerFunc
+		wantType string // errcode 作为 error.type，能单独统计
+	}{
+		"errcode": {func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"errcode":40029,"errmsg":"invalid code"}`))
-		},
-		"非 2xx": func(w http.ResponseWriter, _ *http.Request) {
+		}, "40029"},
+		"非 2xx": {func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = w.Write([]byte(`{}`))
-		},
+		}, "502"},
 	}
-	for name, h := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			rec := tracetest.NewSpanRecorder()
 			ctx, parent := tracing.NewWithProcessor(rec).Tracer("test").Start(t.Context(), "request")
 			defer parent.End()
-			srv := httptest.NewServer(h)
+			srv := httptest.NewServer(tc.h)
 			t.Cleanup(srv.Close)
 
-			n := oauth.WeChatMiniprogram(oauth.WeChatApp{AppID: "a", Secret: "s"}, srv.URL)
+			n := oauth.WeChatMiniprogram(oauth.WeChatApp{AppID: "a", Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
 			if _, err := n.VerifyNative(ctx, oauth.NativeCredential{Code: "c"}); err == nil {
 				t.Fatal("want error")
 			}
 			spans := rec.Ended()
 			if len(spans) != 1 || spans[0].Status().Code != codes.Error {
 				t.Fatalf("span status = %+v, want Error", spans)
+			}
+			var got string
+			for _, a := range spans[0].Attributes() {
+				if a.Key == "error.type" {
+					got = a.Value.AsString()
+				}
+			}
+			if got != tc.wantType {
+				t.Errorf("error.type = %q, want %q", got, tc.wantType)
 			}
 		})
 	}

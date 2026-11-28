@@ -180,6 +180,26 @@ http_server_request_duration_seconds{server, method, route, status}
   否则 exemplar 指向不存在的 trace。导出时 trace 的去留由 Collector 尾部采样决定：慢的和出错的全保留，高延迟桶的
   exemplar 都能跳转，低延迟桶的可能指向已丢弃的 trace。exemplar 只在 OpenMetrics 格式里输出，抓取端要协商这个格式。
 
+### 出站 HTTP 指标
+
+`internal/platform/httpclient` 的 `Metrics`，一个直方图：
+
+```
+http_client_request_duration_seconds{peer, operation, status, error_type}
+```
+
+- `peer` 是外部服务名（`httpclient.Config.Service`，如 `wechat`、`wechatpay`、`alipay`），不叫 `server`、`service`：这两个
+  名字已经表示我方的端口和进程；`operation` 与 span 名里的操作名相同（如 `query`、`alipay.trade.close`、
+  `GET /sns/jscode2session`），同一个服务的不同接口能分开告警；`status` 是 HTTP 状态码，没有应答时为空；`error_type` 与 span
+  的 `error.type` 同值（状态码、`timeout`、`canceled`、`transport`、`response_too_large`、`handle` 等），成功时为空。
+  `handle` 返回的错误带 `ErrorType() string` 方法时取它的返回值：协议包把外部服务的错误码报上来（微信支付的
+  `ORDER_NOT_EXIST`、支付宝的 `ACQ.TRADE_NOT_EXIST`、微信登录的 `errcode`），必须是有限的枚举。
+  `_count` 就是调用数，错误率按 `error_type` 非空算，付款前查单查不到这类业务上的预期结果在告警规则里按 `error_type`
+  排除；
+- 进程里只有一份（`Infra.HTTPClientMetrics`，注册进 `Infra.Metrics`），经各模块的依赖（user 模块和 billing 渠道
+  的 `Deps.HTTPClientMetrics`）传给它们的外部服务客户端；新接外部服务时同样从依赖拿它，不要自己注册；
+- 观测值带 `trace_id` exemplar，规则同 HTTP 指标（`metrics.ObserveWithTrace`）。
+
 ### 路径一律用路由模板
 
 - `route` 是路由模板（`c.Path()`，如 `/v1/widgets/:id`），按模板聚合：
@@ -196,7 +216,7 @@ http_server_request_duration_seconds{server, method, route, status}
 ## tracing
 
 `internal/platform/tracing` 构造进程的 TracerProvider，组合根在 `NewInfra` 里装配（挂在 `Infra.Tracer`，不设为 otel 的
-全局 provider：不经组合根构造的出站客户端从 ctx 里的 span 取 provider，见微信调用），`Infra.Close` 在所有组件停下之后最后关停（最多 3 秒，导出不完的丢弃）。
+全局 provider：不经组合根构造的出站客户端从 ctx 里的 span 取 provider，见 `internal/platform/httpclient`），`Infra.Close` 在所有组件停下之后最后关停（最多 3 秒，导出不完的丢弃）。
 
 - **trace_id 始终存在**：始终是 SDK provider。`OTEL_EXPORTER_OTLP_ENDPOINT` 为空时 `NeverSample`、不挂 exporter，不建立
   任何连接，但 SDK 先生成 ID 再做采样决定，日志照样有 `trace_id`；设置后全量导出（`AlwaysSample`），导出量由 Collector
@@ -224,7 +244,7 @@ http_server_request_duration_seconds{server, method, route, status}
 | 入站 HTTP | 请求入口中间件（Echo 的 `Use` 链最外层）。Echo 先匹配路由再执行 `Use` 链，span 名直接是 `"{method} {路由模板}"`，没匹配上路由时只用 method；客户端请求头（`X-Client-*`、`X-Installation-Id`）只进日志字段，不写 span 属性（见下文"span 属性的取舍"）；`/healthz`、`/readyz`、`/metrics` 不建 span（与全局限流同一个 `healthEndpointSkipper`）。5xx 和 panic 标 Error，4xx 不标。被限流（429）和没匹配路由（404）的请求也建 span：日志和 `X-Trace-Id` 要用它的 trace_id，且未标错的 span 会被尾部采样按比例丢弃；洪泛流量由网关限流挡住，不靠应用少建 span |
 | PostgreSQL | `otelpgx` 设到连接池的 `Tracer`（`postgres.PoolConfig.Tracer`）：span 名是 SQL 的第一个词，完整语句在属性里，不记参数值 |
 | Redis | `redisotel.InstrumentTracing`（`internal/platform/redis`），不记命令参数（键里有 ID，值可能是业务数据） |
-| 微信等外部 HTTP | 自己建 client span，只记方法、域名、路径、状态码（`internal/platform/oauth/wechat.go`）；非 2xx 和 `errcode`≠0 都标错（微信的业务错误 HTTP 状态恒为 200），provider 取自 ctx 里的 span（`trace.SpanFromContext(ctx).TracerProvider()`）。不用 `otelhttp.NewTransport`：它把完整 URL 记进 `url.full` 且不能配置脱敏，微信的查询参数里有 `appid`、`secret`（长期有效的应用凭据）和用户的 `access_token`。也不向外部服务传播 `traceparent` |
+| 外部 HTTP（微信、支付渠道等） | 一律经 `internal/platform/httpclient` 的 `Client.Do`：每次调用一个 client span，名为 `<服务> <操作>`，只记方法、域名、端口、路径模板（`url.template`）和状态码，失败时加 `error.type`；状态码 ≥ 400、网络错误、应答过大，或调用方在 `handle` 里返回错误（如微信 HTTP 200 里的 `errcode`）时标错，错误带 `ErrorType()` 时 `error.type` 取它的值；provider 取自 ctx 里的 span（`trace.SpanFromContext(ctx).TracerProvider()`）。请求缺方法、操作名和路径模板都没有时不发出，保证 span 名有意义且低基数。返回的错误都带 `<服务> <操作>:` 前缀、剥掉 `*url.Error`，不带 URL；应答体有上限（默认 1 MiB）；默认不跟随重定向（3xx 原样交给 `handle`）。同时记出站指标（见"指标"）。绕过它的写法由 `internal/archtest/outbound_test.go` 拦下。不用 `otelhttp.NewTransport`：它把完整 URL 记进 `url.full` 且不能配置脱敏，查询参数里常有 `appid`、`secret`（长期有效的应用凭据）和用户的 `access_token`。也不向外部服务传播 `traceparent`。新接外部服务时用它，不要自己建 `http.Client` |
 | river | `otelriver` 排在队列中间件的最外层（`EnableTracePropagation`）：入队时把 `traceparent` 写进任务 metadata，执行时建 work span（名为 `river.work/<kind>`）并以 span link 指向入队的请求。任务执行是一条新的 trace：任务可能几小时后才执行，父子关系会让 trace 横跨很久，尾部采样也等不了 |
 
 - span 名只用由服务端决定、取值有限的值（路由模板、归一化后的方法、状态码、任务类型）：span 名用来聚合，取值无限会让

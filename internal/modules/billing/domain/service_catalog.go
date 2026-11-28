@@ -1,0 +1,259 @@
+package domain
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+	"time"
+
+	"app.local/internal/kit/page"
+)
+
+// CreateProduct 新建商品（后台）。
+func (s *Service) CreateProduct(ctx context.Context, p *Product) error {
+	p.ID, p.Version = newID(), 1
+	p.normalize()
+	if err := p.validate(); err != nil {
+		return err
+	}
+	return s.catalog.CreateProduct(ctx, p)
+}
+
+// UpdateProduct 修改商品（后台），p.Version 是读到的版本。草稿可以改任何字段；发布后编码、类型、计费周期和权益不能改：
+// 它们是订单发放、周期发放计划和退款回收的依据，要改就新建商品；也不能改回草稿（ProductStatus.canBecome）。
+func (s *Service) UpdateProduct(ctx context.Context, p *Product) error {
+	cur, err := s.catalog.GetProduct(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	p.normalize()
+	if !cur.Status.canBecome(p.Status) {
+		return ErrProductUnpublishable
+	}
+	if cur.Status != ProductDraft && (p.Code != cur.Code || p.Kind != cur.Kind || p.Period != cur.Period || !reflect.DeepEqual(p.Grants, cur.Grants)) {
+		return ErrProductImmutable
+	}
+	if err := p.validate(); err != nil {
+		return err
+	}
+	return s.catalog.UpdateProduct(ctx, p)
+}
+
+func (s *Service) GetProduct(ctx context.Context, id string) (*Product, error) {
+	return s.catalog.GetProduct(ctx, id)
+}
+
+func (s *Service) ListProducts(ctx context.Context, f ProductFilter, sort page.Sort, p page.Request) (page.Result[*Product], error) {
+	return s.catalog.ListProducts(ctx, f, sort, p)
+}
+
+// CreateListing 新建上架项（后台）：渠道必须已实现并且能卖这类商品；我方发起支付的渠道只能我方定价。
+func (s *Service) CreateListing(ctx context.Context, l *Listing) error {
+	product, err := s.catalog.GetProduct(ctx, l.ProductID)
+	if err != nil {
+		return err
+	}
+	if err := s.prepareListing(l, product); err != nil {
+		return err
+	}
+	l.ID, l.Version = newID(), 1
+	return s.catalog.CreateListing(ctx, l)
+}
+
+// UpdateListing 修改上架项（后台），l.Version 是读到的版本；商品和渠道不能改。
+func (s *Service) UpdateListing(ctx context.Context, l *Listing) error {
+	cur, err := s.catalog.GetListing(ctx, l.ID)
+	if err != nil {
+		return err
+	}
+	l.ProductID, l.Channel = cur.ProductID, cur.Channel
+	product, err := s.catalog.GetProduct(ctx, cur.ProductID)
+	if err != nil {
+		return err
+	}
+	if err := s.prepareListing(l, product); err != nil {
+		return err
+	}
+	return s.catalog.UpdateListing(ctx, l)
+}
+
+// prepareListing 规范化上架项并校验：渠道已实现且能卖这类商品、定价方式、价格和可见范围。
+func (s *Service) prepareListing(l *Listing, p *Product) error {
+	l.normalize()
+	ch, ok := s.channels.get(l.Channel)
+	if !ok {
+		return ErrUnknownChannel
+	}
+	// 能卖这类商品的只有我方发起支付的渠道（checkoutFor），它们只能我方定价，价格只能用渠道能收的币种。
+	checkout, ok := checkoutFor(ch, p.Kind)
+	if !ok {
+		return ErrUnknownChannel
+	}
+	if l.PriceSource != PriceMerchant {
+		return invalidListing("我方发起支付的渠道只能我方定价（merchant）")
+	}
+	for _, pr := range l.Prices {
+		if !slices.Contains(checkout.Currencies(), pr.Currency) {
+			return invalidListing(fmt.Sprintf("渠道 %s 不收 %s，只收 %s", l.Channel, pr.Currency, strings.Join(checkout.Currencies(), "、")))
+		}
+	}
+	return l.validate()
+}
+
+func (s *Service) GetListing(ctx context.Context, id string) (*Listing, error) {
+	return s.catalog.GetListing(ctx, id)
+}
+
+func (s *Service) ListingsByProduct(ctx context.Context, productID string) ([]*Listing, error) {
+	if _, err := s.catalog.GetProduct(ctx, productID); err != nil {
+		return nil, err
+	}
+	return s.catalog.ListingsByProduct(ctx, productID)
+}
+
+// CreateMeter 新建计量项（后台）。
+func (s *Service) CreateMeter(ctx context.Context, m *Meter) error {
+	m.normalize()
+	if err := m.validate(); err != nil {
+		return err
+	}
+	return s.meters.CreateMeter(ctx, m)
+}
+
+// UpdateMeter 修改计量项的名称和单位（后台）；编码、额度 key、档位组决定了已扣用量的含义，不能改。
+func (s *Service) UpdateMeter(ctx context.Context, m *Meter) error {
+	cur, err := s.meters.GetMeter(ctx, m.Code)
+	if err != nil {
+		return err
+	}
+	m.QuotaKey, m.TierGroup = cur.QuotaKey, cur.TierGroup
+	m.normalize()
+	if err := m.validate(); err != nil {
+		return err
+	}
+	return s.meters.UpdateMeter(ctx, m)
+}
+
+func (s *Service) GetMeter(ctx context.Context, code string) (*Meter, error) {
+	return s.meters.GetMeter(ctx, code)
+}
+
+func (s *Service) ListMeters(ctx context.Context) ([]*Meter, error) {
+	return s.meters.ListMeters(ctx)
+}
+
+// CreateRate 新增一个费率版本（后台）。EffectiveFrom 为零值时从现在生效。
+func (s *Service) CreateRate(ctx context.Context, r *Rate) error {
+	if _, err := s.meters.GetMeter(ctx, r.MeterCode); err != nil {
+		return err
+	}
+	if err := r.validate(); err != nil {
+		return err
+	}
+	if r.EffectiveFrom.IsZero() {
+		r.EffectiveFrom = s.now()
+	}
+	r.ID = newID()
+	return s.meters.CreateRate(ctx, r)
+}
+
+func (s *Service) Rates(ctx context.Context, meterCode string) ([]*Rate, error) {
+	if _, err := s.meters.GetMeter(ctx, meterCode); err != nil {
+		return nil, err
+	}
+	return s.meters.Rates(ctx, meterCode)
+}
+
+// Catalog 是给某个客户端看的商品列表。
+type Catalog struct {
+	// Groups 是按档位组分组的订阅、月卡，组内按级别排序。
+	Groups []CatalogGroup
+	// Addons 是加油包、充值、买断。
+	Addons []CatalogItem
+	Quota  []QuotaBalance
+}
+
+type CatalogGroup struct {
+	Group        string
+	CurrentLevel int
+	// CurrentValidUntil 是当前档位最晚到什么时候会变。
+	CurrentValidUntil *time.Time
+	Tiers             []CatalogItem
+}
+
+type CatalogItem struct {
+	Product  *Product
+	Level    int
+	Relation string
+	// Eligible 为 false 时客户端展示但不能买（不满足 purchase_requires）。
+	Eligible bool
+	Listings []*Listing
+}
+
+// Catalog 返回这个客户端能看到的商品：上架项 active、在上架时间窗内、平台/系统/版本/地区匹配、渠道已启用并且在
+// 客户端声明（或平台默认）的渠道里，商品已发布。客户端自报的信息只决定展示，下单时再校验一次。
+func (s *Service) Catalog(ctx context.Context, userID string, client ClientContext) (*Catalog, error) {
+	listings, err := s.catalog.ActiveListings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byProduct := map[string][]*Listing{}
+	for _, l := range listings {
+		byProduct[l.ProductID] = append(byProduct[l.ProductID], l)
+	}
+	products, err := s.catalog.ProductsByIDs(ctx, slices.Sorted(maps.Keys(byProduct)))
+	if err != nil {
+		return nil, err
+	}
+	held, err := s.holdings(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	out := &Catalog{}
+	groups := map[string]*CatalogGroup{}
+	for _, p := range products {
+		var item *CatalogItem
+		for _, l := range byProduct[p.ID] {
+			o, err := s.offer(ctx, userID, l, p, client, held, now)
+			if err != nil {
+				return nil, err
+			}
+			if o.Unavailable != nil {
+				continue
+			}
+			if item == nil {
+				item = &CatalogItem{Product: p, Level: o.Level, Relation: o.Relation, Eligible: o.Ineligible == nil}
+			}
+			item.Listings = append(item.Listings, l)
+		}
+		if item == nil {
+			continue
+		}
+		group, _, ok := p.Tier()
+		if !ok {
+			out.Addons = append(out.Addons, *item)
+			continue
+		}
+		cur := held.tiers[group]
+		g, ok := groups[group]
+		if !ok {
+			g = &CatalogGroup{Group: group, CurrentLevel: cur.Level, CurrentValidUntil: cur.ValidUntil}
+			groups[group] = g
+		}
+		g.Tiers = append(g.Tiers, *item)
+	}
+	for _, name := range slices.Sorted(maps.Keys(groups)) {
+		g := groups[name]
+		slices.SortStableFunc(g.Tiers, func(a, b CatalogItem) int { return a.Level - b.Level })
+		out.Groups = append(out.Groups, *g)
+	}
+	slices.SortStableFunc(out.Addons, func(a, b CatalogItem) int { return strings.Compare(a.Product.Code, b.Product.Code) })
+	if out.Quota, err = s.Balances(ctx, userID); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

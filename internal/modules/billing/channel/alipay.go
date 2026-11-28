@@ -1,0 +1,304 @@
+package channel
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"app.local/internal/config"
+	"app.local/internal/modules/billing/domain"
+	"app.local/internal/platform/crypto"
+	"app.local/internal/platform/payment/alipay"
+)
+
+// AlipayName 是支付宝的渠道编码。
+const AlipayName = "alipay"
+
+// 支付宝的支付场景（PaymentRequest.Scene），共用一个应用。
+const (
+	// AlipayPage 是电脑网站支付，返回收银台的跳转地址 url。
+	AlipayPage = "page"
+	// AlipayWap 是手机网站支付，返回跳转地址 url。
+	AlipayWap = "wap"
+	// AlipayApp 是 App 支付，返回给客户端 SDK 的 order_string。
+	AlipayApp = "app"
+)
+
+var alipayScenes = []string{AlipayPage, AlipayWap, AlipayApp}
+
+// alipayDefaultScene 是客户端没有声明场景时按端选的：web 是电脑网站支付，android 是 App 支付。其它端必须声明。
+var alipayDefaultScene = map[string]string{"web": AlipayPage, "android": AlipayApp}
+
+const (
+	// alipayInvocationTTL 是跳转地址和 orderStr 存多久：它们只是本地签名、不请求支付宝，过期后同样的参数重新签一次即可，
+	// 所以取一个保守的短值（支付宝对签名时间戳的容忍时长文档没写）。
+	alipayInvocationTTL = 10 * time.Minute
+	// time_expire 离现在至少多久：电脑网站、手机网站支付 1 分钟，App 支付 5 分钟。
+	alipayMinPayWindow    = time.Minute
+	alipayAppMinPayWindow = 5 * time.Minute
+	// alipayMaxSubjectRunes 是订单标题的上限。
+	alipayMaxSubjectRunes = 256
+)
+
+// AlipayConfig 是支付宝（开放平台老网关，公钥模式，RSA2）的配置，按外部系统命名。
+type AlipayConfig struct {
+	AppID string
+	// PrivateKey 是应用私钥：base64 的 PKCS#8 或 PKCS#1 DER（开放平台密钥工具生成的内容，去掉首尾两行）。
+	PrivateKey string
+	// PublicKey 是支付宝公钥（不是应用公钥）：base64 的 PKIX DER。
+	PublicKey string
+	// SellerID 是收款商户的支付宝用户号（2088 开头的 PID），通知里的 seller_id 必须是它。
+	SellerID string
+	// Scenes 是开通了的支付场景（page、wap、app）。
+	Scenes []string
+	// NotifyURL 是异步通知地址，指向本服务的 /v1/billing/notify/alipay。
+	NotifyURL string
+	// ReturnURL 是电脑网站、手机网站支付完成或中途退出后跳回的页面，开通了 page 或 wap 时必填。
+	ReturnURL string
+	// Gateway 为空时用正式环境的网关，测试换成假网关。
+	Gateway string
+}
+
+var alipayEnv = []envVar[AlipayConfig]{
+	{"ALIPAY_APP_ID", func(c *AlipayConfig) any { return &c.AppID }, false},
+	{"ALIPAY_PRIVATE_KEY", func(c *AlipayConfig) any { return &c.PrivateKey }, true},
+	{"ALIPAY_PUBLIC_KEY", func(c *AlipayConfig) any { return &c.PublicKey }, false},
+	{"ALIPAY_SELLER_ID", func(c *AlipayConfig) any { return &c.SellerID }, false},
+	{"ALIPAY_SCENES", func(c *AlipayConfig) any { return &c.Scenes }, false},
+	{"ALIPAY_NOTIFY_URL", func(c *AlipayConfig) any { return &c.NotifyURL }, false},
+	{"ALIPAY_RETURN_URL", func(c *AlipayConfig) any { return &c.ReturnURL }, false},
+	{"ALIPAY_GATEWAY", func(c *AlipayConfig) any { return &c.Gateway }, false},
+}
+
+// Alipay 是支付宝渠道的定义。
+type Alipay struct{}
+
+func (Alipay) Name() string { return AlipayName }
+
+// Load 读 ALIPAY_* 环境变量：全部没配时渠道不启用，配了任何一项就要求配齐。
+func (d Alipay) Load(src *config.Source) (Settings, error) {
+	var cfg AlipayConfig
+	if err := loadEnv(src, alipayEnv, &cfg); err != nil {
+		return Settings{}, err
+	}
+	return d.Settings(cfg)
+}
+
+// Settings 校验配置并给出构造函数；Load 和测试共用。
+func (d Alipay) Settings(cfg AlipayConfig) (Settings, error) {
+	redacted, anySet := redactEnv(alipayEnv, &cfg)
+	if !anySet {
+		return Settings{Redacted: redacted, New: func(Deps) domain.Channel { return &alipayChannel{} }}, nil
+	}
+	c := alipay.Config{AppID: cfg.AppID, SellerID: cfg.SellerID, Gateway: cfg.Gateway}
+	var err error
+	if cfg.PrivateKey != "" {
+		if c.PrivateKey, err = crypto.ParseRSAPrivateKey(cfg.PrivateKey); err != nil {
+			return Settings{}, fmt.Errorf("ALIPAY_PRIVATE_KEY: %w", err)
+		}
+	}
+	if cfg.PublicKey != "" {
+		if c.AlipayPublicKey, err = crypto.ParseRSAPublicKey(cfg.PublicKey); err != nil {
+			return Settings{}, fmt.Errorf("ALIPAY_PUBLIC_KEY: %w", err)
+		}
+	}
+	if err := c.Validate(); err != nil {
+		return Settings{}, fmt.Errorf("ALIPAY_*: %w", err)
+	}
+	if len(cfg.Scenes) == 0 {
+		return Settings{}, errors.New("ALIPAY_SCENES must list at least one scene, e.g. page,wap,app")
+	}
+	for _, scene := range cfg.Scenes {
+		if !slices.Contains(alipayScenes, scene) {
+			return Settings{}, fmt.Errorf("ALIPAY_SCENES: unknown scene %q (known: %v)", scene, alipayScenes)
+		}
+	}
+	if !httpsURL(cfg.NotifyURL) {
+		return Settings{}, errors.New("ALIPAY_NOTIFY_URL must be an https URL without query, pointing at /v1/billing/notify/alipay")
+	}
+	if (slices.Contains(cfg.Scenes, AlipayPage) || slices.Contains(cfg.Scenes, AlipayWap)) && !httpsURL(cfg.ReturnURL) {
+		return Settings{}, errors.New("ALIPAY_RETURN_URL must be an https URL without query when page or wap is enabled")
+	}
+	if _, err := alipay.New(c); err != nil {
+		return Settings{}, fmt.Errorf("ALIPAY_GATEWAY: %w", err)
+	}
+	return Settings{Enabled: true, Redacted: redacted, New: func(deps Deps) domain.Channel {
+		c.Metrics = deps.HTTPClientMetrics
+		client, err := alipay.New(c)
+		if err != nil {
+			panic("billing: alipay config passed Settings but does not build: " + err.Error())
+		}
+		return &alipayChannel{client: client, cfg: cfg}
+	}}, nil
+}
+
+func httpsURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.RawQuery == ""
+}
+
+// alipayChannel 实现 Checkout、Closer、NotificationParser。没启用时 client 为 nil，只登记不调用。
+type alipayChannel struct {
+	client *alipay.Client
+	cfg    AlipayConfig
+	// now 为 nil 时用 time.Now，测试用它固定时钟。
+	now func() time.Time
+}
+
+var (
+	_ domain.Checkout           = (*alipayChannel)(nil)
+	_ domain.Closer             = (*alipayChannel)(nil)
+	_ domain.NotificationParser = (*alipayChannel)(nil)
+)
+
+func (*alipayChannel) Name() string { return AlipayName }
+
+func (c *alipayChannel) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+// Currencies：支付宝（国内）只收人民币。
+func (*alipayChannel) Currencies() []string { return []string{"CNY"} }
+
+// ResolveScene 解析支付场景：没声明时按端选默认的，场景要在 ALIPAY_SCENES 里开通；应用是 ALIPAY_APP_ID（三种场景共用）。
+func (c *alipayChannel) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
+	if scene == "" {
+		scene = alipayDefaultScene[client.Platform]
+	}
+	if !slices.Contains(c.cfg.Scenes, scene) {
+		return "", "", domain.ErrPaymentSceneUnavailable
+	}
+	return scene, c.cfg.AppID, nil
+}
+
+// alipaySubject 是订单标题：去掉支付宝不允许的 / = &，截到上限。
+func alipaySubject(title string) string {
+	s := strings.NewReplacer("/", " ", "=", " ", "&", " ").Replace(title)
+	if r := []rune(s); len(r) > alipayMaxSubjectRunes {
+		s = string(r[:alipayMaxSubjectRunes])
+	}
+	return s
+}
+
+// CreatePayment 按订单上的场景生成支付串，都带 scene 字段：page、wap 返回跳转地址 url，app 返回 order_string。只在本地
+// 签名，不请求支付宝；同一个订单号、同样的参数可以重新生成，参数不一致时用户在收银台会看到交易信息被篡改的错误。
+func (c *alipayChannel) CreatePayment(_ context.Context, req domain.PaymentRequest) (*domain.Invocation, error) {
+	// 换了应用 ID 后的老订单：商户订单号按商户唯一，用新应用给老订单号重签会不会被关联回原交易，文档没写；按"渠道不再接受
+	// 这个订单"处理，客户端拿到 order_expired、换 Key 重新下单。
+	if req.ChannelApp != c.cfg.AppID {
+		return nil, fmt.Errorf("%w: order %s was placed with app %q, configured %q", domain.ErrPaymentWindowClosed, req.OrderNumber, req.ChannelApp, c.cfg.AppID)
+	}
+	now := c.clock()
+	minWindow := alipayMinPayWindow
+	if req.Scene == AlipayApp {
+		minWindow = alipayAppMinPayWindow
+	}
+	if req.ExpiresAt.Sub(now) < minWindow {
+		return nil, fmt.Errorf("%w: order %s expires within %s", domain.ErrPaymentWindowClosed, req.OrderNumber, minWindow)
+	}
+	p := alipay.Pay{
+		OutTradeNo: req.OrderNumber, TotalCents: req.AmountCents, Subject: alipaySubject(req.Title), TimeExpire: req.ExpiresAt,
+		NotifyURL: c.cfg.NotifyURL, ReturnURL: c.cfg.ReturnURL, QuitURL: c.cfg.ReturnURL,
+	}
+	payload := map[string]any{"scene": req.Scene}
+	switch req.Scene {
+	case AlipayPage, AlipayWap:
+		build := c.client.PagePayURL
+		if req.Scene == AlipayWap {
+			build = c.client.WapPayURL
+		}
+		u, err := build(p)
+		if err != nil {
+			return nil, err
+		}
+		payload["url"] = u
+	case AlipayApp:
+		p.ReturnURL, p.QuitURL = "", ""
+		s, err := c.client.AppOrderString(p)
+		if err != nil {
+			return nil, err
+		}
+		payload["order_string"] = s
+	default:
+		return nil, fmt.Errorf("alipay: scene %q is not enabled", req.Scene)
+	}
+	return &domain.Invocation{Payload: payload, ExpiresAt: now.Add(alipayInvocationTTL)}, nil
+}
+
+// QueryPayment 查单：支付宝在用户输入支付密码后才创建交易，所以交易不存在（还没创单）按"渠道里没有这笔订单"处理。
+func (c *alipayChannel) QueryPayment(ctx context.Context, q domain.PaymentQuery) (domain.PaymentStatus, error) {
+	t, err := c.client.Query(ctx, q.OrderNumber)
+	if errors.Is(err, alipay.ErrTradeNotExist) {
+		return domain.PaymentStatus{State: domain.PaymentNotFound}, nil
+	}
+	if err != nil {
+		return domain.PaymentStatus{}, err
+	}
+	switch {
+	case alipay.Paid(t.TradeStatus):
+		// 查单应答里没有 app_id：填发起查询的应用，这本身也是事实。
+		r, err := c.payment(c.cfg.AppID, t.TradeNo, t.TotalAmount, t.SendPayDate)
+		return domain.PaymentStatus{State: domain.PaymentPaid, Result: r}, err
+	case t.TradeStatus == alipay.TradeClosed:
+		// 未付款关闭，或全额退款后：本地 pending 的订单只会是前者。
+		return domain.PaymentStatus{State: domain.PaymentClosed}, nil
+	}
+	return domain.PaymentStatus{State: domain.PaymentPending}, nil
+}
+
+// payment 把付款成功的交易归一化：appID 是支付宝确认的应用，入账时与订单上记的核对；金额用订单金额（total_amount），付款
+// 时间按北京时间解析，没有时用现在。
+func (c *alipayChannel) payment(appID, tradeNo, totalAmount, paidAt string) (*domain.PaymentResult, error) {
+	cents, err := alipay.ParseAmount(totalAmount)
+	if err != nil {
+		return nil, err
+	}
+	at := c.clock()
+	if paidAt != "" {
+		if at, err = alipay.ParseTime(paidAt); err != nil {
+			return nil, err
+		}
+	}
+	return &domain.PaymentResult{ChannelApp: appID, ChannelTxnID: tradeNo, AmountCents: cents, Currency: "CNY", PaidAt: at}, nil
+}
+
+// ClosePayment 关单，调用方已经查过单、确认等待付款。
+func (c *alipayChannel) ClosePayment(ctx context.Context, q domain.PaymentQuery) error {
+	return c.client.Close(ctx, q.OrderNumber)
+}
+
+// ParseNotification 验签并解析异步通知（POST 表单）；app_id、seller_id 不是配置的应用和收款商户时按验签失败处理。只有
+// TRADE_SUCCESS、TRADE_FINISHED 带支付结果，其它状态（手机网站、App 支付还会推 TRADE_CLOSED）只带通知 ID。
+//
+// 去重键是 notify_id:trade_status：同一条通知重试时两者都不变；不同状态的通知一定是不同的键，不依赖"notify_id 是否随
+// 状态变化"（文档没写）。
+func (c *alipayChannel) ParseNotification(_ context.Context, raw domain.RawNotification) (*domain.Notification, error) {
+	n, err := c.client.ParseNotification(raw.Body)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", domain.ErrNotificationInvalid, err)
+	}
+	out := &domain.Notification{NotificationID: n.NotifyID + ":" + n.TradeStatus, OrderNumber: n.OutTradeNo}
+	if !alipay.Paid(n.TradeStatus) {
+		return out, nil
+	}
+	if out.Payment, err = c.payment(n.AppID, n.TradeNo, alipay.FormatAmount(n.TotalCents), n.GmtPayment); err != nil {
+		return nil, fmt.Errorf("%w: %v", domain.ErrNotificationInvalid, err)
+	}
+	return out, nil
+}
+
+// Ack：接受时返回 success，支付宝停止重发；否则返回 failure，支付宝按 4m、10m、10m、1h、2h、6h、15h 重发。
+func (*alipayChannel) Ack(accepted bool) domain.NotificationAck {
+	if accepted {
+		return domain.NotificationAck{Status: http.StatusOK, ContentType: "text/plain; charset=utf-8", Body: []byte("success")}
+	}
+	return domain.NotificationAck{Status: http.StatusInternalServerError, ContentType: "text/plain; charset=utf-8", Body: []byte("failure")}
+}

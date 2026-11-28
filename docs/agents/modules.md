@@ -72,6 +72,9 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 8. 接入包（`httpapi`、`adminapi`、`jobs`）只能经本模块的 Service 读写数据：不能 import
    本模块的 `postgres`，源码里也不能引用 `domain` 里名字以 `Repository` 结尾的接口
    （`internal/archtest/entry_test.go`）。handler / job 的构造函数只接收 `*Service`。
+9. 出站 HTTP 一律经 `internal/platform/httpclient`：运行时代码（`internal`、`cmd`，不含测试）不能引用 `http.Client`、
+   `http.DefaultClient`、`http.DefaultTransport`、`http.Get`/`Head`/`Post`/`PostForm` 和 `otelhttp.NewTransport`
+   （`internal/archtest/outbound_test.go`，原因见 [observability.md](observability.md) 的"tracing"）。
 
 例外只能登记在 `internal/archtest/exceptions.go`，必须写理由和到期日；新增例外属于
 规则变更（见 [workflow.md](workflow.md)）。
@@ -122,13 +125,31 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 4. 持有用户数据的模块每天分批清扫：经组合根适配器调用 `GetPublicProfiles`，删除已注销
    或已不存在用户的数据。清扫与即时清理共用同一个幂等实现。细节见 [queue.md](queue.md)。
 
+**入站事件**（多个发布方、唯一的消费方，如业务模块上报用量、billing 扣减额度）：
+
+1. 消费方在自己的 `events/` 里定义事件契约（`internal/modules/billing/events/events.go` 的 `UsageRecorded`），
+   并在自己的 `jobs/` 里注册 worker；
+2. 发布方只在自己的 domain 里定义端口（如 `UsageRecorder`），在业务事务里调用它；**不 import 消费方**，连它的
+   `events` 包也不 import；
+3. 组合根在 `internal/app/adapters_<消费方>_<发布方>.go` 里实现这个端口：把参数翻译成消费方的事件，用
+   `queue.Inserter.InsertTx` 在发布方的事务里入队。适配器只入队、不调用消费方的 Service，所以不是"事务里的跨模块同步调用"。
+
+这样删除消费方时只删适配器，发布方换一个端口实现（如不计费的空实现）照样编译。契约由消费方定义，因为同一个事件有
+多个发布方，契约放在任何一个发布方都不对。
+
+**一个事件有多个模块关心**（如 billing 的 `billing_entitlement_changed`）：river 一个任务类型只有一个 worker，所以不让
+各模块各自注册 worker，而是发布方在自己的 `jobs/` 里注册 worker，逐个调用组合根登记的监听方，与 `user.DataCleaner`
+同一种做法。监听方实现发布方定义的接口（参数用发布方 `events` 包里的类型），在全部模块构造完成后用独立一行登记：
+`billingM.AddEntitlementListener(chatM.EntitlementListener())`。任一监听方失败整体重试，每个实现都必须幂等。
+
 判断用哪条：
 
 - 只需要读另一个模块的信息 → 同步查询；
 - 一个业务事件要按业务规则协调多个模块的写操作（扣库存失败要把订单收口）→ 事件 + 独立的
   编排模块；
 - 发布方天然就是编排者，其它模块只提供互不相关的幂等能力（各删各的数据，没有跨模块的
-  业务规则）→ 发布方编排 + 注入窄接口。
+  业务规则）→ 发布方编排 + 注入窄接口；
+- 多个模块向同一个模块报告发生了什么，由它记账（用量）→ 入站事件。
 
 **新增持有前台用户数据的模块**时，要登记 `user.DataCleaner` 并提供每日清扫，
 否则滚动部署或重试耗尽时可能留下已注销用户的数据。
@@ -179,7 +200,8 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 
 - `infra.go`：连接池、Redis、只入队的 river client 等连接类资源，按配置决定是否创建；
 - `modules.go`：模块清单，显式构造，不用运行时注册表、反射或 `init()`；
-- `adapters_*.go`：跨模块适配器，有跨模块同步调用时新建（starter 目前没有）；
+- `adapters_*.go`：跨模块适配器，有跨模块同步调用或入站事件时新建（如 `internal/app/adapters_billing_user.go`：billing 的
+  每日清扫经它查 user 的用户状态，微信 JSAPI 支付经它查用户的 openid）；
 - `api.go` / `worker.go`：组装两个进程的组件列表，交给 `internal/kit/lifecycle` 统一启停；
 - `listeners.go`：api 的监听 socket（socket activation 时继承 systemd 的 socket 并校验）和发 READY 前的依赖检查，见
   [deploy-ci.md](deploy-ci.md) 的"裸机发布"；

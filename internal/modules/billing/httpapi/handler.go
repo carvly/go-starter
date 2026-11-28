@@ -1,0 +1,290 @@
+// Package httpapi 是 billing 的前台接入层：Bind → Validate → 调 Service → 序列化，不含业务规则。
+package httpapi
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/labstack/echo/v5"
+
+	"app.local/internal/kit/errs"
+	"app.local/internal/modules/billing/domain"
+	"app.local/internal/modules/billing/httpapi/oapi"
+	"app.local/internal/platform/httpserver"
+)
+
+// errIdempotencyKeyInvalid 检查的是请求头本身，所以定义在接入层。
+var errIdempotencyKeyInvalid = errs.New(errs.KindInvalid, "idempotency_key_invalid",
+	"请求头 Idempotency-Key 必须是 1–64 个可见 ASCII 字符")
+
+type Handler struct {
+	service *domain.Service
+}
+
+var _ oapi.ServerInterface = (*Handler)(nil)
+
+func NewHandler(s *domain.Service) *Handler { return &Handler{service: s} }
+
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
+}
+
+func clientContext(platform, os, version *string, channels []string, region string) domain.ClientContext {
+	info := httpserver.ClientInfo{Platform: deref(platform), OS: deref(os), Version: deref(version)}.Sanitized()
+	var chs []string
+	for _, c := range channels {
+		if c = strings.TrimSpace(c); c != "" {
+			chs = append(chs, c)
+		}
+	}
+	return domain.ClientContext{
+		Platform: info.Platform, OS: info.OS, Version: info.Version,
+		Region: strings.ToUpper(strings.TrimSpace(region)), Channels: chs,
+	}
+}
+
+func (h *Handler) GetBillingCatalog(c *echo.Context, params oapi.GetBillingCatalogParams) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	var channels []string
+	if params.Channels != nil {
+		channels = strings.Split(*params.Channels, ",")
+	}
+	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channels, deref(params.Region))
+	cat, err := h.service.Catalog(c.Request().Context(), s.UserID, client)
+	if err != nil {
+		return err
+	}
+	out := oapi.BillingCatalog{Groups: []oapi.BillingCatalogGroup{}, Addons: []oapi.BillingCatalogItem{}, Quota: balances(cat.Quota)}
+	for _, g := range cat.Groups {
+		og := oapi.BillingCatalogGroup{Group: g.Group, CurrentLevel: g.CurrentLevel, CurrentValidUntil: g.CurrentValidUntil, Tiers: []oapi.BillingCatalogItem{}}
+		for _, it := range g.Tiers {
+			og.Tiers = append(og.Tiers, catalogItem(it))
+		}
+		out.Groups = append(out.Groups, og)
+	}
+	for _, it := range cat.Addons {
+		out.Addons = append(out.Addons, catalogItem(it))
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+func catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
+	p := it.Product
+	out := oapi.BillingCatalogItem{
+		ProductCode: p.Code, Kind: oapi.BillingCatalogItemKind(p.Kind), Title: p.Title, Description: p.Description,
+		Eligible: it.Eligible, Grants: []oapi.BillingGrant{}, Options: []oapi.BillingCatalogOption{},
+	}
+	if p.Period != "" {
+		out.Period = &p.Period
+	}
+	if it.Relation != "" {
+		out.Level = &it.Level
+		out.Relation = new(oapi.BillingCatalogItemRelation(it.Relation))
+	}
+	for _, g := range p.Grants {
+		out.Grants = append(out.Grants, grant(g))
+	}
+	for _, l := range it.Listings {
+		o := oapi.BillingCatalogOption{
+			ListingId: l.ID, Channel: l.Channel, PriceSource: oapi.BillingCatalogOptionPriceSource(l.PriceSource), Prices: []oapi.BillingPrice{},
+		}
+		if len(l.ExternalRef) > 0 {
+			o.ExternalRef = &l.ExternalRef
+		}
+		for _, pr := range l.Prices {
+			o.Prices = append(o.Prices, oapi.BillingPrice{Currency: pr.Currency, AmountCents: pr.AmountCents})
+		}
+		out.Options = append(out.Options, o)
+	}
+	return out
+}
+
+func optional[T comparable](v T) *T {
+	var zero T
+	if v == zero {
+		return nil
+	}
+	return &v
+}
+
+func grant(g domain.Grant) oapi.BillingGrant {
+	out := oapi.BillingGrant{
+		Type: oapi.BillingGrantType(g.Type), Group: optional(g.Group), Level: optional(g.Level), Key: optional(g.Key),
+		Duration: optional(g.Duration), Amount: optional(g.Amount), Per: optional(g.Per), ValidFor: optional(g.ValidFor),
+	}
+	if g.Kind != "" {
+		out.Kind = new(oapi.BillingGrantKind(g.Kind))
+	}
+	return out
+}
+
+func balances(bs []domain.QuotaBalance) []oapi.BillingQuotaBalance {
+	out := []oapi.BillingQuotaBalance{}
+	for _, b := range bs {
+		ob := oapi.BillingQuotaBalance{
+			Key: b.Key, Total: b.Total, Debt: b.Debt,
+			Period: b.ByKind[domain.BucketPeriod], Addon: b.ByKind[domain.BucketAddon], Topup: b.ByKind[domain.BucketTopup],
+		}
+		if b.NextExpiry != nil {
+			ob.NextExpiry = &oapi.BillingQuotaExpiry{At: b.NextExpiry.At, Amount: b.NextExpiry.Amount}
+		}
+		out = append(out, ob)
+	}
+	return out
+}
+
+// validIdempotencyKey 执行 spec 里 IdempotencyKey 参数的 minLength、maxLength、pattern：生成的绑定代码只检查参数的
+// type 和 format，其它约束要在 handler 里执行（见 docs/agents/http.md 的"spec-first 流程"）。
+func validIdempotencyKey(k string) bool {
+	if k == "" || len(k) > 64 {
+		return false
+	}
+	for i := range len(k) {
+		if k[i] < 0x21 || k[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingOrderParams) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	if !validIdempotencyKey(params.IdempotencyKey) {
+		return errIdempotencyKeyInvalid
+	}
+	var body oapi.CreateBillingOrderRequest
+	if err := c.Bind(&body); err != nil {
+		return err
+	}
+	if err := c.Validate(&body); err != nil {
+		return err
+	}
+	o, err := h.service.CreateOrder(c.Request().Context(), s.UserID, domain.CreateOrderInput{
+		ListingID:      strings.ToLower(body.ListingId),
+		Quantity:       deref(body.Quantity),
+		Currency:       deref(body.Currency),
+		IdempotencyKey: params.IdempotencyKey,
+		Client:         clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, deref(body.Channels), deref(body.Region)),
+		PaymentScene:   strings.TrimSpace(deref(body.PaymentScene)),
+		ClientIP:       c.RealIP(),
+	})
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusCreated, order(o))
+}
+
+func order(o *domain.Order) oapi.BillingOrder {
+	out := oapi.BillingOrder{
+		Id: o.ID, Number: o.Number(), ProductCode: o.ProductCode, Channel: o.Channel, Quantity: o.Quantity,
+		AmountCents: o.AmountCents, Currency: o.Currency, Status: oapi.BillingOrderStatus(o.Status),
+		ExpiresAt: o.ExpiresAt, PaidAt: o.PaidAt, CreatedAt: o.CreatedAt, PaymentScene: optional(o.PaymentScene),
+	}
+	if o.Status == domain.OrderPending && o.ClientPayload != nil {
+		out.ClientPayload = &o.ClientPayload
+	}
+	return out
+}
+
+func (h *Handler) GetBillingOrder(c *echo.Context, id oapi.ID) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	o, err := h.service.Order(c.Request().Context(), s.UserID, id.String())
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, order(o))
+}
+
+func (h *Handler) ListBillingOrders(c *echo.Context, params oapi.ListBillingOrdersParams) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	items, next, err := h.service.Orders(c.Request().Context(), s.UserID, deref(params.Cursor), deref(params.Limit))
+	if err != nil {
+		return err
+	}
+	out := oapi.BillingOrderList{Items: []oapi.BillingOrder{}, NextCursor: optional(next)}
+	for _, o := range items {
+		out.Items = append(out.Items, order(o))
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+func (h *Handler) ListBillingEntitlements(c *echo.Context) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	es, err := h.service.Entitlements(c.Request().Context(), s.UserID)
+	if err != nil {
+		return err
+	}
+	out := oapi.BillingEntitlementList{Items: []oapi.BillingEntitlement{}}
+	for _, e := range es {
+		out.Items = append(out.Items, oapi.BillingEntitlement{Type: oapi.BillingEntitlementType(e.Type), Name: e.Name, Level: e.Level, ValidUntil: e.ValidUntil})
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+func (h *Handler) GetBillingQuota(c *echo.Context) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	bs, err := h.service.Balances(c.Request().Context(), s.UserID)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, oapi.BillingQuota{Items: balances(bs)})
+}
+
+func (h *Handler) ListBillingUsages(c *echo.Context, params oapi.ListBillingUsagesParams) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	items, next, err := h.service.Usages(c.Request().Context(), s.UserID, deref(params.Cursor), deref(params.Limit))
+	if err != nil {
+		return err
+	}
+	out := oapi.BillingUsageList{Items: []oapi.BillingUsage{}, NextCursor: optional(next)}
+	for _, u := range items {
+		out.Items = append(out.Items, oapi.BillingUsage{
+			UsageId: u.UsageID, Key: u.Key, Meter: u.Meter, Quantity: u.Quantity, Amount: u.Amount, Overdraft: u.Overdraft,
+			OccurredAt: u.OccurredAt, CreatedAt: u.CreatedAt,
+		})
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+// ReceiveBillingNotification 把原始请求交给渠道验签，应答原样写回：状态码和内容由渠道决定，不走统一的错误格式。
+func (h *Handler) ReceiveBillingNotification(c *echo.Context, channel string) error {
+	body, err := io.ReadAll(c.Request().Body)
+	if err != nil {
+		return fmt.Errorf("billing: read notification body: %w", err)
+	}
+	ack, err := h.service.ReceiveNotification(c.Request().Context(), channel, domain.RawNotification{Header: c.Request().Header, Body: body})
+	if err != nil {
+		return err
+	}
+	if len(ack.Body) == 0 {
+		return c.NoContent(ack.Status)
+	}
+	return c.Blob(ack.Status, ack.ContentType, ack.Body)
+}

@@ -18,6 +18,7 @@ import (
 	"app.local/internal/config"
 	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/dbtx"
+	"app.local/internal/platform/httpclient"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/logger"
 	"app.local/internal/platform/metrics"
@@ -38,8 +39,11 @@ type Infra struct {
 	// Metrics 是进程的 Registry（运行时指标和业务自定义指标），由一个端口输出：api 的前台端口、
 	// worker 的内部端口。后台端口另有自己的 Registry，不输出它，否则两个端口被抓取时会算重。
 	Metrics *prometheus.Registry
+	// HTTPClientMetrics 是出站调用（微信、支付渠道等）的指标，注册进 Metrics；进程里只有这一份（同一个 Registry 只能注册
+	// 一次），经各模块的依赖传给它们的外部服务客户端。只构造了部分字段的 Infra（测试）为 nil，客户端此时不记指标。
+	HTTPClientMetrics *httpclient.Metrics
 	// Tracer 是进程的 TracerProvider（tracing.New）：HTTP、SQL、Redis、队列的 span 都从它建。不设为 otel 的全局
-	// provider：不经组合根构造的出站客户端（如微信登录）从 ctx 里的 span 取 provider。
+	// provider：出站客户端（httpclient）从 ctx 里的 span 取 provider。
 	Tracer trace.TracerProvider
 	// shutdownTracing 导出剩余的 span，由 Close 最后调用；只构造了部分字段的 Infra（测试）为 nil。
 	shutdownTracing func(context.Context) error
@@ -75,6 +79,10 @@ func NewInfra(ctx context.Context, cfg *config.Config, id process.Identity, log 
 	in := &Infra{
 		Config: cfg, Identity: id, Metrics: metrics.NewRuntimeRegistry(id), Logger: log, Tracer: tp,
 		shutdownTracing: func(ctx context.Context) error { return tracing.Shutdown(ctx, tp) },
+	}
+	if in.HTTPClientMetrics, err = httpclient.NewMetrics(in.Metrics); err != nil {
+		in.Close(ctx)
+		return nil, fmt.Errorf("app: build infra: %w", err)
 	}
 	if in.AssertionVerifier, err = newAssertionVerifier(cfg.Gateway, in.Metrics); err != nil {
 		in.Close(ctx)

@@ -1,14 +1,14 @@
 package httpserver
 
 import (
-	"context"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/prometheus/client_golang/prometheus"
-	"go.opentelemetry.io/otel/trace"
+
+	"app.local/internal/platform/metrics"
 )
 
 // 标签名与日志字段同名（method、route、status），按同一个名字既能查指标也能查日志。
@@ -40,7 +40,7 @@ func newMetricsMiddleware(reg prometheus.Registerer, server string) (echo.Middle
 			start := time.Now()
 			observe := func(status int) {
 				o := duration.WithLabelValues(methodName(c.Request().Method), c.Path(), strconv.Itoa(status))
-				observeWithTrace(c.Request().Context(), o, time.Since(start).Seconds())
+				metrics.ObserveWithTrace(c.Request().Context(), o, time.Since(start).Seconds())
 			}
 			defer func() {
 				if r := recover(); r != nil {
@@ -56,20 +56,6 @@ func newMetricsMiddleware(reg prometheus.Registerer, server string) (echo.Middle
 			return nil
 		}
 	}, nil
-}
-
-// observeWithTrace 在 span 被采样（trace 会交给 Collector）时附带 trace_id 作为 exemplar，从指标跳到这条 trace；
-// 未配置导出时 exemplar 必然指向不存在的 trace，不附带。配置导出后去留由 Collector 尾部采样决定，这里无从得知：
-// 慢的和出错的全保留，所以高延迟桶的 exemplar 都能跳转，低延迟桶的可能指向已丢弃的 trace。exemplar 只在
-// OpenMetrics 格式里输出。
-func observeWithTrace(ctx context.Context, o prometheus.Observer, v float64) {
-	if sc := trace.SpanContextFromContext(ctx); sc.IsSampled() {
-		if eo, ok := o.(prometheus.ExemplarObserver); ok {
-			eo.ObserveWithExemplar(v, prometheus.Labels{"trace_id": sc.TraceID().String()})
-			return
-		}
-	}
-	o.Observe(v)
 }
 
 // responseStatus 是客户端收到的状态码，取实际写出的。取不到时（响应被包装且没有 Unwrap）按错误推算，

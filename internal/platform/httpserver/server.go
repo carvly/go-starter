@@ -69,6 +69,7 @@ func New(deps Deps) (*echo.Echo, error) {
 		AllowHeaders: []string{
 			echo.HeaderAuthorization, echo.HeaderContentType,
 			HeaderClientPlatform, HeaderClientOS, HeaderClientVersion, HeaderInstallationID,
+			HeaderIdempotencyKey,
 		},
 		// 跨域的前端要读到 X-Trace-Id，出错时才能展示给用户、报给客服。
 		ExposeHeaders: []string{HeaderTraceID},

@@ -116,20 +116,20 @@ func TestServer_NoClientHeadersNoFields(t *testing.T) {
 	}
 }
 
-// 跨域的前端要能发这些请求头：预检放行。
+// 跨域的前端要能发这些请求头（客户端请求头、写接口的 Idempotency-Key）：预检放行。
 func TestServer_CORSAllowsClientHeaders(t *testing.T) {
 	s := newTraceServer(t, false)
 	req := httptest.NewRequest(http.MethodOptions, "/v1/widgets/1", nil)
 	req.Header.Set(echo.HeaderOrigin, "https://example.com")
 	req.Header.Set(echo.HeaderAccessControlRequestMethod, http.MethodGet)
-	req.Header.Set(echo.HeaderAccessControlRequestHeaders, "x-client-platform,x-client-os,x-client-version,x-installation-id")
+	req.Header.Set(echo.HeaderAccessControlRequestHeaders, "x-client-platform,x-client-os,x-client-version,x-installation-id,idempotency-key")
 	rec := httptest.NewRecorder()
 	s.e.ServeHTTP(rec, req)
 	if got := rec.Header().Get(echo.HeaderAccessControlMaxAge); got != "600" {
 		t.Errorf("Access-Control-Max-Age = %q, want 600（每个请求都带自定义头，预检结果要缓存）", got)
 	}
 	got := strings.ToLower(rec.Header().Get(echo.HeaderAccessControlAllowHeaders))
-	for _, h := range []string{"x-client-platform", "x-client-os", "x-client-version", "x-installation-id"} {
+	for _, h := range []string{"x-client-platform", "x-client-os", "x-client-version", "x-installation-id", "idempotency-key"} {
 		if !strings.Contains(got, h) {
 			t.Errorf("Access-Control-Allow-Headers = %q, want 含 %s", got, h)
 		}

@@ -3,6 +3,7 @@ package app
 import (
 	"github.com/labstack/echo/v5"
 
+	"app.local/internal/modules/billing"
 	"app.local/internal/modules/staff"
 	"app.local/internal/modules/user"
 	"app.local/internal/platform/cli"
@@ -18,21 +19,26 @@ import (
 // fulfillment 时 order 也要删：var moduleRequires = map[string][]string{"order": {"fulfillment"}}
 
 type Modules struct {
-	Staff *staff.Module
-	User  *user.Module
+	Billing *billing.Module
+	Staff   *staff.Module
+	User    *user.Module
 }
 
 func buildModules(in *Infra, configs moduleConfigs) *Modules {
 	staffM := staff.New(staff.Deps{DB: in.DBTx, Config: configs.Staff, Argon2: in.Config.Argon2, Operations: adminOperations(), Logger: in.Logger})
-	userM := user.New(user.Deps{DB: in.DBTx, Config: configs.User, Queue: in.Queue, Redis: in.Redis, Logger: in.Logger, AssertionVerifier: in.AssertionVerifier, Metrics: in.Metrics})
+	userM := user.New(user.Deps{DB: in.DBTx, Config: configs.User, Queue: in.Queue, Redis: in.Redis, Logger: in.Logger, AssertionVerifier: in.AssertionVerifier, Metrics: in.Metrics, HTTPClientMetrics: in.HTTPClientMetrics})
+	billingM := billing.New(billing.Deps{DB: in.DBTx, Config: configs.Billing, Queue: in.Queue, Logger: in.Logger, Auth: userM.Middleware(), Users: billingUsers{userM.Service}, Channels: billing.ChannelDeps{WeChatOpenIDs: billingUsers{userM.Service}, HTTPClientMetrics: in.HTTPClientMetrics}})
+	userM.AddDataCleaner(billingM.UserDataCleaner())
 	return &Modules{
-		Staff: staffM,
-		User:  userM,
+		Billing: billingM,
+		Staff:   staffM,
+		User:    userM,
 	}
 }
 
 func (m *Modules) httpRegistrars() []func(*echo.Group) {
 	return []func(*echo.Group){
+		m.Billing.RegisterHTTP,
 		m.User.RegisterHTTP,
 	}
 }
@@ -63,6 +69,7 @@ func (m *Modules) adminAuth() []echo.MiddlewareFunc {
 
 func (m *Modules) jobRegistrars() []func(*queue.Workers) {
 	return []func(*queue.Workers){
+		m.Billing.RegisterJobs,
 		m.Staff.RegisterJobs,
 		m.User.RegisterJobs,
 	}
@@ -76,6 +83,7 @@ func (m *Modules) commandRegistrars() []func() []cli.Command {
 
 func (m *Modules) periodicJobRegistrars() []func() []queue.Periodic {
 	return []func() []queue.Periodic{
+		m.Billing.PeriodicJobs,
 		m.Staff.PeriodicJobs,
 		m.User.PeriodicJobs,
 	}

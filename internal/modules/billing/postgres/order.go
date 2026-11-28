@@ -1,0 +1,204 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"app.local/internal/modules/billing/domain"
+	"app.local/internal/platform/dbtx"
+	platformpg "app.local/internal/platform/postgres"
+)
+
+type OrderRepository struct {
+	handle *dbtx.Handle
+}
+
+func NewOrderRepository(handle *dbtx.Handle) *OrderRepository {
+	return &OrderRepository{handle: handle}
+}
+
+const orderColumns = `id, user_id, product_id, product_code, listing_id, channel, channel_app, quantity, list_amount_cents, amount_cents,
+	currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key, client_platform,
+	client_version, expires_at, paid_at, closed_at, created_at, updated_at`
+
+func scanOrder(row pgx.CollectableRow) (*domain.Order, error) {
+	var v domain.Order
+	var payload []byte
+	if err := row.Scan(&v.ID, &v.UserID, &v.ProductID, &v.ProductCode, &v.ListingID, &v.Channel, &v.ChannelApp, &v.Quantity,
+		&v.ListAmountCents, &v.AmountCents, &v.Currency, &v.Status, &v.ChannelTxnID, &v.PaymentScene, &payload, &v.ClientPayloadExpiresAt, &v.IdempotencyKey,
+		&v.ClientPlatform, &v.ClientVersion, &v.ExpiresAt, &v.PaidAt, &v.ClosedAt, &v.CreatedAt, &v.UpdatedAt); err != nil {
+		return nil, err
+	}
+	if payload != nil {
+		if err := json.Unmarshal(payload, &v.ClientPayload); err != nil {
+			return nil, fmt.Errorf("decode client_payload of order %s: %w", v.ID, err)
+		}
+	}
+	return &v, nil
+}
+
+func (r *OrderRepository) Create(ctx context.Context, v *domain.Order) error {
+	var payload []byte
+	if v.ClientPayload != nil {
+		var err error
+		if payload, err = json.Marshal(v.ClientPayload); err != nil {
+			return fmt.Errorf("postgres: create order: %w", err)
+		}
+	}
+	err := r.handle.Resolve(ctx).QueryRow(ctx, `
+		INSERT INTO orders (id, user_id, product_id, product_code, listing_id, channel, channel_app, quantity, list_amount_cents,
+			amount_cents, currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key,
+			client_platform, client_version, expires_at, paid_at, closed_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, now(), now())
+		RETURNING created_at, updated_at`,
+		v.ID, v.UserID, v.ProductID, v.ProductCode, v.ListingID, v.Channel, v.ChannelApp, v.Quantity, v.ListAmountCents,
+		v.AmountCents, v.Currency, v.Status, v.ChannelTxnID, v.PaymentScene, payload, v.ClientPayloadExpiresAt, v.IdempotencyKey,
+		v.ClientPlatform, v.ClientVersion,
+		v.ExpiresAt, v.PaidAt, v.ClosedAt,
+	).Scan(&v.CreatedAt, &v.UpdatedAt)
+	switch platformpg.UniqueViolation(err) {
+	case "uk_orders_user_id_idempotency_key":
+		return domain.ErrIdempotencyKeyTaken
+	case "uk_orders_channel_txn_id":
+		return domain.ErrChannelTxnTaken
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: create order: %w", err)
+	}
+	return nil
+}
+
+func (r *OrderRepository) one(ctx context.Context, query string, args ...any) (*domain.Order, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: get order: %w", err)
+	}
+	v, err := pgx.CollectExactlyOneRow(rows, scanOrder)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrOrderNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres: get order: %w", err)
+	}
+	return v, nil
+}
+
+func (r *OrderRepository) Get(ctx context.Context, id string) (*domain.Order, error) {
+	return r.one(ctx, `SELECT `+orderColumns+` FROM orders WHERE id = $1`, id)
+}
+
+func (r *OrderRepository) Lock(ctx context.Context, id string) (*domain.Order, error) {
+	if err := requireTx(ctx, r.handle); err != nil {
+		return nil, err
+	}
+	return r.one(ctx, `SELECT `+orderColumns+` FROM orders WHERE id = $1 FOR UPDATE`, id)
+}
+
+func (r *OrderRepository) GetByIdempotencyKey(ctx context.Context, userID, key string) (*domain.Order, error) {
+	return r.one(ctx, `SELECT `+orderColumns+` FROM orders WHERE user_id = $1 AND idempotency_key = $2`, userID, key)
+}
+
+func (r *OrderRepository) SetClientPayload(ctx context.Context, id string, payload map[string]any, expiresAt time.Time) error {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("postgres: set client payload: %w", err)
+	}
+	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
+		UPDATE orders SET client_payload = $2, client_payload_expires_at = $3, updated_at = now() WHERE id = $1 AND status = $4`,
+		id, data, expiresAt, domain.OrderPending)
+	if err != nil {
+		return fmt.Errorf("postgres: set client payload: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		// 不是 pending 时什么也不做；订单不存在要报出来。
+		_, err := r.Get(ctx, id)
+		return err
+	}
+	return nil
+}
+
+func (r *OrderRepository) MarkPaid(ctx context.Context, id, channelTxnID string, paidAt time.Time) error {
+	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
+		UPDATE orders SET status = $2, channel_txn_id = $3, paid_at = $4, updated_at = now()
+		WHERE id = $1 AND status <> $2`, id, domain.OrderPaid, channelTxnID, paidAt)
+	if platformpg.UniqueViolation(err) == "uk_orders_channel_txn_id" {
+		return domain.ErrChannelTxnTaken
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: mark order paid: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		if _, err := r.Get(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *OrderRepository) MarkClosed(ctx context.Context, id string, closedAt time.Time) (bool, error) {
+	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
+		UPDATE orders SET status = $2, closed_at = $3, updated_at = now() WHERE id = $1 AND status = $4`,
+		id, domain.OrderClosed, closedAt, domain.OrderPending)
+	if err != nil {
+		return false, fmt.Errorf("postgres: mark order closed: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (r *OrderRepository) DueOrders(ctx context.Context, now time.Time, limit int) ([]*domain.Order, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+orderColumns+` FROM orders
+		WHERE status = $1 AND expires_at <= $2 ORDER BY expires_at, id LIMIT $3`, domain.OrderPending, now, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: due orders: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, scanOrder)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: due orders: %w", err)
+	}
+	return items, nil
+}
+
+func (r *OrderRepository) HasPaid(ctx context.Context, userID, productID string) (bool, error) {
+	var ok bool
+	err := r.handle.Resolve(ctx).QueryRow(ctx, `
+		SELECT EXISTS(SELECT 1 FROM orders WHERE user_id = $1 AND product_id = $2 AND status = $3)`,
+		userID, productID, domain.OrderPaid).Scan(&ok)
+	if err != nil {
+		return false, fmt.Errorf("postgres: order has paid: %w", err)
+	}
+	return ok, nil
+}
+
+func (r *OrderRepository) PageByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Order, string, error) {
+	limit = pageLimit(limit)
+	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)
+	if err != nil {
+		return nil, "", domain.ErrInvalidCursor
+	}
+	q := r.handle.Resolve(ctx)
+	var rows pgx.Rows
+	if hasCursor {
+		rows, err = q.Query(ctx, `SELECT `+orderColumns+` FROM orders WHERE user_id = $1 AND (created_at, id) < ($2, $3)
+			ORDER BY created_at DESC, id DESC LIMIT $4`, userID, createdAt, id, limit+1)
+	} else {
+		rows, err = q.Query(ctx, `SELECT `+orderColumns+` FROM orders WHERE user_id = $1
+			ORDER BY created_at DESC, id DESC LIMIT $2`, userID, limit+1)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("postgres: page orders: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, scanOrder)
+	if err != nil {
+		return nil, "", fmt.Errorf("postgres: page orders: %w", err)
+	}
+	if len(items) <= limit {
+		return items, "", nil
+	}
+	last := items[limit-1]
+	return items[:limit], platformpg.EncodeCursor(last.CreatedAt, last.ID), nil
+}
