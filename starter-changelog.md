@@ -3,6 +3,70 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.5.0 — 2026-11-29
+
+计费模块 billing（商品、订单、档位与功能开关、额度账本，与渠道无关的部分和渠道通知收件箱），微信支付、支付宝两个渠道，
+以及出站 HTTP 的统一出口 `internal/platform/httpclient`。退款、月卡升级补差价和后台页面还没有实施，见
+`internal/modules/billing/docs/billing.md` 的"现状"。没有线上数据，所有改动直接到目标形态，不提供兼容层。
+
+### 破坏性变更
+
+- 出站 HTTP 一律经 `internal/platform/httpclient`：新增架构测试 `TestOutboundHTTP_OnlyThroughHTTPClient`，运行时代码
+  （`internal`、`cmd`，测试文件除外）不能用 `http.Client`、`http.DefaultClient`、`http.DefaultTransport`、
+  `http.Get`/`Head`/`Post`/`PostForm` 和 `otelhttp.NewTransport`，别名导入也算。
+- `oauth.WeChatWeb`、`WeChatMP`、`WeChatMiniprogram`、`WeChatAppNative` 的第二个参数从 API 地址字符串改为
+  `oauth.WeChatOptions{APIBase, Metrics}`。
+- `internal/app` 的 `listeners.go`、`queue.go` 及其测试登记为 starter 文件（之前漏登记）：项目改过它们时，升级会在
+  漂移检查处停下。
+
+### 新增
+
+- billing 模块（依赖 user：前台登录、用户状态、微信 openid）：
+  - 商品目录与上架项（多币种价格、按端和地区的可见范围）、订单（`Idempotency-Key` 幂等，入账即发放）；
+  - 档位与功能开关（时段加快照，变化时发布 `billing_entitlement_changed`）；当前档位更高时不能买低档位的卡
+    （409 `plan_change_unsupported`）；
+  - 额度账本：周期发放计划、按用量发生时刻选桶扣减、欠额与抵扣；计量项与费率；业务模块经入站事件
+    `billing_usage_recorded` 上报用量（做法见 `docs/agents/modules.md` 的"入站事件"）；
+  - 前台接口 `/v1/billing/catalog`、`/orders`、`/entitlements`、`/quota`、`/quota/usages`，渠道通知入口
+    `POST /v1/billing/notify/{channel}` 和收件箱 `channel_notifications`；
+  - 任务 `billing_channel_notification`、`billing_order_sync`、`billing_order_sweep`（过期订单先查单再关单）、
+    `billing_quota_allowance`、`billing_entitlement_sweep`、`billing_cleanup`；注销时经 user 的清理器删除权益和额度数据，
+    订单和用量记录保留。
+- 支付渠道，配了凭证才启用，配了一部分拒绝启动：微信支付 APIv3 直连商户（Native、H5、JSAPI、App，微信支付公钥模式，
+  `WECHATPAY_*`），支付宝开放平台（电脑网站、手机网站、App，公钥模式 RSA2，`ALIPAY_*`）。iOS 端不能用我方发起的支付。
+- 配置 `BILLING_TIMEZONE`、`BILLING_ORDER_TTL`、`BILLING_DEFAULT_CHANNELS`（都有默认值），见 `configs/.env.example`。
+- `internal/platform/httpclient`：每次调用一个只记低基数属性的 client span，错误不带 URL，应答体有上限，默认不跟随
+  重定向，不传播 `traceparent`；指标 `http_client_request_duration_seconds{peer, operation, status, error_type}`
+  （`Infra.HTTPClientMetrics`，经模块依赖传给客户端）。`crypto.ParseRSAPrivateKey` 等解析配置里的 base64 DER 密钥。
+- CORS 放行 `Idempotency-Key`（`httpserver.HeaderIdempotencyKey`），`internal/app` 的测试保证 spec 里声明的请求头都被
+  放行。
+
+### 升级说明
+
+#### 合并前
+
+- billing 带来这些表：`products`、`product_listings`、`listing_prices`、`meters`、`meter_rates`、`orders`、
+  `channel_notifications`、`entitlement_segments`、`entitlement_states`、`quota_allowances`、`quota_buckets`、
+  `quota_usages`、`quota_allocations`、`quota_debts`。项目里已有同名的表时，迁移会失败，架构测试也会报"同一张表
+  登记在两个模块"。
+- 不需要计费，或有同名表又暂不改名：在 `starter-removed.yaml` 的 `removed_modules` 里加上 `billing`（文件不存在时新建，
+  内容为 `removed_modules: [billing]`）。升级在合并后的重放阶段删掉它，不会建表。删除过 user 的项目不用处理：billing
+  依赖 user，重放时一并删除。
+- 删过模块或加了自己模块的项目，合并时 `internal/app/modules.go`、`module_configs.go` 和 `api/openapi.yaml` 会冲突
+  （billing 的字段让 gofmt 重新对齐了结构体，user 的构造行也改了）：
+  - 只删过 starter 模块、没加自己模块的：冲突文件取目标版本（`git checkout --theirs <文件>` 后 `git add`），重放会按
+    `starter-removed.yaml` 重新删掉；
+  - 加了自己模块的：以目标版本为准，再把自己模块的行和接口加回去，不能整个取目标版本。
+- 改过 `internal/app/listeners.go`、`queue.go` 的项目，先把改动向 starter 提出，或记入 `project/starter-patches.md`。
+
+#### 合并后迁移前
+
+- 业务代码改到能通过 `go test ./internal/archtest/`：自己建 `http.Client` 或用 `http.Get` 等的出站调用，改用
+  `httpclient.New` 加 `Client.Do`（`Service` 是外部服务名，`Op` 或 `Template` 是低基数的操作名、路径模板），指标传
+  `Infra.HTTPClientMetrics`。规则和理由见 `docs/agents/observability.md` 的出站调用一行。
+- 直接调用 `oauth.WeChat*` 构造函数的地方，第二个参数改成 `oauth.WeChatOptions{}`。
+- 改完跑 `go build ./...`、`go test ./...`、`make lint` 再续跑。
+
 ## v0.4.0 — 2026-11-27
 
 前台登录：客户端请求头约定、可插拔的登录会话策略，以及网关鉴权（OpenResty 调会话校验端点换 ES256 身份断言），
