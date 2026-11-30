@@ -65,6 +65,81 @@ type Closer interface {
 	ClosePayment(ctx context.Context, q PaymentQuery) error
 }
 
+// FlexibleAmount 是能按任意金额收款的 Checkout 渠道：补差价这种由我方算出的金额只在这类渠道上收（微信支付、支付宝成立；
+// 金额受限的渠道不实现它，商品列表里就没有升级的选项）。
+type FlexibleAmount interface {
+	Checkout
+	// MinAmountCents 是这个币种一笔最少收多少，算出的差价低于它时不给升级选项；返回 0 表示这个币种不能按任意金额收款。
+	MinAmountCents(currency string) int64
+}
+
+// Refunder 是能由商户发起退款的渠道。退款单号由我方给出（RefundRequest.RefundNumber），渠道按它去重：同一个单号重复
+// 发起只退一次，所以结果不确定（超时、网络错误）时用同一个单号重试或查询即可，不会重复退款。
+type Refunder interface {
+	Channel
+	// CreateRefund 发起一笔退款，返回渠道受理后的状态。渠道明确拒绝、重试也不会成功（超过可退期限、订单状态不允许等）时
+	// 返回 State 为 ChannelRefundFailed；暂时退不了（商户余额不足）时返回 ChannelRefundBlocked；两者都在 Reason 写明原因，
+	// 不返回 error。返回 error 表示结果未知，调用方稍后用同一个单号重试或查询。
+	CreateRefund(ctx context.Context, req RefundRequest) (ChannelRefund, error)
+	// QueryRefund 查一笔退款现在的状态；渠道里没有这个退款单号时返回 State 为 ChannelRefundNotFound。
+	QueryRefund(ctx context.Context, q RefundQuery) (ChannelRefund, error)
+}
+
+// RefundRequest 是发起退款的参数，金额只来自服务端。
+type RefundRequest struct {
+	// RefundNumber 是商户退款单号：退款 ID 的 Crockford Base32（与订单号同一种写法，26 位）。
+	RefundNumber string
+	OrderNumber  string
+	ChannelApp   string
+	ChannelTxnID string
+	// AmountCents 是这次退多少；TotalCents 是订单实付（微信支付要求原订单金额）。
+	AmountCents int64
+	TotalCents  int64
+	Currency    string
+	// Reason 是退款原因，会出现在用户的退款消息里，不带内部细节。
+	Reason string
+}
+
+// RefundQuery 指明渠道里的一笔退款。
+type RefundQuery struct {
+	RefundNumber string
+	OrderNumber  string
+	ChannelApp   string
+}
+
+// ChannelRefundState 是渠道里一笔退款的状态。
+type ChannelRefundState string
+
+const (
+	// ChannelRefundNotFound 是渠道里没有这个退款单号（发起的请求没有到达渠道）。
+	ChannelRefundNotFound ChannelRefundState = "not_found"
+	// ChannelRefundProcessing 是渠道已受理、还没有结果。
+	ChannelRefundProcessing ChannelRefundState = "processing"
+	ChannelRefundSucceeded  ChannelRefundState = "succeeded"
+	// ChannelRefundFailed 是渠道拒绝或关闭了这笔退款，钱没有退出去，用同一个单号重试也不会成功。
+	ChannelRefundFailed ChannelRefundState = "failed"
+	// ChannelRefundBlocked 是渠道暂时退不了（商户余额不足），这次申请没有被受理；补足后用同一个单号重试（渠道的建议）。
+	ChannelRefundBlocked ChannelRefundState = "blocked"
+	// ChannelRefundAbnormal 是退款异常（如微信支付退到已注销的银行卡），要在渠道的商户平台人工处理，处理后可能变为成功。
+	ChannelRefundAbnormal ChannelRefundState = "abnormal"
+)
+
+// ChannelRefund 是渠道确认的一笔退款，由渠道适配层归一化。
+type ChannelRefund struct {
+	State ChannelRefundState
+	// ChannelRefundID 是渠道的退款单号，受理后才有。
+	ChannelRefundID string
+	// AmountCents 是这笔退款的金额（不是订单累计退款），成功时与发起的金额核对。
+	AmountCents int64
+	// SucceededAt 是退款成功的时刻，只在成功时有值。
+	SucceededAt *time.Time
+	// Reason 是失败或异常的原因，给人看。
+	Reason string
+}
+
+// RefundNumber 是退款 ID 对外的写法（发给渠道的商户退款单号）。
+func RefundNumber(id string) string { return OrderNumber(id) }
+
 // PaymentQuery 指明渠道里的一笔订单。
 type PaymentQuery struct {
 	OrderID     string
@@ -96,6 +171,10 @@ type Notification struct {
 	OrderNumber string
 	// Payment 是支付成功的结果；通知的是其它状态时为 nil，处理时什么也不做。
 	Payment *PaymentResult
+	// RefundNumber 非空表示这是一条退款通知（我方的商户退款单号，RefundRequest.RefundNumber），此时 Payment 为 nil。
+	// Refund 是通知里（验过签的）退款状态；渠道的通知里没有完整的退款状态时为 nil，处理时向渠道查询。
+	RefundNumber string
+	Refund       *ChannelRefund
 }
 
 // NotificationAck 是按渠道要求写回的 HTTP 应答。
@@ -108,7 +187,7 @@ type NotificationAck struct {
 // PaymentRequest 是预下单的参数，金额和币种只来自服务端。
 type PaymentRequest struct {
 	OrderID string
-	// UserID 是下单用户：需要付款人身份的支付方式（如微信 JSAPI 要 openid）据此查询。
+	// UserID 是下单用户：需要付款人身份的渠道（如微信 JSAPI 要 openid）据此查询。
 	UserID string
 	// OrderNumber 是对外订单号（Crockford Base32，26 位），作为渠道的商户订单号。
 	OrderNumber string
@@ -121,7 +200,7 @@ type PaymentRequest struct {
 	Client      ClientContext
 	// Scene 是 ResolveScene 解析出的支付场景（订单上存的那个）。
 	Scene string
-	// ClientIP 是用户终端的 IP，部分支付方式（如微信 H5）要求上送。
+	// ClientIP 是用户终端的 IP，部分渠道（如微信 H5）要求上送。
 	ClientIP string
 }
 

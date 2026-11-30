@@ -32,21 +32,24 @@ func (r *QuotaRepository) LockAccount(ctx context.Context, userID, key string) e
 	return nil
 }
 
-const allowanceColumns = `id, user_id, key, amount, per, source_type, source_id, anchor_at, issued, next_at, ends_at, suspended, created_at, updated_at`
+const allowanceColumns = `id, user_id, key, amount, per, source_type, source_id, coalesce(card_id::text, ''), anchor_at, issued, next_at, ends_at,
+	suspended, created_at, updated_at`
 
 func scanAllowance(row pgx.CollectableRow) (*domain.Allowance, error) {
 	var v domain.Allowance
 	var issued int64
-	err := row.Scan(&v.ID, &v.UserID, &v.Key, &v.Amount, &v.Per, &v.SourceType, &v.SourceID, &v.AnchorAt, &issued, &v.NextAt, &v.EndsAt, &v.Suspended, &v.CreatedAt, &v.UpdatedAt)
+	err := row.Scan(&v.ID, &v.UserID, &v.Key, &v.Amount, &v.Per, &v.SourceType, &v.SourceID, &v.CardID, &v.AnchorAt, &issued, &v.NextAt, &v.EndsAt,
+		&v.Suspended, &v.CreatedAt, &v.UpdatedAt)
 	v.Issued = int(issued)
 	return &v, err
 }
 
 func (r *QuotaRepository) CreateAllowance(ctx context.Context, v *domain.Allowance) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO quota_allowances (id, user_id, key, amount, per, source_type, source_id, anchor_at, issued, next_at, ends_at, suspended, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), now()) RETURNING created_at, updated_at`,
-		v.ID, v.UserID, v.Key, v.Amount, v.Per, v.SourceType, v.SourceID, v.AnchorAt, v.Issued, v.NextAt, v.EndsAt, v.Suspended,
+		INSERT INTO quota_allowances (id, user_id, key, amount, per, source_type, source_id, card_id, anchor_at, issued, next_at, ends_at, suspended,
+			created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid, $9, $10, $11, $12, $13, now(), now()) RETURNING created_at, updated_at`,
+		v.ID, v.UserID, v.Key, v.Amount, v.Per, v.SourceType, v.SourceID, v.CardID, v.AnchorAt, v.Issued, v.NextAt, v.EndsAt, v.Suspended,
 	).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: create quota allowance: %w", err)
@@ -101,6 +104,29 @@ func (r *QuotaRepository) DueAllowances(ctx context.Context, now time.Time, limi
 		return nil, fmt.Errorf("postgres: due quota allowances: %w", err)
 	}
 	return ids, nil
+}
+
+func (r *QuotaRepository) AllowancesBySource(ctx context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.Allowance, error) {
+	if err := requireTx(ctx, r.handle); err != nil {
+		return nil, err
+	}
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+allowanceColumns+` FROM quota_allowances
+		WHERE source_type = $1 AND source_id = $2 ORDER BY id FOR UPDATE`, sourceType, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list quota allowances: %w", err)
+	}
+	v, err := pgx.CollectRows(rows, scanAllowance)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list quota allowances: %w", err)
+	}
+	return v, nil
+}
+
+func (r *QuotaRepository) DeleteAllowance(ctx context.Context, id string) error {
+	if _, err := r.handle.Resolve(ctx).Exec(ctx, `DELETE FROM quota_allowances WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("postgres: delete quota allowance: %w", err)
+	}
+	return nil
 }
 
 const bucketColumns = `id, user_id, key, kind, source_type, source_id, period_start, granted, remaining, starts_at, expires_at, frozen_at, revoked_at, created_at`
@@ -165,6 +191,21 @@ func (r *QuotaRepository) Buckets(ctx context.Context, userID string, now time.T
 		SELECT `+bucketColumns+` FROM quota_buckets
 		WHERE user_id = $1 AND remaining > 0 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $2)
 		ORDER BY id`, userID, now)
+}
+
+func (r *QuotaRepository) BucketsBySources(ctx context.Context, sourceType domain.SourceType, sourceIDs []string) ([]*domain.Bucket, error) {
+	if err := requireTx(ctx, r.handle); err != nil {
+		return nil, err
+	}
+	return r.buckets(ctx, `SELECT `+bucketColumns+` FROM quota_buckets
+		WHERE source_id = ANY($2) AND source_type = $1 ORDER BY id FOR UPDATE`, sourceType, sourceIDs)
+}
+
+func (r *QuotaRepository) RevokeBucket(ctx context.Context, id string, at time.Time) error {
+	if _, err := r.handle.Resolve(ctx).Exec(ctx, `UPDATE quota_buckets SET revoked_at = $2, updated_at = now() WHERE id = $1`, id, at); err != nil {
+		return fmt.Errorf("postgres: revoke quota bucket: %w", err)
+	}
+	return nil
 }
 
 func (r *QuotaRepository) InsertUsage(ctx context.Context, v *domain.Usage) (bool, error) {

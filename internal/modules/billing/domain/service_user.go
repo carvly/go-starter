@@ -43,3 +43,19 @@ func (s *Service) SweepDeletedUsers(ctx context.Context) (int, error) {
 		after = ids[len(ids)-1]
 	}
 }
+
+// TopupBalances 是用户还没用完的充值余额（额度 key → 剩余），没有时为空。充值是用户花钱买的、永不过期，注销前要用户确认放弃
+// （经组合根适配成 user 的注销前置检查）。
+func (s *Service) TopupBalances(ctx context.Context, userID string) (map[string]int64, error) {
+	bs, err := s.Balances(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	for _, b := range bs {
+		if n := b.ByKind[BucketTopup]; n > 0 {
+			out[b.Key] = n
+		}
+	}
+	return out, nil
+}

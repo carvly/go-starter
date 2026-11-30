@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -295,5 +296,105 @@ func TestAlipay_EndToEnd(t *testing.T) {
 	}
 	if srv.Status(opened.Number()) != alipay.TradeClosed || srv.Status(neverOpened.Number()) != "" {
 		t.Fatal("只对支付宝里等待付款的交易调关单")
+	}
+}
+
+// requestBiz 取假网关收到的请求里的 biz_content。
+func requestBiz(t *testing.T, params url.Values) map[string]any {
+	t.Helper()
+	var b map[string]any
+	if err := json.Unmarshal([]byte(params.Get("biz_content")), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func alipayRefundRequest(number string, cents int64) domain.RefundRequest {
+	return domain.RefundRequest{RefundNumber: number, OrderNumber: orderNumber, ChannelApp: alipaytest.AppID, ChannelTxnID: "2026112822001",
+		AmountCents: cents, TotalCents: 5800, Currency: "CNY", Reason: "用户申请退款"}
+}
+
+func TestAlipayRefund(t *testing.T) {
+	srv, c := newAlipay(t)
+	ctx := t.Context()
+	q := domain.RefundQuery{RefundNumber: refundNumber, OrderNumber: orderNumber, ChannelApp: alipaytest.AppID}
+	if r, err := c.QueryRefund(ctx, q); err != nil || r.State != domain.ChannelRefundNotFound {
+		t.Fatalf("交易不存在：%+v %v", r, err)
+	}
+	srv.Pay(orderNumber, "2026112822001", 5800, time.Now())
+	if r, err := c.QueryRefund(ctx, q); err != nil || r.State != domain.ChannelRefundNotFound {
+		t.Fatalf("没退过款（查询成功但没有 refund_status）：%+v %v", r, err)
+	}
+	r, err := c.CreateRefund(ctx, alipayRefundRequest(refundNumber, 1800))
+	if err != nil || r.State != domain.ChannelRefundSucceeded || r.AmountCents != 1800 || r.SucceededAt == nil {
+		t.Fatalf("fund_change 为 Y 即成功：%+v %v", r, err)
+	}
+	if b := requestBiz(t, srv.Requests[len(srv.Requests)-1]); b["out_request_no"] != refundNumber || b["refund_amount"] != "18.00" ||
+		b["out_trade_no"] != orderNumber || b["refund_reason"] != "用户申请退款" {
+		t.Errorf("退款参数 = %v", b)
+	}
+	got, err := c.QueryRefund(ctx, q)
+	if err != nil || got.State != domain.ChannelRefundSucceeded || got.AmountCents != 1800 || !got.SucceededAt.Equal(*r.SucceededAt) {
+		t.Fatalf("查询：%+v %v", got, err)
+	}
+	if again, err := c.CreateRefund(ctx, alipayRefundRequest(refundNumber, 1800)); err != nil || again.State != domain.ChannelRefundSucceeded ||
+		again.AmountCents != 1800 || srv.Refunds(orderNumber) != 1 {
+		t.Fatalf("同一个请求号重试（fund_change 为 N）以查询为准，只退一次：%+v %v", again, err)
+	}
+	srv.RejectRefund("ACQ.SELLER_BALANCE_NOT_ENOUGH")
+	blocked, err := c.CreateRefund(ctx, alipayRefundRequest("01KB2Y5V7R0000000000000001", 100))
+	if err != nil || blocked.State != domain.ChannelRefundBlocked || !strings.Contains(blocked.Reason, "ACQ.SELLER_BALANCE_NOT_ENOUGH") {
+		t.Fatalf("卖家余额不足是暂时退不了，充值后用原请求号重试：%+v %v", blocked, err)
+	}
+	srv.RejectRefund("ACQ.TRADE_NOT_ALLOW_REFUND")
+	failed, err := c.CreateRefund(ctx, alipayRefundRequest("01KB2Y5V7R0000000000000004", 100))
+	if err != nil || failed.State != domain.ChannelRefundFailed || !strings.Contains(failed.Reason, "ACQ.TRADE_NOT_ALLOW_REFUND") {
+		t.Fatalf("明确拒绝：%+v %v", failed, err)
+	}
+	// 拒绝了，但这个请求号之前已经退成：以查到的为准。
+	if again, err := c.CreateRefund(ctx, alipayRefundRequest(refundNumber, 1800)); err != nil || again.State != domain.ChannelRefundSucceeded {
+		t.Fatalf("拒绝但已退成：%+v %v", again, err)
+	}
+	srv.RejectRefund("ACQ.SYSTEM_ERROR")
+	if _, err := c.CreateRefund(ctx, alipayRefundRequest("01KB2Y5V7R0000000000000002", 100)); err == nil {
+		t.Error("系统错误结果未知，返回 error")
+	}
+	srv.RejectRefund("")
+	if r, err := c.CreateRefund(ctx, alipayRefundRequest("01KB2Y5V7R0000000000000003", 4001)); err != nil || r.State != domain.ChannelRefundFailed {
+		t.Fatalf("累计超过订单金额：%+v %v", r, err)
+	}
+	if _, err := c.CreateRefund(ctx, domain.RefundRequest{RefundNumber: "x", Currency: "USD"}); err == nil {
+		t.Error("只退人民币")
+	}
+	if c.MinAmountCents("CNY") != 1 || c.MinAmountCents("USD") != 0 {
+		t.Errorf("最少 0.01 元：%d %d", c.MinAmountCents("CNY"), c.MinAmountCents("USD"))
+	}
+}
+
+func TestAlipayRefundNotification(t *testing.T) {
+	_, c := newAlipay(t)
+	ctx := t.Context()
+	at := time.Now()
+	parse := func(f url.Values) *domain.Notification {
+		t.Helper()
+		n, err := c.ParseNotification(ctx, domain.RawNotification{Body: alipaytest.Notification(f)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	paid := parse(alipaytest.Paid("notify-1", orderNumber, "2026112822001", 5800, at))
+	partial := parse(alipaytest.Refunded("notify-1", orderNumber, "2026112822001", refundNumber, 5800, 1800, at))
+	if partial.RefundNumber != refundNumber || partial.Refund != nil || partial.Payment != nil || partial.OrderNumber != orderNumber ||
+		partial.NotificationID == paid.NotificationID {
+		t.Fatalf("部分退款后的通知（仍是 TRADE_SUCCESS）是退款通知，不是付款，去重键与付款通知不同：%+v", partial)
+	}
+	full := parse(alipaytest.Refunded("notify-2", orderNumber, "2026112822001", "01KB2Y5V7R0000000000000001", 5800, 5800, at))
+	if full.RefundNumber != "01KB2Y5V7R0000000000000001" || full.Refund != nil || full.Payment != nil {
+		t.Fatalf("全额退款后的通知：%+v", full)
+	}
+	tampered := alipaytest.Notification(alipaytest.Refunded("notify-3", orderNumber, "T", refundNumber, 5800, 1800, at))
+	if _, err := c.ParseNotification(ctx, domain.RawNotification{Body: append(tampered, 'x')}); !errors.Is(err, domain.ErrNotificationInvalid) {
+		t.Errorf("请求体被改动：%v", err)
 	}
 }

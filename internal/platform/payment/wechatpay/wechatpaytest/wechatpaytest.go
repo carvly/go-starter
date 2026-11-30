@@ -1,4 +1,5 @@
-// Package wechatpaytest 是假的微信支付：校验请求签名、按商户订单号记录交易、给应答签名，并能构造验签能通过的支付通知。
+// Package wechatpaytest 是假的微信支付：校验请求签名、按商户订单号记录交易、按商户退款单号记录退款、给应答签名，并能
+// 构造验签能通过的支付通知和退款通知。
 // 供渠道适配层和组合根的测试使用。
 package wechatpaytest
 
@@ -92,7 +93,52 @@ type Server struct {
 	orders map[string]bool
 	// rejectPrepay 不为空时下单返回这个错误码（403）。
 	rejectPrepay string
+	// refunds 是受理过的退款，按商户退款单号；refundState 是新受理的退款的状态（默认 PROCESSING）；rejectRefund 不为空时
+	// 申请退款返回这个错误码。
+	refunds      map[string]wechatpay.Refund
+	refundState  string
+	rejectRefund string
 	Requests     []Request
+}
+
+// RejectRefund 让之后的申请退款返回错误码 code（HTTP 状态码按微信支付文档），不受理；code 为空时恢复正常。
+func (s *Server) RejectRefund(code string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rejectRefund = code
+}
+
+// RefundState 设定之后新受理的退款在申请应答里的状态（SUCCESS、PROCESSING 等），为空时是 PROCESSING。
+func (s *Server) RefundState(state string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refundState = state
+}
+
+// SettleRefund 模拟退款单状态变化：之后查询返回 state；成功时带上成功时间 at。返回变化后的退款，用来构造退款通知。
+func (s *Server) SettleRefund(outRefundNo, state string, at time.Time) wechatpay.Refund {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.refunds[outRefundNo]
+	r.Status, r.SuccessTime = state, ""
+	if state == wechatpay.RefundSuccess {
+		r.SuccessTime = at.Format(time.RFC3339)
+	}
+	s.refunds[outRefundNo] = r
+	return r
+}
+
+// Refunds 是受理过的退款单数（同一个退款单号重复申请只算一次）。
+func (s *Server) Refunds() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.refunds)
+}
+
+// refundErrorStatus 是申请退款的错误码对应的 HTTP 状态码。
+var refundErrorStatus = map[string]int{
+	"PARAM_ERROR": 400, "INVALID_REQUEST": 400, "NOT_ENOUGH": 403, "USER_ACCOUNT_ABNORMAL": 403, "NO_AUTH": 403,
+	"RESOURCE_NOT_EXISTS": 404, "FREQUENCY_LIMITED": 429, "SYSTEM_ERROR": 500,
 }
 
 // RejectPrepay 让之后的下单返回 403 和错误码 code（如 OUT_TRADE_NO_USED）；code 为空时恢复正常。
@@ -105,7 +151,8 @@ func (s *Server) RejectPrepay(code string) {
 // NewServer 启动假服务器，测试结束时关闭。
 func NewServer(t *testing.T) *Server {
 	t.Helper()
-	s := &Server{paid: map[string]wechatpay.Transaction{}, closed: map[string]bool{}, orders: map[string]bool{}}
+	s := &Server{paid: map[string]wechatpay.Transaction{}, closed: map[string]bool{}, orders: map[string]bool{},
+		refunds: map[string]wechatpay.Refund{}}
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
 	s.URL = ts.URL
@@ -146,6 +193,21 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Requests = append(s.Requests, Request{Method: r.Method, Path: r.URL.Path, Body: body})
+	const refundPrefix = "/v3/refund/domestic/refunds"
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == refundPrefix:
+		s.createRefund(w, raw)
+		return
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, refundPrefix+"/"):
+		rf, ok := s.refunds[strings.TrimPrefix(r.URL.Path, refundPrefix+"/")]
+		if !ok {
+			reply(w, http.StatusNotFound, `{"code":"RESOURCE_NOT_EXISTS","message":"退款单不存在"}`)
+			return
+		}
+		data, _ := json.Marshal(rf)
+		reply(w, 200, string(data))
+		return
+	}
 	const prefix = "/v3/pay/transactions/"
 	switch path := strings.TrimPrefix(r.URL.Path, prefix); {
 	case r.Method == http.MethodPost && (path == "native" || path == "h5" || path == "jsapi" || path == "app"):
@@ -185,6 +247,47 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		reply(w, http.StatusNotFound, `{"code":"NOT_FOUND","message":"no such api"}`)
 	}
+}
+
+// createRefund 受理退款：同一个退款单号重复申请返回第一次受理的退款；订单没有支付过时返回 RESOURCE_NOT_EXISTS。
+func (s *Server) createRefund(w http.ResponseWriter, raw []byte) {
+	if s.rejectRefund != "" {
+		reply(w, refundErrorStatus[s.rejectRefund], `{"code":"`+s.rejectRefund+`","message":"rejected"}`)
+		return
+	}
+	var req struct {
+		OutTradeNo  string `json:"out_trade_no"`
+		OutRefundNo string `json:"out_refund_no"`
+		Amount      struct {
+			Refund int64 `json:"refund"`
+			Total  int64 `json:"total"`
+		} `json:"amount"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	rf, ok := s.refunds[req.OutRefundNo]
+	if !ok {
+		tx, paid := s.paid[req.OutTradeNo]
+		if !paid {
+			reply(w, http.StatusNotFound, `{"code":"RESOURCE_NOT_EXISTS","message":"订单不存在"}`)
+			return
+		}
+		if req.Amount.Total != tx.Amount.Total || req.Amount.Refund <= 0 || req.Amount.Refund > tx.Amount.Total {
+			reply(w, http.StatusBadRequest, `{"code":"INVALID_REQUEST","message":"退款金额有误"}`)
+			return
+		}
+		rf = wechatpay.Refund{OutTradeNo: req.OutTradeNo, TransactionID: tx.TransactionID, OutRefundNo: req.OutRefundNo,
+			RefundID: "5030" + req.OutRefundNo, Status: wechatpay.RefundProcessing, UserReceivedAccount: "支付用户零钱"}
+		rf.Amount.Refund, rf.Amount.Total, rf.Amount.Currency = req.Amount.Refund, req.Amount.Total, "CNY"
+		if s.refundState != "" {
+			rf.Status = s.refundState
+		}
+		if rf.Status == wechatpay.RefundSuccess {
+			rf.SuccessTime = time.Now().Format(time.RFC3339)
+		}
+		s.refunds[req.OutRefundNo] = rf
+	}
+	data, _ := json.Marshal(rf)
+	reply(w, 200, string(data))
 }
 
 // reply 写应答，2xx 的按微信支付公钥模式签名。
@@ -246,7 +349,27 @@ func Notification(id string, tx wechatpay.Transaction) (http.Header, []byte) {
 
 // NotificationAt 同 Notification，签名的时间戳是 at。
 func NotificationAt(id string, tx wechatpay.Transaction, at time.Time) (http.Header, []byte) {
-	plain, err := json.Marshal(tx)
+	return notification(id, wechatpay.EventTransactionSuccess, "支付成功", "transaction", tx, at)
+}
+
+// RefundNotification 构造一条退款通知：eventType 是 REFUND.SUCCESS、REFUND.ABNORMAL 或 REFUND.CLOSED，r 的状态写进
+// refund_status（通知里没有 status 字段）。
+func RefundNotification(id, eventType string, r wechatpay.Refund) (http.Header, []byte) {
+	return RefundNotificationAt(id, eventType, r, time.Now())
+}
+
+// RefundNotificationAt 同 RefundNotification，签名的时间戳是 at。
+func RefundNotificationAt(id, eventType string, r wechatpay.Refund, at time.Time) (http.Header, []byte) {
+	if r.MchID == "" {
+		r.MchID = MchID
+	}
+	r.RefundStatus, r.Status = r.State(), ""
+	return notification(id, eventType, "退款状态变化", "refund", r, at)
+}
+
+// notification 构造一条通知：resource 按 AEAD_AES_256_GCM 加密，附加数据是 originalType。
+func notification(id, eventType, summary, originalType string, resource any, at time.Time) (http.Header, []byte) {
+	plain, err := json.Marshal(resource)
 	if err != nil {
 		panic(err)
 	}
@@ -260,11 +383,10 @@ func NotificationAt(id string, tx wechatpay.Transaction, at time.Time) (http.Hea
 	}
 	nonce := rand.Text()[:12]
 	body, err := json.Marshal(wechatpay.Notification{
-		ID: id, CreateTime: at.Format(time.RFC3339), EventType: wechatpay.EventTransactionSuccess,
-		ResourceType: "encrypt-resource", Summary: "支付成功",
+		ID: id, CreateTime: at.Format(time.RFC3339), EventType: eventType, ResourceType: "encrypt-resource", Summary: summary,
 		Resource: wechatpay.Resource{
-			Algorithm: "AEAD_AES_256_GCM", OriginalType: "transaction", AssociatedData: "transaction", Nonce: nonce,
-			Ciphertext: base64.StdEncoding.EncodeToString(gcm.Seal(nil, []byte(nonce), plain, []byte("transaction"))),
+			Algorithm: "AEAD_AES_256_GCM", OriginalType: originalType, AssociatedData: originalType, Nonce: nonce,
+			Ciphertext: base64.StdEncoding.EncodeToString(gcm.Seal(nil, []byte(nonce), plain, []byte(originalType))),
 		},
 	})
 	if err != nil {

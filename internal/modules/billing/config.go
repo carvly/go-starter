@@ -18,12 +18,14 @@ type Config struct {
 	OrderTTL time.Duration `yaml:"order_ttl"`
 	// DefaultChannels 是客户端没有声明支付渠道时各平台的默认渠道，"平台:渠道|渠道"；没列出的平台用全部已启用的渠道。
 	DefaultChannels map[string]string `yaml:"default_channels"`
+	// RedeemPlatforms 是能用兑换码的端。Apple 不允许 App 内用自己的码解锁功能，默认只有 web。
+	RedeemPlatforms []string `yaml:"redeem_platforms"`
 	// channels 是各渠道读到的配置（channel.Defs 推导），由 LoadConfig 填入，渠道在 New 里构造。
 	channels []channel.Settings
 }
 
 func DefaultConfig() Config {
-	return Config{Timezone: "Asia/Shanghai", OrderTTL: 30 * time.Minute}
+	return Config{Timezone: "Asia/Shanghai", OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
 }
 
 // LoadConfig 读 billing 段和 BILLING_* 环境变量。
@@ -36,6 +38,7 @@ func LoadConfig(src *config.Source) (Config, error) {
 		"BILLING_TIMEZONE":         &cfg.Timezone,
 		"BILLING_ORDER_TTL":        &cfg.OrderTTL,
 		"BILLING_DEFAULT_CHANNELS": &cfg.DefaultChannels,
+		"BILLING_REDEEM_PLATFORMS": &cfg.RedeemPlatforms,
 	} {
 		if err := src.Env(name, out); err != nil {
 			return Config{}, fmt.Errorf("billing config: %w", err)
@@ -87,6 +90,7 @@ func (c Config) Redacted() map[string]any {
 		"billing_timezone":         c.Timezone,
 		"billing_order_ttl":        c.OrderTTL.String(),
 		"billing_default_channels": c.DefaultChannels,
+		"billing_redeem_platforms": c.RedeemPlatforms,
 	}
 	for _, l := range c.channels {
 		for k, v := range l.Redacted {

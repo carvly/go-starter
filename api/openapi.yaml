@@ -330,13 +330,48 @@ paths:
       description: |
         要求最近重新验证过身份（†）。注销是账号级状态变更，吊销全部会话、删除
         全部登录方式和微信 openid，并发布 user_deleted 事件让各模块清理数据。
+        注销前先检查各模块登记的事项（见 listMyDeletionBlockers）：有不能确认的事项，
+        或可以确认的事项没有列在 acknowledged 里时返回 409 deletion_blocked，不注销。
+      parameters:
+        - name: acknowledged
+          in: query
+          required: false
+          description: 用户已经确认的事项（DeletionBlocker.code），可以重复传多个。
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
       responses:
         "204":
           description: 已注销
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /me/deletion-blockers:
+    get:
+      operationId: listMyDeletionBlockers
+      tags: [user]
+      summary: 注销前要确认的事项
+      description: |
+        各模块登记的注销前置检查（如未用完的充值余额）。客户端在注销前展示：acknowledgeable
+        为 true 的由用户确认后放进 deleteMe 的 acknowledged，否则要先处理掉才能注销。
+      responses:
+        "200":
+          description: 事项列表，没有时为空
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DeletionBlockerList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
 
   /me/identities:
     get:
@@ -523,7 +558,7 @@ paths:
       tags: [billing]
       summary: 商品列表
       description: |
-        当前客户端能买的商品：订阅、月卡按档位组分组，组内按级别排序并给出相对当前档位的关系；加油包、充值、买断单列；
+        当前客户端可见的商品：订阅、月卡按档位组分组，组内按级别排序并给出相对当前档位的关系；消耗型商品、买断单列；
         附带当前额度余额。上架项按端（X-Client-Platform、X-Client-OS、X-Client-Version）、地区和支付渠道过滤，这些
         都是客户端自报的，只决定展示，下单时服务端再校验一次。
       parameters:
@@ -562,7 +597,7 @@ paths:
       tags: [billing]
       summary: 下单
       description: |
-        按上架项下单，金额由服务端按上架项价格计算。必须带 Idempotency-Key：同一个 Key、同样的参数（包括解析后的支付场景）
+        按上架项下单，金额由服务端按上架项价格和优惠计算。必须带 Idempotency-Key：同一个 Key、同样的参数（包括解析后的支付场景）
         返回已建的订单，参数不同返回 409 `idempotency_key_reused`。返回的 client_payload 是调起支付的参数（因渠道而异）；
         参数过期而订单还能支付时，用同一个 Key 再调一次会重新预下单。预下单失败时返回 503 `payment_unavailable`，用同一个
         Key 重试；订单已过期或渠道不再接受这个订单时返回 409 `order_expired`，换一个 Key 重新下单。支付结果以服务端收到的
@@ -619,7 +654,7 @@ paths:
       operationId: getBillingOrder
       tags: [billing]
       summary: 订单详情
-      description: 调起支付后轮询它，status 变为 paid 时权益已经发放。
+      description: 调起支付后轮询它。status 变为 paid 表示支付已入账；入账时已不满足购买资格的订单不发放权益，自动全额退款。
       parameters:
         - $ref: "#/components/parameters/ID"
       responses:
@@ -677,6 +712,77 @@ paths:
             "*/*":
               schema:
                 type: string
+
+  /billing/trials:
+    post:
+      operationId: startBillingTrial
+      tags: [billing]
+      summary: 开通免费试用
+      description: |
+        开通商品的免费试用（商品列表里 trial_available 为 true 的）：不付款，按商品的权益发放 trial_duration 这么长，接在
+        同档位已有的时长之后。同一档位组每人只能试用一次（409 trial_used）；当前档位不低于它、或不满足业务设定的资格时返回
+        409 trial_unavailable。
+      parameters:
+        - $ref: "#/components/parameters/XClientPlatform"
+        - $ref: "#/components/parameters/XClientOS"
+        - $ref: "#/components/parameters/XClientVersion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartBillingTrialRequest"
+      responses:
+        "201":
+          description: 已开通
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingAward"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /billing/redeem:
+    post:
+      operationId: redeemBillingCode
+      tags: [billing]
+      summary: 兑换码兑换
+      description: |
+        输入兑换码，得到批次对应商品的权益（不付款）。忽略大小写、空格和连字符。码不存在、已作废、已被别人兑换或不在
+        有效期一律返回 400 redeem_code_invalid；自己兑换过返回 409 redeem_code_used；每人限一个的批次已经兑换过返回
+        409 redeem_limit_reached。只在服务端配置的端可用（默认只有 web，App 内不提供兑换入口），其它端返回 403
+        redeem_unavailable。按用户和 IP 严格限流。
+      parameters:
+        - $ref: "#/components/parameters/XClientPlatform"
+        - $ref: "#/components/parameters/XClientOS"
+        - $ref: "#/components/parameters/XClientVersion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RedeemBillingCodeRequest"
+      responses:
+        "201":
+          description: 已兑换
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingAward"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /billing/entitlements:
     get:
@@ -874,6 +980,31 @@ components:
           minimum: 1
           examples: [120]
           description: 多少秒之后可以再试，只在 429 里出现，和 Retry-After 响应头相同。
+
+    DeletionBlocker:
+      type: object
+      required: [code, message, acknowledgeable]
+      properties:
+        code:
+          type: string
+          examples: ["billing_topup_balance"]
+          description: 事项的机器可读标识，确认时原样放进 deleteMe 的 acknowledged。
+        message:
+          type: string
+          examples: ["你还有未用完的充值余额 credits 1200，注销后作废，不能退回"]
+          description: 直接显示给用户。
+        acknowledgeable:
+          type: boolean
+          description: true 表示用户确认后可以注销；false 表示要先处理掉（如先取消商店里的自动续费）。
+
+    DeletionBlockerList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeletionBlocker"
 
     User:
       type: object
@@ -1185,7 +1316,7 @@ components:
             $ref: "#/components/schemas/BillingCatalogGroup"
         addons:
           type: array
-          description: 加油包、充值、买断。
+          description: 消耗型商品（加油包、充值等）、买断。
           items:
             $ref: "#/components/schemas/BillingCatalogItem"
         quota:
@@ -1228,12 +1359,12 @@ components:
           examples: ["non_renewing"]
           type: string
           enum: [subscription, non_renewing, consumable, non_consumable]
-          description: subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 加油包或充值、non_consumable 买断。
+          description: subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 消耗型商品（加油包、充值等）、non_consumable 买断。
         title:
           examples: ["Pro 月卡"]
           type: string
         description:
-          examples: ["每月 5000 积分"]
+          examples: ["每月发放 5000 credits"]
           type: string
         period:
           examples: ["P1M"]
@@ -1264,6 +1395,14 @@ components:
           description: 可选的支付渠道（上架项）。
           items:
             $ref: "#/components/schemas/BillingCatalogOption"
+        trial_duration:
+          examples: ["P7D"]
+          type: string
+          description: 商品有免费试用时的试用时长（ISO 8601）；没有试用不返回。
+        trial_available:
+          examples: [true]
+          type: boolean
+          description: 有免费试用时，当前用户现在能不能开通（startBillingTrial）；没有试用不返回。
 
     BillingGrant:
       type: object
@@ -1288,7 +1427,7 @@ components:
         duration:
           examples: ["P30D"]
           type: string
-          description: 一次性商品上 feature 的时长（ISO 8601），不返回表示永久。
+          description: 消耗型商品上 feature 的时长（ISO 8601），不返回表示永久；买断的 feature 永久。
         amount:
           examples: [5000]
           type: integer
@@ -1298,7 +1437,7 @@ components:
           examples: ["period"]
           type: string
           enum: [period, addon, topup]
-          description: quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 预充值，永不过期。
+          description: quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 充值，永不过期。
         per:
           examples: ["P1M"]
           type: string
@@ -1335,6 +1474,36 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BillingPrice"
+        upgrade_prices:
+          type: array
+          items:
+            $ref: "#/components/schemas/BillingPrice"
+          description: |
+            比当前档位高的月卡能补差价升级时才返回：用这个选项、这里列出的币种下单就是升级订单，金额是差价（当前档位剩余的
+            整段时长按新旧价差折算，向上取整到分），升级后当前剩余时长都按新档位，到期时间不变。没有列出的币种按 prices 购买
+            一张新卡，与当前档位并行。
+        promotion_prices:
+          type: array
+          items:
+            $ref: "#/components/schemas/BillingPromotionPrice"
+          description: |
+            当前用户自动适用的优惠后的单价，没有优惠的币种不列出；下单时不填优惠码就按这个价格。升级补差价不用优惠。
+
+    BillingPromotionPrice:
+      type: object
+      required: [currency, amount_cents, promotion_name]
+      properties:
+        currency:
+          examples: ["CNY"]
+          type: string
+        amount_cents:
+          examples: [4640]
+          type: integer
+          format: int64
+          description: 优惠后的单价，最小货币单位（分）。
+        promotion_name:
+          examples: ["首单八折"]
+          type: string
 
     BillingPrice:
       type: object
@@ -1400,10 +1569,69 @@ components:
             payment_scene_unavailable。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=32"
+        promotion_code:
+          examples: ["LIVE10"]
+          type: string
+          maxLength: 32
+          description: |
+            优惠码，忽略大小写；不填时用自动适用的优惠（商品列表的 promotion_prices）。码不存在、不适用这个商品或币种、
+            不满足资格时返回 409 promotion_invalid；用完了返回 409 promotion_exhausted；每人一次的已经用过返回 409
+            promotion_used。升级补差价不能用优惠码。
+          x-oapi-codegen-extra-tags:
+            validate: "omitempty,max=32"
+
+    StartBillingTrialRequest:
+      type: object
+      required: [product_code]
+      properties:
+        product_code:
+          examples: ["plan_pro_card"]
+          type: string
+          maxLength: 64
+          x-oapi-codegen-extra-tags:
+            validate: "required,max=64"
+
+    RedeemBillingCodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          examples: ["7K3M-Q9TB-X2HD-RW5N"]
+          type: string
+          maxLength: 64
+          x-oapi-codegen-extra-tags:
+            validate: "required,max=64"
+
+    BillingAward:
+      type: object
+      required: [id, source, product_code, quantity, created_at]
+      properties:
+        id:
+          examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
+          type: string
+          format: uuid
+          x-go-type: string
+        source:
+          examples: ["trial"]
+          type: string
+          enum: [trial, redeem, admin, compensation]
+          description: trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿。
+        product_code:
+          examples: ["plan_pro_card"]
+          type: string
+          description: 按哪个商品的权益发放；之后查 listBillingEntitlements、getBillingQuota 看结果。
+        quantity:
+          examples: [1]
+          type: integer
+          format: int64
+        created_at:
+          examples: ["2026-11-06T08:00:00Z"]
+          type: string
+          format: date-time
 
     BillingOrder:
       type: object
-      required: [id, number, product_code, channel, quantity, amount_cents, currency, status, expires_at, created_at]
+      required: [id, number, product_code, kind, channel, quantity, list_amount_cents, amount_cents, refunded_cents, currency, status, expires_at, created_at]
       properties:
         id:
           examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
@@ -1417,6 +1645,11 @@ components:
         product_code:
           examples: ["plan_pro_card"]
           type: string
+        kind:
+          examples: ["purchase"]
+          type: string
+          enum: [purchase, upgrade]
+          description: purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）。
         channel:
           examples: ["wechatpay"]
           type: string
@@ -1424,11 +1657,30 @@ components:
           examples: [1]
           type: integer
           format: int64
+        list_amount_cents:
+          examples: [5800]
+          type: integer
+          format: int64
+          description: 原价 × 件数（分）。
         amount_cents:
           examples: [5800]
           type: integer
           format: int64
-          description: 下单金额，最小货币单位（分）。
+          description: 下单金额，最小货币单位（分）：原价 × 件数减去优惠；升级订单是差价。
+        discount_cents:
+          examples: [1000]
+          type: integer
+          format: int64
+          description: 优惠减了多少（分）；没有优惠不返回。
+        promotion_code:
+          examples: ["LIVE10"]
+          type: string
+          description: 下单时输入的优惠码（大写）；自动适用的优惠和没有优惠时不返回。
+        refunded_cents:
+          examples: [0]
+          type: integer
+          format: int64
+          description: 已退款的金额（分）。退款可由员工或系统发起，退款成功后按商品的退款策略收回对应的权益。
         currency:
           examples: ["CNY"]
           type: string
@@ -1436,7 +1688,7 @@ components:
           examples: ["pending"]
           type: string
           enum: [pending, paid, closed]
-          description: pending 待支付、paid 已支付（权益已发放）、closed 已关闭。
+          description: pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
         payment_scene:
           examples: ["native"]
           type: string
@@ -1513,7 +1765,7 @@ components:
 
     BillingQuotaBalance:
       type: object
-      required: [key, total, debt, period, addon, topup]
+      required: [key, total, debt, by_kind]
       properties:
         key:
           examples: ["credits"]
@@ -1528,21 +1780,16 @@ components:
           type: integer
           format: int64
           description: 并发扣减造成的欠额，下一笔额度入账时先抵扣。
-        period:
-          examples: [1120]
-          type: integer
-          format: int64
-          description: 订阅、月卡的周期额度，周期结束清零。
-        addon:
-          examples: [2000]
-          type: integer
-          format: int64
-          description: 加油包。
-        topup:
-          examples: [0]
-          type: integer
-          format: int64
-          description: 预充值余额，永不过期。
+        by_kind:
+          type: object
+          additionalProperties:
+            type: integer
+            format: int64
+          examples: [{"period": 1120, "addon": 2000}]
+          description: |
+            按额度种类分开的余额，合计等于 total，没有余额的种类不出现：period（订阅、月卡的周期额度，周期结束清零）、
+            bonus（优惠赠送）、addon（加油包）、award（免费试用、兑换码、运营发放的一次性额度）、topup（充值，永不过期）。
+            以后新增的种类也放在这里，客户端不认识的种类按"其它"展示。
         next_expiry:
           $ref: "#/components/schemas/BillingQuotaExpiry"
 
@@ -1593,12 +1840,12 @@ components:
           examples: [5]
           type: integer
           format: int64
-          description: 扣了多少点。
+          description: 本次扣减的额度。
         overdraft:
           examples: [0]
           type: integer
           format: int64
-          description: 扣减时余额不够、记为欠额的点数。
+          description: 扣减时余额不足、记为欠额的额度数量。
         occurred_at:
           examples: ["2026-11-06T08:00:00Z"]
           type: string

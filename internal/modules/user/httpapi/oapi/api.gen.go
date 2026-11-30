@@ -233,6 +233,27 @@ func (e ReauthenticateOAuthParamsProvider) Valid() bool {
 	}
 }
 
+// DeletionBlocker defines model for DeletionBlocker.
+type DeletionBlocker struct {
+	// Acknowledgeable true 表示用户确认后可以注销；false 表示要先处理掉（如先取消商店里的自动续费）。
+	Acknowledgeable bool `json:"acknowledgeable"`
+
+	// Code 事项的机器可读标识，确认时原样放进 deleteMe 的 acknowledged。
+	//
+	// Examples: billing_topup_balance
+	Code string `json:"code"`
+
+	// Message 直接显示给用户。
+	//
+	// Examples: 你还有未用完的充值余额 credits 1200，注销后作废，不能退回
+	Message string `json:"message"`
+}
+
+// DeletionBlockerList defines model for DeletionBlockerList.
+type DeletionBlockerList struct {
+	Items []DeletionBlocker `json:"items"`
+}
+
 // Error defines model for Error.
 type Error struct {
 	// Code 机器可读的错误码，比如 product_not_found、insufficient_stock、invalid_cursor。
@@ -526,6 +547,9 @@ type XClientVersion = string
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
 
+// Conflict defines model for Conflict.
+type Conflict = Error
+
 // Forbidden defines model for Forbidden.
 type Forbidden = Error
 
@@ -574,6 +598,12 @@ type OauthCallbackParams struct {
 	Code           *string `form:"code,omitempty" json:"code,omitempty"`
 	State          string  `form:"state" json:"state"`
 	IsSnapshotuser *string `form:"is_snapshotuser,omitempty" json:"is_snapshotuser,omitempty"`
+}
+
+// DeleteMeParams defines parameters for DeleteMe.
+type DeleteMeParams struct {
+	// Acknowledged 用户已经确认的事项（DeletionBlocker.code），可以重复传多个。
+	Acknowledged *[]string `form:"acknowledged,omitempty" json:"acknowledged,omitempty"`
 }
 
 // ListMyIdentitiesParams defines parameters for ListMyIdentities.
@@ -739,10 +769,13 @@ type ServerInterface interface {
 	RefreshSession(ctx *echo.Context) error
 	// DeleteMe 注销账号
 	// (DELETE /me)
-	DeleteMe(ctx *echo.Context) error
+	DeleteMe(ctx *echo.Context, params DeleteMeParams) error
 	// UpdateMe 修改昵称和头像
 	// (PATCH /me)
 	UpdateMe(ctx *echo.Context) error
+	// ListMyDeletionBlockers 注销前要确认的事项
+	// (GET /me/deletion-blockers)
+	ListMyDeletionBlockers(ctx *echo.Context) error
 	// ListMyIdentities 列出当前账号的登录方式
 	// (GET /me/identities)
 	ListMyIdentities(ctx *echo.Context, params ListMyIdentitiesParams) error
@@ -987,8 +1020,17 @@ func (w *ServerInterfaceWrapper) RefreshSession(ctx *echo.Context) error {
 func (w *ServerInterfaceWrapper) DeleteMe(ctx *echo.Context) error {
 	var err error
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeleteMeParams
+	// ------------- Optional query parameter "acknowledged" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "acknowledged", ctx.QueryParams(), &params.Acknowledged, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter acknowledged: %s", err))
+	}
+
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.DeleteMe(ctx)
+	err = w.Handler.DeleteMe(ctx, params)
 	return err
 }
 
@@ -998,6 +1040,15 @@ func (w *ServerInterfaceWrapper) UpdateMe(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.UpdateMe(ctx)
+	return err
+}
+
+// ListMyDeletionBlockers converts echo context to params.
+func (w *ServerInterfaceWrapper) ListMyDeletionBlockers(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListMyDeletionBlockers(ctx)
 	return err
 }
 
@@ -1204,6 +1255,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/auth/session/logout", wrapper.Logout, options.OperationMiddlewares["logout"]...)
 	router.DELETE(options.BaseURL+"/me", wrapper.DeleteMe, options.OperationMiddlewares["deleteMe"]...)
 	router.PATCH(options.BaseURL+"/me", wrapper.UpdateMe, options.OperationMiddlewares["updateMe"]...)
+	router.GET(options.BaseURL+"/me/deletion-blockers", wrapper.ListMyDeletionBlockers, options.OperationMiddlewares["listMyDeletionBlockers"]...)
 	router.GET(options.BaseURL+"/me/identities", wrapper.ListMyIdentities, options.OperationMiddlewares["listMyIdentities"]...)
 	router.POST(options.BaseURL+"/me/identities/oauth/:provider", wrapper.BindIdentityOAuth, options.OperationMiddlewares["bindIdentityOAuth"]...)
 	router.POST(options.BaseURL+"/me/identities/native/:provider", wrapper.BindIdentityNative, options.OperationMiddlewares["bindIdentityNative"]...)

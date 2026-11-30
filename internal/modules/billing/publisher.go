@@ -24,3 +24,7 @@ func (p publisher) EnqueueChannelNotification(ctx context.Context, id string) er
 func (p publisher) EnqueueOrderSync(ctx context.Context, orderID string) error {
 	return p.q.InsertTx(ctx, jobs.OrderSyncArgs{OrderID: orderID})
 }
+
+func (p publisher) EnqueueRefund(ctx context.Context, refundID string) error {
+	return p.q.InsertTx(ctx, jobs.RefundArgs{RefundID: refundID})
+}

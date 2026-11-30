@@ -125,6 +125,10 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 4. 持有用户数据的模块每天分批清扫：经组合根适配器调用 `GetPublicProfiles`，删除已注销
    或已不存在用户的数据。清扫与即时清理共用同一个幂等实现。细节见 [queue.md](queue.md)。
 
+**注销前要提醒用户的事**（如未用完的充值余额）：user 定义 `domain.DeletionGuard`（只读，返回可确认或不可确认的事项），
+组合根在 `internal/app/adapters_user_<模块>.go` 里用该模块的 Service 实现它，并在 `modules.go` 用独立一行
+`userM.AddDeletionGuard(userBilling{billingM.Service})` 登记。删除该模块时登记行和适配器随之删除。
+
 **入站事件**（多个发布方、唯一的消费方，如业务模块上报用量、billing 扣减额度）：
 
 1. 消费方在自己的 `events/` 里定义事件契约（`internal/modules/billing/events/events.go` 的 `UsageRecorded`），

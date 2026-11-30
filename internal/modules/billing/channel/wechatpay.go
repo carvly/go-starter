@@ -136,7 +136,7 @@ func weChatPayProtocol(cfg WeChatPayConfig) (wechatpay.Config, error) {
 	return c, nil
 }
 
-// weChatPay 实现 Checkout、Closer、NotificationParser。没启用时 client 为 nil，只登记不调用。
+// weChatPay 实现 Checkout、FlexibleAmount、Closer、Refunder、NotificationParser。没启用时 client 为 nil，只登记不调用。
 type weChatPay struct {
 	client  *wechatpay.Client
 	cfg     WeChatPayConfig
@@ -147,7 +147,9 @@ type weChatPay struct {
 
 var (
 	_ domain.Checkout           = (*weChatPay)(nil)
+	_ domain.FlexibleAmount     = (*weChatPay)(nil)
 	_ domain.Closer             = (*weChatPay)(nil)
+	_ domain.Refunder           = (*weChatPay)(nil)
 	_ domain.NotificationParser = (*weChatPay)(nil)
 )
 
@@ -185,6 +187,14 @@ func truncateUTF8(s string, n int) string {
 
 // Currencies：微信支付（直连商户）只收人民币。
 func (*weChatPay) Currencies() []string { return []string{"CNY"} }
+
+// MinAmountCents：订单金额最少 1 分。
+func (*weChatPay) MinAmountCents(currency string) int64 {
+	if currency == "CNY" {
+		return 1
+	}
+	return 0
+}
 
 // ResolveScene 解析支付场景，返回场景和它在 WECHATPAY_APP_IDS 里的 appid（记在订单上）：没声明时按端选默认的。
 func (c *weChatPay) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
@@ -320,14 +330,87 @@ func (c *weChatPay) ClosePayment(ctx context.Context, q domain.PaymentQuery) err
 	return c.client.Close(ctx, q.OrderNumber)
 }
 
-// ParseNotification 验签、解密支付通知；商户号与配置不一致按验签失败处理。appid 不在这里核对：它随支付结果交给
-// ConfirmPayment，与订单上记的比对（配置里删掉的 appid 下的单照常入账）。不是支付成功的通知只带通知 ID。
+// maxRefundReasonBytes 是退款原因的上限（出现在用户收到的退款消息里）。
+const maxRefundReasonBytes = 80
+
+// CreateRefund 申请退款，结果通知发到支付通知的同一个地址。微信支付明确拒绝时按官方建议先查一次退款单：查到说明这个
+// 退款单号之前已经受理（如重试时），以查到的状态为准；查不到才是失败。
+func (c *weChatPay) CreateRefund(ctx context.Context, req domain.RefundRequest) (domain.ChannelRefund, error) {
+	if req.Currency != "CNY" {
+		return domain.ChannelRefund{}, fmt.Errorf("wechatpay: refund %s in %s, only CNY is supported", req.RefundNumber, req.Currency)
+	}
+	r, err := c.client.CreateRefund(ctx, wechatpay.RefundApply{
+		OutTradeNo: req.OrderNumber, OutRefundNo: req.RefundNumber, Reason: truncateUTF8(req.Reason, maxRefundReasonBytes),
+		NotifyURL: c.cfg.NotifyURL, Refund: req.AmountCents, Total: req.TotalCents,
+	})
+	if blocked := errors.Is(err, wechatpay.ErrBalanceInsufficient); blocked || errors.Is(err, wechatpay.ErrRefundRejected) {
+		existing, qerr := c.QueryRefund(ctx, domain.RefundQuery{RefundNumber: req.RefundNumber, OrderNumber: req.OrderNumber})
+		if qerr != nil || existing.State != domain.ChannelRefundNotFound {
+			return existing, qerr
+		}
+		reason := err.Error()
+		if apiErr, ok := errors.AsType[*wechatpay.APIError](err); ok {
+			reason = apiErr.Code + " " + apiErr.Message
+		}
+		state := domain.ChannelRefundFailed
+		if blocked {
+			state = domain.ChannelRefundBlocked
+		}
+		return domain.ChannelRefund{State: state, Reason: reason}, nil
+	}
+	if err != nil {
+		return domain.ChannelRefund{}, err
+	}
+	return weChatPayRefund(r)
+}
+
+// QueryRefund 按商户退款单号查询退款。
+func (c *weChatPay) QueryRefund(ctx context.Context, q domain.RefundQuery) (domain.ChannelRefund, error) {
+	r, err := c.client.QueryRefund(ctx, q.RefundNumber)
+	if errors.Is(err, wechatpay.ErrResourceNotExists) {
+		return domain.ChannelRefund{State: domain.ChannelRefundNotFound}, nil
+	}
+	if err != nil {
+		return domain.ChannelRefund{}, err
+	}
+	return weChatPayRefund(r)
+}
+
+// weChatPayRefund 把微信支付的退款归一化；金额是这笔退款的（amount.refund）。
+func weChatPayRefund(r *wechatpay.Refund) (domain.ChannelRefund, error) {
+	out := domain.ChannelRefund{ChannelRefundID: r.RefundID, AmountCents: r.Amount.Refund}
+	switch r.State() {
+	case wechatpay.RefundSuccess:
+		at, err := r.SucceededAt()
+		if err != nil {
+			return domain.ChannelRefund{}, err
+		}
+		out.State, out.SucceededAt = domain.ChannelRefundSucceeded, &at
+	case wechatpay.RefundProcessing:
+		out.State = domain.ChannelRefundProcessing
+	case wechatpay.RefundClosed:
+		out.State, out.Reason = domain.ChannelRefundFailed, "微信支付关闭了这笔退款"
+	case wechatpay.RefundAbnormal:
+		out.State = domain.ChannelRefundAbnormal
+		out.Reason = "退款到 " + r.UserReceivedAccount + " 失败（如银行卡已作废或冻结），需在微信支付商户平台处理"
+	default:
+		return domain.ChannelRefund{}, fmt.Errorf("wechatpay: refund %s has unknown status %q", r.OutRefundNo, r.State())
+	}
+	return out, nil
+}
+
+// ParseNotification 验签、解密支付通知和退款通知；商户号与配置不一致按验签失败处理。appid 不在这里核对：它随支付结果交给
+// ConfirmPayment，与订单上记的比对（配置里删掉的 appid 下的单照常入账）。退款通知带上退款单号和退款状态；其它通知只带
+// 通知 ID。
 func (c *weChatPay) ParseNotification(_ context.Context, raw domain.RawNotification) (*domain.Notification, error) {
 	n, err := c.client.ParseNotification(raw.Header, raw.Body)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", domain.ErrNotificationInvalid, err)
 	}
 	out := &domain.Notification{NotificationID: n.ID}
+	if wechatpay.IsRefundEvent(n.EventType) {
+		return c.refundNotification(n, out)
+	}
 	if n.EventType != wechatpay.EventTransactionSuccess {
 		return out, nil
 	}
@@ -342,6 +425,23 @@ func (c *weChatPay) ParseNotification(_ context.Context, raw domain.RawNotificat
 	if out.Payment, err = c.payment(tx); err != nil {
 		return nil, fmt.Errorf("%w: %v", domain.ErrNotificationInvalid, err)
 	}
+	return out, nil
+}
+
+// refundNotification 解密退款通知，带上通知里的退款状态（以 refund_status 为准，不看 event_type）。
+func (c *weChatPay) refundNotification(n *wechatpay.Notification, out *domain.Notification) (*domain.Notification, error) {
+	r, err := c.client.DecryptRefund(n)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", domain.ErrNotificationInvalid, err)
+	}
+	if r.MchID != c.cfg.MchID {
+		return nil, fmt.Errorf("%w: notification %s is for merchant %s", domain.ErrNotificationInvalid, n.ID, r.MchID)
+	}
+	refund, err := weChatPayRefund(r)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", domain.ErrNotificationInvalid, err)
+	}
+	out.OrderNumber, out.RefundNumber, out.Refund = r.OutTradeNo, r.OutRefundNo, &refund
 	return out, nil
 }
 

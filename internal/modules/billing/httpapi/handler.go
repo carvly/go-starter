@@ -86,6 +86,9 @@ func catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 	if p.Period != "" {
 		out.Period = &p.Period
 	}
+	if p.Trial != nil {
+		out.TrialDuration, out.TrialAvailable = &p.Trial.Duration, &it.TrialAvailable
+	}
 	if it.Relation != "" {
 		out.Level = &it.Level
 		out.Relation = new(oapi.BillingCatalogItemRelation(it.Relation))
@@ -102,6 +105,21 @@ func catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 		}
 		for _, pr := range l.Prices {
 			o.Prices = append(o.Prices, oapi.BillingPrice{Currency: pr.Currency, AmountCents: pr.AmountCents})
+			if amount, ok := it.Upgrades[l.ID][pr.Currency]; ok {
+				up := oapi.BillingPrice{Currency: pr.Currency, AmountCents: amount}
+				if o.UpgradePrices == nil {
+					o.UpgradePrices = &[]oapi.BillingPrice{}
+				}
+				*o.UpgradePrices = append(*o.UpgradePrices, up)
+			}
+			if promo, ok := it.Promotions[l.ID][pr.Currency]; ok {
+				if o.PromotionPrices == nil {
+					o.PromotionPrices = &[]oapi.BillingPromotionPrice{}
+				}
+				*o.PromotionPrices = append(*o.PromotionPrices, oapi.BillingPromotionPrice{
+					Currency: pr.Currency, AmountCents: promo.AmountCents, PromotionName: promo.Name,
+				})
+			}
 		}
 		out.Options = append(out.Options, o)
 	}
@@ -130,10 +148,13 @@ func grant(g domain.Grant) oapi.BillingGrant {
 func balances(bs []domain.QuotaBalance) []oapi.BillingQuotaBalance {
 	out := []oapi.BillingQuotaBalance{}
 	for _, b := range bs {
-		ob := oapi.BillingQuotaBalance{
-			Key: b.Key, Total: b.Total, Debt: b.Debt,
-			Period: b.ByKind[domain.BucketPeriod], Addon: b.ByKind[domain.BucketAddon], Topup: b.ByKind[domain.BucketTopup],
+		byKind := map[string]int64{}
+		for kind, n := range b.ByKind {
+			if n > 0 {
+				byKind[string(kind)] = n
+			}
 		}
+		ob := oapi.BillingQuotaBalance{Key: b.Key, Total: b.Total, Debt: b.Debt, ByKind: byKind}
 		if b.NextExpiry != nil {
 			ob.NextExpiry = &oapi.BillingQuotaExpiry{At: b.NextExpiry.At, Amount: b.NextExpiry.Amount}
 		}
@@ -179,6 +200,7 @@ func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingO
 		Client:         clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, deref(body.Channels), deref(body.Region)),
 		PaymentScene:   strings.TrimSpace(deref(body.PaymentScene)),
 		ClientIP:       c.RealIP(),
+		PromotionCode:  deref(body.PromotionCode),
 	})
 	if err != nil {
 		return err
@@ -188,14 +210,66 @@ func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingO
 
 func order(o *domain.Order) oapi.BillingOrder {
 	out := oapi.BillingOrder{
-		Id: o.ID, Number: o.Number(), ProductCode: o.ProductCode, Channel: o.Channel, Quantity: o.Quantity,
-		AmountCents: o.AmountCents, Currency: o.Currency, Status: oapi.BillingOrderStatus(o.Status),
+		Id: o.ID, Number: o.Number(), ProductCode: o.ProductCode, Kind: oapi.BillingOrderKind(o.Kind), Channel: o.Channel, Quantity: o.Quantity,
+		ListAmountCents: o.ListAmountCents, AmountCents: o.AmountCents, DiscountCents: optional(o.DiscountCents),
+		PromotionCode: optional(o.PromotionCode), RefundedCents: o.RefundedCents, Currency: o.Currency, Status: oapi.BillingOrderStatus(o.Status),
 		ExpiresAt: o.ExpiresAt, PaidAt: o.PaidAt, CreatedAt: o.CreatedAt, PaymentScene: optional(o.PaymentScene),
 	}
 	if o.Status == domain.OrderPending && o.ClientPayload != nil {
 		out.ClientPayload = &o.ClientPayload
 	}
 	return out
+}
+
+func (h *Handler) StartBillingTrial(c *echo.Context, params oapi.StartBillingTrialParams) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	var body oapi.StartBillingTrialRequest
+	if err := c.Bind(&body); err != nil {
+		return err
+	}
+	if err := c.Validate(&body); err != nil {
+		return err
+	}
+	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil, "")
+	a, err := h.service.StartTrial(c.Request().Context(), s.UserID, strings.TrimSpace(body.ProductCode), client)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusCreated, award(a, strings.TrimSpace(body.ProductCode)))
+}
+
+func (h *Handler) RedeemBillingCode(c *echo.Context, params oapi.RedeemBillingCodeParams) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	var body oapi.RedeemBillingCodeRequest
+	if err := c.Bind(&body); err != nil {
+		return err
+	}
+	if err := c.Validate(&body); err != nil {
+		return err
+	}
+	ctx := c.Request().Context()
+	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil, "")
+	a, err := h.service.Redeem(ctx, s.UserID, body.Code, client)
+	if err != nil {
+		return err
+	}
+	p, err := h.service.GetProduct(ctx, a.ProductID)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusCreated, award(a, p.Code))
+}
+
+func award(a *domain.Award, productCode string) oapi.BillingAward {
+	return oapi.BillingAward{
+		Id: a.ID, Source: oapi.BillingAwardSource(a.Source), ProductCode: productCode, Quantity: a.Quantity, CreatedAt: a.CreatedAt,
+	}
 }
 
 func (h *Handler) GetBillingOrder(c *echo.Context, id oapi.ID) error {

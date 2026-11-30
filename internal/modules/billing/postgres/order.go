@@ -22,16 +22,17 @@ func NewOrderRepository(handle *dbtx.Handle) *OrderRepository {
 	return &OrderRepository{handle: handle}
 }
 
-const orderColumns = `id, user_id, product_id, product_code, listing_id, channel, channel_app, quantity, list_amount_cents, amount_cents,
-	currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key, client_platform,
-	client_version, expires_at, paid_at, closed_at, created_at, updated_at`
+const orderColumns = `id, user_id, product_id, product_code, listing_id, kind, channel, channel_app, quantity, list_amount_cents, amount_cents,
+	refunded_cents, currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key, client_platform,
+	client_version, expires_at, paid_at, closed_at, coalesce(promotion_id::text, ''), promotion_code, discount_cents, created_at, updated_at`
 
 func scanOrder(row pgx.CollectableRow) (*domain.Order, error) {
 	var v domain.Order
 	var payload []byte
-	if err := row.Scan(&v.ID, &v.UserID, &v.ProductID, &v.ProductCode, &v.ListingID, &v.Channel, &v.ChannelApp, &v.Quantity,
-		&v.ListAmountCents, &v.AmountCents, &v.Currency, &v.Status, &v.ChannelTxnID, &v.PaymentScene, &payload, &v.ClientPayloadExpiresAt, &v.IdempotencyKey,
-		&v.ClientPlatform, &v.ClientVersion, &v.ExpiresAt, &v.PaidAt, &v.ClosedAt, &v.CreatedAt, &v.UpdatedAt); err != nil {
+	if err := row.Scan(&v.ID, &v.UserID, &v.ProductID, &v.ProductCode, &v.ListingID, &v.Kind, &v.Channel, &v.ChannelApp, &v.Quantity,
+		&v.ListAmountCents, &v.AmountCents, &v.RefundedCents, &v.Currency, &v.Status, &v.ChannelTxnID, &v.PaymentScene, &payload, &v.ClientPayloadExpiresAt, &v.IdempotencyKey,
+		&v.ClientPlatform, &v.ClientVersion, &v.ExpiresAt, &v.PaidAt, &v.ClosedAt, &v.PromotionID, &v.PromotionCode, &v.DiscountCents,
+		&v.CreatedAt, &v.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if payload != nil {
@@ -53,13 +54,15 @@ func (r *OrderRepository) Create(ctx context.Context, v *domain.Order) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
 		INSERT INTO orders (id, user_id, product_id, product_code, listing_id, channel, channel_app, quantity, list_amount_cents,
 			amount_cents, currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key,
-			client_platform, client_version, expires_at, paid_at, closed_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, now(), now())
+			client_platform, client_version, expires_at, paid_at, closed_at, kind, refunded_cents, promotion_id, promotion_code, discount_cents,
+			created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
+			NULLIF($25, '')::uuid, $26, $27, now(), now())
 		RETURNING created_at, updated_at`,
 		v.ID, v.UserID, v.ProductID, v.ProductCode, v.ListingID, v.Channel, v.ChannelApp, v.Quantity, v.ListAmountCents,
 		v.AmountCents, v.Currency, v.Status, v.ChannelTxnID, v.PaymentScene, payload, v.ClientPayloadExpiresAt, v.IdempotencyKey,
 		v.ClientPlatform, v.ClientVersion,
-		v.ExpiresAt, v.PaidAt, v.ClosedAt,
+		v.ExpiresAt, v.PaidAt, v.ClosedAt, v.Kind, v.RefundedCents, v.PromotionID, v.PromotionCode, v.DiscountCents,
 	).Scan(&v.CreatedAt, &v.UpdatedAt)
 	switch platformpg.UniqueViolation(err) {
 	case "uk_orders_user_id_idempotency_key":
@@ -163,15 +166,62 @@ func (r *OrderRepository) DueOrders(ctx context.Context, now time.Time, limit in
 	return items, nil
 }
 
-func (r *OrderRepository) HasPaid(ctx context.Context, userID, productID string) (bool, error) {
-	var ok bool
-	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		SELECT EXISTS(SELECT 1 FROM orders WHERE user_id = $1 AND product_id = $2 AND status = $3)`,
-		userID, productID, domain.OrderPaid).Scan(&ok)
+func (r *OrderRepository) AddRefunded(ctx context.Context, id string, cents int64) error {
+	tag, err := r.handle.Resolve(ctx).Exec(ctx, `UPDATE orders SET refunded_cents = refunded_cents + $2, updated_at = now() WHERE id = $1`, id, cents)
 	if err != nil {
-		return false, fmt.Errorf("postgres: order has paid: %w", err)
+		return fmt.Errorf("postgres: add refunded: %w", err)
 	}
-	return ok, nil
+	if tag.RowsAffected() == 0 {
+		return domain.ErrOrderNotFound
+	}
+	return nil
+}
+
+func (r *OrderRepository) CreateUpgrades(ctx context.Context, v []domain.OrderUpgrade) error {
+	q := r.handle.Resolve(ctx)
+	for i := range v {
+		u := &v[i]
+		if err := q.QueryRow(ctx, `
+			INSERT INTO order_upgrades (order_id, card_id, upgraded_id, from_product_id, window_start, window_end, periods, amount_cents, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now()) RETURNING created_at`,
+			u.OrderID, u.CardID, u.UpgradedID, u.FromProductID, u.WindowStart, u.WindowEnd, u.Periods, u.AmountCents).Scan(&u.CreatedAt); err != nil {
+			return fmt.Errorf("postgres: create order upgrade: %w", err)
+		}
+	}
+	return nil
+}
+
+func (r *OrderRepository) upgrades(ctx context.Context, query string, args ...any) ([]domain.OrderUpgrade, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT order_id, card_id, upgraded_id, from_product_id, window_start, window_end,
+		periods, amount_cents, created_at FROM order_upgrades `+query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list order upgrades: %w", err)
+	}
+	v, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.OrderUpgrade, error) {
+		var u domain.OrderUpgrade
+		err := row.Scan(&u.OrderID, &u.CardID, &u.UpgradedID, &u.FromProductID, &u.WindowStart, &u.WindowEnd, &u.Periods, &u.AmountCents, &u.CreatedAt)
+		return u, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list order upgrades: %w", err)
+	}
+	return v, nil
+}
+
+func (r *OrderRepository) Upgrades(ctx context.Context, orderID string) ([]domain.OrderUpgrade, error) {
+	return r.upgrades(ctx, `WHERE order_id = $1 ORDER BY card_id`, orderID)
+}
+
+func (r *OrderRepository) Dependents(ctx context.Context, upgradedID, cardID string) ([]domain.OrderUpgrade, error) {
+	return r.upgrades(ctx, `WHERE upgraded_id = $1 AND card_id = $2 ORDER BY order_id`, upgradedID, cardID)
+}
+
+func (r *OrderRepository) MoveUpgrades(ctx context.Context, cardID string, start, end time.Time) error {
+	if _, err := r.handle.Resolve(ctx).Exec(ctx, `UPDATE order_upgrades SET window_start = $2, window_end = $3 WHERE card_id = $1`,
+		cardID, start, end); err != nil {
+		return fmt.Errorf("postgres: move order upgrades: %w", err)
+	}
+	return nil
 }
 
 func (r *OrderRepository) PageByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Order, string, error) {

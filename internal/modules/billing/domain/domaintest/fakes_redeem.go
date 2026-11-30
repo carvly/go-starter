@@ -1,0 +1,114 @@
+package domaintest
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"app.local/internal/modules/billing/domain"
+)
+
+// ---- RedeemRepository ----
+
+func (f *Store) CreateRedeemBatch(_ context.Context, b *domain.RedeemBatch, hashes []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b.CreatedAt = f.now()
+	f.redeemBatches[b.ID] = clone(b)
+	for _, h := range hashes {
+		f.redeemCodes[h] = &domain.RedeemCode{Hash: h, BatchID: b.ID, Status: domain.RedeemCodeUnused}
+	}
+	return nil
+}
+
+func (f *Store) GetRedeemBatch(_ context.Context, id string) (*domain.RedeemBatch, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.redeemBatches[id]
+	if !ok {
+		return nil, domain.ErrRedeemBatchNotFound
+	}
+	return clone(b), nil
+}
+
+func (f *Store) ClaimRedeemCode(_ context.Context, hash, userID string, at time.Time) (*domain.RedeemCode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.redeemCodes[hash]
+	if !ok || c.Status != domain.RedeemCodeUnused {
+		return nil, domain.ErrRedeemCodeInvalid
+	}
+	c.Status, c.RedeemedBy, c.RedeemedAt = domain.RedeemCodeRedeemed, userID, &at
+	return clone(c), nil
+}
+
+func (f *Store) GetRedeemCode(_ context.Context, hash string) (*domain.RedeemCode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.redeemCodes[hash]
+	if !ok {
+		return nil, domain.ErrRedeemCodeInvalid
+	}
+	return clone(c), nil
+}
+
+func (f *Store) InsertRedeemClaim(_ context.Context, batchID, userID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	k := batchID + "|" + userID
+	if f.redeemClaims[k] {
+		return false, nil
+	}
+	f.redeemClaims[k] = true
+	return true, nil
+}
+
+func (f *Store) SetRedeemCodeAward(_ context.Context, hash, awardID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if c, ok := f.redeemCodes[hash]; ok {
+		c.AwardID = awardID
+	}
+	return nil
+}
+
+func (f *Store) VoidRedeemBatch(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	b, ok := f.redeemBatches[id]
+	if !ok {
+		return domain.ErrRedeemBatchNotFound
+	}
+	b.Status = domain.RedeemBatchVoided
+	for _, c := range f.redeemCodes {
+		if c.BatchID == id && c.Status == domain.RedeemCodeUnused {
+			c.Status = domain.RedeemCodeVoided
+		}
+	}
+	return nil
+}
+
+func (f *Store) VoidRedeemCode(_ context.Context, hash string) (*domain.RedeemCode, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.redeemCodes[hash]
+	if !ok {
+		return nil, domain.ErrRedeemCodeInvalid
+	}
+	before := clone(c)
+	c.Status = domain.RedeemCodeVoided
+	return before, nil
+}
+
+func (f *Store) RedeemedAwards(_ context.Context, batchID string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []string{}
+	for _, c := range f.redeemCodes {
+		if c.BatchID == batchID && c.AwardID != "" {
+			out = append(out, c.AwardID)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}

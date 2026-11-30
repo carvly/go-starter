@@ -119,10 +119,13 @@ func (s *Service) UpdateMe(ctx context.Context, id string, displayName, avatarUR
 	return v, nil
 }
 
-// DeleteMe 是账号注销（†，auth_time 已由中间件检查）：状态置 deleted、清空昵称
-// 头像、吊销全部会话、删除全部登录方式和微信 openid，并在同一事务里发布
+// DeleteMe 是账号注销（†，auth_time 已由中间件检查）：先做注销前置检查（checkDeletion，acknowledged 是用户确认过的
+// 事项），再把状态置 deleted、清空昵称头像、吊销全部会话、删除全部登录方式和微信 openid，并在同一事务里发布
 // user_deleted 让各模块清理数据。
-func (s *Service) DeleteMe(ctx context.Context, userID string) error {
+func (s *Service) DeleteMe(ctx context.Context, userID string, acknowledged []string) error {
+	if err := s.checkDeletion(ctx, userID, acknowledged); err != nil {
+		return err
+	}
 	return s.uow.Run(ctx, func(ctx context.Context) error {
 		if err := s.users.MarkDeleted(ctx, userID); err != nil {
 			return fmt.Errorf("delete me: %w", err)

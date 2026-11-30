@@ -21,31 +21,84 @@ func NewEntitlementRepository(handle *dbtx.Handle) *EntitlementRepository {
 
 func (r *EntitlementRepository) InsertSegment(ctx context.Context, v *domain.Segment) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO entitlement_segments (id, user_id, type, name, level, source_type, source_id, starts_at, ends_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now()) RETURNING created_at`,
-		v.ID, v.UserID, v.Type, v.Name, v.Level, v.SourceType, v.SourceID, v.StartsAt, v.EndsAt).Scan(&v.CreatedAt)
+		INSERT INTO entitlement_segments (id, user_id, type, name, level, source_type, source_id, product_id, card_id, starts_at, ends_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11, now()) RETURNING created_at`,
+		v.ID, v.UserID, v.Type, v.Name, v.Level, v.SourceType, v.SourceID, v.ProductID, v.CardID, v.StartsAt, v.EndsAt).Scan(&v.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: insert entitlement segment: %w", err)
 	}
 	return nil
 }
 
-func (r *EntitlementRepository) Segments(ctx context.Context, userID, typ, name string) ([]*domain.Segment, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		SELECT id, user_id, type, name, level, source_type, source_id, starts_at, ends_at, created_at FROM entitlement_segments
-		WHERE user_id = $1 AND type = $2 AND name = $3 ORDER BY starts_at, id`, userID, typ, name)
+// LockUser 用事务级 advisory lock：要排队的是"往链上接新的时段"，行锁锁不住还不存在的行。
+func (r *EntitlementRepository) LockUser(ctx context.Context, userID string) error {
+	if err := requireTx(ctx, r.handle); err != nil {
+		return err
+	}
+	if _, err := r.handle.Resolve(ctx).Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "billing:entitlements:"+userID); err != nil {
+		return fmt.Errorf("postgres: lock user entitlements: %w", err)
+	}
+	return nil
+}
+
+const segmentColumns = `id, user_id, type, name, level, source_type, source_id, product_id, coalesce(card_id::text, ''), starts_at, ends_at, created_at`
+
+func (r *EntitlementRepository) segments(ctx context.Context, query string, args ...any) ([]*domain.Segment, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list entitlement segments: %w", err)
 	}
 	v, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.Segment, error) {
 		var v domain.Segment
-		err := row.Scan(&v.ID, &v.UserID, &v.Type, &v.Name, &v.Level, &v.SourceType, &v.SourceID, &v.StartsAt, &v.EndsAt, &v.CreatedAt)
+		err := row.Scan(&v.ID, &v.UserID, &v.Type, &v.Name, &v.Level, &v.SourceType, &v.SourceID, &v.ProductID, &v.CardID, &v.StartsAt, &v.EndsAt, &v.CreatedAt)
 		return &v, err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list entitlement segments: %w", err)
 	}
 	return v, nil
+}
+
+func (r *EntitlementRepository) Segments(ctx context.Context, userID, typ, name string) ([]*domain.Segment, error) {
+	return r.segments(ctx, `SELECT `+segmentColumns+` FROM entitlement_segments
+		WHERE user_id = $1 AND type = $2 AND name = $3 ORDER BY starts_at, id`, userID, typ, name)
+}
+
+func (r *EntitlementRepository) SegmentsBySource(ctx context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.Segment, error) {
+	return r.segments(ctx, `SELECT `+segmentColumns+` FROM entitlement_segments
+		WHERE source_id = $2 AND source_type = $1 ORDER BY starts_at, id`, sourceType, sourceID)
+}
+
+func (r *EntitlementRepository) OwnedProducts(ctx context.Context, userID string, at time.Time) ([]string, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `
+		SELECT DISTINCT product_id::text FROM entitlement_segments WHERE user_id = $1 AND (ends_at IS NULL OR ends_at > $2) ORDER BY 1`, userID, at)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: owned products: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("postgres: owned products: %w", err)
+	}
+	return ids, nil
+}
+
+func (r *EntitlementRepository) PendingSegments(ctx context.Context, userID string, at time.Time) ([]*domain.Segment, error) {
+	return r.segments(ctx, `SELECT `+segmentColumns+` FROM entitlement_segments
+		WHERE user_id = $1 AND starts_at > $2 ORDER BY starts_at, id`, userID, at)
+}
+
+func (r *EntitlementRepository) EndSegment(ctx context.Context, id string, endsAt time.Time) error {
+	if _, err := r.handle.Resolve(ctx).Exec(ctx, `UPDATE entitlement_segments SET ends_at = $2 WHERE id = $1`, id, endsAt); err != nil {
+		return fmt.Errorf("postgres: end entitlement segment: %w", err)
+	}
+	return nil
+}
+
+func (r *EntitlementRepository) DeleteSegment(ctx context.Context, id string) error {
+	if _, err := r.handle.Resolve(ctx).Exec(ctx, `DELETE FROM entitlement_segments WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("postgres: delete entitlement segment: %w", err)
+	}
+	return nil
 }
 
 const stateColumns = `user_id, type, name, level, valid_until, version, updated_at`

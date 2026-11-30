@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -255,7 +256,7 @@ func TestDeleteMe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteMe(t.Context(), tokens.Session.UserID); err != nil {
+	if err := svc.DeleteMe(t.Context(), tokens.Session.UserID, nil); err != nil {
 		t.Fatal(err)
 	}
 	user, err := fakes.Users.GetByID(t.Context(), tokens.Session.UserID)
@@ -332,5 +333,53 @@ func TestRefresh_Logout(t *testing.T) {
 	}
 	if err := svc.Logout(t.Context(), "garbage"); err != nil {
 		t.Errorf("乱码登出应幂等：%v", err)
+	}
+}
+
+type guard []domain.DeletionBlocker
+
+func (g guard) DeletionBlockers(context.Context, string) ([]domain.DeletionBlocker, error) {
+	return g, nil
+}
+
+// 注销前置检查：可以确认的事项要在 acknowledged 里列出，不能确认的一律拒绝；被拒绝时什么也不改。
+func TestDeleteMe_Guards(t *testing.T) {
+	svc, fakes := newAccountService()
+	tokens, err := svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeChatMiniprogram, IP: "127.0.0.1"}, wechatIdentity("del-2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := tokens.Session.UserID
+	balance := domain.DeletionBlocker{Code: "billing_topup_balance", Message: "余额作废", Acknowledgeable: true}
+	svc.AddDeletionGuard(guard{balance})
+	bs, err := svc.DeletionBlockers(t.Context(), user)
+	if err != nil || len(bs) != 1 || bs[0] != balance {
+		t.Fatalf("事项：%+v %v", bs, err)
+	}
+	if err := svc.DeleteMe(t.Context(), user, nil); !errors.Is(err, domain.ErrDeletionBlocked) {
+		t.Fatalf("没确认：%v", err)
+	}
+	if u, _ := fakes.Users.GetByID(t.Context(), user); u.Status == domain.UserStatusDeleted || len(fakes.Publisher.UserDeleted) != 0 {
+		t.Fatal("被拒绝时什么也不改")
+	}
+
+	svc.AddDeletionGuard(guard{{Code: "store_subscription", Message: "先取消自动续费"}})
+	if err := svc.DeleteMe(t.Context(), user, []string{"billing_topup_balance", "store_subscription"}); !errors.Is(err, domain.ErrDeletionBlocked) {
+		t.Fatalf("不能确认的事项确认了也不行：%v", err)
+	}
+}
+
+func TestDeleteMe_AcknowledgedProceeds(t *testing.T) {
+	svc, fakes := newAccountService()
+	tokens, err := svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeChatMiniprogram, IP: "127.0.0.1"}, wechatIdentity("del-3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.AddDeletionGuard(guard{{Code: "billing_topup_balance", Message: "余额作废", Acknowledgeable: true}})
+	if err := svc.DeleteMe(t.Context(), tokens.Session.UserID, []string{"billing_topup_balance"}); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := fakes.Users.GetByID(t.Context(), tokens.Session.UserID); u.Status != domain.UserStatusDeleted {
+		t.Fatalf("确认后注销：%+v", u)
 	}
 }

@@ -391,16 +391,32 @@ func (h *Handler) RevokeMySession(c *echo.Context, id oapi.ID) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-// DeleteMe 注销账号（†）：吊销全部会话、删除登录方式和 openid、发布 user_deleted。
-func (h *Handler) DeleteMe(c *echo.Context) error {
+// DeleteMe 注销账号（†）：注销前置检查通过后吊销全部会话、删除登录方式和 openid、发布 user_deleted。
+func (h *Handler) DeleteMe(c *echo.Context, params oapi.DeleteMeParams) error {
 	s, err := httpserver.UserSessionFrom(c)
 	if err != nil {
 		return err
 	}
-	if err := h.service.DeleteMe(c.Request().Context(), s.UserID); err != nil {
+	if err := h.service.DeleteMe(c.Request().Context(), s.UserID, deref(params.Acknowledged)); err != nil {
 		return err
 	}
 	return c.NoContent(http.StatusNoContent)
+}
+
+func (h *Handler) ListMyDeletionBlockers(c *echo.Context) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	bs, err := h.service.DeletionBlockers(c.Request().Context(), s.UserID)
+	if err != nil {
+		return err
+	}
+	items := make([]oapi.DeletionBlocker, len(bs))
+	for i, b := range bs {
+		items[i] = oapi.DeletionBlocker{Code: b.Code, Message: b.Message, Acknowledgeable: b.Acknowledgeable}
+	}
+	return c.JSON(http.StatusOK, oapi.DeletionBlockerList{Items: items})
 }
 
 // checkBindingCookie 校验绑定 cookie：没有 cookie、或摘要和流程行里登记的不一致，

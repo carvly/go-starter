@@ -23,12 +23,12 @@ func NewCatalogRepository(handle *dbtx.Handle) *CatalogRepository {
 	return &CatalogRepository{handle: handle}
 }
 
-const productColumns = `id, code, kind, title, description, period, grants, purchase_requires, status, version, created_at, updated_at`
+const productColumns = `id, code, kind, title, description, period, grants, purchase_requires, trial, status, version, created_at, updated_at`
 
 func scanProduct(row pgx.CollectableRow) (*domain.Product, error) {
 	var v domain.Product
 	var grants, requires []byte
-	if err := row.Scan(&v.ID, &v.Code, &v.Kind, &v.Title, &v.Description, &v.Period, &grants, &requires, &v.Status, &v.Version, &v.CreatedAt, &v.UpdatedAt); err != nil {
+	if err := row.Scan(&v.ID, &v.Code, &v.Kind, &v.Title, &v.Description, &v.Period, &grants, &requires, &v.Trial, &v.Status, &v.Version, &v.CreatedAt, &v.UpdatedAt); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal(grants, &v.Grants); err != nil {
@@ -60,10 +60,10 @@ func (r *CatalogRepository) CreateProduct(ctx context.Context, v *domain.Product
 		return fmt.Errorf("postgres: create product: %w", err)
 	}
 	err = r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO products (id, code, kind, title, description, period, grants, purchase_requires, status, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now())
+		INSERT INTO products (id, code, kind, title, description, period, grants, purchase_requires, trial, status, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), now())
 		RETURNING created_at, updated_at`,
-		v.ID, v.Code, v.Kind, v.Title, v.Description, v.Period, grants, requires, v.Status, v.Version,
+		v.ID, v.Code, v.Kind, v.Title, v.Description, v.Period, grants, requires, v.Trial, v.Status, v.Version,
 	).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if platformpg.UniqueViolation(err) == "uk_products_code" {
 		return domain.ErrProductCodeTaken
@@ -82,10 +82,10 @@ func (r *CatalogRepository) UpdateProduct(ctx context.Context, v *domain.Product
 	q := r.handle.Resolve(ctx)
 	err = q.QueryRow(ctx, `
 		UPDATE products SET code = $3, kind = $4, title = $5, description = $6, period = $7, grants = $8,
-			purchase_requires = $9, status = $10, version = version + 1, updated_at = now()
+			purchase_requires = $9, trial = $11, status = $10, version = version + 1, updated_at = now()
 		WHERE id = $1 AND version = $2
 		RETURNING version, created_at, updated_at`,
-		v.ID, v.Version, v.Code, v.Kind, v.Title, v.Description, v.Period, grants, requires, v.Status,
+		v.ID, v.Version, v.Code, v.Kind, v.Title, v.Description, v.Period, grants, requires, v.Status, v.Trial,
 	).Scan(&v.Version, &v.CreatedAt, &v.UpdatedAt)
 	if platformpg.UniqueViolation(err) == "uk_products_code" {
 		return domain.ErrProductCodeTaken
@@ -107,7 +107,15 @@ func (r *CatalogRepository) UpdateProduct(ctx context.Context, v *domain.Product
 }
 
 func (r *CatalogRepository) GetProduct(ctx context.Context, id string) (*domain.Product, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+productColumns+` FROM products WHERE id = $1`, id)
+	return r.product(ctx, `WHERE id = $1`, id)
+}
+
+func (r *CatalogRepository) ProductByCode(ctx context.Context, code string) (*domain.Product, error) {
+	return r.product(ctx, `WHERE code = $1`, code)
+}
+
+func (r *CatalogRepository) product(ctx context.Context, where string, arg string) (*domain.Product, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+productColumns+` FROM products `+where, arg)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get product: %w", err)
 	}

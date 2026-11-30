@@ -18,6 +18,8 @@ type Service struct {
 	logger     *slog.Logger
 	cfg        Config
 	policy     SessionPolicy
+	// guards 是注销前置检查，启动时登记完，之后只读。
+	guards []DeletionGuard
 }
 
 func NewService(d Deps) *Service {

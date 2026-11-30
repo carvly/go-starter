@@ -1,6 +1,6 @@
 // Package alipay 是支付宝开放平台（老网关 gateway.do，公钥模式，RSA2）的协议实现：请求签名、同步响应和异步通知的验签、
-// 电脑网站 / 手机网站 / App 支付的支付串、查单、关单。只做协议，不认识订单和业务。不支持证书模式；支付接口只有老网关，
-// 所以查单、关单也走老网关，签名和验签只有一套。
+// 电脑网站 / 手机网站 / App 支付的支付串、查单、关单、退款和退款查询。只做协议，不认识订单和业务。不支持证书模式；支付
+// 接口只有老网关，所以查单、关单、退款也走老网关，签名和验签只有一套。
 package alipay
 
 import (
@@ -96,7 +96,8 @@ var (
 	ErrTradeNotExist = errors.New("alipay: trade does not exist")
 )
 
-var subCodeErrors = map[string]error{"ACQ.TRADE_NOT_EXIST": ErrTradeNotExist}
+// 退款查询的"交易不存在"是不带 ACQ. 前缀的 TRADE_NOT_EXIST。
+var subCodeErrors = map[string]error{"ACQ.TRADE_NOT_EXIST": ErrTradeNotExist, "TRADE_NOT_EXIST": ErrTradeNotExist}
 
 // APIError 是业务失败（code 不是 10000）或网关错误。只经 httpclient.Do 返回，前缀由它加。
 type APIError struct {
@@ -125,7 +126,7 @@ func (e *APIError) Is(target error) bool {
 	return ok && known == target
 }
 
-// call 调一个服务端接口（查单、关单）：公共参数和签名放在 URL 的查询串里，biz_content 放在表单请求体里；验证响应的签名
+// call 调一个服务端接口（查单、关单、退款）：公共参数和签名放在 URL 的查询串里，biz_content 放在表单请求体里；验证响应的签名
 // 后把 <method>_response 解码进 out。span 名是接口名（低基数）。
 func (c *Client) call(ctx context.Context, method string, biz any, out any) error {
 	params, err := c.signedParams(method, biz, "", "")

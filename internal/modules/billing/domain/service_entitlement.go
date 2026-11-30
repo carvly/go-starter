@@ -12,80 +12,124 @@ import (
 	"app.local/internal/modules/billing/events"
 )
 
-// fulfill 按商品的 grants 给来源的用户发放权益，必须在产生来源的同一个事务里调用（订单改为 paid）。发放只读商品的
+// fulfill 按商品的 grants 给来源的用户发放权益，必须在产生来源的同一个事务里调用（订单改为 paid、记下授予）。发放只读商品的
 // grants、来源的件数和时间，不读金额和优惠：权益只由商品决定。
-//
-// 订阅和月卡的档位、功能开关、周期额度用同一段时长：同档位首尾相接，不同档位并行。每张卡有自己的发放计划，从这张卡的开始
-// 时刻起算、在它结束时结束；计费周期是额度周期的整数倍（Product.validate），所以最后一个周期正好在卡结束时结束，接着的下一张
-// 卡从这一刻开始发，中间没有空档。
 func (s *Service) fulfill(ctx context.Context, src Source, p *Product) error {
 	now := s.now()
-	keys := entitlementKeys(p)
-	// 先按固定顺序锁住要碰的全部权益，再读时段、算起止时间：同一用户并发入账同档位的卡时，后一笔要看到前一笔的时段才能
-	// 接在它后面；固定顺序避免两件商品以相反顺序加锁而死锁。
-	for _, k := range keys {
-		if _, err := s.entitlements.LockState(ctx, src.UserID, k.typ, k.name); err != nil {
+	// 同一用户的发放和收回串行：并发入账同档位的卡时，后一笔要看到前一笔的时段才能接在它后面；收回重排还没开始的卡时，
+	// 也不能有新的卡同时接进链里。
+	if err := s.entitlements.LockUser(ctx, src.UserID); err != nil {
+		return err
+	}
+	if p.Kind.timed() {
+		if _, _, err := s.placeCard(ctx, src, p, nil, now); err != nil {
 			return err
 		}
 	}
-	start, end := now, (*time.Time)(nil)
-	if p.Kind.timed() {
-		group, level, _ := p.Tier()
-		var err error
-		if start, end, err = s.chainedWindow(ctx, src, EntitlementTier, group, level, p.Period, now); err != nil {
-			return fmt.Errorf("billing: product %s: %w", p.Code, err)
-		}
-	}
 	for _, g := range p.Grants {
-		switch g.Type {
-		case GrantTier:
-			if err := s.insertSegment(ctx, src, EntitlementTier, g.Group, g.Level, start, end); err != nil {
+		switch {
+		case g.Type == GrantFeature && g.Duration != "":
+			if err := s.placeFeature(ctx, src, p, g, now); err != nil {
 				return err
 			}
-		case GrantFeature:
-			fStart, fEnd := start, end
-			if g.Duration != "" {
-				var err error
-				if fStart, fEnd, err = s.chainedWindow(ctx, src, EntitlementFeature, g.Key, 1, g.Duration, now); err != nil {
-					return fmt.Errorf("billing: product %s feature %s: %w", p.Code, g.Key, err)
-				}
-			}
-			if err := s.insertSegment(ctx, src, EntitlementFeature, g.Key, 1, fStart, fEnd); err != nil {
+		case g.Type == GrantFeature && !p.Kind.timed():
+			if err := s.insertSegment(ctx, src, p, "", EntitlementFeature, g.Key, 1, now, nil); err != nil {
 				return err
 			}
-		case GrantQuota:
-			if g.Per != "" {
-				if err := s.startAllowance(ctx, src, g, start, *end, now); err != nil {
-					return err
-				}
-				continue
-			}
+		case g.Type == GrantQuota && g.Per == "":
 			if err := s.grantOneTimeQuota(ctx, src, g, now); err != nil {
 				return err
 			}
 		}
 	}
+	reason := events.ReasonPurchase
+	if src.Type == SourceAward {
+		reason = events.ReasonAward
+	}
+	return s.refreshEntitlements(ctx, src.UserID, entitlementKeys(p), reason)
+}
+
+// placeCard 把一张卡（订阅或月卡的一个计费周期 × 件数）接到链上：档位接在同档位的链上，同档位首尾相接、不同档位并行；
+// 每个功能开关接在同一功能的链上，周期额度跟着档位的时段。没有退款收回过时两条链的结束相同，一张卡的档位、功能开关和周期
+// 额度就是同一段时长；按退款策略只收回了一部分的卡（档位收回、功能保留）不再占档位链，后面的卡在档位链上前移，而在功能
+// 链上接在保留的功能之后，各条链都不重叠、不丢时长。每张卡有自己的发放计划，从这张卡的档位开始时刻起算、在它结束时结束；
+// 计费周期是额度周期的整数倍（Product.validate），所以最后一个周期正好在卡结束时结束，下一张卡从这一刻开始发，中间没有
+// 空档。keep 为空时发放商品的全部 grants；不为空时只重建其中仍然有效的部分（卡前移时，退款已经收回的部分不能复活）。
+// 返回这张卡在档位链上的起止。
+func (s *Service) placeCard(ctx context.Context, src Source, p *Product, keep *cardParts, now time.Time) (time.Time, time.Time, error) {
+	group, level, _ := p.Tier()
+	period, count := p.Period, src.Quantity
+	if src.Duration != "" {
+		period, count = src.Duration, 1
+	}
+	start, end, err := s.chainedWindow(ctx, src.UserID, EntitlementTier, group, level, period, count, now)
+	if err != nil {
+		return time.Time{}, time.Time{}, fmt.Errorf("billing: product %s: %w", p.Code, err)
+	}
+	for _, g := range p.Grants {
+		switch {
+		case g.Type == GrantTier && keep.has(EntitlementTier, g.Group):
+			err = s.insertSegment(ctx, src, p, "", EntitlementTier, g.Group, g.Level, start, end)
+		case g.Type == GrantFeature && keep.has(EntitlementFeature, g.Key):
+			var fs time.Time
+			var fe *time.Time
+			if fs, fe, err = s.chainedWindow(ctx, src.UserID, EntitlementFeature, g.Key, 1, period, count, now); err == nil {
+				err = s.insertSegment(ctx, src, p, "", EntitlementFeature, g.Key, 1, fs, fe)
+			}
+		case g.Type == GrantQuota && g.Per != "" && keep.hasQuota(g.Key):
+			err = s.startAllowance(ctx, src, g, start, *end, now)
+		}
+		if err != nil {
+			return time.Time{}, time.Time{}, err
+		}
+	}
+	return start, *end, nil
+}
+
+// cardParts 是一张还没开始的卡在前移前仍然有效的部分：哪些档位、功能开关的时段还在，哪些 key 的发放计划还在。
+type cardParts struct {
+	segments map[entitlementKey]bool
+	quota    map[string]bool
+}
+
+func (c *cardParts) has(typ, name string) bool {
+	return c == nil || c.segments[entitlementKey{typ, name}]
+}
+
+func (c *cardParts) hasQuota(key string) bool { return c == nil || c.quota[key] }
+
+// placeFeature 把消耗型商品上带时长的功能开关接到同一功能的链上。
+func (s *Service) placeFeature(ctx context.Context, src Source, p *Product, g Grant, now time.Time) error {
+	start, end, err := s.chainedWindow(ctx, src.UserID, EntitlementFeature, g.Key, 1, g.Duration, src.Quantity, now)
+	if err != nil {
+		return fmt.Errorf("billing: product %s feature %s: %w", p.Code, g.Key, err)
+	}
+	return s.insertSegment(ctx, src, p, "", EntitlementFeature, g.Key, 1, start, end)
+}
+
+// refreshEntitlements 按顺序重新计算一组权益的快照。
+func (s *Service) refreshEntitlements(ctx context.Context, userID string, keys []entitlementKey, reason string) error {
 	for _, k := range keys {
-		if err := s.refreshEntitlement(ctx, src.UserID, k.typ, k.name, events.ReasonPurchase); err != nil {
+		if err := s.refreshEntitlement(ctx, userID, k.typ, k.name, reason); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// chainedWindow 算一段带时长的权益的起止时间：接在同级已有时段之后（chainStart），时长是 period × 件数。调用方已经锁住
-// 这项权益（LockState），读到的时段包括并发入账已经提交的。
-func (s *Service) chainedWindow(ctx context.Context, src Source, typ, name string, level int, period string, now time.Time) (time.Time, *time.Time, error) {
+// chainedWindow 算一段带时长的权益的起止时间：接在同级已有时段之后（chainStart），时长是 period × count。调用方已经
+// LockUser，读到的时段包括并发入账已经提交的。
+func (s *Service) chainedWindow(ctx context.Context, userID, typ, name string, level int, period string, count int64, now time.Time) (time.Time, *time.Time, error) {
 	d, err := ParsePeriod(period)
 	if err != nil {
 		return time.Time{}, nil, fmt.Errorf("invalid period: %w", err)
 	}
-	segs, err := s.entitlements.Segments(ctx, src.UserID, typ, name)
+	segs, err := s.entitlements.Segments(ctx, userID, typ, name)
 	if err != nil {
 		return time.Time{}, nil, err
 	}
 	start := chainStart(segs, level, now)
-	end := d.AddTo(start, int(src.Quantity), s.cfg.Location)
+	end := d.AddTo(start, int(count), s.cfg.Location)
 	return start, &end, nil
 }
 
@@ -100,16 +144,22 @@ func entitlementKeys(p *Product) []entitlementKey {
 			keys = append(keys, entitlementKey{EntitlementFeature, g.Key})
 		}
 	}
+	return sortKeys(keys)
+}
+
+// sortKeys 按种类、名字排序、去重：快照按固定顺序加锁，两笔事务以相反顺序锁同一用户的两项权益时不会死锁。
+func sortKeys(keys []entitlementKey) []entitlementKey {
 	slices.SortFunc(keys, func(a, b entitlementKey) int { return cmp.Or(cmp.Compare(a.typ, b.typ), cmp.Compare(a.name, b.name)) })
 	return slices.Compact(keys)
 }
 
 type entitlementKey struct{ typ, name string }
 
-func (s *Service) insertSegment(ctx context.Context, src Source, typ, name string, level int, start time.Time, end *time.Time) error {
+// insertSegment 写一段时段；cardID 只对升级叠加的时段非空（它依附的卡）。
+func (s *Service) insertSegment(ctx context.Context, src Source, p *Product, cardID, typ, name string, level int, start time.Time, end *time.Time) error {
 	return s.entitlements.InsertSegment(ctx, &Segment{
 		ID: newID(), UserID: src.UserID, Type: typ, Name: name, Level: level,
-		SourceType: src.Type, SourceID: src.ID, StartsAt: start, EndsAt: end,
+		SourceType: src.Type, SourceID: src.ID, ProductID: p.ID, CardID: cardID, StartsAt: start, EndsAt: end,
 	})
 }
 
@@ -128,13 +178,18 @@ func (s *Service) startAllowance(ctx context.Context, src Source, g Grant, start
 	return s.issueAllowance(ctx, a.ID)
 }
 
+// grantOneTimeQuota 发一笔一次性额度：订单发商品声明的种类（加油包、充值），授予一律是 award，不算用户花钱买的。
 func (s *Service) grantOneTimeQuota(ctx context.Context, src Source, g Grant, now time.Time) error {
 	amount, ok := multiply(g.Amount, src.Quantity)
 	if !ok {
 		return fmt.Errorf("billing: quota amount overflows for %s %s", src.Type, src.ID)
 	}
+	kind := g.Kind
+	if src.Type == SourceAward {
+		kind = BucketAward
+	}
 	b := &Bucket{
-		ID: newID(), UserID: src.UserID, Key: g.Key, Kind: g.Kind,
+		ID: newID(), UserID: src.UserID, Key: g.Key, Kind: kind,
 		SourceType: src.Type, SourceID: src.ID,
 		Granted: amount, Remaining: amount, StartsAt: now,
 	}

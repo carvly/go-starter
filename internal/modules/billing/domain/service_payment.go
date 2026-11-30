@@ -66,7 +66,34 @@ func (s *Service) SyncOrder(ctx context.Context, orderID string) error {
 	if err != nil || st.State != PaymentPaid {
 		return err
 	}
-	return s.ConfirmPayment(ctx, o.Channel, o.ID, *st.Result)
+	return s.confirmQueried(ctx, o, *st.Result)
+}
+
+// confirmQueried 入账查单查到的支付。支付与订单不符、订单已被另一笔交易支付时不入账，记一条待处理后返回 nil：重新查单
+// 也不会变好，不让查单任务和关单扫描一直重试；重复支付的那笔要退款，不能因为下一次查单看到订单已付而悄悄消失。
+func (s *Service) confirmQueried(ctx context.Context, o *Order, r PaymentResult) error {
+	err := s.ConfirmPayment(ctx, o.Channel, o.ID, r)
+	kind := paymentIssueKind(err)
+	if kind == "" {
+		return err
+	}
+	return s.uow.Run(ctx, func(ctx context.Context) error {
+		return s.recordIssue(ctx, &Issue{
+			Kind: kind, DedupeKey: string(kind) + ":" + o.ID + ":" + r.ChannelTxnID, UserID: o.UserID, OrderID: o.ID,
+			Detail: err.Error(),
+		})
+	})
+}
+
+// paymentIssueKind 是入账错误对应的待处理种类：重复支付要退款，其余不符的要核对；不是这两类时返回空串。
+func paymentIssueKind(err error) IssueKind {
+	switch {
+	case errors.Is(err, ErrPaidByAnotherTransaction):
+		return IssueDuplicatePayment
+	case errors.Is(err, ErrPaymentMismatch), errors.Is(err, ErrChannelTxnTaken):
+		return IssuePaymentMismatch
+	}
+	return ""
 }
 
 // CloseExpiredOrders 处理过期的 pending 订单，由定时任务调用：先查单，已支付就入账；渠道里待支付的先在渠道关单（关单后
@@ -100,11 +127,18 @@ func (s *Service) closeExpired(ctx context.Context, o *Order) error {
 			return err
 		}
 		if paid != nil {
-			return s.ConfirmPayment(ctx, o.Channel, o.ID, *paid)
+			if err := s.confirmQueried(ctx, o, *paid); err != nil {
+				return err
+			}
 		}
 	}
-	_, err = s.orders.MarkClosed(ctx, o.ID, s.now())
-	return err
+	return s.uow.Run(ctx, func(ctx context.Context) error {
+		closed, err := s.orders.MarkClosed(ctx, o.ID, s.now())
+		if err != nil || !closed || o.PromotionID == "" {
+			return err
+		}
+		return s.promotions.ReleaseRedemption(ctx, o.ID)
+	})
 }
 
 // closeAtChannel 查单，渠道里待支付的再关单。返回非 nil 的支付表示订单其实已支付，应当入账而不是关单；渠道里没有这笔
@@ -165,12 +199,12 @@ func (s *Service) HandleChannelNotification(ctx context.Context, id string) erro
 		if err != nil || n.Status != NotificationPending {
 			return err
 		}
-		reason, err := s.applyNotification(ctx, n)
+		reason, kind, err := s.applyNotification(ctx, n)
 		if err != nil {
 			return err
 		}
 		if reason != "" {
-			return s.failNotification(ctx, n, reason)
+			return s.failNotification(ctx, n, kind, reason)
 		}
 		return s.notifications.FinishNotification(ctx, n.ID, NotificationDone, "", s.now())
 	})
@@ -187,39 +221,80 @@ func (s *Service) FailChannelNotification(ctx context.Context, id, reason string
 		if err != nil || n.Status != NotificationPending {
 			return err
 		}
-		return s.failNotification(ctx, n, reason)
+		return s.failNotification(ctx, n, IssueNotificationFailed, reason)
 	})
 }
 
-func (s *Service) failNotification(ctx context.Context, n *ChannelNotification, reason string) error {
-	s.log().ErrorContext(ctx, "billing: channel notification needs manual handling", slog.String("channel", n.Channel),
-		slog.String("channel_notification_id", n.ID), slog.String("reason", reason))
+// failNotification 把通知记为 failed，同时记一条待处理（后台从待处理列表处理，不用另看收件箱）。kind 是待处理的种类：
+// 重复支付记为 duplicate_payment（要退款），其余记为 notification_failed。
+func (s *Service) failNotification(ctx context.Context, n *ChannelNotification, kind IssueKind, reason string) error {
+	issue := &Issue{
+		Kind: kind, DedupeKey: string(kind) + ":" + n.ID, NotificationID: n.ID,
+		Detail: n.Channel + " notification " + n.Notification.NotificationID + ": " + reason,
+	}
+	if id, ok := ParseOrderNumber(n.Notification.OrderNumber); ok {
+		issue.OrderID = id
+	}
+	if err := s.recordIssue(ctx, issue); err != nil {
+		return err
+	}
 	return s.notifications.FinishNotification(ctx, n.ID, NotificationFailed, reason, s.now())
 }
 
-// applyNotification 把通知对齐到本地状态。返回非空的 reason 表示需要人工处理；返回错误表示稍后重试。
-func (s *Service) applyNotification(ctx context.Context, ev *ChannelNotification) (string, error) {
+// applyNotification 把通知对齐到本地状态。返回非空的 reason 表示需要人工处理（kind 是待处理的种类）；返回错误表示稍后重试。
+func (s *Service) applyNotification(ctx context.Context, ev *ChannelNotification) (string, IssueKind, error) {
 	n := ev.Notification
+	if n.RefundNumber != "" {
+		reason, err := s.applyRefundNotification(ctx, ev)
+		return reason, IssueNotificationFailed, err
+	}
 	if n.Payment == nil {
-		return "", nil
+		return "", "", nil
 	}
 	orderID, ok := ParseOrderNumber(n.OrderNumber)
 	if !ok {
-		return "order number " + n.OrderNumber + " is malformed", nil
+		return "order number " + n.OrderNumber + " is malformed", IssueNotificationFailed, nil
 	}
 	err := s.ConfirmPayment(ctx, ev.Channel, orderID, *n.Payment)
 	switch {
 	case err == nil:
-		return "", nil
+		return "", "", nil
 	case errors.Is(err, ErrOrderNotFound):
+		if s.now().Sub(ev.ReceivedAt) < NotificationOrphanTimeout {
+			return "", "", err
+		}
+		return "order " + n.OrderNumber + " not found", IssueNotificationFailed, nil
+	case errors.Is(err, ErrPaidByAnotherTransaction):
+		return err.Error(), IssueDuplicatePayment, nil
+	case errors.Is(err, ErrPaymentMismatch), errors.Is(err, ErrChannelTxnTaken):
+		return err.Error(), IssueNotificationFailed, nil
+	}
+	return "", "", err
+}
+
+// applyRefundNotification 把退款通知对齐到退款单：通知里有验过签的退款状态时直接对齐（与通知状态同一事务），没有时入队
+// 向渠道查询。找不到退款单时按找不到订单的方式重试，超时记为 failed。
+func (s *Service) applyRefundNotification(ctx context.Context, ev *ChannelNotification) (string, error) {
+	n := ev.Notification
+	id, ok := ParseOrderNumber(n.RefundNumber)
+	if !ok {
+		return "refund number " + n.RefundNumber + " is malformed", nil
+	}
+	r, err := s.refunds.GetRefund(ctx, id)
+	switch {
+	case errors.Is(err, ErrRefundNotFound):
 		if s.now().Sub(ev.ReceivedAt) < NotificationOrphanTimeout {
 			return "", err
 		}
-		return "order " + n.OrderNumber + " not found", nil
-	case errors.Is(err, ErrPaymentMismatch), errors.Is(err, ErrPaidByAnotherTransaction), errors.Is(err, ErrChannelTxnTaken):
-		return err.Error(), nil
+		return "refund " + n.RefundNumber + " not found", nil
+	case err != nil:
+		return "", err
+	case r.Channel != ev.Channel:
+		return "refund " + n.RefundNumber + " belongs to channel " + r.Channel, nil
+	case n.Refund == nil:
+		return "", s.publisher.EnqueueRefund(ctx, r.ID)
 	}
-	return "", err
+	return "", s.applyRefund(ctx, r.ID, *n.Refund)
 }
 
 // PurgeChannelNotifications 删除处理完超过 notificationRetention 的通知，由每日清理任务调用。返回删除的条数。

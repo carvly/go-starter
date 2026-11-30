@@ -1,0 +1,137 @@
+package domain_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"app.local/internal/modules/billing/domain"
+)
+
+func (e *env) redeemBatch(p *domain.Product, count int, oncePerUser bool) (*domain.RedeemBatch, []string) {
+	e.t.Helper()
+	b, codes, err := e.svc.CreateRedeemBatch(e.t.Context(), domain.RedeemBatchInput{
+		Name: "渠道卡密", Purpose: domain.RedeemDistribution, ProductID: p.ID, CodeCount: count, OncePerUser: oncePerUser, StaffID: newUser(),
+	})
+	if err != nil {
+		e.t.Fatalf("CreateRedeemBatch: %v", err)
+	}
+	return b, codes
+}
+
+// 兑换码兑换得到一份授予：权益与买了这个商品相同；输入忽略大小写、空格、连字符，O 当 0、I/L 当 1。一个码只能兑换一次：
+// 自己再兑换提示已兑换，别人兑换提示无效（不暴露码是否存在）。
+func TestRedeem_GrantsOnce(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	p := e.product(proMonthCard())
+	b, codes := e.redeemBatch(p, 2, false)
+	if len(codes) != 2 || len(codes[0]) != 19 || codes[0][4] != '-' {
+		t.Fatalf("XXXX-XXXX-XXXX-XXXX：%v", codes)
+	}
+	user, other := newUser(), newUser()
+	typed := strings.NewReplacer("-", " ", "0", "o", "1", "l").Replace(strings.ToLower(codes[0]))
+	a, err := e.svc.Redeem(ctx, user, typed, webClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Source != domain.AwardRedeem || a.SourceRef != b.ID || e.tier(user, "plan") != 2 {
+		t.Fatalf("兑换：%+v", a)
+	}
+	_, err = e.svc.Redeem(ctx, user, codes[0], webClient)
+	wantIs(t, err, domain.ErrRedeemCodeUsed)
+	_, err = e.svc.Redeem(ctx, other, codes[0], webClient)
+	wantIs(t, err, domain.ErrRedeemCodeInvalid)
+	_, err = e.svc.Redeem(ctx, other, "AAAA-BBBB-CCCC-DDDD", webClient)
+	wantIs(t, err, domain.ErrRedeemCodeInvalid)
+	_, err = e.svc.Redeem(ctx, other, "short", webClient)
+	wantIs(t, err, domain.ErrRedeemCodeInvalid)
+	_, err = e.svc.Redeem(ctx, other, codes[1], domain.ClientContext{Platform: "ios"})
+	wantIs(t, err, domain.ErrRedeemUnavailable)
+}
+
+// 每人限一个的批次：同一用户兑换第二个码失败（事务回滚后这个码仍然可用，由 Postgres 上的集成测试验证）。
+func TestRedeem_OncePerUser(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	_, codes := e.redeemBatch(e.product(proMonthCard()), 2, true)
+	user := newUser()
+	if _, err := e.svc.Redeem(ctx, user, codes[0], webClient); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.svc.Redeem(ctx, user, codes[1], webClient)
+	wantIs(t, err, domain.ErrRedeemLimitReached)
+}
+
+// 批次有效期外、作废后都不能兑换；作废时可以选择收回已兑换的授予。
+func TestRedeem_WindowAndVoid(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	p := e.product(proMonthCard())
+	start := e.clock.Add(time.Hour)
+	_, codes, err := e.svc.CreateRedeemBatch(ctx, domain.RedeemBatchInput{
+		Name: "活动", Purpose: domain.RedeemCampaign, ProductID: p.ID, CodeCount: 3, StartsAt: &start,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := newUser()
+	_, err = e.svc.Redeem(ctx, user, codes[0], webClient)
+	wantIs(t, err, domain.ErrRedeemCodeInvalid)
+	e.advance(2 * time.Hour)
+	if _, err := e.svc.Redeem(ctx, user, codes[0], webClient); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.svc.VoidRedeemCode(ctx, codes[1], false, newUser(), "泄露"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.svc.Redeem(ctx, newUser(), codes[1], webClient)
+	wantIs(t, err, domain.ErrRedeemCodeInvalid)
+
+	if err := e.svc.VoidRedeemCode(ctx, codes[0], true, newUser(), "退货"); err != nil {
+		t.Fatal(err)
+	}
+	if lvl := e.tier(user, "plan"); lvl != 0 {
+		t.Fatalf("作废已兑换的码并收回：%d", lvl)
+	}
+}
+
+func TestRedeem_VoidBatchRevokes(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	b, codes := e.redeemBatch(e.product(proMonthCard()), 2, false)
+	user := newUser()
+	if _, err := e.svc.Redeem(ctx, user, codes[0], webClient); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.VoidRedeemBatch(ctx, b.ID, true, newUser(), "渠道违约"); err != nil {
+		t.Fatal(err)
+	}
+	if lvl := e.tier(user, "plan"); lvl != 0 {
+		t.Fatalf("收回已兑换的：%d", lvl)
+	}
+	_, err := e.svc.Redeem(ctx, newUser(), codes[1], webClient)
+	wantIs(t, err, domain.ErrRedeemCodeInvalid)
+	got, err := e.svc.GetRedeemBatch(ctx, b.ID)
+	if err != nil || got.Status != domain.RedeemBatchVoided {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestRedeem_BatchValidation(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	p := e.product(proMonthCard())
+	for name, in := range map[string]domain.RedeemBatchInput{
+		"没有名称":   {Purpose: domain.RedeemCampaign, ProductID: p.ID, CodeCount: 1},
+		"用途不合法":  {Name: "x", Purpose: "gift", ProductID: p.ID, CodeCount: 1},
+		"数量超过上限": {Name: "x", Purpose: domain.RedeemCampaign, ProductID: p.ID, CodeCount: 10001},
+		"结算价缺币种": {Name: "x", Purpose: domain.RedeemCampaign, ProductID: p.ID, CodeCount: 1, SettlePriceCents: 100},
+	} {
+		_, _, err := e.svc.CreateRedeemBatch(ctx, in)
+		if err == nil {
+			t.Errorf("%s：应当拒绝", name)
+		}
+	}
+}

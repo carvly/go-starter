@@ -30,19 +30,35 @@ type payment struct {
 	PaidAt       time.Time `json:"paid_at"`
 }
 
+// refund 是 channel_notifications.refund 的 JSON 形式。
+type refund struct {
+	State           domain.ChannelRefundState `json:"state"`
+	ChannelRefundID string                    `json:"channel_refund_id"`
+	AmountCents     int64                     `json:"amount_cents"`
+	SucceededAt     *time.Time                `json:"succeeded_at,omitempty"`
+	Reason          string                    `json:"reason"`
+}
+
 func (r *ChannelNotificationRepository) InsertNotification(ctx context.Context, v *domain.ChannelNotification) (bool, error) {
-	var data []byte
+	var data, refundData []byte
 	if p := v.Notification.Payment; p != nil {
 		var err error
 		if data, err = json.Marshal(payment{ChannelTxnID: p.ChannelTxnID, AmountCents: p.AmountCents, Currency: p.Currency, PaidAt: p.PaidAt}); err != nil {
 			return false, fmt.Errorf("postgres: insert channel notification: %w", err)
 		}
 	}
+	if x := v.Notification.Refund; x != nil {
+		var err error
+		if refundData, err = json.Marshal(refund{State: x.State, ChannelRefundID: x.ChannelRefundID, AmountCents: x.AmountCents, SucceededAt: x.SucceededAt, Reason: x.Reason}); err != nil {
+			return false, fmt.Errorf("postgres: insert channel notification: %w", err)
+		}
+	}
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
-		INSERT INTO channel_notifications (id, channel, notification_id, order_number, payment, status, error, received_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO channel_notifications (id, channel, notification_id, order_number, payment, refund_number, refund, status, error, received_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (channel, notification_id) DO NOTHING`,
-		v.ID, v.Channel, v.Notification.NotificationID, v.Notification.OrderNumber, data, v.Status, v.Error, v.ReceivedAt)
+		v.ID, v.Channel, v.Notification.NotificationID, v.Notification.OrderNumber, data, v.Notification.RefundNumber, refundData,
+		v.Status, v.Error, v.ReceivedAt)
 	if err != nil {
 		return false, fmt.Errorf("postgres: insert channel notification: %w", err)
 	}
@@ -54,11 +70,12 @@ func (r *ChannelNotificationRepository) LockNotification(ctx context.Context, id
 		return nil, err
 	}
 	var v domain.ChannelNotification
-	var data []byte
+	var data, refundData []byte
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		SELECT id, channel, notification_id, order_number, payment, status, error, received_at, processed_at
+		SELECT id, channel, notification_id, order_number, payment, refund_number, refund, status, error, received_at, processed_at
 		FROM channel_notifications WHERE id = $1 FOR UPDATE`, id).
-		Scan(&v.ID, &v.Channel, &v.Notification.NotificationID, &v.Notification.OrderNumber, &data, &v.Status, &v.Error, &v.ReceivedAt, &v.ProcessedAt)
+		Scan(&v.ID, &v.Channel, &v.Notification.NotificationID, &v.Notification.OrderNumber, &data, &v.Notification.RefundNumber, &refundData,
+			&v.Status, &v.Error, &v.ReceivedAt, &v.ProcessedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrChannelNotificationNotFound
 	}
@@ -71,6 +88,13 @@ func (r *ChannelNotificationRepository) LockNotification(ctx context.Context, id
 			return nil, fmt.Errorf("postgres: decode payment of channel notification %s: %w", id, err)
 		}
 		v.Notification.Payment = &domain.PaymentResult{ChannelTxnID: p.ChannelTxnID, AmountCents: p.AmountCents, Currency: p.Currency, PaidAt: p.PaidAt}
+	}
+	if refundData != nil {
+		var x refund
+		if err := json.Unmarshal(refundData, &x); err != nil {
+			return nil, fmt.Errorf("postgres: decode refund of channel notification %s: %w", id, err)
+		}
+		v.Notification.Refund = &domain.ChannelRefund{State: x.State, ChannelRefundID: x.ChannelRefundID, AmountCents: x.AmountCents, SucceededAt: x.SucceededAt, Reason: x.Reason}
 	}
 	return &v, nil
 }

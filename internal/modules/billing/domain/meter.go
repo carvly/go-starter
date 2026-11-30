@@ -8,7 +8,7 @@ import (
 	"app.local/internal/kit/errs"
 )
 
-// Meter 是计量项：业务模块只上报用了多少（计量项 + 数量），值多少点由 billing 按费率计算，调价不用改业务代码。
+// Meter 是计量项：业务模块只上报用了多少（计量项 + 数量），扣多少额度由 billing 按费率计算，调价不用改业务代码。
 type Meter struct {
 	// Code 发布后不能改，业务模块的用量事件按它上报，如 chat_tokens。
 	Code string
@@ -48,8 +48,8 @@ func (m *Meter) validate() error {
 	return nil
 }
 
-// Rate 是计量项的一个费率版本：每 PerUnits 个单位扣 Credits 点。只追加不修改：调价就是新增一条 EffectiveFrom 在
-// 未来的费率，已扣的用量不重算。
+// Rate 是计量项的一个费率版本：每 PerUnits 个单位扣减 Credits 额度。只追加不修改：调价就是新增一条 EffectiveFrom
+// 在未来的费率，已扣的用量不重算。
 type Rate struct {
 	ID        string
 	MeterCode string
@@ -64,7 +64,7 @@ type Rate struct {
 func (r *Rate) validate() error {
 	switch {
 	case r.Credits < 0 || r.Credits > 1_000_000_000:
-		return invalidMeter("每次扣的点数要在 0 到 10 亿之间")
+		return invalidMeter("每次扣减的额度要在 0 到 10 亿之间")
 	case r.PerUnits < 1 || r.PerUnits > 1_000_000_000:
 		return invalidMeter("计价单位数要在 1 到 10 亿之间")
 	case r.TierLevel != nil && (*r.TierLevel < 1 || *r.TierLevel > 1000):
@@ -73,7 +73,7 @@ func (r *Rate) validate() error {
 	return nil
 }
 
-// price 是 quantity 个单位值多少点：⌈quantity × Credits / PerUnits⌉。每笔用量单独向上取整，不跨用量累计小数，
+// price 是 quantity 个单位扣多少额度：⌈quantity × Credits / PerUnits⌉。每笔用量单独向上取整，不跨用量累计小数，
 // 每笔扣减都能独立复算。结果超出 int64 时返回 false。
 func (r *Rate) price(quantity int64) (int64, bool) {
 	hi, lo := bits.Mul64(uint64(quantity), uint64(r.Credits))

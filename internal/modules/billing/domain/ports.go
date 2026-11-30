@@ -28,6 +28,8 @@ type CatalogRepository interface {
 	// 版本不是最新返回 ErrProductConflict。
 	UpdateProduct(ctx context.Context, v *Product) error
 	GetProduct(ctx context.Context, id string) (*Product, error)
+	// ProductByCode 不存在返回 ErrProductNotFound。
+	ProductByCode(ctx context.Context, code string) (*Product, error)
 	// ProductsByIDs 里不存在的 ID 不出现在结果中。
 	ProductsByIDs(ctx context.Context, ids []string) ([]*Product, error)
 	ListProducts(ctx context.Context, f ProductFilter, s page.Sort, p page.Request) (page.Result[*Product], error)
@@ -74,10 +76,113 @@ type OrderRepository interface {
 	MarkClosed(ctx context.Context, id string, closedAt time.Time) (bool, error)
 	// DueOrders 是 ExpiresAt 已到的 pending 订单，按 ExpiresAt 排序，最多 limit 条。
 	DueOrders(ctx context.Context, now time.Time, limit int) ([]*Order, error)
-	// HasPaid 报告用户有没有这个商品的已付订单（买断商品不能重复买）。接入退款时要排除全额退款的订单，否则退款后再也买不了。
-	HasPaid(ctx context.Context, userID, productID string) (bool, error)
+	// AddRefunded 把退款成功的金额累加到订单的已退金额。
+	AddRefunded(ctx context.Context, id string, cents int64) error
+	// CreateUpgrades 写入升级订单的依赖，与订单在同一个事务里。
+	CreateUpgrades(ctx context.Context, v []OrderUpgrade) error
+	// Upgrades 是一笔升级订单的全部依赖，按 card_id 排序。
+	Upgrades(ctx context.Context, orderID string) ([]OrderUpgrade, error)
+	// Dependents 是直接依赖 upgradedID 在 cardID 这张卡上那一段的升级，按 order_id 排序。
+	Dependents(ctx context.Context, upgradedID, cardID string) ([]OrderUpgrade, error)
+	// MoveUpgrades 把依附在这张卡上的全部升级的窗口改为这张卡新的起止（卡前移时）。
+	MoveUpgrades(ctx context.Context, cardID string, start, end time.Time) error
 	// PageByUser 按 created_at、id 倒序分页；cursor 非法返回 ErrInvalidCursor。
 	PageByUser(ctx context.Context, userID, cursor string, limit int) (items []*Order, nextCursor string, err error)
+}
+
+// RefundRepository 管 refunds。
+type RefundRepository interface {
+	// CreateRefund 时同一订单的 Idempotency-Key 已被使用返回 ErrRefundKeyTaken。
+	CreateRefund(ctx context.Context, v *Refund) error
+	// GetRefund 不存在返回 ErrRefundNotFound。
+	GetRefund(ctx context.Context, id string) (*Refund, error)
+	// LockRefund 读出退款并加行锁，必须在事务里调用；不存在返回 ErrRefundNotFound。
+	LockRefund(ctx context.Context, id string) (*Refund, error)
+	// RefundByKey 不存在返回 ErrRefundNotFound。
+	RefundByKey(ctx context.Context, orderID, key string) (*Refund, error)
+	// RefundsByOrder 是订单的全部退款，按创建先后排序。
+	RefundsByOrder(ctx context.Context, orderID string) ([]*Refund, error)
+	// SaveRefund 保存状态、渠道退款单号、原因和成功时间。
+	SaveRefund(ctx context.Context, v *Refund) error
+	// DueRefunds 是还没有结果（pending、abnormal）、updated_at 不晚于 before 的退款 ID，按 updated_at 排序，最多 limit 个。
+	DueRefunds(ctx context.Context, before time.Time, limit int) ([]string, error)
+}
+
+// IssueRepository 管 payment_issues（待处理记录）。
+type IssueRepository interface {
+	// RecordIssue 时同一个 DedupeKey 已有记录返回 false，不报错：同一个问题只记一条。
+	RecordIssue(ctx context.Context, v *Issue) (bool, error)
+	// ResolveIssue 把 open 的记录标记为已处理；不存在或已处理返回 ErrIssueNotFound。
+	ResolveIssue(ctx context.Context, id, staffID, resolution string, at time.Time) error
+	// PageIssues 按 created_at、id 倒序分页，status 为空表示不限；cursor 非法返回 ErrInvalidCursor。
+	PageIssues(ctx context.Context, status IssueStatus, cursor string, limit int) (items []*Issue, nextCursor string, err error)
+}
+
+// AwardRepository 管 awards。
+type AwardRepository interface {
+	// CreateAward 时同一用户在同一档位组已经试用过返回 ErrTrialUsed。
+	CreateAward(ctx context.Context, v *Award) error
+	// GetAward 不存在返回 ErrAwardNotFound。
+	GetAward(ctx context.Context, id string) (*Award, error)
+	// LockAward 读出授予并加行锁，必须在事务里调用；不存在返回 ErrAwardNotFound。
+	LockAward(ctx context.Context, id string) (*Award, error)
+	// RevokeAward 记下收回的时间、员工和原因。
+	RevokeAward(ctx context.Context, id string, at time.Time, staffID, reason string) error
+	// TrialGroups 是用户试用过的档位组。
+	TrialGroups(ctx context.Context, userID string) ([]string, error)
+	// PageAwardsByUser 按 created_at、id 倒序分页；cursor 非法返回 ErrInvalidCursor。
+	PageAwardsByUser(ctx context.Context, userID, cursor string, limit int) (items []*Award, nextCursor string, err error)
+}
+
+// RedeemRepository 管 redeem_batches、redeem_codes、redeem_claims。
+type RedeemRepository interface {
+	// CreateRedeemBatch 写入批次和它的全部码（规范化后的哈希），在一个事务里。
+	CreateRedeemBatch(ctx context.Context, b *RedeemBatch, hashes []string) error
+	// GetRedeemBatch 不存在返回 ErrRedeemBatchNotFound。
+	GetRedeemBatch(ctx context.Context, id string) (*RedeemBatch, error)
+	// ClaimRedeemCode 把未兑换的码标记为被 userID 在 at 兑换（同一条 SQL 判断状态，并发兑换只有一个成功），返回码；
+	// 码不存在或不是 unused 返回 ErrRedeemCodeInvalid。
+	ClaimRedeemCode(ctx context.Context, hash, userID string, at time.Time) (*RedeemCode, error)
+	// GetRedeemCode 不存在返回 ErrRedeemCodeInvalid。
+	GetRedeemCode(ctx context.Context, hash string) (*RedeemCode, error)
+	// InsertRedeemClaim 记下用户兑换过这一批，已经兑换过返回 false。
+	InsertRedeemClaim(ctx context.Context, batchID, userID string) (bool, error)
+	// SetRedeemCodeAward 记下兑换产生的授予。
+	SetRedeemCodeAward(ctx context.Context, hash, awardID string) error
+	// VoidRedeemBatch 把批次和其中没兑换的码作废；不存在返回 ErrRedeemBatchNotFound。
+	VoidRedeemBatch(ctx context.Context, id string) error
+	// VoidRedeemCode 作废一个码（没兑换的、已兑换的都可以），返回作废前的码；不存在返回 ErrRedeemCodeInvalid。
+	VoidRedeemCode(ctx context.Context, hash string) (*RedeemCode, error)
+	// RedeemedAwards 是这一批已兑换的码产生的授予 ID，按 ID 排序。
+	RedeemedAwards(ctx context.Context, batchID string) ([]string, error)
+}
+
+// PromotionRepository 管 promotions、promotion_redemptions。
+type PromotionRepository interface {
+	// CreatePromotion 时优惠码已被使用返回 ErrPromotionCodeTaken。
+	CreatePromotion(ctx context.Context, v *Promotion) error
+	// UpdatePromotion 是乐观锁更新（不改 Used）：不存在返回 ErrPromotionNotFound，版本不是最新返回 ErrPromotionConflict，
+	// 优惠码已被使用返回 ErrPromotionCodeTaken。
+	UpdatePromotion(ctx context.Context, v *Promotion) error
+	// GetPromotion 不存在返回 ErrPromotionNotFound。
+	GetPromotion(ctx context.Context, id string) (*Promotion, error)
+	// PromotionByCode 按规范化的优惠码找，不存在返回 ErrPromotionNotFound。
+	PromotionByCode(ctx context.Context, code string) (*Promotion, error)
+	// AutoPromotions 是 active、不需要优惠码的优惠，按创建先后排序。
+	AutoPromotions(ctx context.Context) ([]*Promotion, error)
+	// ListPromotions 是全部优惠（后台），按创建时间倒序。
+	ListPromotions(ctx context.Context) ([]*Promotion, error)
+	// UsedPromotions 是用户占用着（预占或已核销）的优惠 ID，去重。
+	UsedPromotions(ctx context.Context, userID string) ([]string, error)
+	// ReservePromotion 为订单预占一次优惠，必须在事务里调用：名额用条件更新判断（used < total_limit），用完返回
+	// ErrPromotionExhausted；每人一次的优惠这个用户已经占用着返回 ErrPromotionUsed（部分唯一索引保证）。
+	ReservePromotion(ctx context.Context, r *Redemption, totalLimit int64) error
+	// ReleaseRedemption 释放订单预占的优惠（关单、不发放时），名额还回去；没有预占的什么也不做。
+	ReleaseRedemption(ctx context.Context, orderID string) error
+	// ConsumeRedemption 核销订单的优惠（入账时），返回核销的占用（带下单时的赠送快照），必须在事务里调用。已经释放的（关单
+	// 后才收到支付）重新占用名额，不看上限：钱已经按优惠价收了；但每人一次的优惠这个用户已经用在别的订单上时不再核销，返回
+	// nil。没有占用或已经核销过的也返回 nil。
+	ConsumeRedemption(ctx context.Context, orderID string) (*Redemption, error)
 }
 
 // ChannelNotificationRepository 管 channel_notifications（渠道通知收件箱）。
@@ -94,9 +199,20 @@ type ChannelNotificationRepository interface {
 
 // EntitlementRepository 管 entitlement_segments、entitlement_states。
 type EntitlementRepository interface {
+	// LockUser 在事务里锁住用户的时段：同一用户的发放和收回串行执行。用 advisory lock，锁得住还不存在的时段。
+	LockUser(ctx context.Context, userID string) error
 	InsertSegment(ctx context.Context, v *Segment) error
 	// Segments 是用户在某个档位组或功能开关上的全部时段。
 	Segments(ctx context.Context, userID, typ, name string) ([]*Segment, error)
+	// SegmentsBySource 是一个来源写的全部时段。
+	SegmentsBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*Segment, error)
+	// OwnedProducts 是用户在 at 仍然有效或还没开始的时段（ends_at 为空或晚于 at）来自的商品 ID，去重。
+	OwnedProducts(ctx context.Context, userID string, at time.Time) ([]string, error)
+	// PendingSegments 是用户在 at 还没开始（starts_at 晚于 at）的全部时段，按 starts_at、id 排序：同一条链上就是接上的先后。
+	PendingSegments(ctx context.Context, userID string, at time.Time) ([]*Segment, error)
+	// EndSegment 把时段的结束时间改为 endsAt。
+	EndSegment(ctx context.Context, id string, endsAt time.Time) error
+	DeleteSegment(ctx context.Context, id string) error
 	// LockState 读出快照并加行锁，没有时先建一行（级别 0、版本 0）。必须在事务里调用：同一用户同一权益的重新计算排队执行。
 	LockState(ctx context.Context, userID, typ, name string) (*EntitlementState, error)
 	// SaveState 保存 LockState 读出的快照；快照不存在时报错。
@@ -109,7 +225,7 @@ type EntitlementRepository interface {
 
 // QuotaRepository 管 quota_allowances、quota_buckets、quota_usages、quota_allocations、quota_debts。
 type QuotaRepository interface {
-	// LockAccount 在事务里锁住 (用户, 额度 key)：同一个账户的扣减、入账、欠额抵扣串行执行。
+	// LockAccount 在事务里锁住 (用户, 额度 key)：同一个 (用户, 额度 key) 的扣减、入账、欠额抵扣串行执行。
 	LockAccount(ctx context.Context, userID, key string) error
 
 	CreateAllowance(ctx context.Context, v *Allowance) error
@@ -119,14 +235,22 @@ type QuotaRepository interface {
 	SaveAllowance(ctx context.Context, v *Allowance) error
 	// DueAllowances 是有周期到期要发的计划 ID，最多 limit 个。
 	DueAllowances(ctx context.Context, now time.Time, limit int) ([]string, error)
+	// AllowancesBySource 是一个来源的全部发放计划，按 ID 排序、加行锁；必须在事务里调用。
+	AllowancesBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*Allowance, error)
+	DeleteAllowance(ctx context.Context, id string) error
 
 	// InsertBucket 时同一计划同一周期已发过返回 false，不报错。
 	InsertBucket(ctx context.Context, v *Bucket) (bool, error)
 	// UsableBuckets 是发生在 at 的用量能扣的桶（见 Bucket.usableAt），加行锁；必须在事务里调用，调用方已经 LockAccount。
 	UsableBuckets(ctx context.Context, userID, key string, at time.Time) ([]*Bucket, error)
 	SetBucketRemaining(ctx context.Context, id string, remaining int64) error
-	// Buckets 是用户在 now 还可能有余额的桶（未回收、未到期、剩余大于 0），全部 key。
+	// Buckets 是用户在 now 还可能有余额的桶（未收回、未到期、剩余大于 0），全部 key。
 	Buckets(ctx context.Context, userID string, now time.Time) ([]*Bucket, error)
+	// BucketsBySources 是这些来源发放的全部桶（含已收回、已到期、已用完的），按 ID 排序、加行锁；必须在事务里调用，
+	// 调用方已经 LockAccount。
+	BucketsBySources(ctx context.Context, sourceType SourceType, sourceIDs []string) ([]*Bucket, error)
+	// RevokeBucket 把桶标记为在 at 收回，剩余量原样保留（收回了多少）。
+	RevokeBucket(ctx context.Context, id string, at time.Time) error
 
 	// InsertUsage 时 UsageID 已存在返回 false，不报错：重复投递只扣一次。
 	InsertUsage(ctx context.Context, v *Usage) (bool, error)
@@ -162,6 +286,8 @@ type Publisher interface {
 	EnqueueChannelNotification(ctx context.Context, id string) error
 	// EnqueueOrderSync 入队查一次单；同一订单短时间内重复入队只执行一次。
 	EnqueueOrderSync(ctx context.Context, orderID string) error
+	// EnqueueRefund 入队向渠道发起或对齐一笔退款（Service.ProcessRefund）；同一退款短时间内重复入队只执行一次。
+	EnqueueRefund(ctx context.Context, refundID string) error
 }
 
 // Deps 是 Service 的全部依赖，由 module.go 组装。
@@ -169,6 +295,11 @@ type Deps struct {
 	Catalog       CatalogRepository
 	Meters        MeterRepository
 	Orders        OrderRepository
+	Refunds       RefundRepository
+	Issues        IssueRepository
+	Awards        AwardRepository
+	Redeem        RedeemRepository
+	Promotions    PromotionRepository
 	Notifications ChannelNotificationRepository
 	Entitlements  EntitlementRepository
 	Quota         QuotaRepository
@@ -191,4 +322,6 @@ type Config struct {
 	OrderTTL time.Duration
 	// DefaultChannels 是客户端没有声明支付渠道时，各平台默认的渠道；不在其中的平台用全部已启用的渠道。
 	DefaultChannels map[string][]string
+	// RedeemPlatforms 是能用兑换码的端（X-Client-Platform）。
+	RedeemPlatforms []string
 }

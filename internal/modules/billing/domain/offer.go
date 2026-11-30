@@ -14,8 +14,8 @@ const (
 	RelationDowngrade = "downgrade"
 )
 
-// Offer 是一个上架项此刻对某个用户、某个客户端的报价。商品列表和下单都由 Service.offer 算出，判断只有这一处；
-// 以后的升级补差价也加在这里。
+// Offer 是一个上架项此刻对某个用户、某个客户端的报价：能不能买、相对当前档位的关系、升级补差价和自动适用的优惠。
+// 商品列表和下单都由 Service.offer 算出，判断只有这一处。
 type Offer struct {
 	Listing *Listing
 	Product *Product
@@ -29,11 +29,23 @@ type Offer struct {
 	// Level、Relation 只对订阅和月卡有值：商品的档位级别，和它相对用户当前档位的关系。
 	Level    int
 	Relation string
+	// Upgrade 只在 relation=upgrade 并且能补差价时有值：按币种给出补差价的报价，下单时用这个币种就是升级订单（金额是差价），
+	// 没有报价的币种按普通购买（新卡与当前档位并行）。
+	Upgrade map[string]*UpgradeQuote
+	// Promotion 是按币种自动适用的优惠（不含有升级报价的币种），下单时没有输入优惠码就用它。
+	Promotion map[string]*PromotionQuote
 }
 
 // holdings 是用户当前持有的权益，一次读出，计算多个上架项的报价时共用。
 type holdings struct {
 	tiers map[string]Entitlement
+	// owned 是有仍然有效的时段来自它的商品：买断商品是否已拥有按它判断（退款截断后自然不再拥有）。
+	owned map[string]bool
+	// units 是每个档位组里当前有效级别的全部时段（含还没开始的续卡），也就是升级要升的那些卡，按档位组懒加载。
+	units map[string][]upgradeUnit
+	// autos、used 是自动适用的优惠和用户占用着的优惠，懒加载。
+	autos []*Promotion
+	used  map[string]bool
 }
 
 func (s *Service) holdings(ctx context.Context, userID string) (*holdings, error) {
@@ -41,18 +53,25 @@ func (s *Service) holdings(ctx context.Context, userID string) (*holdings, error
 	if err != nil {
 		return nil, err
 	}
-	h := &holdings{tiers: map[string]Entitlement{}}
+	h := &holdings{tiers: map[string]Entitlement{}, owned: map[string]bool{}, units: map[string][]upgradeUnit{}}
 	for _, e := range es {
 		if e.Type == EntitlementTier {
 			h.tiers[e.Name] = e
 		}
+	}
+	owned, err := s.entitlements.OwnedProducts(ctx, userID, s.now())
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range owned {
+		h.owned[id] = true
 	}
 	return h, nil
 }
 
 // offer 算出上架项的报价。可买的条件：商品已发布、上架项对客户端可见、渠道在客户端可用的渠道里并且已启用、渠道能卖
 // 这类商品、iOS 端不用我方发起的支付。资格：不是比当前有效档位低的档位商品（降级），满足 purchase_requires 要求的档位，
-// 买断商品没有已付的订单。
+// 买断商品还没有拥有。比当前档位高的月卡在能补差价时给出升级报价（upgradeQuotes）；其余币种给出自动适用的优惠。
 func (s *Service) offer(ctx context.Context, userID string, l *Listing, p *Product, client ClientContext, h *holdings, now time.Time) (Offer, error) {
 	o := Offer{Listing: l, Product: p}
 	if group, level, ok := p.Tier(); ok {
@@ -94,15 +113,22 @@ func (s *Service) offer(ctx context.Context, userID string, l *Listing, p *Produ
 		o.Ineligible = ErrNotEligible
 		return o, nil
 	}
-	if p.Kind == ProductNonConsumable {
-		owned, err := s.orders.HasPaid(ctx, userID, p.ID)
+	if p.Kind == ProductNonConsumable && h.owned[p.ID] {
+		o.Ineligible = ErrAlreadyOwned
+		return o, nil
+	}
+	if o.Relation == RelationUpgrade {
+		quotes, err := s.upgradeQuotes(ctx, userID, l, p, o.Checkout, h, now)
 		if err != nil {
 			return o, err
 		}
-		if owned {
-			o.Ineligible = ErrAlreadyOwned
-		}
+		o.Upgrade = quotes
 	}
+	promos, err := s.autoPromotionQuotes(ctx, userID, l, p, client, h, o.Upgrade, now)
+	if err != nil {
+		return o, err
+	}
+	o.Promotion = promos
 	return o, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -137,6 +138,27 @@ func TestNotification_MismatchNeedsManualHandling(t *testing.T) {
 	}
 	if failed != 2 || e.orderStatus(o2) != domain.OrderPaid {
 		t.Fatalf("第二笔支付记为 failed：%d", failed)
+	}
+	if kinds := e.issueKinds(); !slices.Contains(kinds, domain.IssueDuplicatePayment) || !slices.Contains(kinds, domain.IssueNotificationFailed) {
+		t.Fatalf("重复支付记为 duplicate_payment（要退款），金额不符记为 notification_failed：%v", kinds)
+	}
+}
+
+// 查单拿到的是已经被另一笔交易支付过的订单（读到 pending 之后另一笔先入账）：记 duplicate_payment，不交给任务重试后
+// 悄悄消失。
+func TestConfirmQueried_DuplicatePaymentIsRecorded(t *testing.T) {
+	e := newEnv(t)
+	user := newUser()
+	o := e.order(user, e.listing(e.product(topup100()), 100), 1)
+	if err := e.svc.ConfirmPayment(t.Context(), "wechatpay", o.ID, e.paidBy(o, "t1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.ConfirmQueried(t.Context(), o, e.paidBy(o, "t2")); err != nil {
+		t.Fatalf("记下待处理后不再重试：%v", err)
+	}
+	issues := e.store.Issues()
+	if len(issues) != 1 || issues[0].Kind != domain.IssueDuplicatePayment || issues[0].OrderID != o.ID {
+		t.Fatalf("待处理：%+v", issues)
 	}
 }
 

@@ -25,6 +25,7 @@ func TestProduct_Validate(t *testing.T) {
 		"月卡没有档位":         {Code: "c", Kind: domain.ProductNonRenewing, Title: "x", Period: "P1M", Grants: []domain.Grant{{Type: domain.GrantFeature, Key: "f"}}},
 		"月卡两个档位":         {Code: "c", Kind: domain.ProductNonRenewing, Title: "x", Period: "P1M", Grants: []domain.Grant{tier, tier}},
 		"加油包给档位":         {Code: "c", Kind: domain.ProductConsumable, Title: "x", Grants: []domain.Grant{tier}},
+		"月卡带一次性额度":       {Code: "c", Kind: domain.ProductNonRenewing, Title: "x", Period: "P1M", Grants: []domain.Grant{tier, {Type: domain.GrantQuota, Key: "credits", Amount: 1}}},
 		"加油包按周期发":        {Code: "c", Kind: domain.ProductConsumable, Title: "x", Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 1, Per: "P1M"}}},
 		"额度周期长于计费周期":     {Code: "c", Kind: domain.ProductNonRenewing, Title: "x", Period: "P1M", Grants: []domain.Grant{tier, {Type: domain.GrantQuota, Key: "credits", Amount: 1, Per: "P1Y"}}},
 		"计费周期不是额度周期的整数倍": {Code: "c", Kind: domain.ProductNonRenewing, Title: "x", Period: "P1M", Grants: []domain.Grant{tier, {Type: domain.GrantQuota, Key: "credits", Amount: 1, Per: "P7D"}}},
@@ -32,6 +33,7 @@ func TestProduct_Validate(t *testing.T) {
 		"充值改退款策略":        {Code: "c", Kind: domain.ProductConsumable, Title: "x", Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 1, Kind: domain.BucketTopup, OnRefund: domain.RefundKeep}}},
 		"额度为 0":          {Code: "c", Kind: domain.ProductConsumable, Title: "x", Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits"}}},
 		"月卡功能写时长":        {Code: "c", Kind: domain.ProductNonRenewing, Title: "x", Period: "P1M", Grants: []domain.Grant{tier, {Type: domain.GrantFeature, Key: "f", Duration: "P7D"}}},
+		"买断功能写时长":        {Code: "c", Kind: domain.ProductNonConsumable, Title: "x", Grants: []domain.Grant{{Type: domain.GrantFeature, Key: "f", Duration: "P7D"}}},
 		"同一功能写两次":        {Code: "c", Kind: domain.ProductNonConsumable, Title: "x", Grants: []domain.Grant{{Type: domain.GrantFeature, Key: "f"}, {Type: domain.GrantFeature, Key: "f"}}},
 		"购买资格不完整":        {Code: "c", Kind: domain.ProductConsumable, Title: "x", Grants: addon2000().Grants, PurchaseRequires: &domain.Requirement{Group: "plan"}},
 	}
@@ -69,7 +71,7 @@ func TestUpdateProduct_GrantsImmutableAfterPublish(t *testing.T) {
 	}
 	draft.Grants[0].Amount = 3000
 	if err := e.svc.UpdateProduct(ctx, &draft); err != nil {
-		t.Fatalf("草稿可以改权益：%v", err)
+		t.Fatalf("草稿可以改权益声明：%v", err)
 	}
 	draft.Status = domain.ProductActive
 	if err := e.svc.UpdateProduct(ctx, &draft); err != nil {
@@ -232,7 +234,7 @@ func TestCatalog_OwnedNonConsumableIsIneligible(t *testing.T) {
 	wantIs(t, err, domain.ErrAlreadyOwned)
 }
 
-// 发布后不能改回草稿：否则先改回草稿、再改 grants，就绕过了"发布后权益不能改"，已卖出的订单会按改过的 grants 回收。
+// 发布后不能改回草稿：否则先改回草稿、再改 grants，就绕过了"发布后权益声明不能改"，已卖出的订单会按改过的 grants 收回。
 func TestUpdateProduct_CannotReturnToDraft(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()

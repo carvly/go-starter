@@ -15,23 +15,32 @@ const (
 	OrderClosed  OrderStatus = "closed"
 )
 
-// Order 是一笔订单：一单一渠道，一单一个商品。权益在订单变为 paid 的同一事务里发放，不另设发货状态。
+// Order 是一笔订单：一单一渠道，一单一个商品。权益在订单变为 paid 的同一事务里发放，不另设发放状态。
 type Order struct {
 	ID          string
 	UserID      string
 	ProductID   string
 	ProductCode string
 	ListingID   string
-	Channel     string
-	ChannelApp  string
-	// Quantity 是件数：加油包可以多件；月卡是几个计费周期。
+	// Kind 是购买或升级补差价。
+	Kind       OrderKind
+	Channel    string
+	ChannelApp string
+	// Quantity 是件数：加油包、充值可以多件；月卡是几个计费周期。
 	Quantity int64
-	// ListAmountCents 是原价 × 件数；AmountCents 是下单金额（我方定价时由服务端算出）。
+	// ListAmountCents 是原价 × 件数；AmountCents 是下单金额（我方定价时由服务端算出）= 原价 × 件数 − DiscountCents。
 	ListAmountCents int64
 	AmountCents     int64
-	Currency        string
-	Status          OrderStatus
-	// ChannelTxnID 是渠道的交易号，(Channel, ChannelTxnID) 唯一，支付成功时写入。
+	// PromotionID、DiscountCents 是这单用的优惠和减了多少，没有优惠时为空和 0；PromotionCode 是下单时输入的优惠码
+	// （规范化后），参与幂等比较，自动适用的优惠为空。
+	PromotionID   string
+	PromotionCode string
+	DiscountCents int64
+	// RefundedCents 是已成功退款的累计金额。
+	RefundedCents int64
+	Currency      string
+	Status        OrderStatus
+	// ChannelTxnID 是渠道交易号，(Channel, ChannelTxnID) 唯一，支付成功时写入。
 	ChannelTxnID string
 	// PaymentScene 是下单时解析出的支付场景（Checkout.ResolveScene），参与幂等比较；没有场景之分的渠道为空。
 	PaymentScene string

@@ -279,3 +279,95 @@ func TestConfigValidate(t *testing.T) {
 		t.Error("APIv3 密钥不是 32 字节应当报错")
 	}
 }
+
+func TestRefund(t *testing.T) {
+	var got map[string]any
+	reply := func(*http.Request) (int, string) {
+		return 200, `{"refund_id":"50300","out_refund_no":"R1","transaction_id":"4200","out_trade_no":"N1","status":"PROCESSING",
+			"create_time":"2026-11-28T10:00:00+08:00","amount":{"refund":1800,"total":5800,"currency":"CNY"}}`
+	}
+	s, c := newServer(t, func(r *http.Request, body []byte) (int, string) {
+		got = nil
+		_ = json.Unmarshal(body, &got)
+		return reply(r)
+	})
+	ctx := t.Context()
+	apply := wechatpay.RefundApply{OutTradeNo: "N1", OutRefundNo: "R1", Reason: "用户申请退款",
+		NotifyURL: "https://api.example.com/v1/billing/notify/wechatpay", Refund: 1800, Total: 5800}
+	r, err := c.CreateRefund(ctx, apply)
+	if err != nil || r.RefundID != "50300" || r.State() != wechatpay.RefundProcessing || r.Amount.Refund != 1800 {
+		t.Fatalf("refund = %+v %v", r, err)
+	}
+	amount := got["amount"].(map[string]any)
+	if s.lastReq.Method != http.MethodPost || s.lastReq.URL.Path != "/v3/refund/domestic/refunds" ||
+		got["out_trade_no"] != "N1" || got["out_refund_no"] != "R1" || got["reason"] != "用户申请退款" ||
+		got["notify_url"] != apply.NotifyURL || amount["refund"] != float64(1800) || amount["total"] != float64(5800) ||
+		amount["currency"] != "CNY" {
+		t.Errorf("refund request = %s %v", s.lastReq.URL, got)
+	}
+
+	// 明确拒绝的错误码匹配 ErrRefundRejected，错误码仍能取出；余额不足只匹配 ErrBalanceInsufficient（充值后用原单号
+	// 重试）；系统错误、频率限制、签名错误结果未知，都不匹配。
+	for code, status := range map[string]int{"NOT_ENOUGH": 403, "INVALID_REQUEST": 400, "RESOURCE_NOT_EXISTS": 404,
+		"USER_ACCOUNT_ABNORMAL": 403, "SYSTEM_ERROR": 500, "FREQUENCY_LIMITED": 429, "MCH_NOT_EXISTS": 404} {
+		reply = func(*http.Request) (int, string) { return status, `{"code":"` + code + `","message":"x"}` }
+		_, err := c.CreateRefund(ctx, apply)
+		rejected := status < 500 && status != 429 && code != "MCH_NOT_EXISTS" && code != "NOT_ENOUGH"
+		if errors.Is(err, wechatpay.ErrRefundRejected) != rejected {
+			t.Errorf("%s：匹配 ErrRefundRejected 应为 %v：%v", code, rejected, err)
+		}
+		if errors.Is(err, wechatpay.ErrBalanceInsufficient) != (code == "NOT_ENOUGH") {
+			t.Errorf("%s：匹配 ErrBalanceInsufficient 应为 %v：%v", code, code == "NOT_ENOUGH", err)
+		}
+		if apiErr, ok := errors.AsType[*wechatpay.APIError](err); !ok || apiErr.Code != code {
+			t.Errorf("%s：错误码要能取出：%v", code, err)
+		}
+	}
+
+	reply = func(r *http.Request) (int, string) {
+		if strings.HasSuffix(r.URL.Path, "/missing") {
+			return 404, `{"code":"RESOURCE_NOT_EXISTS","message":"退款单不存在"}`
+		}
+		return 200, `{"refund_id":"50300","out_refund_no":"R1","out_trade_no":"N1","status":"SUCCESS",
+			"success_time":"2026-11-28T10:05:00+08:00","amount":{"refund":1800,"total":5800,"currency":"CNY"}}`
+	}
+	if r, err = c.QueryRefund(ctx, "R1"); err != nil || r.State() != wechatpay.RefundSuccess {
+		t.Fatalf("query refund = %+v %v", r, err)
+	}
+	if s.lastReq.Method != http.MethodGet || s.lastReq.URL.RequestURI() != "/v3/refund/domestic/refunds/R1" || len(s.lastRaw) != 0 {
+		t.Errorf("query refund request = %s %s", s.lastReq.Method, s.lastReq.URL)
+	}
+	if at, err := r.SucceededAt(); err != nil || !at.Equal(now.Add(5*time.Minute)) {
+		t.Errorf("SucceededAt = %v %v", at, err)
+	}
+	if _, err := c.QueryRefund(ctx, "missing"); !errors.Is(err, wechatpay.ErrResourceNotExists) {
+		t.Errorf("退款单不存在 = %v", err)
+	}
+}
+
+func TestRefundNotification(t *testing.T) {
+	c := newClient(t, "")
+	var rf wechatpay.Refund
+	rf.OutTradeNo, rf.OutRefundNo, rf.RefundID, rf.Status = "N1", "R1", "50300", wechatpay.RefundSuccess
+	rf.SuccessTime, rf.Amount.Refund, rf.Amount.Total = now.Format(time.RFC3339), 1800, 5800
+	h, body := wechatpaytest.RefundNotificationAt("EV-R1", wechatpay.EventRefundSuccess, rf, now)
+	n, err := c.ParseNotification(h, body)
+	if err != nil || !wechatpay.IsRefundEvent(n.EventType) || wechatpay.IsRefundEvent(wechatpay.EventTransactionSuccess) {
+		t.Fatalf("notification = %+v %v", n, err)
+	}
+	got, err := c.DecryptRefund(n)
+	if err != nil || got.MchID != mchID || got.OutRefundNo != "R1" || got.Status != "" || got.State() != wechatpay.RefundSuccess ||
+		got.Amount.Refund != 1800 {
+		t.Fatalf("通知里的状态在 refund_status：%+v %v", got, err)
+	}
+	if _, err := c.DecryptTransaction(n); err == nil {
+		t.Error("退款通知不能按交易解密")
+	}
+	_, paid := wechatpaytest.NotificationAt("EV-1", wechatpaytest.Paid("wxapp", "N1", "4200", 5800, now), now)
+	if n, err = c.ParseNotification(wechatpaytest.SignedHeader(string(paid), now), paid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DecryptRefund(n); err == nil {
+		t.Error("支付通知不能按退款解密")
+	}
+}

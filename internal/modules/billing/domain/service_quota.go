@@ -170,7 +170,7 @@ func (s *Service) rateFor(ctx context.Context, userID, meterCode string, at time
 	return meter, rate, nil
 }
 
-// Quote 按当前费率估算一笔用量要扣多少点，供业务模块做"可用 ≥ 预估"的检查和前端展示。
+// Quote 按当前费率估算一笔用量要扣多少额度，供业务模块做"可用 ≥ 预估"的检查和前端展示。
 func (s *Service) Quote(ctx context.Context, userID, meterCode string, quantity int64) (int64, error) {
 	if quantity <= 0 {
 		return 0, ErrQuantityInvalid

@@ -19,6 +19,11 @@ type Stores struct {
 	Catalog       domain.CatalogRepository
 	Meters        domain.MeterRepository
 	Orders        domain.OrderRepository
+	Refunds       domain.RefundRepository
+	Issues        domain.IssueRepository
+	Awards        domain.AwardRepository
+	Redeem        domain.RedeemRepository
+	Promotions    domain.PromotionRepository
 	Notifications domain.ChannelNotificationRepository
 	Entitlements  domain.EntitlementRepository
 	Quota         domain.QuotaRepository
@@ -31,8 +36,9 @@ type Stores struct {
 // 转成 Stores，新增 Repository 时只改 Deps 的构造和这里。
 func StoresFrom(d domain.Deps) Stores {
 	return Stores{
-		Catalog: d.Catalog, Meters: d.Meters, Orders: d.Orders, Notifications: d.Notifications,
-		Entitlements: d.Entitlements, Quota: d.Quota, UserData: d.UserData, UoW: d.UoW,
+		Catalog: d.Catalog, Meters: d.Meters, Orders: d.Orders, Refunds: d.Refunds, Issues: d.Issues, Awards: d.Awards, Redeem: d.Redeem, Promotions: d.Promotions,
+		Notifications: d.Notifications,
+		Entitlements:  d.Entitlements, Quota: d.Quota, UserData: d.UserData, UoW: d.UoW,
 	}
 }
 
@@ -103,6 +109,12 @@ func RunContract(t *testing.T, newStores func(t *testing.T) Stores) {
 	t.Run("发放计划", func(t *testing.T) { allowanceContract(t, newStores(t)) })
 	t.Run("额度桶、用量与欠额", func(t *testing.T) { bucketContract(t, newStores(t)) })
 	t.Run("用户数据", func(t *testing.T) { userDataContract(t, newStores(t)) })
+	t.Run("退款收回", func(t *testing.T) { reclaimContract(t, newStores(t)) })
+	t.Run("退款与待处理", func(t *testing.T) { refundContract(t, newStores(t)) })
+	t.Run("授予", func(t *testing.T) { awardContract(t, newStores(t)) })
+	t.Run("兑换码", func(t *testing.T) { redeemContract(t, newStores(t)) })
+	t.Run("优惠", func(t *testing.T) { promotionContract(t, newStores(t)) })
+	t.Run("已拥有与升级的时段", func(t *testing.T) { ownedContract(t, newStores(t)) })
 }
 
 func validProduct() *domain.Product {
@@ -113,6 +125,7 @@ func validProduct() *domain.Product {
 			{Type: domain.GrantQuota, Key: "credits", Amount: 5000, Kind: domain.BucketPeriod, Per: "P1M", OnRefund: domain.RefundRevokeRemaining},
 		},
 		PurchaseRequires: &domain.Requirement{Group: "plan", MinTierLevel: 1},
+		Trial:            &domain.Trial{Duration: "P7D", Rules: []string{"new_user"}},
 		Status:           domain.ProductActive, Version: 1,
 	}
 }
@@ -182,15 +195,20 @@ func productContract(t *testing.T, s Stores) {
 	wantErr(t, s.Catalog.CreateProduct(ctx, dup), domain.ErrProductCodeTaken)
 	_, err = s.Catalog.GetProduct(ctx, id())
 	wantErr(t, err, domain.ErrProductNotFound)
+	byCode, err := s.Catalog.ProductByCode(ctx, p.Code)
+	check(t, err)
+	same(t, "按编码读", p, byCode)
+	_, err = s.Catalog.ProductByCode(ctx, "missing")
+	wantErr(t, err, domain.ErrProductNotFound)
 
-	got.Title, got.PurchaseRequires = "新名称", nil
+	got.Title, got.PurchaseRequires, got.Trial = "新名称", nil, nil
 	check(t, s.Catalog.UpdateProduct(ctx, got))
 	if got.Version != 2 {
 		t.Fatalf("修改后版本 = %d", got.Version)
 	}
 	again, err := s.Catalog.GetProduct(ctx, p.ID)
 	check(t, err)
-	if again.Title != "新名称" || again.PurchaseRequires != nil || again.Version != 2 {
+	if again.Title != "新名称" || again.PurchaseRequires != nil || again.Trial != nil || again.Version != 2 {
 		t.Fatalf("修改后读回 = %+v", again)
 	}
 	stale := *again
@@ -341,6 +359,8 @@ func orderContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	user := id()
 	o := validOrder(user)
+	o.PromotionID, o.PromotionCode, o.DiscountCents = id(), "LIVE", 1
+	o.AmountCents--
 	check(t, s.Orders.Create(ctx, o))
 	got, err := s.Orders.Get(ctx, o.ID)
 	check(t, err)
@@ -389,14 +409,6 @@ func orderContract(t *testing.T, s Stores) {
 	}
 	wantErr(t, s.Orders.MarkPaid(ctx, noPayload.ID, "txn-1", paidAt), domain.ErrChannelTxnTaken)
 	wantErr(t, s.Orders.MarkPaid(ctx, id(), "txn-2", paidAt), domain.ErrOrderNotFound)
-
-	owned, err := s.Orders.HasPaid(ctx, user, o.ProductID)
-	check(t, err)
-	notOwned, err := s.Orders.HasPaid(ctx, user, noPayload.ProductID)
-	check(t, err)
-	if !owned || notOwned {
-		t.Fatalf("HasPaid 只看已付订单：%v %v", owned, notOwned)
-	}
 
 	for range 3 {
 		check(t, s.Orders.Create(ctx, validOrder(user)))
@@ -591,10 +603,10 @@ func channelNotificationContract(t *testing.T, s Stores) {
 func entitlementContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	user := id()
-	seg := &domain.Segment{ID: id(), UserID: user, Type: domain.EntitlementTier, Name: "plan", Level: 2, SourceType: domain.SourceOrder,
+	seg := &domain.Segment{ID: id(), ProductID: id(), UserID: user, Type: domain.EntitlementTier, Name: "plan", Level: 2, SourceType: domain.SourceOrder,
 		SourceID: id(), StartsAt: base, EndsAt: ptr(base.Add(time.Hour))}
 	check(t, s.Entitlements.InsertSegment(ctx, seg))
-	forever := &domain.Segment{ID: id(), UserID: user, Type: domain.EntitlementFeature, Name: "export", Level: 1, SourceType: domain.SourceOrder,
+	forever := &domain.Segment{ID: id(), ProductID: id(), UserID: user, Type: domain.EntitlementFeature, Name: "export", Level: 1, SourceType: domain.SourceOrder,
 		SourceID: id(), StartsAt: base}
 	check(t, s.Entitlements.InsertSegment(ctx, forever))
 	segs, err := s.Entitlements.Segments(ctx, user, domain.EntitlementTier, "plan")
@@ -741,7 +753,7 @@ func bucketContract(t *testing.T, s Stores) {
 		t.Fatalf("开始之前不可用：%v", u)
 	}
 	if u := usable(base); len(u) != 3 || !u[b.ID] || !u[topup.ID] || !u[frozen.ID] {
-		t.Fatalf("开始时可用（不含已回收、别的 key）：%v", u)
+		t.Fatalf("开始时可用（不含已收回、别的 key）：%v", u)
 	}
 	if u := usable(base.Add(time.Hour)); len(u) != 2 || u[frozen.ID] {
 		t.Fatalf("冻结时刻及之后发生的用量不能扣冻结的桶：%v", u)
@@ -753,7 +765,7 @@ func bucketContract(t *testing.T, s Stores) {
 	all, err := s.Quota.Buckets(ctx, user, base)
 	check(t, err)
 	if len(all) != 3 {
-		t.Fatalf("Buckets 不含已用完、已回收的，含全部 key：%d", len(all))
+		t.Fatalf("Buckets 不含已用完、已收回的，含全部 key：%d", len(all))
 	}
 	all, err = s.Quota.Buckets(ctx, user, base.AddDate(0, 1, 0))
 	check(t, err)
@@ -828,7 +840,7 @@ func userDataContract(t *testing.T, s Stores) {
 		"01900000-0000-7000-8000-000000000001", "01900000-0000-7000-8000-000000000002",
 		"01900000-0000-7000-8000-000000000003", "01900000-0000-7000-8000-000000000004",
 	}
-	check(t, s.Entitlements.InsertSegment(ctx, &domain.Segment{ID: id(), UserID: users[0], Type: domain.EntitlementTier, Name: "plan", Level: 1,
+	check(t, s.Entitlements.InsertSegment(ctx, &domain.Segment{ID: id(), ProductID: id(), UserID: users[0], Type: domain.EntitlementTier, Name: "plan", Level: 1,
 		SourceType: domain.SourceOrder, SourceID: id(), StartsAt: base}))
 	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
 		_, err := s.Entitlements.LockState(ctx, users[1], domain.EntitlementTier, "plan")
@@ -891,4 +903,276 @@ func RunUserDirectoryContract(t *testing.T, setup func(t *testing.T) (dir domain
 	if len(empty) != 0 {
 		t.Fatalf("空列表：%v", empty)
 	}
+}
+
+// reclaimContract 是退款收回用到的读写：按来源找时段、计划和桶，截断、删除时段，删除计划，收回桶。
+func reclaimContract(t *testing.T, s Stores) {
+	ctx := t.Context()
+	user, order := id(), id()
+	started := &domain.Segment{ID: id(), ProductID: id(), UserID: user, Type: domain.EntitlementTier, Name: "plan", Level: 2, SourceType: domain.SourceOrder,
+		SourceID: order, StartsAt: base, EndsAt: ptr(base.AddDate(0, 1, 0))}
+	feature := &domain.Segment{ID: id(), ProductID: id(), UserID: user, Type: domain.EntitlementFeature, Name: "export", Level: 1, SourceType: domain.SourceOrder,
+		SourceID: order, StartsAt: base, EndsAt: ptr(base.AddDate(0, 1, 0))}
+	later := &domain.Segment{ID: id(), ProductID: id(), UserID: user, Type: domain.EntitlementTier, Name: "plan", Level: 2, SourceType: domain.SourceOrder,
+		SourceID: id(), StartsAt: base.AddDate(0, 2, 0), EndsAt: ptr(base.AddDate(0, 3, 0))}
+	next := &domain.Segment{ID: id(), ProductID: id(), UserID: user, Type: domain.EntitlementTier, Name: "plan", Level: 2, SourceType: domain.SourceOrder,
+		SourceID: id(), StartsAt: base.AddDate(0, 1, 0), EndsAt: ptr(base.AddDate(0, 2, 0))}
+	other := &domain.Segment{ID: id(), ProductID: id(), UserID: id(), Type: domain.EntitlementTier, Name: "plan", Level: 2, SourceType: domain.SourceOrder,
+		SourceID: id(), StartsAt: base.AddDate(0, 1, 0), EndsAt: ptr(base.AddDate(0, 2, 0))}
+	for _, x := range []*domain.Segment{started, feature, later, next, other} {
+		check(t, s.Entitlements.InsertSegment(ctx, x))
+	}
+	check(t, s.UoW.Run(ctx, func(ctx context.Context) error { return s.Entitlements.LockUser(ctx, user) }))
+
+	segs, err := s.Entitlements.SegmentsBySource(ctx, domain.SourceOrder, order)
+	check(t, err)
+	if len(segs) != 2 || segs[0].SourceID != order || segs[1].SourceID != order {
+		t.Fatalf("SegmentsBySource 只返回这个来源的时段：%+v", segs)
+	}
+	pending, err := s.Entitlements.PendingSegments(ctx, user, base.AddDate(0, 1, 0).Add(-time.Second))
+	check(t, err)
+	if len(pending) != 2 || pending[0].ID != next.ID || pending[1].ID != later.ID {
+		t.Fatalf("PendingSegments 是这个用户还没开始的时段，按开始时间排序：%+v", pending)
+	}
+	if pending, _ := s.Entitlements.PendingSegments(ctx, user, base.AddDate(0, 1, 0)); len(pending) != 1 {
+		t.Fatalf("开始时刻等于 at 的不算还没开始：%+v", pending)
+	}
+	check(t, s.Entitlements.EndSegment(ctx, started.ID, base.Add(time.Hour)))
+	check(t, s.Entitlements.DeleteSegment(ctx, later.ID))
+	plan, err := s.Entitlements.Segments(ctx, user, domain.EntitlementTier, "plan")
+	check(t, err)
+	if len(plan) != 2 || plan[0].ID != started.ID || !plan[0].EndsAt.Equal(base.Add(time.Hour)) || plan[1].ID != next.ID {
+		t.Fatalf("截断、删除之后：%+v", plan)
+	}
+
+	a := &domain.Allowance{ID: id(), UserID: user, Key: "credits", Amount: 5000, Per: "P1M", SourceType: domain.SourceOrder, SourceID: order,
+		AnchorAt: base, NextAt: base, EndsAt: base.AddDate(0, 1, 0)}
+	images := &domain.Allowance{ID: id(), UserID: user, Key: "images", Amount: 10, Per: "P1M", SourceType: domain.SourceOrder, SourceID: order,
+		AnchorAt: base, NextAt: base, EndsAt: base.AddDate(0, 1, 0)}
+	for _, x := range []*domain.Allowance{a, images} {
+		check(t, s.Quota.CreateAllowance(ctx, x))
+	}
+	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
+		as, err := s.Quota.AllowancesBySource(ctx, domain.SourceOrder, order)
+		if err != nil {
+			return err
+		}
+		if len(as) != 2 || as[0].ID > as[1].ID {
+			t.Errorf("AllowancesBySource 按 ID 排序：%+v", as)
+		}
+		if err := s.Quota.DeleteAllowance(ctx, images.ID); err != nil {
+			return err
+		}
+		as, err = s.Quota.AllowancesBySource(ctx, domain.SourceOrder, order)
+		if len(as) != 1 || as[0].ID != a.ID {
+			t.Errorf("删除之后：%+v", as)
+		}
+		return err
+	}))
+
+	period := &domain.Bucket{ID: id(), UserID: user, Key: "credits", Kind: domain.BucketPeriod, SourceType: domain.SourceAllowance, SourceID: a.ID,
+		PeriodStart: ptr(base), Granted: 5000, Remaining: 5000, StartsAt: base, ExpiresAt: ptr(base.AddDate(0, 1, 0))}
+	addon := &domain.Bucket{ID: id(), UserID: user, Key: "credits", Kind: domain.BucketAddon, SourceType: domain.SourceOrder, SourceID: order,
+		Granted: 100, Remaining: 0, StartsAt: base}
+	unrelated := &domain.Bucket{ID: id(), UserID: user, Key: "credits", Kind: domain.BucketAddon, SourceType: domain.SourceOrder, SourceID: id(),
+		Granted: 100, Remaining: 100, StartsAt: base}
+	for _, x := range []*domain.Bucket{period, addon, unrelated} {
+		if ok, err := s.Quota.InsertBucket(ctx, x); err != nil || !ok {
+			t.Fatalf("InsertBucket：%v %v", ok, err)
+		}
+	}
+	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
+		if err := s.Quota.LockAccount(ctx, user, "credits"); err != nil {
+			return err
+		}
+		bs, err := s.Quota.BucketsBySources(ctx, domain.SourceOrder, []string{order})
+		if err != nil {
+			return err
+		}
+		if len(bs) != 1 || bs[0].ID != addon.ID {
+			t.Errorf("BucketsBySources 含已用完的桶，只看来源：%+v", bs)
+		}
+		bs, err = s.Quota.BucketsBySources(ctx, domain.SourceAllowance, []string{a.ID, id()})
+		if err != nil {
+			return err
+		}
+		if len(bs) != 1 {
+			t.Fatalf("按计划找周期额度的桶：%+v", bs)
+		}
+		same(t, "额度桶", period, bs[0])
+		return s.Quota.RevokeBucket(ctx, period.ID, base.Add(time.Hour))
+	}))
+	bs, err := s.Quota.Buckets(ctx, user, base)
+	check(t, err)
+	if len(bs) != 1 || bs[0].ID != unrelated.ID {
+		t.Fatalf("收回的桶不再计入余额：%+v", bs)
+	}
+}
+
+// refundContract 是退款单、待处理记录、订单的已退金额和升级依赖。
+func refundContract(t *testing.T, s Stores) {
+	ctx := t.Context()
+	user := id()
+	o := &domain.Order{ID: id(), UserID: user, ProductID: id(), ProductCode: "p", ListingID: id(), Kind: domain.OrderKindUpgrade, Channel: "wechatpay",
+		Quantity: 1, ListAmountCents: 9800, AmountCents: 2710, Currency: "CNY", Status: domain.OrderPending, IdempotencyKey: id(), ExpiresAt: base}
+	check(t, s.Orders.Create(ctx, o))
+	check(t, s.Orders.AddRefunded(ctx, o.ID, 1000))
+	got, err := s.Orders.Get(ctx, o.ID)
+	check(t, err)
+	if got.Kind != domain.OrderKindUpgrade || got.RefundedCents != 1000 {
+		t.Fatalf("订单类型和已退金额：%+v", got)
+	}
+	wantErr(t, s.Orders.AddRefunded(ctx, id(), 1), domain.ErrOrderNotFound)
+
+	card, mid := id(), id()
+	rows := []domain.OrderUpgrade{
+		{OrderID: o.ID, CardID: card, UpgradedID: mid, FromProductID: id(), WindowStart: base, WindowEnd: base.AddDate(0, 1, 0), Periods: 1, AmountCents: 2710},
+		{OrderID: o.ID, CardID: id(), UpgradedID: id(), FromProductID: id(), WindowStart: base, WindowEnd: base.AddDate(0, 2, 0), Periods: 2, AmountCents: 0},
+	}
+	check(t, s.Orders.CreateUpgrades(ctx, rows))
+	ups, err := s.Orders.Upgrades(ctx, o.ID)
+	check(t, err)
+	if len(ups) != 2 || ups[0].CardID > ups[1].CardID {
+		t.Fatalf("Upgrades 按 card_id 排序：%+v", ups)
+	}
+	deps, err := s.Orders.Dependents(ctx, mid, card)
+	check(t, err)
+	if len(deps) != 1 {
+		t.Fatalf("Dependents 按 (upgraded_id, card_id) 找：%+v", deps)
+	}
+	same(t, "升级依赖", &rows[0], &deps[0])
+	if deps, _ := s.Orders.Dependents(ctx, mid, id()); len(deps) != 0 {
+		t.Fatalf("别的卡上的不算：%+v", deps)
+	}
+	check(t, s.Orders.MoveUpgrades(ctx, card, base.Add(time.Hour), base.AddDate(0, 1, 0).Add(time.Hour)))
+	deps, _ = s.Orders.Dependents(ctx, mid, card)
+	if !deps[0].WindowStart.Equal(base.Add(time.Hour)) || !deps[0].WindowEnd.Equal(base.AddDate(0, 1, 0).Add(time.Hour)) {
+		t.Fatalf("MoveUpgrades 改这张卡上的窗口：%+v", deps[0])
+	}
+
+	staff := &domain.Refund{ID: id(), OrderID: o.ID, UserID: user, Channel: "wechatpay", AmountCents: 500, Currency: "CNY",
+		Status: domain.RefundPending, Initiator: domain.RefundByStaff, StaffID: id(), Reason: "客服", IdempotencyKey: "k1"}
+	check(t, s.Refunds.CreateRefund(ctx, staff))
+	system := &domain.Refund{ID: id(), OrderID: o.ID, UserID: user, Channel: "wechatpay", AmountCents: 300, Currency: "CNY",
+		Status: domain.RefundPending, Initiator: domain.RefundBySystem, IdempotencyKey: "system:x"}
+	check(t, s.Refunds.CreateRefund(ctx, system))
+	dup := *staff
+	dup.ID = id()
+	wantErr(t, s.Refunds.CreateRefund(ctx, &dup), domain.ErrRefundKeyTaken)
+	byKey, err := s.Refunds.RefundByKey(ctx, o.ID, "k1")
+	check(t, err)
+	same(t, "退款", staff, byKey)
+	_, err = s.Refunds.RefundByKey(ctx, o.ID, "nope")
+	wantErr(t, err, domain.ErrRefundNotFound)
+	_, err = s.Refunds.GetRefund(ctx, id())
+	wantErr(t, err, domain.ErrRefundNotFound)
+	all, err := s.Refunds.RefundsByOrder(ctx, o.ID)
+	check(t, err)
+	if len(all) != 2 || all[0].ID != staff.ID || all[1].StaffID != "" {
+		t.Fatalf("RefundsByOrder 按发起先后，系统发起的没有员工：%+v", all)
+	}
+	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
+		r, err := s.Refunds.LockRefund(ctx, staff.ID)
+		if err != nil {
+			return err
+		}
+		at := base.Add(time.Minute)
+		r.Status, r.ChannelRefundID, r.SucceededAt = domain.RefundSucceeded, "rf-1", &at
+		return s.Refunds.SaveRefund(ctx, r)
+	}))
+	saved, err := s.Refunds.GetRefund(ctx, staff.ID)
+	check(t, err)
+	if saved.Status != domain.RefundSucceeded || saved.ChannelRefundID != "rf-1" || !saved.SucceededAt.Equal(base.Add(time.Minute)) {
+		t.Fatalf("SaveRefund：%+v", saved)
+	}
+	due, err := s.Refunds.DueRefunds(ctx, time.Now().Add(time.Hour), 10)
+	check(t, err)
+	if len(due) != 1 || due[0] != system.ID {
+		t.Fatalf("DueRefunds 只要还没有结果的：%v", due)
+	}
+	if due, _ := s.Refunds.DueRefunds(ctx, time.Now().Add(-time.Hour), 10); len(due) != 0 {
+		t.Fatalf("updated_at 晚于 before 的不要：%v", due)
+	}
+
+	first := &domain.Issue{ID: id(), Kind: domain.IssueRefundFailed, DedupeKey: "refund_failed:1", UserID: user, OrderID: o.ID, RefundID: system.ID,
+		Detail: "x", Status: domain.IssueOpen}
+	ok, err := s.Issues.RecordIssue(ctx, first)
+	check(t, err)
+	again := *first
+	again.ID = id()
+	if ok2, err := s.Issues.RecordIssue(ctx, &again); !ok || err != nil || ok2 {
+		t.Fatalf("同一个 DedupeKey 只记一条：%v %v %v", ok, ok2, err)
+	}
+	bare := &domain.Issue{ID: id(), Kind: domain.IssueNotificationFailed, DedupeKey: "n:1", NotificationID: id(), Detail: "y", Status: domain.IssueOpen}
+	_, err = s.Issues.RecordIssue(ctx, bare)
+	check(t, err)
+	open, next, err := s.Issues.PageIssues(ctx, domain.IssueOpen, "", 1)
+	check(t, err)
+	if len(open) != 1 || next == "" {
+		t.Fatalf("分页：%+v %q", open, next)
+	}
+	rest, next2, err := s.Issues.PageIssues(ctx, domain.IssueOpen, next, 10)
+	check(t, err)
+	if len(rest) != 1 || next2 != "" || rest[0].ID == open[0].ID {
+		t.Fatalf("下一页：%+v", rest)
+	}
+	check(t, s.Issues.ResolveIssue(ctx, first.ID, id(), "已退款", base))
+	wantErr(t, s.Issues.ResolveIssue(ctx, first.ID, id(), "again", base), domain.ErrIssueNotFound)
+	resolved, _, err := s.Issues.PageIssues(ctx, domain.IssueResolved, "", 10)
+	check(t, err)
+	if len(resolved) != 1 || resolved[0].Resolution != "已退款" || resolved[0].ResolvedBy == "" || resolved[0].RefundID != system.ID {
+		t.Fatalf("已处理：%+v", resolved)
+	}
+	if everything, _, _ := s.Issues.PageIssues(ctx, "", "", 10); len(everything) != 2 {
+		t.Fatalf("不限状态：%+v", everything)
+	}
+	_, _, err = s.Issues.PageIssues(ctx, "", "bad", 10)
+	wantErr(t, err, domain.ErrInvalidCursor)
+}
+
+// ownedContract 是买断商品是否已拥有、时段的商品和依附的卡、差额计划的唯一键。
+func ownedContract(t *testing.T, s Stores) {
+	ctx := t.Context()
+	user, forever, expired, card := id(), id(), id(), id()
+	overlay := &domain.Segment{ID: id(), UserID: user, Type: domain.EntitlementTier, Name: "plan", Level: 3, SourceType: domain.SourceOrder,
+		SourceID: id(), ProductID: id(), CardID: card, StartsAt: base, EndsAt: ptr(base.AddDate(0, 1, 0))}
+	for _, x := range []*domain.Segment{
+		{ID: id(), UserID: user, Type: domain.EntitlementFeature, Name: "tpl", Level: 1, SourceType: domain.SourceOrder, SourceID: id(), ProductID: forever, StartsAt: base},
+		{ID: id(), UserID: user, Type: domain.EntitlementFeature, Name: "old", Level: 1, SourceType: domain.SourceOrder, SourceID: id(), ProductID: expired,
+			StartsAt: base, EndsAt: ptr(base.Add(time.Hour))},
+		overlay,
+	} {
+		check(t, s.Entitlements.InsertSegment(ctx, x))
+	}
+	owned, err := s.Entitlements.OwnedProducts(ctx, user, base.Add(time.Hour))
+	check(t, err)
+	if len(owned) != 2 || !slices.Contains(owned, forever) || slices.Contains(owned, expired) {
+		t.Fatalf("OwnedProducts 只看还有效的时段：%v", owned)
+	}
+	segs, err := s.Entitlements.Segments(ctx, user, domain.EntitlementTier, "plan")
+	check(t, err)
+	same(t, "升级时段", overlay, segs[0])
+
+	src := id()
+	a := &domain.Allowance{ID: id(), UserID: user, Key: "credits", Amount: 100, Per: "P1M", SourceType: domain.SourceOrder, SourceID: src,
+		CardID: card, AnchorAt: base, Issued: 1, NextAt: base.AddDate(0, 1, 0), EndsAt: base.AddDate(0, 2, 0)}
+	b := *a
+	b.ID, b.CardID = id(), id()
+	check(t, s.Quota.CreateAllowance(ctx, a))
+	check(t, s.Quota.CreateAllowance(ctx, &b))
+	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
+		as, err := s.Quota.AllowancesBySource(ctx, domain.SourceOrder, src)
+		if err != nil {
+			return err
+		}
+		if len(as) != 2 {
+			t.Errorf("同一来源、同一 key，依附不同的卡各一条：%+v", as)
+		}
+		for _, x := range as {
+			if x.ID == a.ID {
+				same(t, "差额计划", a, x)
+			}
+		}
+		return nil
+	}))
 }

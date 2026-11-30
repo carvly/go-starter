@@ -26,6 +26,8 @@ type Ledger interface {
 	SyncOrder(ctx context.Context, orderID string) error
 	CloseExpiredOrders(ctx context.Context) (int, error)
 	PurgeChannelNotifications(ctx context.Context) (int, error)
+	ProcessRefund(ctx context.Context, id string) error
+	SyncDueRefunds(ctx context.Context) (int, error)
 }
 
 // UsageRecordedWorker 消费业务模块上报的用量（入站事件），按 usage_id 幂等扣减。
@@ -125,6 +127,50 @@ func NewOrderSyncWorker(l Ledger) *OrderSyncWorker { return &OrderSyncWorker{led
 
 func (w *OrderSyncWorker) Work(ctx context.Context, job *river.Job[OrderSyncArgs]) error {
 	return w.ledger.SyncOrder(ctx, job.Args.OrderID)
+}
+
+// RefundArgs 向渠道发起或对齐一笔退款：发起退款、退款通知里没有完整结果、定时对齐时入队。
+type RefundArgs struct {
+	RefundID string `json:"refund_id"`
+}
+
+func (RefundArgs) Kind() string { return "billing_refund" }
+
+// InsertOpts：同一退款 30 秒内只入队一次；渠道暂时不可用时按默认退避重试，重试用完后由 billing_refund_sweep 每 5 分钟
+// 再入队。退款单号不变，重试不会重复退款。
+func (RefundArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{MaxAttempts: 10, UniqueOpts: river.UniqueOpts{ByArgs: true, ByPeriod: 30 * time.Second}}
+}
+
+type RefundWorker struct {
+	river.WorkerDefaults[RefundArgs]
+	ledger Ledger
+}
+
+func NewRefundWorker(l Ledger) *RefundWorker { return &RefundWorker{ledger: l} }
+
+func (w *RefundWorker) Work(ctx context.Context, job *river.Job[RefundArgs]) error {
+	return w.ledger.ProcessRefund(ctx, job.Args.RefundID)
+}
+
+// RefundSweepArgs 每 5 分钟把还没有结果（pending、abnormal）的退款入队对齐。
+type RefundSweepArgs struct{}
+
+func (RefundSweepArgs) Kind() string { return "billing_refund_sweep" }
+
+type RefundSweepWorker struct {
+	river.WorkerDefaults[RefundSweepArgs]
+	ledger Ledger
+}
+
+func NewRefundSweepWorker(l Ledger) *RefundSweepWorker { return &RefundSweepWorker{ledger: l} }
+
+func (w *RefundSweepWorker) Work(ctx context.Context, _ *river.Job[RefundSweepArgs]) error {
+	n, err := w.ledger.SyncDueRefunds(ctx)
+	if n > 0 {
+		logctx.From(ctx).InfoContext(ctx, "billing: re-enqueued unsettled refunds", slog.Int("refunds", n))
+	}
+	return err
 }
 
 // OrderSweepArgs 每分钟处理过期的 pending 订单：查单，已支付的入账，其余在渠道关单后关闭。

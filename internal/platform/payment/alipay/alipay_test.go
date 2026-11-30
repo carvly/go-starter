@@ -223,3 +223,80 @@ func TestAmountAndConfig(t *testing.T) {
 		t.Error("seller_id 不是 2088 开头应当报错")
 	}
 }
+
+func TestRefund(t *testing.T) {
+	srv := alipaytest.NewServer(t)
+	c := newClient(t, srv.URL)
+	ctx := t.Context()
+	apply := alipay.RefundApply{OutTradeNo: "N1", OutRequestNo: "R1", Cents: 1800, Reason: "用户申请退款"}
+	if _, err := c.Refund(ctx, apply); !errors.Is(err, alipay.ErrRefundRejected) || !errors.Is(err, alipay.ErrTradeNotExist) {
+		t.Fatalf("交易不存在时拒绝退款：%v", err)
+	}
+	if r, err := c.QueryRefund(ctx, "N1", "R1"); !errors.Is(err, alipay.ErrTradeNotExist) {
+		t.Fatalf("交易不存在时查询退款：%+v %v", r, err)
+	}
+	srv.Pay("N1", "2026112822001", 5800, now)
+	if r, err := c.QueryRefund(ctx, "N1", "R1"); err != nil || r.RefundStatus != "" {
+		t.Fatalf("没退过款：查询成功但没有 refund_status：%+v %v", r, err)
+	}
+	r, err := c.Refund(ctx, apply)
+	if err != nil || !r.Refunded() || r.RefundFee != "18.00" || r.GmtRefundPay == "" {
+		t.Fatalf("退款：%+v %v", r, err)
+	}
+	req := srv.Requests[len(srv.Requests)-1]
+	if b := biz(t, req); req.Get("method") != "alipay.trade.refund" || b["out_trade_no"] != "N1" || b["out_request_no"] != "R1" ||
+		b["refund_amount"] != "18.00" || b["refund_reason"] != "用户申请退款" {
+		t.Errorf("退款参数 = %v", b)
+	}
+	if r, err := c.Refund(ctx, apply); err != nil || r.Refunded() || srv.Refunds("N1") != 1 {
+		t.Fatalf("同一个请求号重试只退一次，fund_change 为 N：%+v %v", r, err)
+	}
+	q, err := c.QueryRefund(ctx, "N1", "R1")
+	if err != nil || q.RefundStatus != alipay.RefundStatusSuccess || q.RefundAmount != "18.00" || q.GmtRefundPay == "" {
+		t.Fatalf("查询退款：%+v %v", q, err)
+	}
+	if b := biz(t, srv.Requests[len(srv.Requests)-1]); b["out_request_no"] != "R1" || len(b["query_options"].([]any)) != 1 ||
+		b["query_options"].([]any)[0] != "gmt_refund_pay" {
+		t.Errorf("查询参数要带退款时间的 query_options：%v", b)
+	}
+
+	// 明确拒绝的子错误码匹配 ErrRefundRejected；卖家余额不足只匹配 ErrBalanceInsufficient（充值后用原请求号重试）；系统
+	// 错误和请求号金额不一致结果未知，都不匹配。
+	for subCode, rejected := range map[string]bool{"ACQ.SELLER_BALANCE_NOT_ENOUGH": false, "ACQ.TRADE_HAS_FINISHED": true,
+		"ACQ.TRADE_NOT_ALLOW_REFUND": true, "ACQ.SYSTEM_ERROR": false, "ACQ.DISCORDANT_REPEAT_REQUEST": false} {
+		srv.RejectRefund(subCode)
+		_, err := c.Refund(ctx, alipay.RefundApply{OutTradeNo: "N1", OutRequestNo: "R2", Cents: 100})
+		if errors.Is(err, alipay.ErrRefundRejected) != rejected {
+			t.Errorf("%s：匹配 ErrRefundRejected 应为 %v：%v", subCode, rejected, err)
+		}
+		if insufficient := subCode == "ACQ.SELLER_BALANCE_NOT_ENOUGH"; errors.Is(err, alipay.ErrBalanceInsufficient) != insufficient {
+			t.Errorf("%s：匹配 ErrBalanceInsufficient 应为 %v：%v", subCode, insufficient, err)
+		}
+		if apiErr, ok := errors.AsType[*alipay.APIError](err); !ok || apiErr.SubCode != subCode {
+			t.Errorf("%s：子错误码要能取出：%v", subCode, err)
+		}
+	}
+	srv.RejectRefund("")
+	if _, err := c.Refund(ctx, alipay.RefundApply{OutTradeNo: "N1", OutRequestNo: "R3", Cents: 4001}); !errors.Is(err, alipay.ErrRefundRejected) {
+		t.Errorf("累计超过订单金额：%v", err)
+	}
+	if r, err := c.Refund(ctx, alipay.RefundApply{OutTradeNo: "N1", OutRequestNo: "R3", Cents: 4000}); err != nil || !r.Refunded() ||
+		r.RefundFee != "58.00" || srv.Status("N1") != alipay.TradeClosed {
+		t.Fatalf("退完：%+v %v", r, err)
+	}
+}
+
+func TestRefundNotification(t *testing.T) {
+	c := newClient(t, "")
+	n, err := c.ParseNotification(alipaytest.Notification(alipaytest.Refunded("notify-r1", "N1", "T1", "R1", 5800, 1800, now)))
+	if err != nil || !n.IsRefund() || n.OutBizNo != "R1" || n.RefundFee != "18.00" || n.GmtRefund == "" || n.TradeStatus != alipay.TradeSuccess {
+		t.Fatalf("部分退款后的通知：%+v %v", n, err)
+	}
+	n, err = c.ParseNotification(alipaytest.Notification(alipaytest.Refunded("notify-r2", "N1", "T1", "R2", 5800, 5800, now)))
+	if err != nil || !n.IsRefund() || n.TradeStatus != alipay.TradeClosed {
+		t.Fatalf("全额退款后的通知：%+v %v", n, err)
+	}
+	if n, err := c.ParseNotification(alipaytest.Notification(alipaytest.Paid("notify-1", "N1", "T1", 5800, now))); err != nil || n.IsRefund() {
+		t.Errorf("付款通知不是退款：%+v %v", n, err)
+	}
+}

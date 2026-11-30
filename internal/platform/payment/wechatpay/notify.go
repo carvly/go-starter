@@ -9,8 +9,18 @@ import (
 	"net/http"
 )
 
-// EventTransactionSuccess 是支付成功通知的 event_type。
-const EventTransactionSuccess = "TRANSACTION.SUCCESS"
+// 通知的 event_type：支付成功，以及退款单变为成功、异常、关闭（退款通知只在这三种状态变化时发送）。
+const (
+	EventTransactionSuccess = "TRANSACTION.SUCCESS"
+	EventRefundSuccess      = "REFUND.SUCCESS"
+	EventRefundAbnormal     = "REFUND.ABNORMAL"
+	EventRefundClosed       = "REFUND.CLOSED"
+)
+
+// IsRefundEvent 报告 event_type 是不是退款通知。
+func IsRefundEvent(eventType string) bool {
+	return eventType == EventRefundSuccess || eventType == EventRefundAbnormal || eventType == EventRefundClosed
+}
 
 // Notification 是一条通知（验签通过后），Resource 是加密的业务数据。
 type Notification struct {
@@ -58,6 +68,22 @@ func (c *Client) DecryptTransaction(n *Notification) (*Transaction, error) {
 		return nil, fmt.Errorf("wechatpay: notification %s: decode transaction: %w", n.ID, err)
 	}
 	return &t, nil
+}
+
+// DecryptRefund 解密退款通知里的退款，状态在 refund_status（Refund.State 取）。
+func (c *Client) DecryptRefund(n *Notification) (*Refund, error) {
+	if n.Resource.OriginalType != "refund" {
+		return nil, fmt.Errorf("wechatpay: notification %s carries %q, not a refund", n.ID, n.Resource.OriginalType)
+	}
+	plain, err := c.decrypt(n.Resource)
+	if err != nil {
+		return nil, fmt.Errorf("wechatpay: notification %s: %w", n.ID, err)
+	}
+	var r Refund
+	if err := json.Unmarshal(plain, &r); err != nil {
+		return nil, fmt.Errorf("wechatpay: notification %s: decode refund: %w", n.ID, err)
+	}
+	return &r, nil
 }
 
 // decrypt 用 APIv3 密钥按 AEAD_AES_256_GCM 解密（密文末尾 16 字节是认证标签）。

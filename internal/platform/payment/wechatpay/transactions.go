@@ -17,12 +17,15 @@ var (
 	ErrOutTradeNoUsed = errors.New("wechatpay: out_trade_no already used with different parameters")
 	// ErrOrderClosed 是订单已关闭，要用新的商户订单号下单：ORDER_CLOSED。
 	ErrOrderClosed = errors.New("wechatpay: order closed")
+	// ErrResourceNotExists 是查询的资源不存在：RESOURCE_NOT_EXISTS。查询退款时是微信支付没有这个退款单号。
+	ErrResourceNotExists = errors.New("wechatpay: resource does not exist")
 )
 
 var codeErrors = map[string]error{
-	"ORDER_NOT_EXIST":   ErrOrderNotExist,
-	"OUT_TRADE_NO_USED": ErrOutTradeNoUsed,
-	"ORDER_CLOSED":      ErrOrderClosed,
+	"ORDER_NOT_EXIST":     ErrOrderNotExist,
+	"OUT_TRADE_NO_USED":   ErrOutTradeNoUsed,
+	"ORDER_CLOSED":        ErrOrderClosed,
+	"RESOURCE_NOT_EXISTS": ErrResourceNotExists,
 }
 
 // 交易状态（trade_state）。

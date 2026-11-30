@@ -16,14 +16,14 @@ import (
 func (s *Service) CreateProduct(ctx context.Context, p *Product) error {
 	p.ID, p.Version = newID(), 1
 	p.normalize()
-	if err := p.validate(); err != nil {
+	if err := s.validateProduct(p); err != nil {
 		return err
 	}
 	return s.catalog.CreateProduct(ctx, p)
 }
 
-// UpdateProduct 修改商品（后台），p.Version 是读到的版本。草稿可以改任何字段；发布后编码、类型、计费周期和权益不能改：
-// 它们是订单发放、周期发放计划和退款回收的依据，要改就新建商品；也不能改回草稿（ProductStatus.canBecome）。
+// UpdateProduct 修改商品（后台），p.Version 是读到的版本。草稿可以改任何字段；发布后编码、类型、计费周期和权益声明不能改：
+// 它们是订单发放、发放计划和退款收回的依据，要改就新建商品；也不能改回草稿（ProductStatus.canBecome）。
 func (s *Service) UpdateProduct(ctx context.Context, p *Product) error {
 	cur, err := s.catalog.GetProduct(ctx, p.ID)
 	if err != nil {
@@ -36,10 +36,23 @@ func (s *Service) UpdateProduct(ctx context.Context, p *Product) error {
 	if cur.Status != ProductDraft && (p.Code != cur.Code || p.Kind != cur.Kind || p.Period != cur.Period || !reflect.DeepEqual(p.Grants, cur.Grants)) {
 		return ErrProductImmutable
 	}
-	if err := p.validate(); err != nil {
+	if err := s.validateProduct(p); err != nil {
 		return err
 	}
 	return s.catalog.UpdateProduct(ctx, p)
+}
+
+// validateProduct 检查商品的声明，以及免费试用引用的资格规则都已登记。
+func (s *Service) validateProduct(p *Product) error {
+	if err := p.validate(); err != nil {
+		return err
+	}
+	if p.Trial != nil {
+		if err := s.requireRules(p.Trial.Rules); err != nil {
+			return invalidProduct("免费试用的" + err.Error())
+		}
+	}
+	return nil
 }
 
 func (s *Service) GetProduct(ctx context.Context, id string) (*Product, error) {
@@ -171,7 +184,7 @@ func (s *Service) Rates(ctx context.Context, meterCode string) ([]*Rate, error) 
 type Catalog struct {
 	// Groups 是按档位组分组的订阅、月卡，组内按级别排序。
 	Groups []CatalogGroup
-	// Addons 是加油包、充值、买断。
+	// Addons 是消耗型商品（加油包、充值等）、买断。
 	Addons []CatalogItem
 	Quota  []QuotaBalance
 }
@@ -191,6 +204,19 @@ type CatalogItem struct {
 	// Eligible 为 false 时客户端展示但不能买（不满足 purchase_requires）。
 	Eligible bool
 	Listings []*Listing
+	// Upgrades 是能补差价升级的上架项在各币种下的差价（上架项 ID → 币种 → 分）：用这个上架项和币种下单就是升级订单。
+	Upgrades map[string]map[string]int64
+	// Promotions 是自动适用的优惠（上架项 ID → 币种 → 优惠后的单价），下单时不输入优惠码就按这个价格。
+	Promotions map[string]map[string]PromotionPrice
+	// TrialAvailable 是用户现在能开通这个商品的免费试用（Service.StartTrial）。
+	TrialAvailable bool
+}
+
+// PromotionPrice 是一个币种下优惠后的单价。
+type PromotionPrice struct {
+	PromotionID string
+	Name        string
+	AmountCents int64
 }
 
 // Catalog 返回这个客户端能看到的商品：上架项 active、在上架时间窗内、平台/系统/版本/地区匹配、渠道已启用并且在
@@ -212,6 +238,10 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 	if err != nil {
 		return nil, err
 	}
+	trialed, err := s.awards.TrialGroups(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	now := s.now()
 	out := &Catalog{}
 	groups := map[string]*CatalogGroup{}
@@ -229,11 +259,35 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 				item = &CatalogItem{Product: p, Level: o.Level, Relation: o.Relation, Eligible: o.Ineligible == nil}
 			}
 			item.Listings = append(item.Listings, l)
+			for cur, q := range o.Upgrade {
+				if item.Upgrades == nil {
+					item.Upgrades = map[string]map[string]int64{}
+				}
+				if item.Upgrades[l.ID] == nil {
+					item.Upgrades[l.ID] = map[string]int64{}
+				}
+				item.Upgrades[l.ID][cur] = q.AmountCents
+			}
+			for cur, q := range o.Promotion {
+				price, _ := l.Price(cur)
+				if item.Promotions == nil {
+					item.Promotions = map[string]map[string]PromotionPrice{}
+				}
+				if item.Promotions[l.ID] == nil {
+					item.Promotions[l.ID] = map[string]PromotionPrice{}
+				}
+				item.Promotions[l.ID][cur] = PromotionPrice{PromotionID: q.Promotion.ID, Name: q.Promotion.Name, AmountCents: price.AmountCents - q.UnitOff}
+			}
 		}
 		if item == nil {
 			continue
 		}
 		group, _, ok := p.Tier()
+		if p.Trial != nil && !slices.Contains(trialed, group) {
+			if item.TrialAvailable, err = s.trialEligible(ctx, userID, p, client, held); err != nil {
+				return nil, err
+			}
+		}
 		if !ok {
 			out.Addons = append(out.Addons, *item)
 			continue

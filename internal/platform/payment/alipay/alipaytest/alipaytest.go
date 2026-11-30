@@ -1,4 +1,5 @@
-// Package alipaytest 是假的支付宝网关：校验请求签名、按商户订单号记录交易、给同步响应签名，并能构造验签能通过的异步通知。
+// Package alipaytest 是假的支付宝网关：校验请求签名、按商户订单号记录交易和它的退款、给同步响应签名，并能构造验签能通过的
+// 异步通知（付款和退款后的）。
 // 供渠道适配层和组合根的测试使用。
 package alipaytest
 
@@ -103,17 +104,43 @@ func VerifyParams(params url.Values) bool {
 		rsa.VerifyPKCS1v15(&a.PublicKey, crypto.SHA256, sum[:], raw) == nil
 }
 
-// trade 是假网关里的一笔交易。
+// trade 是假网关里的一笔交易；refunds 是成功的退款，按退款请求号。
 type trade struct {
 	status, tradeNo, amount, payDate string
+	refunds                          map[string]refund
+}
+
+type refund struct {
+	cents int64
+	at    string
 }
 
 // Server 是假的支付宝网关。
 type Server struct {
-	URL      string
-	mu       sync.Mutex
-	trades   map[string]*trade
-	Requests []url.Values
+	URL    string
+	mu     sync.Mutex
+	trades map[string]*trade
+	// rejectRefund 不为空时退款返回这个子错误码（code 40004）。
+	rejectRefund string
+	Requests     []url.Values
+}
+
+// RejectRefund 让之后的退款返回业务失败和子错误码 subCode（如 ACQ.SELLER_BALANCE_NOT_ENOUGH、ACQ.SYSTEM_ERROR）；为空时
+// 恢复正常。
+func (s *Server) RejectRefund(subCode string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rejectRefund = subCode
+}
+
+// Refunds 是交易上成功的退款数（同一个退款请求号重复退款只算一次）。
+func (s *Server) Refunds(outTradeNo string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.trades[outTradeNo]; ok {
+		return len(t.refunds)
+	}
+	return 0
 }
 
 // NewServer 启动假网关，测试结束时关闭。URL 就是网关地址（相当于 gateway.do）。
@@ -164,7 +191,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	s.Requests = append(s.Requests, params)
 	var biz struct {
-		OutTradeNo string `json:"out_trade_no"`
+		OutTradeNo   string   `json:"out_trade_no"`
+		OutRequestNo string   `json:"out_request_no"`
+		RefundAmount string   `json:"refund_amount"`
+		QueryOptions []string `json:"query_options"`
 	}
 	_ = json.Unmarshal([]byte(params.Get("biz_content")), &biz)
 	method := params.Get("method")
@@ -185,9 +215,71 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		t.status = alipay.TradeClosed
 		reply(w, node, map[string]string{"code": "10000", "msg": "Success", "out_trade_no": biz.OutTradeNo, "trade_no": t.tradeNo})
+	case "alipay.trade.refund":
+		s.refund(w, node, t, biz.OutRequestNo, biz.RefundAmount)
+	case "alipay.trade.fastpay.refund.query":
+		result := map[string]string{"code": "10000", "msg": "Success", "out_trade_no": biz.OutTradeNo, "trade_no": t.tradeNo}
+		if rf, ok := t.refunds[biz.OutRequestNo]; ok {
+			result["out_request_no"], result["refund_status"] = biz.OutRequestNo, alipay.RefundStatusSuccess
+			result["refund_amount"], result["total_amount"] = alipay.FormatAmount(rf.cents), t.amount
+			if slices.Contains(biz.QueryOptions, "gmt_refund_pay") {
+				result["gmt_refund_pay"] = rf.at
+			}
+		}
+		reply(w, node, result)
 	default:
 		reply(w, "error_response", map[string]string{"code": "40004", "msg": "Business Failed", "sub_code": "isv.invalid-method"})
 	}
+}
+
+// refund 退款：同一个退款请求号、同样的金额重复退款返回成功但 fund_change 为 N；累计超过订单金额、交易没付款时拒绝。
+// 全额退完后交易关闭。
+func (s *Server) refund(w http.ResponseWriter, node string, t *trade, outRequestNo, amount string) {
+	fail := func(subCode string) {
+		reply(w, node, map[string]string{"code": "40004", "msg": "Business Failed", "sub_code": subCode, "sub_msg": "rejected"})
+	}
+	if s.rejectRefund != "" {
+		fail(s.rejectRefund)
+		return
+	}
+	cents, err := alipay.ParseAmount(amount)
+	total, _ := alipay.ParseAmount(t.amount)
+	result := map[string]string{"code": "10000", "msg": "Success", "trade_no": t.tradeNo, "fund_change": "N"}
+	if rf, ok := t.refunds[outRequestNo]; ok {
+		if rf.cents != cents {
+			fail("ACQ.DISCORDANT_REPEAT_REQUEST")
+			return
+		}
+		result["gmt_refund_pay"] = rf.at
+	} else {
+		if !alipay.Paid(t.status) {
+			fail("ACQ.TRADE_STATUS_ERROR")
+			return
+		}
+		var refunded int64
+		for _, rf := range t.refunds {
+			refunded += rf.cents
+		}
+		if err != nil || cents <= 0 || refunded+cents > total {
+			fail("ACQ.REFUND_AMT_NOT_EQUAL_TOTAL")
+			return
+		}
+		at := time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05")
+		if t.refunds == nil {
+			t.refunds = map[string]refund{}
+		}
+		t.refunds[outRequestNo] = refund{cents: cents, at: at}
+		if refunded+cents == total {
+			t.status = alipay.TradeClosed
+		}
+		result["fund_change"], result["gmt_refund_pay"] = "Y", at
+	}
+	var refunded int64
+	for _, rf := range t.refunds {
+		refunded += rf.cents
+	}
+	result["refund_fee"] = alipay.FormatAmount(refunded)
+	reply(w, node, result)
 }
 
 // reply 写同步响应：被签名的是 <node> 的原始 JSON。
@@ -220,6 +312,19 @@ func Paid(notifyID, outTradeNo, tradeNo string, cents int64, at time.Time) url.V
 		"trade_status": {alipay.TradeSuccess}, "total_amount": {alipay.FormatAmount(cents)}, "receipt_amount": {alipay.FormatAmount(cents)},
 		"gmt_create": {ts}, "gmt_payment": {ts}, "subject": {"Pro 月卡 / 测试"},
 	}
+}
+
+// Refunded 是一条退款后的通知的字段：带 out_biz_no（退款请求号）、refund_fee（累计退款）、gmt_refund；累计退完时交易
+// 状态是 TRADE_CLOSED，否则仍是 TRADE_SUCCESS。
+func Refunded(notifyID, outTradeNo, tradeNo, outBizNo string, totalCents, refundedCents int64, at time.Time) url.Values {
+	f := Paid(notifyID, outTradeNo, tradeNo, totalCents, at)
+	f.Set("out_biz_no", outBizNo)
+	f.Set("refund_fee", alipay.FormatAmount(refundedCents))
+	f.Set("gmt_refund", at.In(time.FixedZone("CST", 8*3600)).Format("2006-01-02 15:04:05.000"))
+	if refundedCents == totalCents {
+		f.Set("trade_status", alipay.TradeClosed)
+	}
+	return f
 }
 
 // Notification 给通知字段签名，返回 POST 的表单请求体：去掉 sign、sign_type 后按字典序拼接签名。

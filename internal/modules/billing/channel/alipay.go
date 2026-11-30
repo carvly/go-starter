@@ -41,8 +41,9 @@ const (
 	// time_expire 离现在至少多久：电脑网站、手机网站支付 1 分钟，App 支付 5 分钟。
 	alipayMinPayWindow    = time.Minute
 	alipayAppMinPayWindow = 5 * time.Minute
-	// alipayMaxSubjectRunes 是订单标题的上限。
-	alipayMaxSubjectRunes = 256
+	// alipayMaxSubjectRunes 是订单标题的上限，alipayMaxRefundReasonRunes 是退款原因的上限。
+	alipayMaxSubjectRunes      = 256
+	alipayMaxRefundReasonRunes = 256
 )
 
 // AlipayConfig 是支付宝（开放平台老网关，公钥模式，RSA2）的配置，按外部系统命名。
@@ -142,7 +143,7 @@ func httpsURL(s string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.RawQuery == ""
 }
 
-// alipayChannel 实现 Checkout、Closer、NotificationParser。没启用时 client 为 nil，只登记不调用。
+// alipayChannel 实现 Checkout、FlexibleAmount、Closer、Refunder、NotificationParser。没启用时 client 为 nil，只登记不调用。
 type alipayChannel struct {
 	client *alipay.Client
 	cfg    AlipayConfig
@@ -152,7 +153,9 @@ type alipayChannel struct {
 
 var (
 	_ domain.Checkout           = (*alipayChannel)(nil)
+	_ domain.FlexibleAmount     = (*alipayChannel)(nil)
 	_ domain.Closer             = (*alipayChannel)(nil)
+	_ domain.Refunder           = (*alipayChannel)(nil)
 	_ domain.NotificationParser = (*alipayChannel)(nil)
 )
 
@@ -168,6 +171,14 @@ func (c *alipayChannel) clock() time.Time {
 // Currencies：支付宝（国内）只收人民币。
 func (*alipayChannel) Currencies() []string { return []string{"CNY"} }
 
+// MinAmountCents：订单金额最少 0.01 元。
+func (*alipayChannel) MinAmountCents(currency string) int64 {
+	if currency == "CNY" {
+		return 1
+	}
+	return 0
+}
+
 // ResolveScene 解析支付场景：没声明时按端选默认的，场景要在 ALIPAY_SCENES 里开通；应用是 ALIPAY_APP_ID（三种场景共用）。
 func (c *alipayChannel) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
 	if scene == "" {
@@ -181,9 +192,12 @@ func (c *alipayChannel) ResolveScene(client domain.ClientContext, scene string) 
 
 // alipaySubject 是订单标题：去掉支付宝不允许的 / = &，截到上限。
 func alipaySubject(title string) string {
-	s := strings.NewReplacer("/", " ", "=", " ", "&", " ").Replace(title)
-	if r := []rune(s); len(r) > alipayMaxSubjectRunes {
-		s = string(r[:alipayMaxSubjectRunes])
+	return truncateRunes(strings.NewReplacer("/", " ", "=", " ", "&", " ").Replace(title), alipayMaxSubjectRunes)
+}
+
+func truncateRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
 	}
 	return s
 }
@@ -275,17 +289,105 @@ func (c *alipayChannel) ClosePayment(ctx context.Context, q domain.PaymentQuery)
 	return c.client.Close(ctx, q.OrderNumber)
 }
 
+// CreateRefund 退款。支付宝的退款是同步的：fund_change 为 Y 即成功，金额就是这次发起的（应答里只有累计退款金额）；为 N 时
+// （同一个请求号重试）以退款查询为准，查不到按处理中留给之后的查询。支付宝明确拒绝时先查一次：同一个请求号之前已经退成
+// （如超时后重试时交易已全额退款关闭）以查到的为准，查不到才是失败。
+func (c *alipayChannel) CreateRefund(ctx context.Context, req domain.RefundRequest) (domain.ChannelRefund, error) {
+	if req.Currency != "CNY" {
+		return domain.ChannelRefund{}, fmt.Errorf("alipay: refund %s in %s, only CNY is supported", req.RefundNumber, req.Currency)
+	}
+	q := domain.RefundQuery{RefundNumber: req.RefundNumber, OrderNumber: req.OrderNumber, ChannelApp: req.ChannelApp}
+	r, err := c.client.Refund(ctx, alipay.RefundApply{OutTradeNo: req.OrderNumber, OutRequestNo: req.RefundNumber,
+		Cents: req.AmountCents, Reason: truncateRunes(req.Reason, alipayMaxRefundReasonRunes)})
+	if blocked := errors.Is(err, alipay.ErrBalanceInsufficient); blocked || errors.Is(err, alipay.ErrRefundRejected) {
+		existing, qerr := c.QueryRefund(ctx, q)
+		if qerr != nil || existing.State != domain.ChannelRefundNotFound {
+			return existing, qerr
+		}
+		reason := err.Error()
+		if apiErr, ok := errors.AsType[*alipay.APIError](err); ok {
+			reason = apiErr.SubCode + " " + apiErr.SubMsg
+		}
+		state := domain.ChannelRefundFailed
+		if blocked {
+			state = domain.ChannelRefundBlocked
+		}
+		return domain.ChannelRefund{State: state, Reason: reason}, nil
+	}
+	if err != nil {
+		return domain.ChannelRefund{}, err
+	}
+	if !r.Refunded() {
+		existing, err := c.QueryRefund(ctx, q)
+		if err != nil || existing.State == domain.ChannelRefundSucceeded {
+			return existing, err
+		}
+		return domain.ChannelRefund{State: domain.ChannelRefundProcessing}, nil
+	}
+	at, err := c.refundTime(r.GmtRefundPay)
+	if err != nil {
+		return domain.ChannelRefund{}, err
+	}
+	return domain.ChannelRefund{State: domain.ChannelRefundSucceeded, AmountCents: req.AmountCents, SucceededAt: &at}, nil
+}
+
+// QueryRefund 查询退款：只有 refund_status 为 REFUND_SUCCESS 才是成功；没有这个字段（支付宝没收到这个请求号，或退款
+// 没成功）和交易不存在都按渠道里没有这笔退款处理。支付宝没有单独的退款单号，ChannelRefundID 为空。
+func (c *alipayChannel) QueryRefund(ctx context.Context, q domain.RefundQuery) (domain.ChannelRefund, error) {
+	r, err := c.client.QueryRefund(ctx, q.OrderNumber, q.RefundNumber)
+	if errors.Is(err, alipay.ErrTradeNotExist) {
+		return domain.ChannelRefund{State: domain.ChannelRefundNotFound}, nil
+	}
+	if err != nil {
+		return domain.ChannelRefund{}, err
+	}
+	switch r.RefundStatus {
+	case "":
+		return domain.ChannelRefund{State: domain.ChannelRefundNotFound}, nil
+	case alipay.RefundStatusSuccess:
+	default:
+		// 文档只列了 REFUND_SUCCESS；其它值（异步退款的处理中）留给之后的查询。
+		return domain.ChannelRefund{State: domain.ChannelRefundProcessing}, nil
+	}
+	cents, err := alipay.ParseAmount(r.RefundAmount)
+	if err != nil {
+		return domain.ChannelRefund{}, err
+	}
+	at, err := c.refundTime(r.GmtRefundPay)
+	if err != nil {
+		return domain.ChannelRefund{}, err
+	}
+	return domain.ChannelRefund{State: domain.ChannelRefundSucceeded, AmountCents: cents, SucceededAt: &at}, nil
+}
+
+// refundTime 按北京时间解析退款时间，没有时用现在。
+func (c *alipayChannel) refundTime(s string) (time.Time, error) {
+	if s == "" {
+		return c.clock(), nil
+	}
+	return alipay.ParseTime(s)
+}
+
 // ParseNotification 验签并解析异步通知（POST 表单）；app_id、seller_id 不是配置的应用和收款商户时按验签失败处理。只有
 // TRADE_SUCCESS、TRADE_FINISHED 带支付结果，其它状态（手机网站、App 支付还会推 TRADE_CLOSED）只带通知 ID。
 //
 // 去重键是 notify_id:trade_status：同一条通知重试时两者都不变；不同状态的通知一定是不同的键，不依赖"notify_id 是否随
 // 状态变化"（文档没写）。
+//
+// 退款后支付宝也会发这个通知（部分退款后状态仍是 TRADE_SUCCESS，全额退款后是 TRADE_CLOSED），带 out_biz_no（我方的退款
+// 请求号）：归一化成退款通知，不带支付结果；通知里只有累计退款金额，没有这笔退款的状态，Refund 为 nil、由处理方查询。
+// 去重键再加上 out_biz_no，和同一笔交易的付款通知、其它退款的通知都不会相同。
 func (c *alipayChannel) ParseNotification(_ context.Context, raw domain.RawNotification) (*domain.Notification, error) {
 	n, err := c.client.ParseNotification(raw.Body)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", domain.ErrNotificationInvalid, err)
 	}
 	out := &domain.Notification{NotificationID: n.NotifyID + ":" + n.TradeStatus, OrderNumber: n.OutTradeNo}
+	if n.IsRefund() {
+		out.NotificationID += ":" + n.OutBizNo
+		out.RefundNumber = n.OutBizNo
+		return out, nil
+	}
 	if !alipay.Paid(n.TradeStatus) {
 		return out, nil
 	}

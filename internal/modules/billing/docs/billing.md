@@ -1,35 +1,129 @@
 # billing：商品、订单、权益与额度
 
-事实来源：`internal/modules/billing/`、`internal/platform/payment/`、`internal/app/adapters_billing_user.go`、`api/openapi.yaml`（tag `billing`）
+事实来源：`internal/modules/billing/`、`internal/platform/payment/`、`internal/app/adapters_billing_user.go`、
+`internal/app/adapters_user_billing.go`、`api/openapi.yaml`（tag `billing`）
 
 改 billing 模块、接入支付渠道、让业务模块使用额度或档位之前读这篇。
 
 ## 现状
 
 已实现渠道无关的核心：商品目录、订单（下单、幂等、入账、查单与关单）、渠道通知收件箱、档位与功能开关、额度账本、
-计量计价、权益快照与事件、前台查询和下单接口。支付渠道已接微信支付、支付宝（见下文"支付渠道"），退款、订阅、优惠还没有。
-后台（商品、上架项、计量项与费率的维护，订单和额度的查看）也还没有接入面，Service 方法已经就绪。
+计量计价、权益快照与事件、前台查询和下单接口、月卡升级补差价、退款与权益收回、待处理记录、不经支付的授予与免费试用、
+兑换码、我方算价的优惠与优惠码、注销前确认放弃充值余额。支付渠道已接微信支付、支付宝（见下文"支付渠道"）；订阅还没有。
+后台（商品、上架项、计量项与费率、优惠、兑换码批次的维护，授予与收回，订单和额度的查看）还没有接入面，Service 方法已经就绪。
+
+## 术语
+
+本文、代码注释、接口描述和后台文案都用下面的说法，同一个概念不换词；"不说成"一列是容易混用的叫法。
+
+**商品与售卖**
+
+| 术语 | 代码 | 含义 | 不说成 |
+|---|---|---|---|
+| 商品 | `Product` | 卖的东西，渠道无关；买了得到什么只由它的权益声明决定 | 套餐、SKU |
+| 权益声明 | `Grant`（`grants`） | 商品给什么：档位、功能开关、额度，各带退款策略 | 权益配置 |
+| 订阅 | `ProductSubscription` | 自动续费的档位商品，每个计费周期由渠道或我方扣款续期 | 月卡、会员 |
+| 月卡 | `ProductNonRenewing` | 一次性购买的一段时长，不续费；月卡、季卡、年卡都是它 | 订阅、时长包 |
+| 消耗型商品 | `ProductConsumable` | 可重复购买，权益可以是加油包、充值或功能开关；功能开关可以带时长 | 一次性商品 |
+| 加油包 | `ProductConsumable`（`kind=addon`） | 一次性的一笔额度，可以带有效期，可以重复购买 | 额度包、流量包 |
+| 充值 | `ProductConsumable`（`kind=topup`） | 永不过期的额度，可以重复购买 | 钱包 |
+| 买断 | `ProductNonConsumable`（`non_consumable`） | 永久的功能开关，已拥有时不能重复购买 | 非消耗型商品、永久会员 |
+| 计费周期 | `Product.Period` | 订阅、月卡一个周期的长度（`P1M`、`P1Y`） | 有效期 |
+| 上架项 | `Listing` | 商品在一个渠道、对某些端的售卖方式：价格、可见范围、上下架时间；商店渠道里对应一个渠道商品（`external_ref`） | |
+| 购买资格 | `Requirement`（`purchase_requires`） | 只有某个档位组里不低于某个级别的用户能买，不设表示不限 | 购买条件 |
+| 资格规则 | `EligibilityRule` | 业务按名字登记的判断（新用户、注册多久以内等），免费试用和优惠按名字引用；谁有资格是业务策略 | 白名单 |
+| 免费试用 | `Trial`（`trial`） | 订阅、月卡商品上的设置：不付款按商品的权益用一段时间，每人每个档位组一次 | 体验会员 |
+| 优惠 | `Promotion` | 我方算价时的减价：按百分比、每件减多少或每件卖多少；可以另送一笔额度 | 折扣活动、促销 |
+| 优惠码 | `Promotion.Code` | 下单时输入才用的优惠；没有码的优惠满足资格自动适用 | 兑换码、券 |
+| 报价 | `Offer` | 一个上架项此刻对某个用户、某个端能不能买、什么价、与当前档位的关系 | |
+
+**订单与支付**
+
+| 术语 | 代码 | 含义 | 不说成 |
+|---|---|---|---|
+| 渠道 | `Channel` | 收钱的一方（微信支付、支付宝等），按能力实现接口 | 支付方式 |
+| 支付场景 | `payment_scene` | 同一渠道里不同的调起方式（扫码、H5、JSAPI、App） | 支付渠道 |
+| 订单 | `Order` | 一个用户在一个渠道买一个商品；`kind` 是购买或升级 | 交易 |
+| 订单号 | `OrderNumber` | 订单 ID 的对外写法，也是渠道的商户订单号 | 流水号 |
+| 渠道交易号 | `channel_txn_id` | 渠道给一笔支付的编号，只能入账到一笔订单 | 支付单号 |
+| 调起参数 | `Invocation` | 预下单后给客户端拉起支付的参数，有有效期 | 支付链接 |
+| 入账 | `ConfirmPayment` | 渠道确认支付后把订单改为已支付；满足购买资格时发放权益，不满足时记待处理并自动退款。同一笔支付只入账一次（到账是渠道那边的事实，入账是我方的动作） | 发货 |
+| 渠道通知 | `ChannelNotification` | 渠道主动推来的状态变化，验签后先存进收件箱再处理 | 回调 |
+| 查单、关单 | `QueryPayment`、`ClosePayment` | 向渠道查询订单状态；关闭渠道里没付的订单 | |
+
+**权益**
+
+| 术语 | 代码 | 含义 | 不说成 |
+|---|---|---|---|
+| 档位组 / 档位 | `GrantTier`（`group`、`level`） | 档位组是一组互斥的等级（如 plan），档位是其中一个级别（Basic 1、Pro 2、Max 3） | 等级、套餐 |
+| 功能开关 | `GrantFeature` | 开或关的单项能力 | 权限 |
+| 来源 | `Source` | 一次发放从哪来（订单、授予），收回时按它找到发出的全部权益 | |
+| 授予 | `Award` | 不经支付、按一个商品的权益发放：免费试用、兑换码、运营发放、补偿；没有金额，收回时一律收回 | 赠送、补单 |
+| 兑换码 | `RedeemCode` / `RedeemBatch` | 输入一个码得到一份授予，按批次生成，一个码只能兑换一次 | 卡密、优惠码 |
+| 时段 | `Segment` | 一段档位或功能开关的有效时间，已经过去的部分不改 | 会员期 |
+| 有效级别 | `effectiveAt` | 某一时刻覆盖它的时段里最高的级别 | 当前等级 |
+| 权益快照 | `EntitlementState` | 每个用户每个档位组、功能开关当前的有效级别，读接口直接读它 | |
+| 权益变化事件 | `EntitlementChanged` | 有效级别变化时发给业务模块，带版本号 | |
+| 卡 | 一笔月卡订单 | 这笔订单买到的那段时长（买 3 个月也是一张卡） | 一个月 |
+| 首尾相接 | `chainStart` | 同档位的卡、带时长的功能开关接在已有的最晚结束之后；不同档位并行 | 续期 |
+| 前移 | `replacePending` | 收回一张卡后，后面还没开始的卡按原来的先后重新接上，不留空档 | 顺延 |
+| 升级 | `OrderKindUpgrade` | 月卡补差价换到更高档位：在被升级的每张卡上叠加新档位的时段，不改原卡 | 换卡、改套餐 |
+| 依附 | `card_id` | 升级的时段和差额计划属于哪张卡，随这张卡收回、前移 | |
+| 升级依赖 | `OrderUpgrade` | 升级订单升了哪张卡、直接依赖哪笔订单、这张卡分到的差价 | |
+
+**额度**
+
+| 术语 | 代码 | 含义 | 不说成 |
+|---|---|---|---|
+| 额度 | `quota`（`key`） | 按 key 计的可消耗数量（如 credits） | 积分、点数 |
+| 余额 | `QuotaBalance` | 一个额度 key 现在可用的合计，按桶的种类分开，另列欠额 | |
+| 桶 | `Bucket` | 一笔发放的额度，有剩余、开始、到期；种类是 `period`（周期额度）、`bonus`（优惠赠送）、`addon`、`award`（授予）、`topup` | 账户 |
+| 额度周期 | `per` | 周期额度多久发一次；计费周期是额度周期的整数倍 | 计费周期 |
+| 发放计划 | `Allowance` | 一张卡（或一次订阅）的周期额度，每个额度周期发一个桶 | 定时任务 |
+| 差额计划 | `Allowance`（带 `card_id`） | 升级补的周期额度差，依附在被升级的卡上 | |
+| 扣减 | `RecordUsage` | 按用量发生的时刻选桶：到期早的先扣，同时到期按周期额度、优惠赠送、加油包、授予、充值 | 消费 |
+| 欠额 | `Debt` | 扣减时桶不够（透支）的部分，下一笔额度入账时先抵扣 | |
+| 用量 | `Usage` | 业务模块上报的一笔用量，按 `usage_id` 幂等 | 消耗记录 |
+| 计量项 / 费率 | `Meter` / `Rate` | 计量项定义单位和扣哪种额度；费率是每多少单位扣多少额度，只追加 | 价格 |
+
+**退款**
+
+| 术语 | 代码 | 含义 | 不说成 |
+|---|---|---|---|
+| 退款 | `Refund` | 把钱退给用户的一笔记录，状态由渠道的结果决定 | 撤单 |
+| 退款单号 | `RefundNumber` | 退款 ID 的对外写法，也是渠道的商户退款单号，重试一直用它 | |
+| 可退余额 | `refundable` | 实付减去没有失败的退款（已退、正在退、异常的都占用） | 剩余金额 |
+| 收回 | `reclaim`、`Reclaim` | 退款成功后按退款策略处理权益：截断时段、停发计划、作废额度剩余 | 回收、撤销 |
+| 退款策略 | `RefundPolicy`（`on_refund`） | 每项权益在全额、部分退款时怎么收回 | |
+| 联动收回 | `reclaimDependents` | 卡被收回时，依附在它上面的升级一起收回并退回剩余差价 | 级联退款 |
+| 待处理 | `Issue` | 钱收了但不该发放、退款没退成等要人工处理的记录 | 异常单、工单 |
 
 ## 模型
 
-- **发放的来源**（`domain.Source`）：时段、发放计划和一次性的额度桶都记来源（`SourceType`），目前只有订单；以后的订阅计费
-  周期、不经支付的授予走同一个发放函数。周期额度桶的来源是发放它的计划（`allowance`）。
+- **发放的来源**（`domain.Source`）：时段、发放计划和一次性的额度桶都记来源（`SourceType`）：订单（`order`）或不经支付的授予
+  （`award`），走同一个发放函数（订阅接入后它的计费周期也是）。周期额度桶的来源是发放它的计划（`allowance`）。
 - **商品**（`products`）渠道无关，价格不在商品上；`grants` 声明买了得到什么，**权益只由商品决定**，与价格、优惠、
-  渠道无关。类型：`subscription`（自动续费，目前没有渠道能卖）、`non_renewing`（月卡）、`consumable`（加油包、充值）、
+  渠道无关。类型：`subscription`（自动续费，目前没有渠道能卖）、`non_renewing`（月卡）、`consumable`（消耗型商品）、
   `non_consumable`（买断）。发布后（不是 `draft`）编码、类型、计费周期和 `grants` 不能改，要改就新建商品。
 - **grant** 三种：
   - `tier`：`{group, level}`，订阅和月卡恰好一项，订阅组就是档位组；
-  - `feature`：`{key}`，一次性商品上可以写 `duration`，不写表示永久；
-  - `quota`：`{key, amount}`。带 `per`（如 `P1M`）的每个额度周期发一次（`kind=period`，只用于订阅和月卡），
-    否则是一次性的一笔：`kind=addon` 可以写 `valid_for`，`kind=topup` 永不过期。
-  - `on_refund` 声明退款后怎么处理，有默认值，退款流程接入渠道时生效。
+  - `feature`：`{key}`，消耗型商品可以写 `duration`，不写表示永久；买断的功能开关必须永久；
+  - `quota`：`{key, amount}`。带 `per`（如 `P1M`）的每个额度周期发一次（`kind=period`），否则是一次性的一笔：
+    `kind=addon` 可以写 `valid_for`，`kind=topup` 永不过期。订阅和月卡的额度只能按周期发放（必须写 `per`），不能带
+    一次性额度，月卡和加油包分别购买；充值只能是消耗型商品。扣减顺序见下文"额度账本"。
+  - `on_refund` 声明退款后怎么处理，有默认值，见下文"退款收回"。
 - **上架项**（`product_listings` + `listing_prices`）是"商品在某渠道、对某些端"：价格来源（`merchant` 我方定价 /
   `channel` 渠道定价）、多币种价格、可见范围（平台、宿主系统、版本、地区）、上下架时间。同一渠道商品只有一个上架项。
 - **订单**（`orders`）一单一渠道一个商品，金额只来自服务端；按 `(user_id, Idempotency-Key)` 幂等。对外订单号是
   订单 ID 的 Crockford Base32（`domain.OrderNumber`，26 位），也是渠道的商户订单号。`domain.Service.ConfirmPayment`
-  在一个事务里把订单改为 `paid` 并按商品发放权益；重复确认同一笔交易什么也不做；订单已被另一笔交易支付过返回
+  在一个事务里把订单改为 `paid`，满足购买资格时按商品发放权益；重复确认同一笔交易什么也不做；订单已被另一笔交易支付过返回
   `ErrPaidByAnotherTransaction`（重复支付，要退款）；金额或币种不一致时不入账，返回 `ErrPaymentMismatch`（告警）；
   关单后才确认的照常入账；确认方的渠道与订单不一致也按 `ErrPaymentMismatch` 处理。
+- **入账前重新校验**（`deliver`）：下单之后、付款之前情况可能变了。钱已经收了，不能拒绝入账，所以订单照常改为 `paid`，
+  但不发放、记一条待处理并由系统发起全额退款：档位商品的当前有效档位已经比它高（先下一笔 Pro 不付，买了 Max 再回来付），
+  买断商品已经拥有（两笔都付了），升级订单依赖的卡已被收回或改变、或当前档位已不低于升级目标。校验和发放都在同一个
+  用户锁（`LockUser`）里，同一用户的两笔订单并发入账时，后一笔看到前一笔发放的结果。入账和退款成功都**先拿用户锁再锁
+  订单**：收回在用户锁里还要锁依附在卡上的升级订单，顺序反过来会和同时进行的另一笔退款或入账互相等待。
 - **到账以渠道为准，本地向渠道对齐**（`internal/modules/billing/domain/service_payment.go`）：通知、查单、关单扫描三条路径
   都走 `ConfirmPayment`，谁先到、到几次都只入账一次。
   - 通知：`POST /v1/billing/notify/{channel}` 读原始请求体交给渠道验签，验签失败不落库；通过的写进收件箱
@@ -43,7 +137,8 @@
     再改为 `closed`。关单失败（包括查单和关单之间用户恰好付了款）时这一轮跳过，下一轮重新查单，查到已支付就入账。渠道里
     没有这笔订单、已关闭或渠道已经停用的只关本地订单。
 - **能不能买**只在 `offer`（`internal/modules/billing/domain/offer.go`）里判断：可见性、渠道、资格（`purchase_requires`、
-  买断已拥有）和相对当前档位的关系，商品列表和下单共用，以后的升级补差价也加在这里。当前有效档位更高时不能买低档位的卡
+  买断已拥有）、相对当前档位的关系、升级报价和自动适用的优惠，商品列表和下单共用。买断商品是否已拥有按权益判断：有仍然有效的时段来自
+  这个商品（时段记了 `product_id`），退款截断后自然不再拥有，所以买断商品至少要给一个功能开关。当前有效档位更高时不能买低档位的卡
   （`plan_change_unsupported`）：不管高档位来自另买的卡、升级还是订阅，低档位那段都会被盖住，等当前档位到期后再买。
 
 ## 档位与功能开关
@@ -51,30 +146,163 @@
 - `entitlement_segments` 是有效时段，任何时刻的有效级别 = 覆盖该时刻的时段里最高的级别。不变量是**不改已经过去的
   部分**：不原地改级别；升级、退款收回把 `ends_at` 截到不早于当前时刻，还没开始的时段直接删除；续费只延长 `ends_at`。
   所以任何过去时刻的档位都能复算（计价按用量发生时刻的档位选费率）。
-- 月卡：**同档位首尾相接**（新的一段从已有同级时段的最晚结束开始），**不同档位并行**，有效级别取最高。
+- 月卡：**同档位首尾相接**（新的一段从已有同级时段的最晚结束开始），**不同档位并行**，有效级别取最高。每条权益链各自
+  接链：档位接在同档位的链上，卡上的功能开关接在同一功能的链上，周期额度跟着档位时段。平常两条链一样长，一张卡就是同一段
+  时长；退款只收回了档位、保留了功能的卡不再占档位链，后面的卡在档位链上前移，在功能链上接在保留的那段之后，不重叠。同一用户的
+  发放和收回由事务级 advisory lock（`LockUser`）串行，并发入账的卡依次接在链尾。
 - `entitlement_states` 是快照：读接口直接读它；改动时段的事务末尾重新计算，级别变化时版本加 1，并在同一事务里发布
   `billing_entitlement_changed`。只因时间流逝的变化（月卡到期）由 `billing_entitlement_sweep` 每分钟按 `valid_until`
   重新计算；还没处理到的，读接口按时段现算。
 
 ## 额度账本
 
-- 带 `per` 的额度由周期发放计划（`quota_allowances`）驱动：锚点是开通时刻，第 n 个周期从锚点加 n 个 `per` 开始，按
+- 带 `per` 的额度由发放计划（`quota_allowances`）驱动：锚点是开通时刻，第 n 个周期从锚点加 n 个 `per` 开始，按
   `BILLING_TIMEZONE` 的日历算，没有锚点日的月份取月末。开通时立即发第一个周期，之后由 `billing_quota_allowance`
   （每 10 分钟）发放；周期桶按 `(计划, 周期起点)` 唯一，入账路径和定时任务谁先到都只发一次；停机后补发错过的周期。
   年卡按月发放，额度规则与月卡完全相同。
 - **每张卡一条计划**，时间范围就是这张卡的档位时段：首尾相接续上的卡有自己的计划，从上一张结束的时刻开始发。商品校验
   要求计费周期是额度周期的整数倍（同为按月计或同为按天计），所以每张卡的最后一个周期正好在卡结束时结束，续卡之间没有
-  空档；退款、升级截断某张卡时也只动它自己的时段和计划。
-- 额度桶（`quota_buckets`）每笔发放一个。**扣减顺序**：到期早的先扣，永久的最后；同时到期按 `period`、`addon`、
-  `topup`；再按发放先后（充值先进先出）。**按用量发生时刻选桶**：只扣发生时可用的桶，23:59 的用量 00:01 才处理，
+  空档；退款收回一张卡时停掉它的计划，后面还没开始的卡连同计划一起前移（见"退款收回"）。
+- 额度桶（`quota_buckets`）每笔发放一个。**扣减顺序**：到期早的先扣，永久的最后；同时到期按 `period`、`bonus`、`addon`、
+  `award`、`topup`；再按发放先后（充值先进先出）。**按用量发生时刻选桶**：只扣发生时可用的桶，23:59 的用量 00:01 才处理，
   仍从当晚到期的桶里扣。
 - 桶不够扣的部分记为欠额（`quota_debts`），该用户该 key **任何新桶入账时先按产生先后抵扣**，每次抵扣记一条
   `quota_allocations`（原用量 + 新桶）。同一个 (用户, key) 的扣减、入账、抵扣由事务级 advisory lock 串行。
 - 用量（`quota_usages`）按业务方的 `usage_id` 幂等；用量和扣减明细是财务记录，用户注销后保留。
 
+## 月卡升级补差价
+
+`internal/modules/billing/domain/service_upgrade.go`。持有 Pro 月卡时买更高档位的月卡，能补差价就是升级，不能就是一张
+与当前档位并行的新卡。
+
+- **能补差价的条件**：渠道实现 `domain.FlexibleAmount`（能按任意金额收款，微信支付、支付宝）；新旧商品的计费周期相同，
+  同一个 key 的额度周期相同；旧商品在这个渠道、这个币种下有价格（任一上架项，不要求还在卖）。差价低于渠道的最低金额时
+  没有报价。商品列表在这个选项上返回 `upgrade_prices`，用这个币种下单就是 `kind=upgrade` 的订单，`quantity` 只能是 1。
+- **作用范围**是当前有效级别上的整段时长：正在用的卡、首尾相接还没开始的续卡，以及卡上已有的升级（Pro → Max 之后
+  再升 Ultra）。每一段的差价 = (新价 − 旧价) × 这张卡的周期数 × 剩余时长 ÷ 这张卡的总时长，各自向上取整到分后相加。
+- **下单时快照**：每张卡一行 `order_upgrades`（被升级的卡、直接依赖的订单、旧商品、卡的起止和周期数、分到的差价）。
+  入账时先校验快照仍然成立（见"入账前重新校验"），再按快照发放。
+- **叠加，不改写**：原卡的时段和发放计划不动。升级订单在每张卡上插一段新档位（和新商品的功能开关）的时段，从支付时刻
+  （还没开始的卡取它自己的开始）到这张卡结束，时段的 `card_id` 记它依附的卡；有效级别取重叠时段里最高的。额度按 key
+  补差额（新档位额度 − 旧档位额度，小于 0 不补）：每张卡一条差额计划（`quota_allowances.card_id`），锚点、结束与卡
+  相同；卡已经开始时，当前周期另发一笔补差桶 = 差额 × 当前额度周期的剩余占比（向上取整），与当前周期桶同时到期。
+- 所以退掉升级订单只截断它自己的时段，级别自然回到原档位，不用恢复任何东西；升级后同档位的新卡接在升级时段之后；
+  当前档位更高时不能买低档位的卡（`plan_change_unsupported`）。
+
+## 退款
+
+`internal/modules/billing/domain/service_refund.go`。员工发起（`RefundOrder`，后台接口在后台那一步接入），或系统发起
+（入账时不能发放、升级依赖的卡被收回）。
+
+- **流程**：锁住订单，建 `pending` 的退款单（`refunds`）并在同一事务里入队 `billing_refund`；任务在事务外先按退款单号
+  查询渠道，查不到才发起；结果对齐到退款单时锁住它，只从 `pending`、`abnormal` 变一次。成功的同一事务里累加订单的
+  `refunded_cents`、收回权益；渠道明确拒绝、重试也不会成功的（超过退款期限、订单状态不允许、参数错误）记为 `failed`、
+  释放预留的金额；商户在渠道的余额不足时这次申请没有被受理，退款单保持 `pending`、仍占用金额，充值后由定时对齐用原单号
+  重试（两家渠道的建议，不需要员工重新发起）；渠道退款异常的记为 `abnormal`（仍占用金额，要在渠道的商户平台人工处理，
+  之后可能变为成功）。失败、余额不足、异常各记一条待处理。退款通知带着结果时在通知的事务里对齐，
+  不带时入队查询；`billing_refund_sweep` 每 5 分钟把超过 5 分钟没有结果的退款再入队。
+- **防重复退款**：
+  - 发起时锁订单，按 `(订单, Idempotency-Key)` 去重（员工的重复提交返回同一笔，换金额返回 `idempotency_key_reused`；
+    系统发起的 Key 由原因推出，同一个原因只退一次），金额不超过可退余额（实付减去没有失败的退款，正在退、异常的也占用），
+    超过返回 `refund_exceeds_refundable`；
+  - 发给渠道的商户退款单号是退款 ID（`domain.RefundNumber`，与订单号同一种写法），渠道按它去重，超时、重试都用同一个
+    单号，不会退两次；
+  - 收回权益只随退款单那一次状态变化执行。
+- **待处理记录**（`payment_issues`，同一个问题按去重键只记一条）：重复支付（订单已被另一笔交易支付，后到的那笔要退款；
+  通知和查单两条路径都记 `duplicate_payment`）、通知处理失败（金额不符、找不到订单等，通知本身记为 `failed`）、查单或
+  关单扫描查到的支付与订单不符（不入账，关单扫描只关本地订单）、入账时不能发放、升级
+  依赖失效、退款失败、商户余额不足、退款异常、要自动退款而渠道不能退。`Service.Issues`、`ResolveIssue` 给后台列出和标记已处理。
+
+## 退款收回
+
+`internal/modules/billing/domain/service_reclaim.go`。一次退款归一化成 `domain.Reclaim`：这次退的金额、退款前还没退的
+金额、实付、渠道是否要求立即收回（`RevokesAccess`）。收回在记下退款成功的同一个事务里，按商品 grants 上的 `on_refund`：
+
+| grant | 取值（默认加粗） | 全额退款 | 部分退款 |
+|---|---|---|---|
+| `tier`、`feature` | **`revoke`** / `keep` | 收回 / 保留 | 保留 |
+| `quota`（周期额度、加油包） | **`revoke_remaining`** / `prorate` / `keep` | 剩余作废 / 剩余作废 / 保留 | 保留 / 按这次退款占未退金额的比例扣减剩余 / 保留 |
+| `quota`（`kind=topup`） | **`revoke_refunded`** | 剩余作废 | 按退款金额占实付的比例折算额度（向上取整）扣减剩余 |
+
+`RevokesAccess` 时一律收回。额度只收回剩余，已经用掉的不追扣、不形成欠额。
+
+- **时段**：已经开始的截到现在，还没开始的删除；卡的档位被收回时，它的周期额度计划也停发（还没开始的删除）。
+- **联动收回升级**：卡（或卡上的升级）的档位被收回时，依附在这张卡上、依赖它的升级一并收回，沿依赖继续传递（Ultra 的
+  升级依赖 Max 的升级）。每笔升级只收回它在这张卡上的那一段（时段、差额计划和它发的桶），这一段分到的差价按剩余时长
+  折算（向下取整），由系统对升级订单发起退款；它在别的卡上的部分不受影响。
+- **还没开始的卡前移**：收回改动了时段时，把用户全部还没开始的时长（月卡；消耗型商品上带 `duration` 的功能开关）连同发放
+  计划先删掉，再按原来的先后用入账同一套计算（`placeCard`、`placeFeature`）重新接到链上，结果等于被收回的那笔从没买过，
+  同档位的链上不留空档。每张卡只重建前移前还在的时段和发放计划：按退款策略只收回了一部分的卡（如档位 `revoke`、功能
+  `keep`），已经收回的部分不会因为前移复活。还没开始的时长没有生效过、也没发过额度，重排只改时间；前移到现在的卡立即发第一个周期；依附在卡上
+  的升级（时段、差额计划、`order_upgrades` 的窗口）跟着卡一起挪。订阅的时段不接链，不参与。
+- 受影响的权益在同一事务里重新计算快照，级别变化时事件的 `reason` 是 `refund`。
+
+## 授予与免费试用
+
+`internal/modules/billing/domain/service_award.go`。授予（`awards`）是不经支付的一次发放：按一个商品的 grants，派生的时段、
+发放计划、额度桶与买了这件商品完全一样（来源 `award`），带时长的同样首尾相接；一次性额度的桶种类是 `award`（不是 `addon` /
+`topup`，不算用户花钱买的）。来源有四种：`trial`（免费试用）、`redeem`（兑换码）、`admin`（运营发放）、`compensation`（补偿）。
+
+- **运营发放、补偿**：`GrantAward`（后台），商品不能是草稿（草稿能改权益声明），用户必须存在且没有注销。补偿送时长、送额度
+  还是送优惠码是业务的决定，这里只负责发放并留下记录（员工、原因）。
+- **收回**：`RevokeAward` 一律收回，不看商品的退款策略：时段截到现在、还没开始的删除，周期额度停发，发出的桶作废剩余（用掉
+  的不追扣），后面还没开始的时长前移补上（与退款收回同一套计算）；事件的 `reason` 是 `revoked`，发放时是 `award`。
+- **免费试用**：订阅、月卡商品可以设 `trial`（`{duration, rules}`）。`StartTrial` 按商品的权益发放 `duration` 这么长（周期
+  额度照常按周期发，截到试用结束），接在同档位已有的时长之后。同一用户在同一档位组只能试用一次（含已收回的），由部分唯一
+  索引保证，并发开通只成功一次；当前档位不低于试用的档位时不能试用（会被盖住），这一条在用户锁里按最新的档位再查一次，
+  与同一用户的入账并发时不会漏过；其余资格由 `rules` 引用的资格规则决定。
+  商品列表返回 `trial_duration` 和 `trial_available`。
+- **升级不含授予**：月卡补差价只升付费的卡，授予的时段不进入升级范围，保持原档位，排在升级之后照常生效。
+
+## 兑换码
+
+`internal/modules/billing/domain/service_redeem.go`、`redeem.go`。`CreateRedeemBatch`（后台）按批次生成：每个码兑换一份
+`product_id × quantity` 的授予（来源 `redeem`）。码是 16 位 Crockford Base32（`XXXX-XXXX-XXXX-XXXX`，约 80 位熵），明文只在
+生成时返回一次，库里只存规范化后的 SHA-256。
+
+- **兑换**（`Redeem`）在一个事务里：校验批次状态和有效期，条件更新把码从 `unused` 改为 `redeemed`（并发兑换只有一个成功），
+  每人限一个的批次写 `redeem_claims`（主键冲突即兑换过），写入授予并发放；任一步不满足整体回滚，码仍然可用。输入忽略大小写、
+  空格和连字符，`O` 当 `0`，`I`、`L` 当 `1`。
+- **不让人枚举**：码不存在、已作废、已被别人兑换、批次不在有效期一律 `redeem_code_invalid`；只有自己兑换过时
+  `redeem_code_used`。前台接口按 IP（每分钟 20 次）和用户（每分钟 5 次）限流，配了 Redis 时多实例共享额度。
+- **端的限制**：Apple 不允许 App 内用自己的码解锁功能，只在 `BILLING_REDEEM_PLATFORMS` 列出的端可用（默认只有 `web`），
+  权益随账户在各端生效。
+- **作废**：`VoidRedeemBatch`、`VoidRedeemCode`（后台）让没兑换的码立即失效；已兑换的是否收回授予由员工选择。
+
+## 优惠
+
+`internal/modules/billing/domain/service_promotion.go`、`promotion.go`。优惠（`promotions`）是我方算价时的减价，只用于我方
+定价的渠道：下单金额 = 原价 × 件数 − 每件优惠 × 件数，订单记下 `promotion_id`、`discount_cents`、输入的 `promotion_code`。
+
+- **减价方式**：`percent`（减去的百分比，1 到 99）、`amount`（按币种每件减多少）、`fixed_price`（按币种每件卖多少）。没写
+  这个币种的金额时这个币种不享受；优惠后每件至少付 1 分，免费发放走兑换码或授予。可以带 `bonus`：支付成功时另发一笔
+  `bonus` 额度桶，不改商品的权益，全额退款时作废剩余；赠送在下单预占时快照进 `promotion_redemptions.bonus`，入账按快照
+  发放，下单后修改优惠不影响已下的单。
+- **适用**：没有 `code` 的满足资格自动适用（同一币种取减得最多的，一样多取先建的），商品列表在选项上返回
+  `promotion_prices`；有 `code` 的下单时输入才用。一单最多一个优惠，升级补差价的订单不用优惠。
+- **资格**：`product_ids` 限定商品；billing 自己能判断的写成声明（当前档位不低于、端、地区、指定用户），其余由 `rules` 引用的
+  资格规则决定，都满足才能用。
+- **名额与每人一次**：下单时在同一事务里预占（`promotion_redemptions`）：总次数用条件更新 `used < total_limit` 判断，用完返回
+  `promotion_exhausted`；每人一次由部分唯一索引保证，并发下单只有一单用上，其余 `promotion_used`。入账时核销；没付款的
+  订单关单时释放，名额和每人一次都还回去；入账时不发放（见"入账前重新校验"）也释放。关单后才收到支付的照常入账并重新
+  占用名额（不看上限，钱已经按优惠价收了），但每人一次已经用在别的订单上时不再核销、不发赠送。
+
+## 资格规则
+
+谁能试用、谁能用某个优惠（新用户、注册多久以内、绑过手机号、老用户召回）是业务策略，billing 不内置。业务实现
+`billing.EligibilityRule`（`func(ctx, EligibilityQuery) (bool, error)`，只读），在 `internal/app/modules.go` 里用一行
+`billingM.AddEligibilityRule("new_user", ...)` 按名字登记；需要注册时间等其它模块的数据时，在组合根适配器里取。商品的
+`trial.rules`、优惠的 `conditions.rules` 按名字引用，保存时检查已登记；规则后来不再登记时按没有资格处理并记日志。
+
+## 注销前确认放弃充值余额
+
+充值是用户花钱买的、永不过期。组合根用 `internal/app/adapters_user_billing.go` 把 `domain.Service.TopupBalances` 适配成 user
+的注销前置检查（`userM.AddDeletionGuard`）：还有充值余额时返回可确认的事项 `billing_topup_balance`，用户在注销请求里确认后
+才能注销，余额随注销清理作废。流程见 [user.md](../../user/docs/user.md) 的"注销"。
+
 ## 计量与计价
 
-计量项（`meters`）定义单位和扣哪种额度；费率（`meter_rates`）只追加：每 `per_units` 个单位扣 `credits` 点，按用量
+计量项（`meters`）定义单位和扣哪种额度；费率（`meter_rates`）只追加：每 `per_units` 个单位扣 `credits` 对应的额度，按用量
 发生时刻选 `effective_from` 不晚于它的最新一条；计量项设了 `tier_group` 时，用户在发生时刻的档位有专属费率就用专属的。
 每笔用量单独向上取整。计量项或费率还没配置时用量事件交给队列重试，补上配置后自动扣减；事件本身不合法时记错误日志后丢弃。
 
@@ -99,7 +327,8 @@
 - **接入方式**：`channel.Defs`（`internal/modules/billing/channel/channel.go`）是已实现渠道的唯一清单，配置校验和运行时的
   注册表都从它推导。每个渠道两步：`Load` 在启动时读并校验自己的配置（环境变量按外部系统命名），`Settings.New` 在
   `billing.New` 里用运行期依赖（`channel.Deps`）构造。渠道按能力实现 `domain.Checkout`（解析支付场景、预下单、查单）、
-  `domain.Closer`（关单）、`domain.NotificationParser`（验签、归一化通知、按渠道要求应答）（`internal/modules/billing/domain/channel.go`），
+  `domain.Closer`（关单）、`domain.NotificationParser`（验签、归一化通知、按渠道要求应答）、`domain.Refunder`（按我方的退款单号
+  发起和查询退款）、`domain.FlexibleAmount`（能按任意金额收款，补差价用）（`internal/modules/billing/domain/channel.go`），
   外部协议放在 `internal/platform/payment/<渠道>`，只做协议、不认识订单。
 - **支付场景**：下单时在建订单之前由 `Checkout.ResolveScene` 解析（客户端没声明时渠道按端选默认的），不支持返回
   `payment_scene_unavailable`、不建订单。解析结果存在订单的 `payment_scene` 上，参与幂等比较：同一个 Idempotency-Key 换了
@@ -129,6 +358,10 @@
   解析出的 appid 记在订单的 `channel_app` 上：重新预下单用它（与第一次参数一致），入账时渠道确认的 appid 必须与它一致；
   所以从 `WECHATPAY_APP_IDS` 里删掉某个 appid 后，用它下的单的通知和查单照常入账。
   通知按微信支付的要求应答（接受 204，否则 500 和 `{"code":"FAIL"}`）；通知里的商户号、appid 与配置不一致按验签失败处理。
+  退款：支付成功后 365 天内、一笔订单最多 50 次部分退款；退款通知发到申请时传的地址（复用 `WECHATPAY_NOTIFY_URL`，与
+  支付通知同一个入口），只在成功、关闭、异常时发，带完整的退款状态。参数错误、超过期限等明确拒绝先查一次退款单，查不到
+  才按失败处理；余额不足（`NOT_ENOUGH`）同样先查，查不到按暂时退不了处理；5xx、限频、网络错误按结果未知，都用同一个单号
+  重试。
   测试用 `internal/platform/payment/wechatpay/wechatpaytest` 的假服务器。
 - **支付宝**（`alipay`，`internal/modules/billing/channel/alipay.go`，协议在 `internal/platform/payment/alipay`）：开放平台
   老网关（`gateway.do`，三个支付接口只有老网关，查单、关单也走它，签名和验签只有一套），公钥模式 RSA2，只收人民币。
@@ -142,14 +375,22 @@
   5 分钟）。通知是 POST 表单，验签时去掉 `sign`、`sign_type`；`app_id`、`seller_id`（`ALIPAY_SELLER_ID`）不是配置的应用和
   收款商户按验签失败处理；`TRADE_SUCCESS`、`TRADE_FINISHED` 都算付款成功，支付结果里的应用取通知里的 `app_id`；收件箱的
   去重键是 `notify_id:trade_status`（不依赖 `notify_id` 是否随状态变化）；接受时应答 `success`。换了 `ALIPAY_APP_ID` 后，
-  用旧应用下的、还没付的订单重新预下单时返回 `order_expired`，客户端换 Key 重新下单。测试用
+  用旧应用下的、还没付的订单重新预下单时返回 `order_expired`，客户端换 Key 重新下单。
+  退款（`alipay.trade.refund`）是同步的，但 `code=10000` 不代表成功，`fund_change=Y` 才算；否则用
+  `alipay.trade.fastpay.refund.query` 查询，`refund_status=REFUND_SUCCESS` 才算成功。同一个 `out_request_no` 用同样的金额
+  重试是幂等的；退款期限由签约决定（超过时返回 `ACQ.TRADE_HAS_FINISHED`）；卖家余额不足（`ACQ.SELLER_BALANCE_NOT_ENOUGH`）
+  按暂时退不了处理，充值后用原请求号重试。支付宝没有独立的退款单号。退款后的异步通知
+  带 `out_biz_no`（我方的退款单号），不带本次退款的结果，按退款通知入队查询；收件箱的去重键加上 `out_biz_no`。测试用
   `internal/platform/payment/alipay/alipaytest` 的假网关；另有对照官方 SDK 固定样例的测试（取被签名原文、密钥格式；微信
   支付的通知解密），它们是和渠道两边都认的外部基准。
 
 ## 接口
 
 前台（tag `billing`，除渠道通知外都要登录）：`GET /v1/billing/catalog`（按端、地区、客户端声明的渠道过滤，订阅和月卡按档位组分组并
-给出与当前档位的关系，附余额）、`POST /v1/billing/orders`（必须带 `Idempotency-Key`）、`GET /v1/billing/orders`、
+给出与当前档位的关系、能补差价时的 `upgrade_prices`、自动适用的 `promotion_prices`、免费试用，附余额）、
+`POST /v1/billing/orders`（必须带 `Idempotency-Key`，可以带 `promotion_code`；订单的 `kind` 是 `purchase` 或 `upgrade`，
+`refunded_cents` 是已退款金额）、`POST /v1/billing/trials`（开通免费试用）、`POST /v1/billing/redeem`（兑换码，限流）、
+`GET /v1/billing/orders`、
 `GET /v1/billing/orders/{id}`、`GET /v1/billing/entitlements`、`GET /v1/billing/quota`、`GET /v1/billing/quota/usages`；
 `POST /v1/billing/notify/{channel}` 给渠道服务器调用，不登录，由渠道验签，应答的状态码和内容由渠道决定。
 
@@ -158,6 +399,7 @@
 | kind | 周期 | 作用 |
 |---|---|---|
 | `billing_order_sweep` | 1 分钟 | 过期的 pending 订单：查单入账或在渠道关单后关闭 |
+| `billing_refund_sweep` | 5 分钟 | 超过 5 分钟还没有结果（`pending`、`abnormal`）的退款再入队对齐 |
 | `billing_quota_allowance` | 10 分钟，启动时先跑 | 发放到期的周期额度 |
 | `billing_entitlement_sweep` | 1 分钟 | 重新计算 `valid_until` 已到的快照，级别变化时发事件 |
 | `billing_cleanup` | 每天，启动时先跑 | 清扫已注销用户的权益和额度数据（经 `internal/app/adapters_billing_user.go` 查用户状态），删除处理完 180 天的渠道通知 |
@@ -165,11 +407,13 @@
 扫描到期记录的任务每次最多处理 500 条，单条失败记一条带记录标识的错误日志后跳过；有失败时任务返回只带失败条数的错误，
 由队列记录。一直失败的记录按到期时间一直排在最前面，积到 500 条以上会挡住正常记录，失败条数持续出现就要人工处理。
 
-另有两个随业务入队的任务：`billing_channel_notification`（处理一条通知）、`billing_order_sync`（查一次单）。
+另有三个随业务入队的任务：`billing_channel_notification`（处理一条通知）、`billing_order_sync`（查一次单）、
+`billing_refund`（向渠道发起或对齐一笔退款，同一退款 30 秒内只入队一次）。
 
-注销时 user 的 `user_deleted` worker 调 billing 的清理器，删除时段、快照、发放计划、额度桶和欠额。
+注销时 user 的 `user_deleted` worker 调 billing 的清理器，删除时段、快照、发放计划、额度桶和欠额；订单、升级依赖、
+退款、待处理记录和用量是财务记录，保留；授予、兑换记录和优惠占用也保留（试用、每人一次的判断依赖它们）。
 
 配置：`BILLING_TIMEZONE`（默认 `Asia/Shanghai`）、`BILLING_ORDER_TTL`（默认 30 分钟，5 分钟到 24 小时）、`BILLING_DEFAULT_CHANNELS`
-（各平台的默认支付渠道，只能写已实现的渠道）；微信支付的 `WECHATPAY_*`、支付宝的 `ALIPAY_*` 见
+（各平台的默认支付渠道，只能写已实现的渠道）、`BILLING_REDEEM_PLATFORMS`（能用兑换码的端，默认 `web`）；微信支付的 `WECHATPAY_*`、支付宝的 `ALIPAY_*` 见
 `configs/.env.example`（各渠道一张环境变量表驱动读取和脱敏，见 `internal/modules/billing/channel/env.go`），全部不配时渠道不启用，
 只配了一部分或格式不对时启动失败。

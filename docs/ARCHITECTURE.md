@@ -147,7 +147,7 @@ internal/
                            默认不跟随重定向、不传播 traceparent
     oauth/                 第三方登录：浏览器 OAuth 流程与原生 code 换身份（目前只有微信）
     payment/               支付渠道的协议实现（出站经 httpclient），只做协议、不认识订单（wechatpay：微信支付 APIv3 的签名、验签、通知解密、
-                           下单、查单、关单；alipay：支付宝开放平台的签名、验签、支付串、查单、关单；
+                           下单、查单、关单、退款；alipay：支付宝开放平台的签名、验签、支付串、查单、关单、退款；
                            wechatpaytest、alipaytest 是测试用的假服务器）
     httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、错误渲染、网关身份中间件、HTTP 指标、健康检查、API 文档、排空与关停
     systemd/               socket activation（继承 systemd 绑定的监听 socket）与就绪通知 sd_notify，只用标准库
@@ -221,7 +221,7 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 | 后台员工：账号、服务端会话、登录退避、角色与权限码、操作日志、CLI 创建管理员 | 已实现（`staff` 模块） |
 | 后台前端：登录、强制改密、员工、角色、操作日志、个人设置，嵌入二进制 | 已实现（`web/admin/`）；TOTP、文件上传、任务面板等未实现，按需扩展 |
 | 定时任务、模块子命令 | 已实现（模块的 `PeriodicJobs()` / `Commands()`），staff 是第一个使用者 |
-| 计费：商品与上架项、订单（幂等、入账即发放、查单与关单、渠道通知收件箱）、档位与功能开关、额度账本、计量计价、权益变化事件 | 核心已实现（`billing` 模块）；支付渠道已接微信支付、支付宝；退款、订阅、优惠、后台未实现 |
+| 计费：商品与上架项、订单（幂等、入账即发放、查单与关单、渠道通知收件箱）、档位与功能开关、额度账本、计量计价、权益变化事件、月卡升级补差价、退款与权益收回、待处理记录、不经支付的授予与免费试用、兑换码、优惠与优惠码、注销前确认放弃充值余额 | 核心已实现（`billing` 模块）；支付渠道已接微信支付、支付宝（含退款）；订阅、后台未实现 |
 | 集成测试（Repository 契约、dbtx、入队） | 已实现，需要 Docker |
 | 日志、Prometheus 指标、OpenTelemetry tracing（trace_id 贯穿网关、日志、trace，HTTP/SQL/Redis/微信/river 插桩）、健康检查 | 已实现；连接池、队列积压指标未接入 |
 | Docker 镜像、compose、CI、提交钩子、dependabot | 已实现；镜像漏洞扫描（trivy）未接入 |

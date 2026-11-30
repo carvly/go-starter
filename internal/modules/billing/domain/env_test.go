@@ -44,7 +44,7 @@ func newEnv(t *testing.T) *env {
 func (e *env) withChannels(channels domain.Channels) {
 	d := e.store.Deps()
 	d.Users, d.Publisher, d.Channels = e.users, e.pub, channels
-	d.Config = domain.Config{Location: shanghai, OrderTTL: 30 * time.Minute}
+	d.Config = domain.Config{Location: shanghai, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
 	e.svc = domain.NewService(d)
 }
 

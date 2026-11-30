@@ -15,6 +15,11 @@ type Service struct {
 	catalog       CatalogRepository
 	meters        MeterRepository
 	orders        OrderRepository
+	refunds       RefundRepository
+	issues        IssueRepository
+	awards        AwardRepository
+	redeem        RedeemRepository
+	promotions    PromotionRepository
 	notifications ChannelNotificationRepository
 	entitlements  EntitlementRepository
 	quota         QuotaRepository
@@ -26,6 +31,8 @@ type Service struct {
 	logger        *slog.Logger
 	cfg           Config
 	now           func() time.Time
+	// rules 是业务登记的资格规则，启动时登记完，之后只读。
+	rules map[string]EligibilityRule
 }
 
 func NewService(d Deps) *Service {
@@ -33,6 +40,11 @@ func NewService(d Deps) *Service {
 		catalog:       d.Catalog,
 		meters:        d.Meters,
 		orders:        d.Orders,
+		refunds:       d.Refunds,
+		issues:        d.Issues,
+		awards:        d.Awards,
+		redeem:        d.Redeem,
+		promotions:    d.Promotions,
 		notifications: d.Notifications,
 		entitlements:  d.Entitlements,
 		quota:         d.Quota,
@@ -43,6 +55,7 @@ func NewService(d Deps) *Service {
 		uow:           d.UoW,
 		logger:        d.Logger,
 		cfg:           d.Config,
+		rules:         map[string]EligibilityRule{},
 	}
 	now := d.Now
 	if now == nil {

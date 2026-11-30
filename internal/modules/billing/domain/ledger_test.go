@@ -95,8 +95,10 @@ func TestMonthCard_SameLevelChains(t *testing.T) {
 	}
 }
 
+// 渠道不能补差价时，高档位的卡按普通购买，与当前档位并行（能补差价时是升级，见 upgrade_test.go）。
 func TestMonthCard_DifferentLevelsRunInParallel(t *testing.T) {
 	e := newEnv(t)
+	e.pay.FixedAmount = true
 	ctx := t.Context()
 	pro := e.listing(e.product(proMonthCard()), 5800)
 	maxCard := e.listing(e.product(maxMonthCard()), 9800)
@@ -183,7 +185,7 @@ func TestAllowance_CatchesUpAfterDowntime(t *testing.T) {
 	}
 }
 
-// 账户：订阅额度 5000（2 月 15 日到期）、加油包 2000（30 天，2 月 14 日到期）、充值 300（永久）。
+// 余额：周期额度 5000（2 月 15 日到期）、加油包 2000（30 天，2 月 14 日到期）、充值 300（永久）。
 func ledgerEnv(t *testing.T) (*env, string) {
 	e := newEnv(t)
 	ctx := t.Context()
@@ -212,7 +214,7 @@ func (e *env) use(user string, amount int64, at time.Time) string {
 func TestRecordUsage_DeductionOrderDebtAndRepayment(t *testing.T) {
 	e, user := ledgerEnv(t)
 	ctx := t.Context()
-	// 加油包先到期（2 月 14 日），所以先扣加油包，再扣订阅额度，充值余额最后。
+	// 加油包先到期（2 月 14 日），所以先扣加油包，再扣周期额度，充值余额最后。
 	e.use(user, 2500, e.clock)
 	b := e.balance(user, "credits")
 	if b.ByKind[domain.BucketAddon] != 0 || b.ByKind[domain.BucketPeriod] != 4500 || b.ByKind[domain.BucketTopup] != 300 {
@@ -225,7 +227,7 @@ func TestRecordUsage_DeductionOrderDebtAndRepayment(t *testing.T) {
 	}
 	b = e.balance(user, "credits")
 	if b.ByKind[domain.BucketPeriod] != 0 || b.ByKind[domain.BucketTopup] != 100 || b.Debt != 0 {
-		t.Fatalf("订阅额度用完再动充值：%+v", b)
+		t.Fatalf("周期额度用完再动充值：%+v", b)
 	}
 	over := e.use(user, 600, e.clock)
 	b = e.balance(user, "credits")
@@ -268,12 +270,12 @@ func (e *env) findProduct(code string) *domain.Product {
 func TestRecordUsage_UsesBucketsAvailableWhenUsageOccurred(t *testing.T) {
 	e, user := ledgerEnv(t)
 	occurred := time.Date(2026, 2, 15, 9, 59, 0, 0, shanghai)
-	// 订阅额度 10:00 到期；9:59 的用量在 10:01 才处理，仍然从订阅额度里扣。
+	// 周期额度 10:00 到期；9:59 的用量在 10:01 才处理，仍然从周期额度里扣。
 	e.at(occurred.Add(2 * time.Minute))
 	e.use(user, 100, occurred)
 	for _, bkt := range e.store.BucketsOf(user) {
 		if bkt.Kind == domain.BucketPeriod && bkt.Remaining != 4900 {
-			t.Fatalf("从用量发生时可用的订阅额度扣：%+v", bkt)
+			t.Fatalf("从用量发生时可用的周期额度扣：%+v", bkt)
 		}
 	}
 	// 同样晚到的用量，发生在到期之后，就只能扣充值余额（加油包 2 月 14 日已到期）。

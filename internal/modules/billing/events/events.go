@@ -40,8 +40,12 @@ const (
 // 权益变化的原因（EntitlementChanged.Reason），只用于日志和展示，消费方不要据此分支。
 const (
 	ReasonPurchase = "purchase"
+	ReasonRefund   = "refund"
 	ReasonExpired  = "expired"
 	ReasonStarted  = "started"
+	// ReasonAward 是不经支付的授予（免费试用、兑换码、运营发放、补偿）；ReasonRevoked 是授予被收回。
+	ReasonAward   = "award"
+	ReasonRevoked = "revoked"
 )
 
 // EntitlementChanged 在用户某个档位组或功能开关的有效结果变化时发布。它携带的是变化后的状态，不是增量：

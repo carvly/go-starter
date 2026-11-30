@@ -30,6 +30,9 @@ type Store struct {
 	meters        map[string]*domain.Meter
 	rates         []*domain.Rate
 	orders        map[string]*domain.Order
+	upgrades      []domain.OrderUpgrade
+	refunds       map[string]*domain.Refund
+	issues        map[string]*domain.Issue
 	segments      []*domain.Segment
 	states        map[string]*domain.EntitlementState
 	allowances    map[string]*domain.Allowance
@@ -38,6 +41,12 @@ type Store struct {
 	allocations   []domain.Allocation
 	debts         map[string]*domain.Debt
 	notifications map[string]*domain.ChannelNotification
+	awards        map[string]*domain.Award
+	redeemBatches map[string]*domain.RedeemBatch
+	redeemCodes   map[string]*domain.RedeemCode
+	redeemClaims  map[string]bool
+	promotions    map[string]*domain.Promotion
+	redemptions   map[string]*domain.Redemption
 	// Now 是 fake 写 created_at 用的时钟，为 nil 时用 time.Now；测试让它和 Service 的时钟一致。
 	Now func() time.Time
 }
@@ -49,6 +58,10 @@ func NewStore() *Store {
 		states: map[string]*domain.EntitlementState{}, allowances: map[string]*domain.Allowance{},
 		buckets: map[string]*domain.Bucket{}, usages: map[string]*domain.Usage{}, debts: map[string]*domain.Debt{},
 		notifications: map[string]*domain.ChannelNotification{},
+		refunds:       map[string]*domain.Refund{}, issues: map[string]*domain.Issue{},
+		awards:        map[string]*domain.Award{},
+		redeemBatches: map[string]*domain.RedeemBatch{}, redeemCodes: map[string]*domain.RedeemCode{}, redeemClaims: map[string]bool{},
+		promotions: map[string]*domain.Promotion{}, redemptions: map[string]*domain.Redemption{},
 	}
 }
 
@@ -65,7 +78,8 @@ func clone[T any](v *T) *T { return new(*v) }
 // 发布方、渠道和配置由调用方补上。
 func (f *Store) Deps() domain.Deps {
 	return domain.Deps{
-		Catalog: f, Meters: f, Orders: f, Notifications: f, Entitlements: f, Quota: f, UserData: f,
+		Catalog: f, Meters: f, Orders: f, Refunds: f, Issues: f, Awards: f, Redeem: f, Promotions: f,
+		Notifications: f, Entitlements: f, Quota: f, UserData: f,
 		Users: Users{}, UoW: immediate{}, Now: f.Now,
 	}
 }
@@ -91,6 +105,10 @@ func cloneProduct(v *domain.Product) *domain.Product {
 	c.Grants = slices.Clone(v.Grants)
 	if v.PurchaseRequires != nil {
 		c.PurchaseRequires = clone(v.PurchaseRequires)
+	}
+	if v.Trial != nil {
+		c.Trial = clone(v.Trial)
+		c.Trial.Rules = slices.Clone(v.Trial.Rules)
 	}
 	return c
 }
@@ -124,6 +142,17 @@ func (f *Store) GetProduct(_ context.Context, id string) (*domain.Product, error
 		return nil, domain.ErrProductNotFound
 	}
 	return cloneProduct(v), nil
+}
+
+func (f *Store) ProductByCode(_ context.Context, code string) (*domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, p := range f.products {
+		if p.Code == code {
+			return cloneProduct(p), nil
+		}
+	}
+	return nil, domain.ErrProductNotFound
 }
 
 func (f *Store) ProductsByIDs(_ context.Context, ids []string) ([]*domain.Product, error) {
@@ -446,15 +475,220 @@ func (f *Store) DueOrders(_ context.Context, now time.Time, limit int) ([]*domai
 	return out[:min(limit, len(out))], nil
 }
 
-func (f *Store) HasPaid(_ context.Context, userID, productID string) (bool, error) {
+func (f *Store) AddRefunded(_ context.Context, id string, cents int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for _, o := range f.orders {
-		if o.UserID == userID && o.ProductID == productID && o.Status == domain.OrderPaid {
-			return true, nil
+	o, ok := f.orders[id]
+	if !ok {
+		return domain.ErrOrderNotFound
+	}
+	if o.RefundedCents+cents > o.AmountCents {
+		return fmt.Errorf("fake: refunded %d + %d exceeds amount %d", o.RefundedCents, cents, o.AmountCents)
+	}
+	o.RefundedCents += cents
+	return nil
+}
+
+func (f *Store) CreateUpgrades(_ context.Context, v []domain.OrderUpgrade) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range v {
+		v[i].CreatedAt = f.now()
+		f.upgrades = append(f.upgrades, v[i])
+	}
+	return nil
+}
+
+func (f *Store) upgradesWhere(keep func(domain.OrderUpgrade) bool, by func(domain.OrderUpgrade) string) []domain.OrderUpgrade {
+	out := []domain.OrderUpgrade{}
+	for _, u := range f.upgrades {
+		if keep(u) {
+			out = append(out, u)
 		}
 	}
-	return false, nil
+	slices.SortFunc(out, func(a, b domain.OrderUpgrade) int { return strings.Compare(by(a), by(b)) })
+	return out
+}
+
+func (f *Store) Upgrades(_ context.Context, orderID string) ([]domain.OrderUpgrade, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.upgradesWhere(func(u domain.OrderUpgrade) bool { return u.OrderID == orderID },
+		func(u domain.OrderUpgrade) string { return u.CardID }), nil
+}
+
+func (f *Store) Dependents(_ context.Context, upgradedID, cardID string) ([]domain.OrderUpgrade, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.upgradesWhere(func(u domain.OrderUpgrade) bool { return u.UpgradedID == upgradedID && u.CardID == cardID },
+		func(u domain.OrderUpgrade) string { return u.OrderID }), nil
+}
+
+func (f *Store) MoveUpgrades(_ context.Context, cardID string, start, end time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i := range f.upgrades {
+		if f.upgrades[i].CardID == cardID {
+			f.upgrades[i].WindowStart, f.upgrades[i].WindowEnd = start, end
+		}
+	}
+	return nil
+}
+
+// ---- RefundRepository ----
+
+func cloneRefund(v *domain.Refund) *domain.Refund {
+	c := clone(v)
+	if v.SucceededAt != nil {
+		c.SucceededAt = clone(v.SucceededAt)
+	}
+	return c
+}
+
+func (f *Store) CreateRefund(_ context.Context, v *domain.Refund) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.refunds {
+		if r.OrderID == v.OrderID && r.IdempotencyKey == v.IdempotencyKey {
+			return domain.ErrRefundKeyTaken
+		}
+	}
+	now := f.now()
+	v.CreatedAt, v.UpdatedAt = now, now
+	f.refunds[v.ID] = cloneRefund(v)
+	return nil
+}
+
+func (f *Store) GetRefund(_ context.Context, id string) (*domain.Refund, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r, ok := f.refunds[id]
+	if !ok {
+		return nil, domain.ErrRefundNotFound
+	}
+	return cloneRefund(r), nil
+}
+
+func (f *Store) LockRefund(ctx context.Context, id string) (*domain.Refund, error) {
+	return f.GetRefund(ctx, id)
+}
+
+func (f *Store) RefundByKey(_ context.Context, orderID, key string) (*domain.Refund, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.refunds {
+		if r.OrderID == orderID && r.IdempotencyKey == key {
+			return cloneRefund(r), nil
+		}
+	}
+	return nil, domain.ErrRefundNotFound
+}
+
+func (f *Store) RefundsByOrder(_ context.Context, orderID string) ([]*domain.Refund, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []*domain.Refund{}
+	for _, id := range slices.Sorted(maps.Keys(f.refunds)) {
+		if r := f.refunds[id]; r.OrderID == orderID {
+			out = append(out, cloneRefund(r))
+		}
+	}
+	return out, nil
+}
+
+func (f *Store) SaveRefund(_ context.Context, v *domain.Refund) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cur, ok := f.refunds[v.ID]
+	if !ok {
+		return domain.ErrRefundNotFound
+	}
+	cur.Status, cur.ChannelRefundID, cur.Failure, cur.UpdatedAt = v.Status, v.ChannelRefundID, v.Failure, f.now()
+	cur.SucceededAt = nil
+	if v.SucceededAt != nil {
+		cur.SucceededAt = clone(v.SucceededAt)
+	}
+	v.UpdatedAt = cur.UpdatedAt
+	return nil
+}
+
+func (f *Store) DueRefunds(_ context.Context, before time.Time, limit int) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var due []*domain.Refund
+	for _, r := range f.refunds {
+		if (r.Status == domain.RefundPending || r.Status == domain.RefundAbnormal) && !r.UpdatedAt.After(before) {
+			due = append(due, r)
+		}
+	}
+	slices.SortFunc(due, func(a, b *domain.Refund) int {
+		return cmp.Or(a.UpdatedAt.Compare(b.UpdatedAt), cmp.Compare(a.ID, b.ID))
+	})
+	out := []string{}
+	for _, r := range due[:min(limit, len(due))] {
+		out = append(out, r.ID)
+	}
+	return out, nil
+}
+
+// Refunds 是全部退款，按 ID 排序。
+func (f *Store) Refunds() []*domain.Refund {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []*domain.Refund{}
+	for _, id := range slices.Sorted(maps.Keys(f.refunds)) {
+		out = append(out, cloneRefund(f.refunds[id]))
+	}
+	return out
+}
+
+// ---- IssueRepository ----
+
+func (f *Store) RecordIssue(_ context.Context, v *domain.Issue) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, x := range f.issues {
+		if x.DedupeKey == v.DedupeKey {
+			return false, nil
+		}
+	}
+	v.CreatedAt = f.now()
+	f.issues[v.ID] = clone(v)
+	return true, nil
+}
+
+func (f *Store) ResolveIssue(_ context.Context, id, staffID, resolution string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x, ok := f.issues[id]
+	if !ok || x.Status != domain.IssueOpen {
+		return domain.ErrIssueNotFound
+	}
+	x.Status, x.ResolvedBy, x.Resolution, x.ResolvedAt = domain.IssueResolved, staffID, resolution, &at
+	return nil
+}
+
+func (f *Store) PageIssues(_ context.Context, status domain.IssueStatus, cursor string, limit int) ([]*domain.Issue, string, error) {
+	f.mu.Lock()
+	all := []*domain.Issue{}
+	for _, x := range f.issues {
+		if status == "" || x.Status == status {
+			all = append(all, clone(x))
+		}
+	}
+	f.mu.Unlock()
+	return pageDesc(all, func(x *domain.Issue) (time.Time, string) { return x.CreatedAt, x.ID }, cursor, limit)
+}
+
+// Issues 是全部待处理记录，按 ID 排序。
+func (f *Store) Issues() []*domain.Issue {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []*domain.Issue{}
+	for _, id := range slices.Sorted(maps.Keys(f.issues)) {
+		out = append(out, clone(f.issues[id]))
+	}
+	return out
 }
 
 // encodeCursor、decodeCursor 是 fake 自己的 cursor 格式：调用方只把 cursor 当不透明字符串传递。
@@ -552,6 +786,65 @@ func (f *Store) Segments(_ context.Context, userID, typ, name string) ([]*domain
 		}
 	}
 	return out, nil
+}
+
+func (f *Store) LockUser(context.Context, string) error { return nil }
+
+func (f *Store) SegmentsBySource(_ context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.Segment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []*domain.Segment{}
+	for _, s := range f.segments {
+		if s.SourceType == sourceType && s.SourceID == sourceID {
+			out = append(out, cloneSegment(s))
+		}
+	}
+	return out, nil
+}
+
+func (f *Store) OwnedProducts(_ context.Context, userID string, at time.Time) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	seen := map[string]bool{}
+	for _, s := range f.segments {
+		if s.UserID == userID && (s.EndsAt == nil || s.EndsAt.After(at)) {
+			seen[s.ProductID] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(seen)), nil
+}
+
+func (f *Store) PendingSegments(_ context.Context, userID string, at time.Time) ([]*domain.Segment, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []*domain.Segment{}
+	for _, s := range f.segments {
+		if s.UserID == userID && s.StartsAt.After(at) {
+			out = append(out, cloneSegment(s))
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Segment) int {
+		return cmp.Or(a.StartsAt.Compare(b.StartsAt), strings.Compare(a.ID, b.ID))
+	})
+	return out, nil
+}
+
+func (f *Store) EndSegment(_ context.Context, id string, endsAt time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.segments {
+		if s.ID == id {
+			s.EndsAt = &endsAt
+		}
+	}
+	return nil
+}
+
+func (f *Store) DeleteSegment(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.segments = slices.DeleteFunc(f.segments, func(s *domain.Segment) bool { return s.ID == id })
+	return nil
 }
 
 func stateKey(userID, typ, name string) string { return userID + "|" + typ + "|" + name }
@@ -665,6 +958,25 @@ func (f *Store) DueAllowances(_ context.Context, now time.Time, limit int) ([]st
 	return out, nil
 }
 
+func (f *Store) AllowancesBySource(_ context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.Allowance, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []*domain.Allowance{}
+	for _, id := range slices.Sorted(maps.Keys(f.allowances)) {
+		if a := f.allowances[id]; a.SourceType == sourceType && a.SourceID == sourceID {
+			out = append(out, clone(a))
+		}
+	}
+	return out, nil
+}
+
+func (f *Store) DeleteAllowance(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.allowances, id)
+	return nil
+}
+
 func cloneBucket(v *domain.Bucket) *domain.Bucket {
 	c := clone(v)
 	for _, p := range []**time.Time{&c.PeriodStart, &c.ExpiresAt, &c.FrozenAt, &c.RevokedAt} {
@@ -724,6 +1036,21 @@ func (f *Store) Buckets(_ context.Context, userID string, now time.Time) ([]*dom
 	return f.sortedBuckets(func(b *domain.Bucket) bool {
 		return b.UserID == userID && b.Remaining > 0 && b.RevokedAt == nil && (b.ExpiresAt == nil || b.ExpiresAt.After(now))
 	}), nil
+}
+
+func (f *Store) BucketsBySources(_ context.Context, sourceType domain.SourceType, sourceIDs []string) ([]*domain.Bucket, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sortedBuckets(func(b *domain.Bucket) bool {
+		return b.SourceType == sourceType && slices.Contains(sourceIDs, b.SourceID)
+	}), nil
+}
+
+func (f *Store) RevokeBucket(_ context.Context, id string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.buckets[id].RevokedAt = &at
+	return nil
 }
 
 func (f *Store) InsertUsage(_ context.Context, v *domain.Usage) (bool, error) {
@@ -865,6 +1192,9 @@ func cloneNotification(v *domain.ChannelNotification) *domain.ChannelNotificatio
 	if v.Notification.Payment != nil {
 		c.Notification.Payment = clone(v.Notification.Payment)
 	}
+	if v.Notification.Refund != nil {
+		c.Notification.Refund = clone(v.Notification.Refund)
+	}
 	return c
 }
 
@@ -935,6 +1265,14 @@ type Publisher struct {
 	Events               []events.EntitlementChanged
 	ChannelNotifications []string
 	OrderSyncs           []string
+	Refunds              []string
+}
+
+func (p *Publisher) EnqueueRefund(_ context.Context, id string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.Refunds = append(p.Refunds, id)
+	return nil
 }
 
 func (p *Publisher) EnqueueChannelNotification(_ context.Context, id string) error {
@@ -998,6 +1336,76 @@ type Checkout struct {
 	paid     map[string]domain.PaymentResult
 	created  map[string]bool
 	Closed   []string
+	// FixedAmount 时渠道不能按任意金额收款，没有补差价升级。
+	FixedAmount bool
+	// RefundState 是发起退款时渠道给出的状态，为空时直接成功。RefundErr 不为空时发起退款的结果未知（返回错误）。
+	RefundState domain.ChannelRefundState
+	RefundErr   error
+	// RefundRequests 是收到的全部发起退款请求（含按同一单号的重试）。
+	RefundRequests []domain.RefundRequest
+	refunds        map[string]domain.ChannelRefund
+}
+
+func (c *Checkout) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// MinAmountCents：替身渠道能按任意金额收款，最少 1 分；FixedAmount 时不能（模拟金额受限的渠道，没有补差价升级）。
+func (c *Checkout) MinAmountCents(string) int64 {
+	if c.FixedAmount {
+		return 0
+	}
+	return 1
+}
+
+// CreateRefund 按退款单号去重：同一个单号再发起返回已有的结果，只退一次。
+func (c *Checkout) CreateRefund(_ context.Context, req domain.RefundRequest) (domain.ChannelRefund, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.RefundRequests = append(c.RefundRequests, req)
+	if c.RefundErr != nil {
+		return domain.ChannelRefund{}, c.RefundErr
+	}
+	if r, ok := c.refunds[req.RefundNumber]; ok {
+		return r, nil
+	}
+	r := domain.ChannelRefund{State: cmp.Or(c.RefundState, domain.ChannelRefundSucceeded), ChannelRefundID: "rf-" + req.RefundNumber, AmountCents: req.AmountCents}
+	if r.State == domain.ChannelRefundSucceeded {
+		at := c.now()
+		r.SucceededAt = &at
+	}
+	if r.State == domain.ChannelRefundFailed || r.State == domain.ChannelRefundBlocked {
+		// 被拒绝、暂时退不了的申请没有被受理，渠道里没有这个单号，之后可以用同一个单号重新申请。
+		r.ChannelRefundID, r.Reason = "", "refused by fake channel"
+		return r, nil
+	}
+	if c.refunds == nil {
+		c.refunds = map[string]domain.ChannelRefund{}
+	}
+	c.refunds[req.RefundNumber] = r
+	return r, nil
+}
+
+func (c *Checkout) QueryRefund(_ context.Context, q domain.RefundQuery) (domain.ChannelRefund, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.refunds[q.RefundNumber]; ok {
+		return r, nil
+	}
+	return domain.ChannelRefund{State: domain.ChannelRefundNotFound}, nil
+}
+
+// SetRefund 改写渠道里一笔退款的状态（模拟渠道之后的处理结果，如退款中变为成功）。
+func (c *Checkout) SetRefund(refundNumber string, r domain.ChannelRefund) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.refunds == nil {
+		c.refunds = map[string]domain.ChannelRefund{}
+	}
+	c.refunds[refundNumber] = r
 }
 
 func (c *Checkout) Name() string { return c.ChannelName }

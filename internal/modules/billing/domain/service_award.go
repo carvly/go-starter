@@ -1,0 +1,199 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+
+	"app.local/internal/modules/billing/events"
+)
+
+// AddEligibilityRule 登记一条业务的资格规则，必须在服务开始处理请求前登记完。商品的免费试用、优惠按名字引用它；同名
+// 重复登记是组合根的错误，直接 panic。
+func (s *Service) AddEligibilityRule(name string, rule EligibilityRule) {
+	if !codePattern.MatchString(name) || rule == nil {
+		panic("billing: eligibility rule needs a lowercase code name and a function: " + name)
+	}
+	if _, ok := s.rules[name]; ok {
+		panic("billing: eligibility rule registered twice: " + name)
+	}
+	s.rules[name] = rule
+}
+
+// requireRules 检查引用的资格规则都已登记：引用了没登记的规则，资格永远判断不了。
+func (s *Service) requireRules(rules []string) error {
+	for _, r := range rules {
+		if _, ok := s.rules[r]; !ok {
+			return fmt.Errorf("资格规则 %s 没有登记（billing.Module.AddEligibilityRule）", r)
+		}
+	}
+	return nil
+}
+
+// eligible 依次判断资格规则，全部通过才算有资格。规则已不再登记时（组合根删掉了）按没有资格处理并记日志。
+func (s *Service) eligible(ctx context.Context, rules []string, q EligibilityQuery) (bool, error) {
+	for _, name := range rules {
+		rule, ok := s.rules[name]
+		if !ok {
+			s.log().WarnContext(ctx, "billing: eligibility rule is referenced but not registered", slog.String("rule", name))
+			return false, nil
+		}
+		ok, err := rule(ctx, q)
+		if err != nil {
+			return false, fmt.Errorf("billing: eligibility rule %s: %w", name, err)
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// AwardInput 是员工发放的参数。
+type AwardInput struct {
+	UserID    string
+	ProductID string
+	// Quantity 为 0 时按 1。
+	Quantity int64
+	// Source 只能是 admin 或 compensation；试用和兑换码有自己的入口。
+	Source  AwardSource
+	StaffID string
+	Reason  string
+}
+
+// GrantAward 是员工给用户发放一份商品的权益（后台）：不经支付，派生的权益与买了这件商品相同，带时长的接在同级时长之后。
+// 补偿送时长还是送优惠码、送多少，是业务的决定；这里只负责发放并留下记录。
+func (s *Service) GrantAward(ctx context.Context, in AwardInput) (*Award, error) {
+	if in.Quantity == 0 {
+		in.Quantity = 1
+	}
+	if in.Source != AwardAdmin && in.Source != AwardCompensation {
+		return nil, fmt.Errorf("billing: award source %q is not granted by staff", in.Source)
+	}
+	in.Reason = strings.TrimSpace(in.Reason)
+	p, err := s.catalog.GetProduct(ctx, in.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	if p.Status == ProductDraft {
+		return nil, ErrAwardProductInvalid
+	}
+	if in.Quantity < 1 || in.Quantity > maxQuantity || p.Kind == ProductNonConsumable && in.Quantity != 1 {
+		return nil, ErrQuantityInvalid
+	}
+	live, err := s.users.LiveUsers(ctx, []string{in.UserID})
+	if err != nil {
+		return nil, err
+	}
+	if !live[in.UserID] {
+		return nil, ErrUserNotFound
+	}
+	a := &Award{
+		ID: newID(), UserID: in.UserID, Source: in.Source, ProductID: p.ID, Quantity: in.Quantity,
+		StaffID: in.StaffID, Reason: in.Reason,
+	}
+	if err := s.uow.Run(ctx, func(ctx context.Context) error { return s.award(ctx, a, p) }); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// award 记下授予并发放，必须在事务里调用。
+func (s *Service) award(ctx context.Context, a *Award, p *Product) error {
+	if err := s.awards.CreateAward(ctx, a); err != nil {
+		return err
+	}
+	return s.fulfill(ctx, a.source(), p)
+}
+
+// RevokeAward 收回一次授予（后台）：时段截到现在，还没开始的删除，周期额度停发，发出的额度作废剩余，后面还没开始的时长
+// 前移补上。用掉的额度不追扣。已经收回过的什么也不做。
+func (s *Service) RevokeAward(ctx context.Context, id, staffID, reason string) error {
+	return s.uow.Run(ctx, func(ctx context.Context) error { return s.revokeAwardByID(ctx, id, staffID, reason) })
+}
+
+// revokeAward 收回已加锁、还没收回的授予。
+func (s *Service) revokeAward(ctx context.Context, a *Award, staffID, reason string) error {
+	p, err := s.catalog.GetProduct(ctx, a.ProductID)
+	if err != nil {
+		return err
+	}
+	if err := s.awards.RevokeAward(ctx, a.ID, s.now(), staffID, reason); err != nil {
+		return err
+	}
+	return s.reclaimSource(ctx, a.source(), p, Reclaim{RevokesAccess: true}, events.ReasonRevoked)
+}
+
+// Awards 是用户的授予记录（后台），cursor 分页。
+func (s *Service) Awards(ctx context.Context, userID, cursor string, limit int) ([]*Award, string, error) {
+	return s.awards.PageAwardsByUser(ctx, userID, cursor, normalizeLimit(limit))
+}
+
+// StartTrial 给用户开通商品的免费试用：商品已发布并且设了试用，用户当前在这个档位组的级别低于它（试用低档位会被盖住），
+// 业务的资格规则都通过，并且在这个档位组没有试用过（唯一索引保证，并发开通只成功一次）。试用接在同级时长之后。
+func (s *Service) StartTrial(ctx context.Context, userID, productCode string, client ClientContext) (*Award, error) {
+	p, err := s.catalog.ProductByCode(ctx, productCode)
+	if errors.Is(err, ErrProductNotFound) {
+		return nil, ErrTrialUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	if p.Status != ProductActive || p.Trial == nil {
+		return nil, ErrTrialUnavailable
+	}
+	group, _, _ := p.Tier()
+	trialed, err := s.awards.TrialGroups(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(trialed, group) {
+		return nil, ErrTrialUsed
+	}
+	held, err := s.holdings(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	ok, err := s.trialEligible(ctx, userID, p, client, held)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrTrialUnavailable
+	}
+	a := &Award{
+		ID: newID(), UserID: userID, Source: AwardTrial, ProductID: p.ID, Quantity: 1,
+		Duration: p.Trial.Duration, TierGroup: group,
+	}
+	err = s.uow.Run(ctx, func(ctx context.Context) error {
+		// 上面的检查在锁外：同一用户的入账可能在检查之后、发放之前完成，所以在用户锁里按最新的档位再查一次。
+		if err := s.entitlements.LockUser(ctx, userID); err != nil {
+			return err
+		}
+		_, level, _ := p.Tier()
+		cur, err := s.TierLevel(ctx, userID, group)
+		if err != nil {
+			return err
+		}
+		if cur >= level {
+			return ErrTrialUnavailable
+		}
+		return s.award(ctx, a, p)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// trialEligible 报告用户能不能试用 p（不含"试用过"，调用方另查）：当前级别低于它，业务规则都通过。
+func (s *Service) trialEligible(ctx context.Context, userID string, p *Product, client ClientContext, h *holdings) (bool, error) {
+	group, level, _ := p.Tier()
+	if h.tiers[group].Level >= level {
+		return false, nil
+	}
+	return s.eligible(ctx, p.Trial.Rules, EligibilityQuery{UserID: userID, ProductID: p.ID, Client: client})
+}

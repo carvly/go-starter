@@ -13,6 +13,30 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for BillingAwardSource.
+const (
+	Admin        BillingAwardSource = "admin"
+	Compensation BillingAwardSource = "compensation"
+	Redeem       BillingAwardSource = "redeem"
+	Trial        BillingAwardSource = "trial"
+)
+
+// Valid indicates whether the value is a known member of the BillingAwardSource enum.
+func (e BillingAwardSource) Valid() bool {
+	switch e {
+	case Admin:
+		return true
+	case Compensation:
+		return true
+	case Redeem:
+		return true
+	case Trial:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BillingCatalogItemKind.
 const (
 	Consumable    BillingCatalogItemKind = "consumable"
@@ -39,22 +63,22 @@ func (e BillingCatalogItemKind) Valid() bool {
 
 // Defines values for BillingCatalogItemRelation.
 const (
-	Current   BillingCatalogItemRelation = "current"
-	Downgrade BillingCatalogItemRelation = "downgrade"
-	New       BillingCatalogItemRelation = "new"
-	Upgrade   BillingCatalogItemRelation = "upgrade"
+	BillingCatalogItemRelationCurrent   BillingCatalogItemRelation = "current"
+	BillingCatalogItemRelationDowngrade BillingCatalogItemRelation = "downgrade"
+	BillingCatalogItemRelationNew       BillingCatalogItemRelation = "new"
+	BillingCatalogItemRelationUpgrade   BillingCatalogItemRelation = "upgrade"
 )
 
 // Valid indicates whether the value is a known member of the BillingCatalogItemRelation enum.
 func (e BillingCatalogItemRelation) Valid() bool {
 	switch e {
-	case Current:
+	case BillingCatalogItemRelationCurrent:
 		return true
-	case Downgrade:
+	case BillingCatalogItemRelationDowngrade:
 		return true
-	case New:
+	case BillingCatalogItemRelationNew:
 		return true
-	case Upgrade:
+	case BillingCatalogItemRelationUpgrade:
 		return true
 	default:
 		return false
@@ -139,6 +163,24 @@ func (e BillingGrantType) Valid() bool {
 	}
 }
 
+// Defines values for BillingOrderKind.
+const (
+	BillingOrderKindPurchase BillingOrderKind = "purchase"
+	BillingOrderKindUpgrade  BillingOrderKind = "upgrade"
+)
+
+// Valid indicates whether the value is a known member of the BillingOrderKind enum.
+func (e BillingOrderKind) Valid() bool {
+	switch e {
+	case BillingOrderKindPurchase:
+		return true
+	case BillingOrderKindUpgrade:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BillingOrderStatus.
 const (
 	Closed  BillingOrderStatus = "closed"
@@ -160,9 +202,36 @@ func (e BillingOrderStatus) Valid() bool {
 	}
 }
 
+// BillingAward defines model for BillingAward.
+type BillingAward struct {
+	// CreatedAt Examples: 2026-11-06T08:00:00Z
+	CreatedAt time.Time `json:"created_at"`
+
+	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
+	Id string `json:"id"`
+
+	// ProductCode 按哪个商品的权益发放；之后查 listBillingEntitlements、getBillingQuota 看结果。
+	//
+	// Examples: plan_pro_card
+	ProductCode string `json:"product_code"`
+
+	// Quantity Examples: 1
+	Quantity int64 `json:"quantity"`
+
+	// Source trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿。
+	//
+	// Examples: trial
+	Source BillingAwardSource `json:"source"`
+}
+
+// BillingAwardSource trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿。
+//
+// Examples: trial
+type BillingAwardSource string
+
 // BillingCatalog defines model for BillingCatalog.
 type BillingCatalog struct {
-	// Addons 加油包、充值、买断。
+	// Addons 消耗型商品（加油包、充值等）、买断。
 	Addons []BillingCatalogItem `json:"addons"`
 
 	// Groups 订阅、月卡，按档位组分组。
@@ -195,7 +264,7 @@ type BillingCatalogGroup struct {
 
 // BillingCatalogItem defines model for BillingCatalogItem.
 type BillingCatalogItem struct {
-	// Description Examples: 每月 5000 积分
+	// Description Examples: 每月发放 5000 credits
 	Description string `json:"description"`
 
 	// Eligible 为 false 时展示但不能买（不满足购买资格，如只有订阅用户能买的加油包；或者是比当前档位低的卡）。
@@ -206,7 +275,7 @@ type BillingCatalogItem struct {
 	// Grants 购买后得到什么。
 	Grants []BillingGrant `json:"grants"`
 
-	// Kind subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 加油包或充值、non_consumable 买断。
+	// Kind subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 消耗型商品（加油包、充值等）、non_consumable 买断。
 	//
 	// Examples: non_renewing
 	Kind BillingCatalogItemKind `json:"kind"`
@@ -236,9 +305,19 @@ type BillingCatalogItem struct {
 
 	// Title Examples: Pro 月卡
 	Title string `json:"title"`
+
+	// TrialAvailable 有免费试用时，当前用户现在能不能开通（startBillingTrial）；没有试用不返回。
+	//
+	// Examples: true
+	TrialAvailable *bool `json:"trial_available,omitempty"`
+
+	// TrialDuration 商品有免费试用时的试用时长（ISO 8601）；没有试用不返回。
+	//
+	// Examples: P7D
+	TrialDuration *string `json:"trial_duration,omitempty"`
 }
 
-// BillingCatalogItemKind subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 加油包或充值、non_consumable 买断。
+// BillingCatalogItemKind subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 消耗型商品（加油包、充值等）、non_consumable 买断。
 //
 // Examples: non_renewing
 type BillingCatalogItemKind string
@@ -267,6 +346,14 @@ type BillingCatalogOption struct {
 	// Examples: merchant
 	PriceSource BillingCatalogOptionPriceSource `json:"price_source"`
 	Prices      []BillingPrice                  `json:"prices"`
+
+	// PromotionPrices 当前用户自动适用的优惠后的单价，没有优惠的币种不列出；下单时不填优惠码就按这个价格。升级补差价不用优惠。
+	PromotionPrices *[]BillingPromotionPrice `json:"promotion_prices,omitempty"`
+
+	// UpgradePrices 比当前档位高的月卡能补差价升级时才返回：用这个选项、这里列出的币种下单就是升级订单，金额是差价（当前档位剩余的
+	// 整段时长按新旧价差折算，向上取整到分），升级后当前剩余时长都按新档位，到期时间不变。没有列出的币种按 prices 购买
+	// 一张新卡，与当前档位并行。
+	UpgradePrices *[]BillingPrice `json:"upgrade_prices,omitempty"`
 }
 
 // BillingCatalogOptionPriceSource merchant 我方定价（prices 就是下单价）；channel 渠道定价（prices 只是参考价，以商店 SDK 查到的为准）。
@@ -314,7 +401,7 @@ type BillingGrant struct {
 	// Examples: 5000
 	Amount *int64 `json:"amount,omitempty"`
 
-	// Duration 一次性商品上 feature 的时长（ISO 8601），不返回表示永久。
+	// Duration 消耗型商品上 feature 的时长（ISO 8601），不返回表示永久；买断的 feature 永久。
 	//
 	// Examples: P30D
 	Duration *string `json:"duration,omitempty"`
@@ -329,7 +416,7 @@ type BillingGrant struct {
 	// Examples: credits
 	Key *string `json:"key,omitempty"`
 
-	// Kind quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 预充值，永不过期。
+	// Kind quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 充值，永不过期。
 	//
 	// Examples: period
 	Kind *BillingGrantKind `json:"kind,omitempty"`
@@ -353,7 +440,7 @@ type BillingGrant struct {
 	ValidFor *string `json:"valid_for,omitempty"`
 }
 
-// BillingGrantKind quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 预充值，永不过期。
+// BillingGrantKind quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 充值，永不过期。
 //
 // Examples: period
 type BillingGrantKind string
@@ -363,7 +450,7 @@ type BillingGrantType string
 
 // BillingOrder defines model for BillingOrder.
 type BillingOrder struct {
-	// AmountCents 下单金额，最小货币单位（分）。
+	// AmountCents 下单金额，最小货币单位（分）：原价 × 件数减去优惠；升级订单是差价。
 	//
 	// Examples: 5800
 	AmountCents int64 `json:"amount_cents"`
@@ -388,6 +475,11 @@ type BillingOrder struct {
 	// Currency Examples: CNY
 	Currency string `json:"currency"`
 
+	// DiscountCents 优惠减了多少（分）；没有优惠不返回。
+	//
+	// Examples: 1000
+	DiscountCents *int64 `json:"discount_cents,omitempty"`
+
 	// ExpiresAt 待支付订单的有效期。
 	//
 	// Examples: 2026-11-06T08:30:00Z
@@ -395,6 +487,16 @@ type BillingOrder struct {
 
 	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	Id string `json:"id"`
+
+	// Kind purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）。
+	//
+	// Examples: purchase
+	Kind BillingOrderKind `json:"kind"`
+
+	// ListAmountCents 原价 × 件数（分）。
+	//
+	// Examples: 5800
+	ListAmountCents int64 `json:"list_amount_cents"`
 
 	// Number 对外订单号（26 位），也是渠道里的商户订单号，客服查单用它。
 	//
@@ -412,16 +514,31 @@ type BillingOrder struct {
 	// ProductCode Examples: plan_pro_card
 	ProductCode string `json:"product_code"`
 
+	// PromotionCode 下单时输入的优惠码（大写）；自动适用的优惠和没有优惠时不返回。
+	//
+	// Examples: LIVE10
+	PromotionCode *string `json:"promotion_code,omitempty"`
+
 	// Quantity Examples: 1
 	Quantity int64 `json:"quantity"`
 
-	// Status pending 待支付、paid 已支付（权益已发放）、closed 已关闭。
+	// RefundedCents 已退款的金额（分）。退款可由员工或系统发起，退款成功后按商品的退款策略收回对应的权益。
+	//
+	// Examples: 0
+	RefundedCents int64 `json:"refunded_cents"`
+
+	// Status pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
 	//
 	// Examples: pending
 	Status BillingOrderStatus `json:"status"`
 }
 
-// BillingOrderStatus pending 待支付、paid 已支付（权益已发放）、closed 已关闭。
+// BillingOrderKind purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）。
+//
+// Examples: purchase
+type BillingOrderKind string
+
+// BillingOrderStatus pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
 //
 // Examples: pending
 type BillingOrderStatus string
@@ -447,6 +564,20 @@ type BillingPrice struct {
 	Currency string `json:"currency"`
 }
 
+// BillingPromotionPrice defines model for BillingPromotionPrice.
+type BillingPromotionPrice struct {
+	// AmountCents 优惠后的单价，最小货币单位（分）。
+	//
+	// Examples: 4640
+	AmountCents int64 `json:"amount_cents"`
+
+	// Currency Examples: CNY
+	Currency string `json:"currency"`
+
+	// PromotionName Examples: 首单八折
+	PromotionName string `json:"promotion_name"`
+}
+
 // BillingQuota defines model for BillingQuota.
 type BillingQuota struct {
 	Items []BillingQuotaBalance `json:"items"`
@@ -454,10 +585,13 @@ type BillingQuota struct {
 
 // BillingQuotaBalance defines model for BillingQuotaBalance.
 type BillingQuotaBalance struct {
-	// Addon 加油包。
+	// ByKind 按额度种类分开的余额，合计等于 total，没有余额的种类不出现：period（订阅、月卡的周期额度，周期结束清零）、
+	// bonus（优惠赠送）、addon（加油包）、award（免费试用、兑换码、运营发放的一次性额度）、topup（充值，永不过期）。
+	// 以后新增的种类也放在这里，客户端不认识的种类按"其它"展示。
 	//
-	// Examples: 2000
-	Addon int64 `json:"addon"`
+	//
+	// Examples: {"addon":2000,"period":1120}
+	ByKind map[string]int64 `json:"by_kind"`
 
 	// Debt 并发扣减造成的欠额，下一笔额度入账时先抵扣。
 	//
@@ -469,16 +603,6 @@ type BillingQuotaBalance struct {
 
 	// NextExpiry 最早到期的那批额度；没有会到期的额度时不返回。
 	NextExpiry *BillingQuotaExpiry `json:"next_expiry,omitempty"`
-
-	// Period 订阅、月卡的周期额度，周期结束清零。
-	//
-	// Examples: 1120
-	Period int64 `json:"period"`
-
-	// Topup 预充值余额，永不过期。
-	//
-	// Examples: 0
-	Topup int64 `json:"topup"`
 
 	// Total 当前可用的余额合计（未扣除欠额）。
 	//
@@ -497,7 +621,7 @@ type BillingQuotaExpiry struct {
 
 // BillingUsage defines model for BillingUsage.
 type BillingUsage struct {
-	// Amount 扣了多少点。
+	// Amount 本次扣减的额度。
 	//
 	// Examples: 5
 	Amount int64 `json:"amount"`
@@ -514,7 +638,7 @@ type BillingUsage struct {
 	// OccurredAt Examples: 2026-11-06T08:00:00Z
 	OccurredAt time.Time `json:"occurred_at"`
 
-	// Overdraft 扣减时余额不够、记为欠额的点数。
+	// Overdraft 扣减时余额不足、记为欠额的额度数量。
 	//
 	// Examples: 0
 	Overdraft int64 `json:"overdraft"`
@@ -562,6 +686,14 @@ type CreateBillingOrderRequest struct {
 	// Examples: native
 	PaymentScene *string `json:"payment_scene,omitempty" validate:"omitempty,max=32"`
 
+	// PromotionCode 优惠码，忽略大小写；不填时用自动适用的优惠（商品列表的 promotion_prices）。码不存在、不适用这个商品或币种、
+	// 不满足资格时返回 409 promotion_invalid；用完了返回 409 promotion_exhausted；每人一次的已经用过返回 409
+	// promotion_used。升级补差价不能用优惠码。
+	//
+	//
+	// Examples: LIVE10
+	PromotionCode *string `json:"promotion_code,omitempty" validate:"omitempty,max=32"`
+
 	// Quantity 件数，默认 1：加油包、充值可以多件，月卡是几个计费周期，买断只能是 1。
 	//
 	// Examples: 1
@@ -593,6 +725,18 @@ type Error struct {
 	//
 	// Examples: 120
 	RetryAfter *int `json:"retry_after,omitempty"`
+}
+
+// RedeemBillingCodeRequest defines model for RedeemBillingCodeRequest.
+type RedeemBillingCodeRequest struct {
+	// Code Examples: 7K3M-Q9TB-X2HD-RW5N
+	Code string `json:"code" validate:"required,max=64"`
+}
+
+// StartBillingTrialRequest defines model for StartBillingTrialRequest.
+type StartBillingTrialRequest struct {
+	// ProductCode Examples: plan_pro_card
+	ProductCode string `json:"product_code" validate:"required,max=64"`
 }
 
 // Cursor defines model for Cursor.
@@ -630,6 +774,9 @@ type NotFound = Error
 
 // ServiceUnavailable defines model for ServiceUnavailable.
 type ServiceUnavailable = Error
+
+// TooManyRequests defines model for TooManyRequests.
+type TooManyRequests = Error
 
 // Unauthorized defines model for Unauthorized.
 type Unauthorized = Error
@@ -688,8 +835,40 @@ type ListBillingUsagesParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// RedeemBillingCodeParams defines parameters for RedeemBillingCode.
+type RedeemBillingCodeParams struct {
+	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
+	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
+	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
+
+	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
+
+	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
+	XClientVersion *XClientVersion `json:"X-Client-Version,omitempty"`
+}
+
+// StartBillingTrialParams defines parameters for StartBillingTrial.
+type StartBillingTrialParams struct {
+	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
+	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
+	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
+
+	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
+
+	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
+	XClientVersion *XClientVersion `json:"X-Client-Version,omitempty"`
+}
+
 // CreateBillingOrderJSONRequestBody defines body for CreateBillingOrder for application/json ContentType.
 type CreateBillingOrderJSONRequestBody = CreateBillingOrderRequest
+
+// RedeemBillingCodeJSONRequestBody defines body for RedeemBillingCode for application/json ContentType.
+type RedeemBillingCodeJSONRequestBody = RedeemBillingCodeRequest
+
+// StartBillingTrialJSONRequestBody defines body for StartBillingTrial for application/json ContentType.
+type StartBillingTrialJSONRequestBody = StartBillingTrialRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -717,6 +896,12 @@ type ServerInterface interface {
 	// ListBillingUsages 扣减记录
 	// (GET /billing/quota/usages)
 	ListBillingUsages(ctx *echo.Context, params ListBillingUsagesParams) error
+	// RedeemBillingCode 兑换码兑换
+	// (POST /billing/redeem)
+	RedeemBillingCode(ctx *echo.Context, params RedeemBillingCodeParams) error
+	// StartBillingTrial 开通免费试用
+	// (POST /billing/trials)
+	StartBillingTrial(ctx *echo.Context, params StartBillingTrialParams) error
 }
 
 // ServerInterfaceWrapper converts echo contexts to parameters.
@@ -972,6 +1157,124 @@ func (w *ServerInterfaceWrapper) ListBillingUsages(ctx *echo.Context) error {
 	return err
 }
 
+// RedeemBillingCode converts echo context to params.
+func (w *ServerInterfaceWrapper) RedeemBillingCode(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RedeemBillingCodeParams
+
+	headers := ctx.Request().Header
+	// ------------- Optional header parameter "X-Client-Platform" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-Platform")]; found {
+		var XClientPlatform XClientPlatform
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-Platform, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-Platform", valueList[0], &XClientPlatform, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-Platform: %s", err))
+		}
+
+		params.XClientPlatform = &XClientPlatform
+	}
+	// ------------- Optional header parameter "X-Client-OS" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-OS")]; found {
+		var XClientOS XClientOS
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-OS, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-OS", valueList[0], &XClientOS, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-OS: %s", err))
+		}
+
+		params.XClientOS = &XClientOS
+	}
+	// ------------- Optional header parameter "X-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-Version")]; found {
+		var XClientVersion XClientVersion
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-Version, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-Version", valueList[0], &XClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-Version: %s", err))
+		}
+
+		params.XClientVersion = &XClientVersion
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.RedeemBillingCode(ctx, params)
+	return err
+}
+
+// StartBillingTrial converts echo context to params.
+func (w *ServerInterfaceWrapper) StartBillingTrial(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params StartBillingTrialParams
+
+	headers := ctx.Request().Header
+	// ------------- Optional header parameter "X-Client-Platform" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-Platform")]; found {
+		var XClientPlatform XClientPlatform
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-Platform, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-Platform", valueList[0], &XClientPlatform, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-Platform: %s", err))
+		}
+
+		params.XClientPlatform = &XClientPlatform
+	}
+	// ------------- Optional header parameter "X-Client-OS" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-OS")]; found {
+		var XClientOS XClientOS
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-OS, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-OS", valueList[0], &XClientOS, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-OS: %s", err))
+		}
+
+		params.XClientOS = &XClientOS
+	}
+	// ------------- Optional header parameter "X-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-Version")]; found {
+		var XClientVersion XClientVersion
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-Version, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-Version", valueList[0], &XClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-Version: %s", err))
+		}
+
+		params.XClientVersion = &XClientVersion
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.StartBillingTrial(ctx, params)
+	return err
+}
+
 // This is a simple interface which specifies echo.Route addition functions which
 // are present on both echo.Echo and echo.Group, since we want to allow using
 // either of them for path registration
@@ -1024,6 +1327,8 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/billing/orders", wrapper.CreateBillingOrder, options.OperationMiddlewares["createBillingOrder"]...)
 	router.GET(options.BaseURL+"/billing/orders/:id", wrapper.GetBillingOrder, options.OperationMiddlewares["getBillingOrder"]...)
 	router.POST(options.BaseURL+"/billing/notify/:channel", wrapper.ReceiveBillingNotification, options.OperationMiddlewares["receiveBillingNotification"]...)
+	router.POST(options.BaseURL+"/billing/trials", wrapper.StartBillingTrial, options.OperationMiddlewares["startBillingTrial"]...)
+	router.POST(options.BaseURL+"/billing/redeem", wrapper.RedeemBillingCode, options.OperationMiddlewares["redeemBillingCode"]...)
 	router.GET(options.BaseURL+"/billing/entitlements", wrapper.ListBillingEntitlements, options.OperationMiddlewares["listBillingEntitlements"]...)
 	router.GET(options.BaseURL+"/billing/quota", wrapper.GetBillingQuota, options.OperationMiddlewares["getBillingQuota"]...)
 	router.GET(options.BaseURL+"/billing/quota/usages", wrapper.ListBillingUsages, options.OperationMiddlewares["listBillingUsages"]...)

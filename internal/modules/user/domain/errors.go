@@ -28,4 +28,6 @@ var (
 	ErrReauthWrongAccount = errs.New(errs.KindUnauthorized, "reauth_wrong_account", "重新验证失败：该微信不属于当前账号")
 	ErrNothingToUpdate    = errs.New(errs.KindInvalid, "invalid_request", "没有要修改的字段")
 	ErrInvalidCursor      = errs.New(errs.KindInvalid, "invalid_cursor", "分页参数不合法，请从第一页重新加载")
+	// ErrDeletionBlocked 是注销前还有没确认或不能确认的事项（DeletionBlockers），客户端取出事项展示给用户。
+	ErrDeletionBlocked = errs.New(errs.KindConflict, "deletion_blocked", "注销前还有需要确认的事项")
 )

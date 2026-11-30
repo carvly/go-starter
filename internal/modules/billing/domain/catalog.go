@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strconv"
@@ -16,7 +17,7 @@ type ProductKind string
 const (
 	ProductSubscription  ProductKind = "subscription"   // 自动续费订阅
 	ProductNonRenewing   ProductKind = "non_renewing"   // 一次性时长（月卡、季卡）
-	ProductConsumable    ProductKind = "consumable"     // 消耗型（加油包、充值）
+	ProductConsumable    ProductKind = "consumable"     // 消耗型商品（加油包、充值等）
 	ProductNonConsumable ProductKind = "non_consumable" // 买断
 )
 
@@ -48,7 +49,7 @@ func (v ProductStatus) Valid() bool {
 	return false
 }
 
-// canBecome 是状态转换规则：草稿可以发布或直接归档；已发布和已归档之间可以互转；任何状态都不能回到草稿（草稿能改权益）。
+// canBecome 是状态转换规则：草稿可以发布或直接归档；已发布和已归档之间可以互转；任何状态都不能回到草稿（草稿能改权益声明）。
 func (v ProductStatus) canBecome(next ProductStatus) bool {
 	return v == next || v == ProductDraft || next != ProductDraft
 }
@@ -62,13 +63,16 @@ const (
 	GrantQuota   GrantType = "quota"   // 额度
 )
 
-// BucketKind 是额度桶的种类，也是商品 quota grant 的 kind。扣减时同一时刻到期的桶按这里的先后。
+// BucketKind 是额度桶的种类，扣减时同一时刻到期的桶按这里的先后。商品 quota grant 的 kind 只能是 period、addon、topup；
+// bonus、award 由优惠和授予产生，不出现在商品的 grants 里。
 type BucketKind string
 
 const (
 	BucketPeriod BucketKind = "period" // 订阅、月卡每个额度周期发放的额度，周期结束清零
+	BucketBonus  BucketKind = "bonus"  // 优惠赠送：支付成功时按下单时的快照另发的一笔
 	BucketAddon  BucketKind = "addon"  // 加油包
-	BucketTopup  BucketKind = "topup"  // 预充值余额，永不过期
+	BucketAward  BucketKind = "award"  // 授予（试用、兑换码、运营发放、补偿）发的一次性额度；授予的周期额度仍是 period
+	BucketTopup  BucketKind = "topup"  // 充值余额，永不过期
 )
 
 // RefundPolicy 是退款成功后这项权益怎么处理，按 grant 声明，取值固定。
@@ -79,7 +83,7 @@ const (
 	RefundKeep            RefundPolicy = "keep"             // 保留
 	RefundRevokeRemaining RefundPolicy = "revoke_remaining" // 额度：剩余作废
 	RefundProrate         RefundPolicy = "prorate"          // 额度：按退款比例扣减剩余
-	RefundRevokeRefunded  RefundPolicy = "revoke_refunded"  // 充值：按退款金额折算的点数扣减剩余
+	RefundRevokeRefunded  RefundPolicy = "revoke_refunded"  // 充值：按退款金额折算的额度扣减剩余
 )
 
 // Grant 是商品 grants 里的一项。权益只由商品决定，与价格、优惠、渠道无关。
@@ -90,7 +94,7 @@ type Grant struct {
 	Level int    `json:"level,omitempty"`
 	// Key：feature、quota 用。
 	Key string `json:"key,omitempty"`
-	// Duration：一次性商品（消耗型、买断）上的 feature 的时长，为空表示永久；订阅和月卡的 feature 跟随周期。
+	// Duration：消耗型商品上的 feature 的时长，为空表示永久；订阅和月卡的 feature 跟随周期，买断的 feature 永久。
 	Duration string `json:"duration,omitempty"`
 	// Amount、Kind、Per、ValidFor：quota 用。带 Per 的是每个额度周期发一次（只用于订阅和月卡），否则是一次性的一笔。
 	Amount   int64        `json:"amount,omitempty"`
@@ -106,6 +110,13 @@ type Requirement struct {
 	MinTierLevel int    `json:"min_tier_level"`
 }
 
+// Trial 是商品的免费试用：不付款，按商品的 grants 发放 Duration 这么长。每个用户在一个档位组只能试用一次；其余资格
+// （新用户、注册多久以内等）是业务策略，由 Rules 列出的规则决定（Service.AddEligibilityRule），都通过才能试用。
+type Trial struct {
+	Duration string   `json:"duration"`
+	Rules    []string `json:"rules,omitempty"`
+}
+
 // Product 是渠道无关的商品。价格不在商品上，在上架项上（同一商品在不同渠道价格不同）。
 type Product struct {
 	ID          string
@@ -117,10 +128,12 @@ type Product struct {
 	Period           string
 	Grants           []Grant
 	PurchaseRequires *Requirement
-	Status           ProductStatus
-	Version          int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// Trial 为空表示没有免费试用；只有订阅和月卡能设。
+	Trial     *Trial
+	Status    ProductStatus
+	Version   int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // Tier 返回商品授予的档位：订阅和月卡恰好有一个 tier grant，其它类型没有。订阅组就是档位组，商品上不另存一份。
@@ -195,7 +208,7 @@ func (p *Product) validate() error {
 		return invalidProduct("只有订阅和月卡有计费周期")
 	}
 	if len(p.Grants) == 0 {
-		return invalidProduct("商品至少要给一项权益")
+		return invalidProduct("商品至少要给一项权益声明")
 	}
 	tiers := 0
 	seen := map[string]bool{}
@@ -227,6 +240,9 @@ func (p *Product) validate() error {
 				if p.Kind.timed() {
 					return invalidProduct(at + "订阅和月卡的功能开关跟随周期，不能另写 duration")
 				}
+				if p.Kind == ProductNonConsumable {
+					return invalidProduct(at + "买断商品的功能开关必须永久，不能写 duration")
+				}
 				if _, err := ParsePeriod(g.Duration); err != nil {
 					return invalidProduct(at + "duration 要写成 P30D、P1M 这样的时长")
 				}
@@ -253,8 +269,34 @@ func (p *Product) validate() error {
 	if p.Kind.timed() && tiers != 1 {
 		return invalidProduct("订阅和月卡必须恰好有一项档位：订阅组就是档位组")
 	}
+	if p.Kind == ProductNonConsumable && !slices.ContainsFunc(p.Grants, func(g Grant) bool { return g.Type == GrantFeature }) {
+		return invalidProduct("买断商品至少要给一个功能开关：是否已拥有按它的功能开关判断")
+	}
 	if r := p.PurchaseRequires; r != nil && (!codePattern.MatchString(r.Group) || r.MinTierLevel < 1) {
 		return invalidProduct("购买资格要写档位组和不小于 1 的最低档位")
+	}
+	if t := p.Trial; t != nil {
+		if !p.Kind.timed() {
+			return invalidProduct("只有订阅和月卡能设免费试用")
+		}
+		if _, err := ParsePeriod(t.Duration); err != nil {
+			return invalidProduct("免费试用要写时长，如 P7D")
+		}
+		if err := validateRules(t.Rules); err != nil {
+			return invalidProduct("免费试用的" + err.Error())
+		}
+	}
+	return nil
+}
+
+// validateRules 检查资格规则的名字；规则有没有登记由 Service 检查（requireRules）。
+func validateRules(rules []string) error {
+	seen := map[string]bool{}
+	for _, r := range rules {
+		if !codePattern.MatchString(r) || seen[r] {
+			return errors.New("资格规则要写登记过的规则名（小写编码），不能重复")
+		}
+		seen[r] = true
 	}
 	return nil
 }
@@ -265,6 +307,9 @@ func (p *Product) validateQuota(g Grant, period Period, at string) error {
 	}
 	if g.Group != "" || g.Level != 0 || g.Duration != "" {
 		return invalidProduct(at + "额度只能写 key、amount、kind、per、valid_for、on_refund")
+	}
+	if g.Per == "" && p.Kind.timed() {
+		return invalidProduct(at + "订阅和月卡的额度只能按周期发放（写 per）；一次性额度请做成加油包单独卖")
 	}
 	if g.Per != "" {
 		per, err := ParsePeriod(g.Per)
@@ -297,13 +342,13 @@ func (p *Product) validateQuota(g Grant, period Period, at string) error {
 		}
 	case BucketTopup:
 		if p.Kind != ProductConsumable {
-			return invalidProduct(at + "预充值只能是消耗型商品")
+			return invalidProduct(at + "充值只能是消耗型商品")
 		}
 		if g.ValidFor != "" {
-			return invalidProduct(at + "预充值余额永不过期，不能写 valid_for")
+			return invalidProduct(at + "充值余额永不过期，不能写 valid_for")
 		}
 		if g.OnRefund != RefundRevokeRefunded {
-			return invalidProduct(at + "预充值的退款策略固定为 revoke_refunded")
+			return invalidProduct(at + "充值的退款策略固定为 revoke_refunded")
 		}
 	default:
 		return invalidProduct(at + "一次性额度的 kind 只能是 addon 或 topup")

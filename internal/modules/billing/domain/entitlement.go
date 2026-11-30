@@ -15,7 +15,7 @@ const (
 
 // Segment 是一段档位或功能开关的有效时段。不变量是**不改已经过去的部分**：不原地改级别，级别变化时截断旧时段、插入
 // 新时段；升级、退款收回把 ends_at 截到不早于当前时刻，还没开始的时段（首尾相接续上的卡）直接删除；续费只延长 ends_at。
-// 所以任何过去时刻的档位都能复算（计价按用量发生时刻的档位选费率依赖这一点）。截断和删除随退款、升级一起加进仓库接口。
+// 所以任何过去时刻的档位都能复算（计价按用量发生时刻的档位选费率依赖这一点）。
 type Segment struct {
 	ID     string
 	UserID string
@@ -25,7 +25,11 @@ type Segment struct {
 	Level      int
 	SourceType SourceType
 	SourceID   string
-	StartsAt   time.Time
+	// ProductID 是发放它的商品：买断商品是否已拥有按它判断，收回时按它找对应的 grant。
+	ProductID string
+	// CardID 只对升级叠加的时段有值：它依附的那张卡（月卡订单），随这张卡收回、前移。
+	CardID   string
+	StartsAt time.Time
 	// EndsAt 为空表示永久（买断的功能开关）。
 	EndsAt    *time.Time
 	CreatedAt time.Time
@@ -46,8 +50,7 @@ func levelAt(segs []*Segment, t time.Time) int {
 	return level
 }
 
-// effectiveAt 是 now 时刻的有效级别和它保持到什么时候（下一次变化的时刻，之后不再变化时为 nil）。快照、读接口都用它，
-// 以后退款截断、月卡升级改时段的规则只影响这一处。
+// effectiveAt 是 now 时刻的有效级别和它保持到什么时候（下一次变化的时刻，之后不再变化时为 nil）。快照、读接口都用它。
 func effectiveAt(segs []*Segment, now time.Time) (int, *time.Time) {
 	return levelAt(segs, now), nextChange(segs, now)
 }
@@ -73,7 +76,7 @@ func nextChange(segs []*Segment, now time.Time) *time.Time {
 	return nil
 }
 
-// chainStart 是一段新的非订阅时长（月卡、限时功能，以后还有授予、试用）的起点：和用户已有的同级、可以首尾相接的时段
+// chainStart 是一段新的非订阅时长（月卡、限时功能、授予）的起点：和用户已有的同级、可以首尾相接的时段
 // （SourceType.chains）相接，从其中最晚的结束时间开始；没有时从 now 开始。不同级的时段并行，有效级别取最高。
 func chainStart(segs []*Segment, level int, now time.Time) time.Time {
 	start := now

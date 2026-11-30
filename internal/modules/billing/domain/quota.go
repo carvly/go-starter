@@ -12,7 +12,8 @@ type Bucket struct {
 	UserID string
 	Key    string
 	Kind   BucketKind
-	// SourceType、SourceID：周期额度（kind=period）指向发放它的计划（allowance），其余指向产生它的来源（order）。
+	// SourceType、SourceID：周期额度（kind=period）指向发放它的计划（allowance），其余指向产生它的来源（订单、授予）；
+	// 优惠赠送（kind=bonus）指向支付成功的订单。
 	SourceType SourceType
 	SourceID   string
 	// PeriodStart 只对周期额度有值：额度周期的起点，(SourceID, PeriodStart) 唯一，发放重复执行只发一次。
@@ -24,7 +25,7 @@ type Bucket struct {
 	ExpiresAt *time.Time
 	// FrozenAt 在订阅暂停扣款时置位：冻结前发生的用量仍可从中扣。
 	FrozenAt *time.Time
-	// RevokedAt 在退款回收时置位。
+	// RevokedAt 在退款收回时置位。
 	RevokedAt *time.Time
 	CreatedAt time.Time
 }
@@ -36,8 +37,8 @@ func (b *Bucket) usableAt(t time.Time) bool {
 		(b.FrozenAt == nil || t.Before(*b.FrozenAt))
 }
 
-// kindOrder 是同一时刻到期的桶的扣减先后：先用会清零的周期额度，再用加油包，最后才动用户花钱充的余额。
-var kindOrder = map[BucketKind]int{BucketPeriod: 0, BucketAddon: 1, BucketTopup: 2}
+// kindOrder 是同一时刻到期的桶的扣减先后：先用会清零的周期额度，再用赠送的、买的加油包、授予的，最后才动用户花钱充的余额。
+var kindOrder = map[BucketKind]int{BucketPeriod: 0, BucketBonus: 1, BucketAddon: 2, BucketAward: 3, BucketTopup: 4}
 
 // sortForDeduction 按扣减顺序排序：到期早的先扣，永久的最后；同时到期按种类；再按发放先后（充值先进先出）。
 func sortForDeduction(bs []*Bucket) {
@@ -96,7 +97,7 @@ type Usage struct {
 	Quantity int64
 	// RateID 是计价使用的费率版本。
 	RateID string
-	// Amount 是计价后要扣的点数；Overdraft 是桶不够扣、记为欠额的部分。
+	// Amount 是计价后要扣的额度；Overdraft 是桶不够扣、记为欠额的部分。
 	Amount     int64
 	Overdraft  int64
 	OccurredAt time.Time
@@ -113,7 +114,7 @@ type Debt struct {
 	CreatedAt time.Time
 }
 
-// Allowance 是周期发放计划：订阅、月卡里凡是带 per 的额度，开通时各建一条，发放只认计划、不认来源。
+// Allowance 是发放计划：订阅、月卡里凡是带 per 的额度，开通时各建一条，发放只认计划、不认来源。
 type Allowance struct {
 	ID         string
 	UserID     string
@@ -122,6 +123,8 @@ type Allowance struct {
 	Per        string
 	SourceType SourceType
 	SourceID   string
+	// CardID 只对升级订单的差额计划有值：它依附的那张卡，一笔升级订单按每张卡各建一条。
+	CardID string
 	// AnchorAt 是锚点：第 n 个额度周期从 Per.AddTo(AnchorAt, n) 开始。
 	AnchorAt time.Time
 	// Issued 是已经发放的周期数；NextAt 是下一个周期的起点（= Per.AddTo(AnchorAt, Issued)），冗余存储供定时任务查询。

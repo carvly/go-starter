@@ -329,3 +329,120 @@ func TestWeChatPayNotification_RemovedAppID(t *testing.T) {
 		t.Fatalf("通知照常接受，带上 appid：%+v %v", n, err)
 	}
 }
+
+const refundNumber = "01KB2Y5V7R0000000000000000"
+
+func weChatPayRefundRequest(number string) domain.RefundRequest {
+	return domain.RefundRequest{RefundNumber: number, OrderNumber: orderNumber, ChannelApp: "wxweb", ChannelTxnID: "4200001",
+		AmountCents: 1800, TotalCents: 5800, Currency: "CNY", Reason: strings.Repeat("退", 30)}
+}
+
+func TestWeChatPayRefund(t *testing.T) {
+	srv, c := newWeChatPay(t)
+	ctx := t.Context()
+	q := domain.RefundQuery{RefundNumber: refundNumber, OrderNumber: orderNumber}
+	if r, err := c.QueryRefund(ctx, q); err != nil || r.State != domain.ChannelRefundNotFound {
+		t.Fatalf("没申请过：%+v %v", r, err)
+	}
+	if r, err := c.CreateRefund(ctx, weChatPayRefundRequest(refundNumber)); err != nil || r.State != domain.ChannelRefundFailed {
+		t.Fatalf("订单没支付过，微信支付拒绝：%+v %v", r, err)
+	}
+	srv.Pay(wechatpaytest.Paid("wxweb", orderNumber, "4200001", 5800, time.Now()))
+
+	r, err := c.CreateRefund(ctx, weChatPayRefundRequest(refundNumber))
+	if err != nil || r.State != domain.ChannelRefundProcessing || r.ChannelRefundID == "" || r.AmountCents != 1800 || r.SucceededAt != nil {
+		t.Fatalf("受理：%+v %v", r, err)
+	}
+	body := srv.Requests[len(srv.Requests)-1].Body
+	reason := body["reason"].(string)
+	if body["out_trade_no"] != orderNumber || body["out_refund_no"] != refundNumber ||
+		body["notify_url"] != "https://api.example.com/v1/billing/notify/wechatpay" ||
+		len(reason) != 78 || !strings.HasPrefix(strings.Repeat("退", 30), reason) {
+		t.Errorf("申请参数（退款通知用支付通知的地址，原因截到 80 字节以内）= %v", body)
+	}
+	if got, err := c.QueryRefund(ctx, q); err != nil || got.State != domain.ChannelRefundProcessing {
+		t.Fatalf("处理中：%+v %v", got, err)
+	}
+	at := time.Date(2026, 11, 28, 10, 5, 0, 0, time.FixedZone("CST", 8*3600))
+	srv.SettleRefund(refundNumber, "SUCCESS", at)
+	got, err := c.QueryRefund(ctx, q)
+	if err != nil || got.State != domain.ChannelRefundSucceeded || got.SucceededAt == nil || !got.SucceededAt.Equal(at) || got.AmountCents != 1800 {
+		t.Fatalf("成功：%+v %v", got, err)
+	}
+	if again, err := c.CreateRefund(ctx, weChatPayRefundRequest(refundNumber)); err != nil || again.State != domain.ChannelRefundSucceeded ||
+		srv.Refunds() != 1 {
+		t.Fatalf("同一个单号重试只退一次，返回现在的状态：%+v %v", again, err)
+	}
+	// 重试时微信支付拒绝（如退款单已受理过），以查到的退款单为准，不当成失败。
+	srv.RejectRefund("INVALID_REQUEST")
+	if again, err := c.CreateRefund(ctx, weChatPayRefundRequest(refundNumber)); err != nil || again.State != domain.ChannelRefundSucceeded {
+		t.Fatalf("拒绝但退款单已存在：%+v %v", again, err)
+	}
+	srv.RejectRefund("NOT_ENOUGH")
+	blocked, err := c.CreateRefund(ctx, weChatPayRefundRequest("01KB2Y5V7R0000000000000001"))
+	if err != nil || blocked.State != domain.ChannelRefundBlocked || !strings.Contains(blocked.Reason, "NOT_ENOUGH") {
+		t.Fatalf("余额不足是暂时退不了，充值后用原单号重试：%+v %v", blocked, err)
+	}
+	srv.RejectRefund("USER_ACCOUNT_ABNORMAL")
+	failed, err := c.CreateRefund(ctx, weChatPayRefundRequest("01KB2Y5V7R0000000000000004"))
+	if err != nil || failed.State != domain.ChannelRefundFailed || !strings.Contains(failed.Reason, "USER_ACCOUNT_ABNORMAL") {
+		t.Fatalf("明确拒绝：%+v %v", failed, err)
+	}
+	for _, code := range []string{"SYSTEM_ERROR", "FREQUENCY_LIMITED"} {
+		srv.RejectRefund(code)
+		if _, err := c.CreateRefund(ctx, weChatPayRefundRequest("01KB2Y5V7R0000000000000002")); err == nil {
+			t.Errorf("%s 结果未知，返回 error", code)
+		}
+	}
+	srv.RejectRefund("")
+
+	srv.RefundState("SUCCESS")
+	if r, err := c.CreateRefund(ctx, weChatPayRefundRequest("01KB2Y5V7R0000000000000003")); err != nil ||
+		r.State != domain.ChannelRefundSucceeded || r.SucceededAt == nil {
+		t.Fatalf("受理即成功：%+v %v", r, err)
+	}
+	srv.RefundState("")
+	for state, want := range map[string]domain.ChannelRefundState{"ABNORMAL": domain.ChannelRefundAbnormal, "CLOSED": domain.ChannelRefundFailed} {
+		srv.SettleRefund(refundNumber, state, at)
+		if got, err := c.QueryRefund(ctx, q); err != nil || got.State != want || got.Reason == "" || got.SucceededAt != nil {
+			t.Errorf("%s：%+v %v", state, got, err)
+		}
+	}
+	if _, err := c.CreateRefund(ctx, domain.RefundRequest{RefundNumber: "x", Currency: "USD"}); err == nil {
+		t.Error("只退人民币")
+	}
+	if c.MinAmountCents("CNY") != 1 || c.MinAmountCents("USD") != 0 {
+		t.Errorf("最少 1 分：%d %d", c.MinAmountCents("CNY"), c.MinAmountCents("USD"))
+	}
+}
+
+func TestWeChatPayRefundNotification(t *testing.T) {
+	srv, c := newWeChatPay(t)
+	ctx := t.Context()
+	srv.Pay(wechatpaytest.Paid("wxweb", orderNumber, "4200001", 5800, time.Now()))
+	if _, err := c.CreateRefund(ctx, weChatPayRefundRequest(refundNumber)); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Truncate(time.Second)
+	h, body := wechatpaytest.RefundNotification("EV-R1", "REFUND.SUCCESS", srv.SettleRefund(refundNumber, "SUCCESS", at))
+	n, err := c.ParseNotification(ctx, domain.RawNotification{Header: h, Body: body})
+	if err != nil || n.NotificationID != "EV-R1" || n.RefundNumber != refundNumber || n.OrderNumber != orderNumber || n.Payment != nil ||
+		n.Refund == nil || n.Refund.State != domain.ChannelRefundSucceeded || n.Refund.AmountCents != 1800 ||
+		n.Refund.ChannelRefundID == "" || !n.Refund.SucceededAt.Equal(at) {
+		t.Fatalf("退款成功通知：%+v %+v %v", n, n.Refund, err)
+	}
+	h, body = wechatpaytest.RefundNotification("EV-R2", "REFUND.ABNORMAL", srv.SettleRefund(refundNumber, "ABNORMAL", at))
+	if n, err := c.ParseNotification(ctx, domain.RawNotification{Header: h, Body: body}); err != nil || n.Refund == nil ||
+		n.Refund.State != domain.ChannelRefundAbnormal {
+		t.Errorf("退款异常通知：%+v %v", n, err)
+	}
+	if _, err := c.ParseNotification(ctx, domain.RawNotification{Header: h, Body: append(body, ' ')}); !errors.Is(err, domain.ErrNotificationInvalid) {
+		t.Errorf("请求体被改动：%v", err)
+	}
+	other := srv.SettleRefund(refundNumber, "SUCCESS", at)
+	other.MchID = "1900000000"
+	h, body = wechatpaytest.RefundNotification("EV-R3", "REFUND.SUCCESS", other)
+	if _, err := c.ParseNotification(ctx, domain.RawNotification{Header: h, Body: body}); !errors.Is(err, domain.ErrNotificationInvalid) {
+		t.Errorf("不是本商户的退款通知：%v", err)
+	}
+}
