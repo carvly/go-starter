@@ -35,7 +35,10 @@ make starter-upgrade VERSION=v0.1.0 CONTINUE=1
 6. `migrate`：`go run ./cmd/api migrate up`。迁移的是当前环境的 `DB_DSN`，shell 里已有的变量优先于
    `.env`，升级前确认它指向本地库；
 7. `after-migrate`：有"迁移后"事项时停下；
-8. `verify`：`go test ./...` 和模块删除演练；
+8. `verify`：`go test ./...` 和模块删除演练。删除演练对每个模块各做一遍，耗时随模块数增长；加
+   `SKIP_MODULE_CHECK=1`（`make starter-upgrade VERSION=… CONTINUE=1 SKIP_MODULE_CHECK=1`）只跑 `go test ./...`，
+   演练留给提交后 CI 的 `modules.yml`，或本地 `make check-modules`。项目里的入口脚本是旧版本也能用：这个变量经环境
+   传给目标版本的工具；
 9. `complete`：打印下一步。工具不提交，由开发者复核并提交，重新应用 `project/starter-patches.md`
    里仍需要的补丁。之后用新的 `VERSION` 执行就是下一次升级，基线是刚完成的目标。
 
@@ -78,7 +81,10 @@ make 入口。只想要某个修复时可以 `git cherry-pick`。
 ## 升级改动的验收矩阵
 
 修改升级工具、删除执行器或状态机时，必须用临时 Git 仓库和真实数据库保留以下持久测试：
-每个确认点只被它自己那一次 `CONTINUE=1` 确认（`TestUpgradeStopsAtEachConfirmationOnce`）；完成并提交后连续升级到
+每个确认点只被它自己那一次 `CONTINUE=1` 确认，并且默认校验对每个模块都跑了删除演练
+（`TestUpgradeStopsAtEachConfirmationOnce`）；`SKIP_MODULE_CHECK=1` 跳过演练并给出提示
+（`TestUpgradeSharedConflictContinues`）。其余测试都带 `SKIP_MODULE_CHECK=1`：它们验证状态机，每个都跑一遍演练会让
+整个包的耗时乘上模块数。完成并提交后连续升级到
 下一个版本（`TestUpgradeTwiceInSequence`）；合并时没冲突的漂移文件也恢复为目标版本
 （`TestUpgradeRestoresCleanlyMergedStarterFiles`）；业务代码需要修改时停在"合并后迁移前"而不是 tidy 失败
 （`TestUpgradeStopsForCodeFixBeforeBuild`）；spec 漂移提示不说会恢复（`TestUpgradeDriftMessageKeepsSpecMergeResult`）；

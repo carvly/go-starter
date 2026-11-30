@@ -42,6 +42,8 @@ type upgradeOptions struct {
 	continueRun bool
 	projectRoot string
 	targetRoot  string
+	// skipModuleCheck 跳过校验阶段的模块删除演练：它的耗时随模块数增长，提交后 CI 的 modules.yml 会跑同样的演练。
+	skipModuleCheck bool
 }
 
 func runUpgrade(args []string) error {
@@ -50,13 +52,17 @@ func runUpgrade(args []string) error {
 	continueRun := flags.Bool("continue", false, "continue after manual steps")
 	projectRoot := flags.String("project-root", ".", "project root")
 	targetRoot := flags.String("target-root", "", "target worktree (prepared by scripts/starter-upgrade-entry.sh)")
+	skipModuleCheck := flags.Bool("skip-module-check", false, "verify without the module removal drill (CI's modules.yml runs it after commit)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if *version == "" || *targetRoot == "" {
 		return fmt.Errorf("upgrade: --version and --target-root are required; run make starter-upgrade")
 	}
-	return upgrade(upgradeOptions{version: *version, continueRun: *continueRun, projectRoot: *projectRoot, targetRoot: *targetRoot})
+	return upgrade(upgradeOptions{
+		version: *version, continueRun: *continueRun, projectRoot: *projectRoot, targetRoot: *targetRoot,
+		skipModuleCheck: *skipModuleCheck,
+	})
 }
 
 func upgrade(options upgradeOptions) error {
@@ -246,12 +252,16 @@ func upgrade(options upgradeOptions) error {
 			if err := run(options.projectRoot, "go", "test", "./..."); err != nil {
 				return err
 			}
-			modules, err := allModules(options.projectRoot)
-			if err != nil {
-				return err
-			}
-			if err := check(options.projectRoot, modules); err != nil {
-				return err
+			if options.skipModuleCheck {
+				fmt.Println("跳过模块删除演练（SKIP_MODULE_CHECK）：提交后由 CI 的 modules.yml 运行，或本地执行 make check-modules。")
+			} else {
+				modules, err := allModules(options.projectRoot)
+				if err != nil {
+					return err
+				}
+				if err := check(options.projectRoot, modules); err != nil {
+					return err
+				}
 			}
 			state.Stage = "complete"
 		case "complete":

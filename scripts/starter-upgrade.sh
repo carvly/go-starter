@@ -15,4 +15,8 @@ args=(-version "$VERSION" -project-root "$project_root" -target-root "$TARGET_RO
 if [ -n "${CONTINUE:-}" ]; then
 	args+=(-continue)
 fi
+# 项目里的入口脚本可能是旧版本，不认识这个选项，所以经环境变量传：make 命令行上的变量和 shell 里导出的变量都会继承下来。
+if [ -n "${SKIP_MODULE_CHECK:-}" ]; then
+	args+=(-skip-module-check)
+fi
 exec go run ./tools/starter upgrade ${args[@]+"${args[@]}"}

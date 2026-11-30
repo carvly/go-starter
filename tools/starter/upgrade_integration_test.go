@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -83,16 +84,31 @@ func commitUpgradeFixture(t *testing.T, root, message, tag string) {
 	}
 }
 
+// runUpgradeMake 执行升级入口，跳过校验阶段的模块删除演练：这些测试验证的是升级的状态机，删除演练的耗时随模块数
+// 增长，每个测试都跑一遍会让整个包的耗时乘上模块数。完整的校验（含删除演练）由 TestUpgradeStopsAtEachConfirmationOnce
+// 经 runUpgradeMakeFullVerify 覆盖。
 func runUpgradeMake(project, dsn, version string) (string, error) {
+	return runUpgradeMakeEnv(project, dsn, version, "SKIP_MODULE_CHECK=1")
+}
+
+// runUpgradeMakeFullVerify 执行升级入口，校验阶段跑完整的模块删除演练（升级的默认行为）。
+func runUpgradeMakeFullVerify(project, dsn, version string) (string, error) {
+	return runUpgradeMakeEnv(project, dsn, version)
+}
+
+func runUpgradeMakeEnv(project, dsn, version string, env ...string) (string, error) {
 	cmd := exec.Command("make", "starter-upgrade", "VERSION="+version, "CONTINUE=1")
 	cmd.Dir = project
-	cmd.Env = append(os.Environ(), "DB_DSN="+dsn)
+	// 跑测试的 shell 里导出过 SKIP_MODULE_CHECK 时，不能让它悄悄带进完整校验的测试。
+	base := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "SKIP_MODULE_CHECK=") })
+	cmd.Env = append(append(base, "DB_DSN="+dsn), env...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }
 
 // 每个确认点只被它自己那一次 CONTINUE=1 确认：v0.1.0 的升级说明有"合并前""合并后迁移前""迁移后"三节，
 // 升级必须依次在这三处停下，各续跑一次后才完成。改动前一次 CONTINUE=1 会放行全部确认点。
+// 这个测试走升级的默认校验，完成前对每个模块跑删除演练；其它测试都跳过演练（见 runUpgradeMake）。
 func TestUpgradeStopsAtEachConfirmationOnce(t *testing.T) {
 	t.Parallel()
 	_, project := setupUpgradeRepos(t)
@@ -102,7 +118,7 @@ func TestUpgradeStopsAtEachConfirmationOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{pointPrecheck, pointBeforeMigrate, pointAfterMigrate} {
-		out, err := runUpgradeMake(project, dsn, "v0.1.0")
+		out, err := runUpgradeMakeFullVerify(project, dsn, "v0.1.0")
 		if err != nil {
 			t.Fatalf("upgrade: %v\n%s", err, out)
 		}
@@ -114,7 +130,7 @@ func TestUpgradeStopsAtEachConfirmationOnce(t *testing.T) {
 			t.Fatalf("应停在 %q，实际 state = %+v\n%s", want, state, out)
 		}
 	}
-	out, err := runUpgradeMake(project, dsn, "v0.1.0")
+	out, err := runUpgradeMakeFullVerify(project, dsn, "v0.1.0")
 	if err != nil {
 		t.Fatalf("upgrade: %v\n%s", err, out)
 	}
@@ -124,6 +140,18 @@ func TestUpgradeStopsAtEachConfirmationOnce(t *testing.T) {
 	}
 	if state.Stage != "complete" || state.Target != "v0.1.0" || state.Pending != "" {
 		t.Fatalf("state = %+v\n%s", state, out)
+	}
+	modules, err := allModules(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, module := range modules {
+		if !strings.Contains(out, "check "+module+": ok") {
+			t.Errorf("默认校验要对每个模块跑删除演练，缺少 %s：\n%s", module, out)
+		}
+	}
+	if strings.Contains(out, "跳过模块删除演练") {
+		t.Errorf("默认校验不应跳过删除演练：\n%s", out)
 	}
 }
 
@@ -226,6 +254,19 @@ func TestUpgradeSharedConflictContinues(t *testing.T) {
 	}
 	if state.Stage != "complete" {
 		t.Fatalf("stage = %s", state.Stage)
+	}
+	// runUpgradeMake 带 SKIP_MODULE_CHECK：校验阶段说明跳过了删除演练，并且确实没跑。
+	if !strings.Contains(out, "跳过模块删除演练") {
+		t.Errorf("SKIP_MODULE_CHECK 应给出跳过删除演练的提示：\n%s", out)
+	}
+	modules, err := allModules(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, module := range modules {
+		if strings.Contains(out, "check "+module+": ok") {
+			t.Errorf("SKIP_MODULE_CHECK 时不应跑 %s 的删除演练：\n%s", module, out)
+		}
 	}
 }
 
