@@ -10,6 +10,7 @@ import (
 
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/platform/dbtx"
+	platformpg "app.local/internal/platform/postgres"
 )
 
 // RedeemRepository 实现 domain.RedeemRepository。
@@ -22,13 +23,13 @@ func NewRedeemRepository(handle *dbtx.Handle) *RedeemRepository {
 }
 
 const redeemBatchColumns = `id, name, purpose, product_id, quantity, code_count, once_per_user, starts_at, expires_at,
-	settle_price_cents, settle_currency, status, coalesce(created_by::text, ''), created_at`
+	settle_price_cents, settle_currency, status, coalesce(created_by::text, ''), idempotency_key, coalesce(voided_by::text, ''), void_reason, created_at`
 
-const redeemCodeColumns = `code_hash, batch_id, status, coalesce(redeemed_by::text, ''), redeemed_at, coalesce(award_id::text, '')`
+const redeemCodeColumns = `code_hash, batch_id, status, coalesce(redeemed_by::text, ''), redeemed_at, coalesce(award_id::text, ''), coalesce(voided_by::text, ''), void_reason`
 
 func scanRedeemCode(row pgx.CollectableRow) (*domain.RedeemCode, error) {
 	var v domain.RedeemCode
-	err := row.Scan(&v.Hash, &v.BatchID, &v.Status, &v.RedeemedBy, &v.RedeemedAt, &v.AwardID)
+	err := row.Scan(&v.Hash, &v.BatchID, &v.Status, &v.RedeemedBy, &v.RedeemedAt, &v.AwardID, &v.VoidedBy, &v.VoidReason)
 	return &v, err
 }
 
@@ -39,11 +40,14 @@ func (r *RedeemRepository) CreateRedeemBatch(ctx context.Context, b *domain.Rede
 	q := r.handle.Resolve(ctx)
 	err := q.QueryRow(ctx, `
 		INSERT INTO redeem_batches (id, name, purpose, product_id, quantity, code_count, once_per_user, starts_at, expires_at,
-			settle_price_cents, settle_currency, status, created_by, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid, now(), now())
+			settle_price_cents, settle_currency, status, created_by, idempotency_key, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid, $14, now(), now())
 		RETURNING created_at`,
 		b.ID, b.Name, b.Purpose, b.ProductID, b.Quantity, b.CodeCount, b.OncePerUser, b.StartsAt, b.ExpiresAt,
-		b.SettlePriceCents, b.SettleCurrency, b.Status, b.CreatedBy).Scan(&b.CreatedAt)
+		b.SettlePriceCents, b.SettleCurrency, b.Status, b.CreatedBy, b.IdempotencyKey).Scan(&b.CreatedAt)
+	if platformpg.UniqueViolation(err) == "uk_redeem_batches_created_by_idempotency_key" {
+		return domain.ErrRedeemBatchKeyTaken
+	}
 	if err != nil {
 		return fmt.Errorf("postgres: create redeem batch: %w", err)
 	}
@@ -56,23 +60,7 @@ func (r *RedeemRepository) CreateRedeemBatch(ctx context.Context, b *domain.Rede
 }
 
 func (r *RedeemRepository) GetRedeemBatch(ctx context.Context, id string) (*domain.RedeemBatch, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+redeemBatchColumns+` FROM redeem_batches WHERE id = $1`, id)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: get redeem batch: %w", err)
-	}
-	v, err := pgx.CollectExactlyOneRow(rows, func(row pgx.CollectableRow) (*domain.RedeemBatch, error) {
-		var v domain.RedeemBatch
-		err := row.Scan(&v.ID, &v.Name, &v.Purpose, &v.ProductID, &v.Quantity, &v.CodeCount, &v.OncePerUser, &v.StartsAt, &v.ExpiresAt,
-			&v.SettlePriceCents, &v.SettleCurrency, &v.Status, &v.CreatedBy, &v.CreatedAt)
-		return &v, err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrRedeemBatchNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("postgres: get redeem batch: %w", err)
-	}
-	return v, nil
+	return r.batch(ctx, `WHERE id = $1`, id)
 }
 
 func (r *RedeemRepository) code(ctx context.Context, what, query string, args ...any) (*domain.RedeemCode, error) {
@@ -118,12 +106,12 @@ func (r *RedeemRepository) SetRedeemCodeAward(ctx context.Context, hash, awardID
 	return nil
 }
 
-func (r *RedeemRepository) VoidRedeemBatch(ctx context.Context, id string) error {
+func (r *RedeemRepository) VoidRedeemBatch(ctx context.Context, id, staffID, reason string) error {
 	if err := requireTx(ctx, r.handle); err != nil {
 		return err
 	}
 	q := r.handle.Resolve(ctx)
-	tag, err := q.Exec(ctx, `UPDATE redeem_batches SET status = 'voided', updated_at = now() WHERE id = $1`, id)
+	tag, err := q.Exec(ctx, `UPDATE redeem_batches SET status = 'voided', voided_by = NULLIF($2, '')::uuid, void_reason = $3, updated_at = now() WHERE id = $1`, id, staffID, reason)
 	if err != nil {
 		return fmt.Errorf("postgres: void redeem batch: %w", err)
 	}
@@ -137,7 +125,7 @@ func (r *RedeemRepository) VoidRedeemBatch(ctx context.Context, id string) error
 	return nil
 }
 
-func (r *RedeemRepository) VoidRedeemCode(ctx context.Context, hash string) (*domain.RedeemCode, error) {
+func (r *RedeemRepository) VoidRedeemCode(ctx context.Context, hash, staffID, reason string) (*domain.RedeemCode, error) {
 	// 先加锁读出作废前的状态，再改：一条 UPDATE ... RETURNING 只能拿到改后的值。
 	if err := requireTx(ctx, r.handle); err != nil {
 		return nil, err
@@ -147,7 +135,7 @@ func (r *RedeemRepository) VoidRedeemCode(ctx context.Context, hash string) (*do
 		return nil, err
 	}
 	if _, err := r.handle.Resolve(ctx).Exec(ctx, `
-		UPDATE redeem_codes SET status = 'voided', updated_at = now() WHERE code_hash = $1`, hash); err != nil {
+		UPDATE redeem_codes SET status = 'voided', voided_by = NULLIF($2, '')::uuid, void_reason = $3, updated_at = now() WHERE code_hash = $1`, hash, staffID, reason); err != nil {
 		return nil, fmt.Errorf("postgres: void redeem code: %w", err)
 	}
 	return before, nil

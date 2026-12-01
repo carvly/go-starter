@@ -129,6 +129,7 @@ func (s *Service) ListingsByProduct(ctx context.Context, productID string) ([]*L
 
 // CreateMeter 新建计量项（后台）。
 func (s *Service) CreateMeter(ctx context.Context, m *Meter) error {
+	m.Version = 1
 	m.normalize()
 	if err := m.validate(); err != nil {
 		return err

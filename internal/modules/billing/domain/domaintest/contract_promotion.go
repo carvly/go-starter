@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/domain"
 )
 
@@ -48,10 +49,20 @@ func promotionContract(t *testing.T, s Stores) {
 		t.Fatalf("自动适用的：active、没有码，按创建先后：%d", len(autos))
 	}
 	same(t, "没有赠送、没有时间窗", auto, autos[0])
-	all, err := s.Promotions.ListPromotions(ctx)
+	allRequest, _ := page.New(1, 20)
+	all, err := s.Promotions.ListPromotions(ctx, domain.PromotionFilter{}, allRequest)
 	check(t, err)
-	if len(all) != 4 || all[0].ID != off.ID {
-		t.Fatalf("后台列表按创建时间倒序：%d", len(all))
+	if len(all.Items) != 4 || all.Items[0].ID != off.ID {
+		t.Fatalf("后台列表按创建时间倒序：%d", len(all.Items))
+	}
+	withCode, err := s.Promotions.ListPromotions(ctx, domain.PromotionFilter{HasCode: ptr(true)}, allRequest)
+	check(t, err)
+	automatic, err := s.Promotions.ListPromotions(ctx, domain.PromotionFilter{HasCode: ptr(false)}, allRequest)
+	check(t, err)
+	disabled, err := s.Promotions.ListPromotions(ctx, domain.PromotionFilter{Status: []domain.PromotionStatus{domain.PromotionDisabled}}, allRequest)
+	check(t, err)
+	if withCode.Total != 1 || withCode.Items[0].ID != p.ID || automatic.Total != 3 || disabled.Total != 1 || disabled.Items[0].ID != off.ID {
+		t.Fatalf("后台优惠筛选：%+v %+v %+v", withCode, automatic, disabled)
 	}
 
 	got.Name, got.TotalLimit = "改名", 3

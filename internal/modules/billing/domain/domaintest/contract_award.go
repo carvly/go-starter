@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/domain"
 )
 
@@ -24,7 +25,7 @@ func awardContract(t *testing.T, s Stores) {
 	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardTrial, ProductID: id(), Quantity: 1, Duration: "P7D", TierGroup: "plan"}))
 
 	staff := id()
-	admin := &domain.Award{ID: id(), UserID: user, Source: domain.AwardCompensation, SourceRef: "incident-1", ProductID: id(), Quantity: 2, StaffID: staff, Reason: "故障补偿"}
+	admin := &domain.Award{ID: id(), UserID: user, Source: domain.AwardCompensation, SourceRef: "incident-1", ProductID: id(), Quantity: 2, StaffID: staff, Reason: "故障补偿", IdempotencyKey: "award-key"}
 	check(t, s.Awards.CreateAward(ctx, admin))
 	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: user, Source: domain.AwardAdmin, ProductID: id(), Quantity: 1}))
 
@@ -51,13 +52,21 @@ func awardContract(t *testing.T, s Stores) {
 	wantErr(t, err, domain.ErrAwardNotFound)
 	wantErr(t, s.Awards.RevokeAward(ctx, id(), base, "", ""), domain.ErrAwardNotFound)
 
-	page1, next, err := s.Awards.PageAwardsByUser(ctx, user, "", 2)
+	page1Request, _ := page.New(1, 2)
+	page2Request, _ := page.New(2, 2)
+	page1, err := s.Awards.PageAwardsByUser(ctx, user, page1Request)
 	check(t, err)
-	page2, last, err := s.Awards.PageAwardsByUser(ctx, user, next, 2)
+	page2, err := s.Awards.PageAwardsByUser(ctx, user, page2Request)
 	check(t, err)
-	if len(page1) != 2 || next == "" || len(page2) != 2 || last != "" || page1[0].ID == page2[0].ID {
-		t.Fatalf("分页：%d %q %d %q", len(page1), next, len(page2), last)
+	if len(page1.Items) != 2 || page1.Total != 4 || len(page2.Items) != 2 || page1.Items[0].ID == page2.Items[0].ID {
+		t.Fatalf("分页：%+v %+v", page1, page2)
 	}
-	_, _, err = s.Awards.PageAwardsByUser(ctx, user, "bad", 2)
-	wantErr(t, err, domain.ErrInvalidCursor)
+	byKey, err := s.Awards.AwardByKey(ctx, staff, "award-key")
+	check(t, err)
+	if byKey.ID != admin.ID || byKey.IdempotencyKey != "award-key" {
+		t.Fatalf("按员工幂等键读取：%+v", byKey)
+	}
+	dup := *admin
+	dup.ID = id()
+	wantErr(t, s.Awards.CreateAward(ctx, &dup), domain.ErrAwardKeyTaken)
 }

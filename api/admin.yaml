@@ -26,6 +26,9 @@ tags:
   - name: users
     summary: "用户"
     description: "前台用户。账号由登录创建，后台只能查看、停用和启用（internal/modules/user）"
+  - name: billing
+    summary: 计费
+    description: 商品、订单、权益、额度、优惠与兑换码的运营管理（internal/modules/billing）
 
 security:
   - staffSession: []
@@ -775,6 +778,867 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /billing/products:
+    get:
+      operationId: listBillingProducts
+      tags: [billing]
+      summary: 商品：列表
+      x-permission: billing_catalog:read
+      parameters:
+        - name: q
+          in: query
+          description: 按编码或名称搜索
+          schema: { type: string }
+        - name: kind
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/BillingProductKind" }
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/BillingProductStatus" }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [created_at, -created_at, code, -code] }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 商品页
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingProductPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createBillingProduct
+      tags: [billing]
+      summary: 商品：新建
+      x-permission: billing_catalog:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingProductCreateRequest" }
+      responses:
+        "200":
+          description: 已新建
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingProduct" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/products/{id}:
+    get:
+      operationId: getBillingProduct
+      tags: [billing]
+      summary: 商品：详情
+      x-permission: billing_catalog:read
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: 商品详情
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingProductDetail" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateBillingProduct
+      tags: [billing]
+      summary: 商品：编辑
+      x-permission: billing_catalog:write
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingProductUpdateRequest" }
+      responses:
+        "200":
+          description: 已保存
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingProduct" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/products/{id}/listings:
+    post:
+      operationId: createBillingListing
+      tags: [billing]
+      summary: 上架项：新建
+      x-permission: billing_catalog:write
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingListingCreateRequest" }
+      responses:
+        "200":
+          description: 已新建
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingListing" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/listings/{id}:
+    patch:
+      operationId: updateBillingListing
+      tags: [billing]
+      summary: 上架项：编辑
+      x-permission: billing_catalog:write
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingListingUpdateRequest" }
+      responses:
+        "200":
+          description: 已保存
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingListing" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/meters:
+    get:
+      operationId: listBillingMeters
+      tags: [billing]
+      summary: 计量项：列表
+      x-permission: billing_meter:read
+      responses:
+        "200":
+          description: 全部计量项
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingMeterList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createBillingMeter
+      tags: [billing]
+      summary: 计量项：新建
+      x-permission: billing_meter:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingMeterCreateRequest" }
+      responses:
+        "200":
+          description: 已新建
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingMeter" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/meters/{code}:
+    get:
+      operationId: getBillingMeter
+      tags: [billing]
+      summary: 计量项：详情
+      x-permission: billing_meter:read
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 计量项和费率版本
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingMeterDetail" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateBillingMeter
+      tags: [billing]
+      summary: 计量项：编辑
+      x-permission: billing_meter:write
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingMeterUpdateRequest" }
+      responses:
+        "200":
+          description: 已保存
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingMeter" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/meters/{code}/rates:
+    get:
+      operationId: listBillingMeterRates
+      tags: [billing]
+      summary: 费率：版本列表
+      x-permission: billing_meter:read
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 费率版本
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingRateList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: createBillingMeterRate
+      tags: [billing]
+      summary: 费率：追加版本
+      x-permission: billing_meter:write
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BillingRateCreateRequest" }
+      responses:
+        "200":
+          description: 已追加
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingRate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/orders:
+    get:
+      operationId: listBillingOrders
+      tags: [billing]
+      summary: 订单：列表
+      x-permission: billing_order:read
+      parameters:
+        - { name: user_id, in: query, schema: { type: string, format: uuid } }
+        - { name: order_number, in: query, schema: { type: string } }
+        - { name: channel_txn_id, in: query, schema: { type: string } }
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingOrderStatus" } }
+        - name: kind
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingOrderKind" } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { name: product_id, in: query, schema: { type: string, format: uuid } }
+        - { name: created_at_from, in: query, schema: { type: string, format: date-time } }
+        - { name: created_at_to, in: query, schema: { type: string, format: date-time } }
+        - { name: sort, in: query, schema: { type: string, enum: [created_at, -created_at, amount_cents, -amount_cents] } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 订单页
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingOrderPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/orders/{id}:
+    get:
+      operationId: getBillingOrder
+      tags: [billing]
+      summary: 订单：详情
+      x-permission: billing_order:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 订单及发放、退款、升级、通知和收回记录
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingOrderDetail" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/orders/{id}/sync:
+    post:
+      operationId: syncBillingOrder
+      tags: [billing]
+      summary: 订单：入队同步
+      description: 只入队，不在请求里调用渠道；pending 和 closed 订单都会查一次，关单后已付的照常入账。
+      x-permission: billing_order:operate
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "202": { description: 已入队 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/orders/{id}/refunds:
+    post:
+      operationId: createBillingRefund
+      tags: [billing]
+      summary: 退款：发起
+      x-permission: billing_refund:write
+      parameters:
+        - $ref: "#/components/parameters/ID"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingRefundCreateRequest" } } }
+      responses:
+        "200":
+          description: 已建立并入队；结果由渠道异步对齐
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingRefund" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/refunds:
+    get:
+      operationId: listBillingRefunds
+      tags: [billing]
+      summary: 退款：列表
+      x-permission: billing_refund:read
+      parameters:
+        - { name: user_id, in: query, schema: { type: string, format: uuid } }
+        - { name: order_id, in: query, schema: { type: string, format: uuid } }
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingRefundStatus" } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { name: created_at_from, in: query, schema: { type: string, format: date-time } }
+        - { name: created_at_to, in: query, schema: { type: string, format: date-time } }
+        - { name: sort, in: query, schema: { type: string, enum: [created_at, -created_at, amount_cents, -amount_cents] } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 退款页
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingRefundPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/refunds/{id}:
+    get:
+      operationId: getBillingRefund
+      tags: [billing]
+      summary: 退款：详情
+      x-permission: billing_refund:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 退款及这笔退款产生的收回记录
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingRefundDetail" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/refunds/{id}/sync:
+    post:
+      operationId: syncBillingRefund
+      tags: [billing]
+      summary: 退款：入队同步
+      x-permission: billing_refund:write
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "202": { description: 已入队或退款已有最终结果 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/issues:
+    get:
+      operationId: listBillingIssues
+      tags: [billing]
+      summary: 待处理：列表
+      x-permission: billing_issue:read
+      parameters:
+        - name: kind
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingIssueKind" } }
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingIssueStatus" } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 待处理页及卡住的通知数
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingIssuePage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/issues/{id}/resolve:
+    post:
+      operationId: resolveBillingIssue
+      tags: [billing]
+      summary: 待处理：标记已处理
+      description: 已处理的记录重复提交返回成功；处理后同一问题再次发生时会重新打开。
+      x-permission: billing_issue:write
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingIssueResolveRequest" } } }
+      responses:
+        "204": { description: 已处理 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/notifications:
+    get:
+      operationId: listBillingNotifications
+      tags: [billing]
+      summary: 渠道通知：列表
+      x-permission: billing_notification:read
+      parameters:
+        - { name: channel, in: query, schema: { type: string } }
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingNotificationStatus" } }
+        - { name: order_number, in: query, schema: { type: string } }
+        - { name: stuck, in: query, description: 只看 pending 超过一小时的记录, schema: { type: boolean } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 收件箱页
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingNotificationPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/notifications/{id}:
+    get:
+      operationId: getBillingNotification
+      tags: [billing]
+      summary: 渠道通知：详情
+      x-permission: billing_notification:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 通知详情
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingNotification" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/notifications/{id}/retry:
+    post:
+      operationId: retryBillingNotification
+      tags: [billing]
+      summary: 渠道通知：重新入队
+      x-permission: billing_order:operate
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "202": { description: 已重新入队 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/users/{id}/entitlements:
+    get:
+      operationId: getBillingUserEntitlements
+      tags: [billing]
+      summary: 用户权益：时段与收回记录
+      x-permission: billing_quota:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 用户的全部时段和收回记录
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingUserEntitlements" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/users/{id}/quota:
+    get:
+      operationId: getBillingUserQuota
+      tags: [billing]
+      summary: 用户权益：余额、计划与欠额
+      x-permission: billing_quota:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 用户额度聚合
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingUserQuota" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/users/{id}/buckets:
+    get:
+      operationId: listBillingUserBuckets
+      tags: [billing]
+      summary: 用户权益：额度桶
+      x-permission: billing_quota:read
+      parameters:
+        - $ref: "#/components/parameters/ID"
+        - { name: remaining_only, in: query, description: 是否只看有剩余且未收回的桶，默认 true, schema: { type: boolean } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 额度桶页
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingBucketPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/users/{id}/usages:
+    get:
+      operationId: listBillingUserUsages
+      tags: [billing]
+      summary: 用户权益：用量
+      x-permission: billing_quota:read
+      parameters:
+        - $ref: "#/components/parameters/ID"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: 用量页
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingUsagePage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/users/{id}/awards:
+    get:
+      operationId: listBillingUserAwards
+      tags: [billing]
+      summary: 用户权益：授予记录
+      x-permission: billing_quota:read
+      parameters:
+        - $ref: "#/components/parameters/ID"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 授予记录页
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingAwardPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/buckets/{id}/revoke:
+    post:
+      operationId: revokeBillingBucket
+      tags: [billing]
+      summary: 额度桶：回收剩余
+      description: 只作废这个桶的剩余；周期额度的下个周期仍照常发放。
+      x-permission: billing_quota:write
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingRevokeRequest" } } }
+      responses:
+        "200":
+          description: 已回收或此前已回收
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingBucket" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/awards:
+    post:
+      operationId: createBillingAward
+      tags: [billing]
+      summary: 授予：发放
+      x-permission: billing_grant:write
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingAwardCreateRequest" } } }
+      responses:
+        "200":
+          description: 已发放；重放返回同一授予
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingAward" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/awards/{id}/revoke:
+    post:
+      operationId: revokeBillingAward
+      tags: [billing]
+      summary: 授予：收回
+      description: 收回这次授予的时段、后续周期额度和桶的剩余；已经用掉的不追扣。
+      x-permission: billing_grant:write
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingRevokeRequest" } } }
+      responses:
+        "204": { description: 已收回或此前已收回 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/promotions:
+    get:
+      operationId: listBillingPromotions
+      tags: [billing]
+      summary: 优惠：列表
+      x-permission: billing_promotion:read
+      parameters:
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingPromotionStatus" } }
+        - { name: has_code, in: query, schema: { type: boolean } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 优惠页
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotionPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createBillingPromotion
+      tags: [billing]
+      summary: 优惠：新建
+      x-permission: billing_promotion:write
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotionCreateRequest" } } }
+      responses:
+        "200":
+          description: 已新建
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotion" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/promotions/{id}:
+    get:
+      operationId: getBillingPromotion
+      tags: [billing]
+      summary: 优惠：详情
+      x-permission: billing_promotion:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 优惠详情
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotion" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateBillingPromotion
+      tags: [billing]
+      summary: 优惠：编辑
+      x-permission: billing_promotion:write
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotionUpdateRequest" } } }
+      responses:
+        "200":
+          description: 已保存
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotion" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/redeem-batches:
+    get:
+      operationId: listBillingRedeemBatches
+      tags: [billing]
+      summary: 兑换码：批次列表
+      x-permission: billing_redeem:read
+      parameters:
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingRedeemBatchStatus" } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 批次页，含统计和收回进度
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingRedeemBatchPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createBillingRedeemBatch
+      tags: [billing]
+      summary: 兑换码：新建批次
+      description: "明文只在首次创建时返回；重放返回 codes_unavailable=true，响应带 Cache-Control: no-store。"
+      x-permission: billing_redeem:write
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingRedeemBatchCreateRequest" } } }
+      responses:
+        "200":
+          description: 已创建或重放已有批次
+          headers:
+            Cache-Control: { description: 固定 no-store, schema: { type: string } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingRedeemBatchCreateResponse" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/redeem-batches/{id}:
+    get:
+      operationId: getBillingRedeemBatch
+      tags: [billing]
+      summary: 兑换码：批次详情
+      x-permission: billing_redeem:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 批次和收回进度
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingRedeemBatchDetail" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/redeem-batches/{id}/void:
+    post:
+      operationId: voidBillingRedeemBatch
+      tags: [billing]
+      summary: 兑换码：作废批次
+      description: 未兑换的码同步失效；revoke=true 时已兑换的授予逐个入队收回，详情可查看进度。
+      x-permission: billing_redeem:write
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingRedeemVoidRequest" } } }
+      responses:
+        "202": { description: 批次已作废；需要收回的授予已入队 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/redeem-codes/lookup:
+    post:
+      operationId: lookupBillingRedeemCode
+      tags: [billing]
+      summary: 兑换码：按码查状态
+      description: "输入明文只用于计算哈希；响应返回哈希和状态，不回显明文，响应带 Cache-Control: no-store。"
+      x-permission: billing_redeem:read
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingRedeemLookupRequest" } } }
+      responses:
+        "200":
+          description: 码状态
+          headers:
+            Cache-Control: { description: 固定 no-store, schema: { type: string } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingRedeemCode" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/redeem-codes/{hash}/void:
+    post:
+      operationId: voidBillingRedeemCode
+      tags: [billing]
+      summary: 兑换码：按哈希作废单码
+      description: 操作日志只记录哈希。revoke=true 时同步收回已兑换的授予。
+      x-permission: billing_redeem:write
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[0-9a-fA-F]{64}$" }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingRedeemVoidRequest" } } }
+      responses:
+        "204": { description: 已作废 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
 components:
   securitySchemes:
     staffSession:
@@ -826,6 +1690,12 @@ components:
         minimum: 1
         maximum: 100
         default: 20
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 同一操作重复提交使用同一个值；同一个值带不同内容返回 409。
+      schema: { type: string, minLength: 1, maxLength: 128 }
 
   responses:
     BadRequest:
@@ -1526,3 +2396,1131 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/UserSession"
+
+
+    BillingProductKind:
+      type: string
+      enum: [subscription, non_renewing, consumable, non_consumable]
+      x-enum-labels: { subscription: 订阅, non_renewing: 月卡, consumable: 消耗型, non_consumable: 买断 }
+
+    BillingProductStatus:
+      type: string
+      enum: [draft, active, archived]
+      x-enum-labels: { draft: 草稿, active: 已发布, archived: 已归档 }
+
+    BillingGrantType:
+      type: string
+      enum: [tier, feature, quota]
+      x-enum-labels: { tier: 档位, feature: 功能开关, quota: 额度 }
+
+    BillingBucketKind:
+      type: string
+      enum: [period, addon, topup]
+      x-enum-labels: { period: 周期额度, addon: 加油包, topup: 充值 }
+
+    BillingRefundPolicy:
+      type: string
+      enum: [revoke, keep, revoke_remaining, prorate, revoke_refunded]
+      x-enum-labels: { revoke: 收回, keep: 保留, revoke_remaining: 剩余作废, prorate: 按比例扣减, revoke_refunded: 按退款折算 }
+
+    BillingGrant:
+      type: object
+      required: [type]
+      properties:
+        type:
+          title: 权益类型
+          $ref: "#/components/schemas/BillingGrantType"
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        group: { title: 档位组, type: string, maxLength: 64 }
+        level:
+          title: 档位级别
+          type: integer
+          minimum: 1
+          maximum: 1000
+          x-oapi-codegen-extra-tags: { validate: "omitempty,gte=1,lte=1000" }
+        key: { title: 功能或额度 Key, type: string, maxLength: 64 }
+        duration: { title: 功能时长, type: string, examples: ["P30D"] }
+        amount:
+          title: 额度数量
+          type: integer
+          format: int64
+          minimum: 1
+          x-oapi-codegen-extra-tags: { validate: "omitempty,gt=0" }
+        kind: { title: 额度种类, $ref: "#/components/schemas/BillingBucketKind" }
+        per: { title: 额度周期, type: string, examples: ["P1M"] }
+        valid_for: { title: 有效期, type: string, examples: ["P30D"] }
+        on_refund: { title: 退款策略, $ref: "#/components/schemas/BillingRefundPolicy" }
+
+    BillingRequirement:
+      type: object
+      required: [group, min_tier_level]
+      properties:
+        group:
+          title: 档位组
+          type: string
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        min_tier_level:
+          title: 最低档位
+          type: integer
+          minimum: 1
+          x-oapi-codegen-extra-tags: { validate: "required,gte=1" }
+
+    BillingTrial:
+      type: object
+      required: [duration]
+      properties:
+        duration:
+          title: 试用时长
+          type: string
+          examples: ["P7D"]
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        rules:
+          title: 资格规则
+          type: array
+          items: { type: string }
+
+    BillingProductInput:
+      type: object
+      required: [code, kind, title, grants, status]
+      properties:
+        code:
+          title: 编码
+          type: string
+          maxLength: 64
+          x-oapi-codegen-extra-tags: { validate: "required,max=64" }
+        kind:
+          title: 类型
+          $ref: "#/components/schemas/BillingProductKind"
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        title:
+          title: 名称
+          type: string
+          maxLength: 100
+          x-oapi-codegen-extra-tags: { validate: "required,max=100" }
+        description: { title: 说明, type: string, maxLength: 1000, x-field: text }
+        period: { title: 计费周期, type: string, examples: ["P1M"] }
+        grants:
+          title: 权益声明
+          type: array
+          minItems: 1
+          maxItems: 50
+          x-oapi-codegen-extra-tags: { validate: "required,min=1,max=50,dive" }
+          items: { $ref: "#/components/schemas/BillingGrant" }
+        purchase_requires: { title: 购买资格, $ref: "#/components/schemas/BillingRequirement" }
+        trial: { title: 免费试用, $ref: "#/components/schemas/BillingTrial" }
+        status:
+          title: 状态
+          $ref: "#/components/schemas/BillingProductStatus"
+          x-oapi-codegen-extra-tags: { validate: "required" }
+
+    BillingProductCreateRequest:
+      allOf:
+        - $ref: "#/components/schemas/BillingProductInput"
+
+    BillingProductUpdateRequest:
+      allOf:
+        - $ref: "#/components/schemas/BillingProductInput"
+        - type: object
+          required: [version]
+          properties:
+            version:
+              title: 版本号
+              type: integer
+              format: int64
+              x-oapi-codegen-extra-tags: { validate: "required" }
+
+    BillingProduct:
+      allOf:
+        - $ref: "#/components/schemas/BillingProductInput"
+        - type: object
+          required: [id, version, created_at, updated_at]
+          properties:
+            id: { title: ID, type: string, format: uuid, x-go-type: string }
+            version: { title: 版本号, type: integer, format: int64 }
+            created_at: { title: 创建时间, type: string, format: date-time }
+            updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingPrice:
+      type: object
+      required: [currency, amount_cents]
+      properties:
+        currency:
+          title: 币种
+          type: string
+          format: currency
+          x-oapi-codegen-extra-tags: { validate: "required,len=3" }
+        amount_cents:
+          title: 金额
+          type: integer
+          format: int64
+          minimum: 1
+          x-field: money
+          x-oapi-codegen-extra-tags: { validate: "required,gt=0" }
+
+    BillingExternalRef:
+      type: object
+      required: [key, value]
+      properties:
+        key:
+          title: 标识名
+          type: string
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        value:
+          title: 标识值
+          type: string
+          x-oapi-codegen-extra-tags: { validate: "required" }
+
+    BillingAudience:
+      type: object
+      properties:
+        platforms: { title: 平台, type: array, items: { type: string } }
+        os: { title: 宿主系统, type: array, items: { type: string } }
+        min_version: { title: 最低版本, type: string }
+        max_version: { title: 最高版本, type: string }
+        regions: { title: 地区, type: array, items: { type: string } }
+
+    BillingPriceSource:
+      type: string
+      enum: [merchant, channel]
+      x-enum-labels: { merchant: 我方定价, channel: 渠道定价 }
+
+    BillingListingStatus:
+      type: string
+      enum: [draft, active, archived]
+      x-enum-labels: { draft: 草稿, active: 已上架, archived: 已下架 }
+
+    BillingListingInput:
+      type: object
+      required: [channel, price_source, audience, sort, status]
+      properties:
+        channel:
+          title: 渠道
+          type: string
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        channel_app: { title: 渠道应用, type: string }
+        external_ref:
+          title: 渠道商品标识
+          type: array
+          items: { $ref: "#/components/schemas/BillingExternalRef" }
+        price_source:
+          title: 价格来源
+          $ref: "#/components/schemas/BillingPriceSource"
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        audience:
+          title: 可见范围
+          $ref: "#/components/schemas/BillingAudience"
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        starts_at: { title: 上架时间, type: string, format: date-time }
+        ends_at: { title: 下架时间, type: string, format: date-time }
+        sort: { title: 排序, type: integer }
+        status:
+          title: 状态
+          $ref: "#/components/schemas/BillingListingStatus"
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        prices:
+          title: 价格
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/BillingPrice" }
+
+    BillingListingCreateRequest:
+      allOf:
+        - $ref: "#/components/schemas/BillingListingInput"
+
+    BillingListingUpdateRequest:
+      allOf:
+        - $ref: "#/components/schemas/BillingListingInput"
+        - type: object
+          required: [version]
+          properties:
+            version:
+              title: 版本号
+              type: integer
+              format: int64
+              x-oapi-codegen-extra-tags: { validate: "required" }
+
+    BillingListing:
+      allOf:
+        - $ref: "#/components/schemas/BillingListingInput"
+        - type: object
+          required: [id, product_id, version, created_at, updated_at]
+          properties:
+            id: { title: ID, type: string, format: uuid, x-go-type: string }
+            product_id: { title: 商品 ID, type: string, format: uuid, x-go-type: string }
+            version: { title: 版本号, type: integer, format: int64 }
+            created_at: { title: 创建时间, type: string, format: date-time }
+            updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingProductDetail:
+      allOf:
+        - $ref: "#/components/schemas/BillingProduct"
+        - type: object
+          required: [listings]
+          properties:
+            listings:
+              title: 上架项
+              type: array
+              items: { $ref: "#/components/schemas/BillingListing" }
+
+    BillingProductPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              title: 商品
+              type: array
+              items: { $ref: "#/components/schemas/BillingProduct" }
+
+    BillingMeterCreateRequest:
+      type: object
+      required: [code, name, unit, quota_key]
+      properties:
+        code:
+          title: 编码
+          type: string
+          maxLength: 64
+          x-oapi-codegen-extra-tags: { validate: "required,max=64" }
+        name:
+          title: 名称
+          type: string
+          maxLength: 50
+          x-oapi-codegen-extra-tags: { validate: "required,max=50" }
+        unit:
+          title: 单位
+          type: string
+          maxLength: 20
+          x-oapi-codegen-extra-tags: { validate: "required,max=20" }
+        quota_key:
+          title: 额度 Key
+          type: string
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        tier_group: { title: 档位组, type: string }
+
+    BillingMeterUpdateRequest:
+      type: object
+      required: [name, unit, version]
+      properties:
+        name:
+          title: 名称
+          type: string
+          maxLength: 50
+          x-oapi-codegen-extra-tags: { validate: "required,max=50" }
+        unit:
+          title: 单位
+          type: string
+          maxLength: 20
+          x-oapi-codegen-extra-tags: { validate: "required,max=20" }
+        version:
+          title: 版本号
+          type: integer
+          format: int64
+          x-oapi-codegen-extra-tags: { validate: "required" }
+
+    BillingMeter:
+      type: object
+      required: [code, name, unit, quota_key, version, created_at, updated_at]
+      properties:
+        code: { title: 编码, type: string }
+        name: { title: 名称, type: string }
+        unit: { title: 单位, type: string }
+        quota_key: { title: 额度 Key, type: string }
+        tier_group: { title: 档位组, type: string }
+        version: { title: 版本号, type: integer, format: int64 }
+        created_at: { title: 创建时间, type: string, format: date-time }
+        updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingMeterList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          title: 计量项
+          type: array
+          items: { $ref: "#/components/schemas/BillingMeter" }
+
+    BillingRateCreateRequest:
+      type: object
+      required: [credits, per_units]
+      properties:
+        tier_level:
+          title: 档位级别
+          type: integer
+          minimum: 1
+          maximum: 1000
+          x-oapi-codegen-extra-tags: { validate: "omitempty,gte=1,lte=1000" }
+        credits:
+          title: 扣减额度
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 1000000000
+          x-oapi-codegen-extra-tags: { validate: "gte=0,lte=1000000000" }
+        per_units:
+          title: 计价单位数
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 1000000000
+          x-oapi-codegen-extra-tags: { validate: "required,gte=1,lte=1000000000" }
+        effective_from: { title: 生效时间, type: string, format: date-time }
+
+    BillingRate:
+      type: object
+      required: [id, meter_code, credits, per_units, effective_from, created_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        meter_code: { title: 计量项, type: string }
+        tier_level: { title: 档位级别, type: integer }
+        credits: { title: 扣减额度, type: integer, format: int64 }
+        per_units: { title: 计价单位数, type: integer, format: int64 }
+        effective_from: { title: 生效时间, type: string, format: date-time }
+        created_at: { title: 创建时间, type: string, format: date-time }
+
+    BillingRateList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          title: 费率版本
+          type: array
+          items: { $ref: "#/components/schemas/BillingRate" }
+
+    BillingMeterDetail:
+      allOf:
+        - $ref: "#/components/schemas/BillingMeter"
+        - type: object
+          required: [rates]
+          properties:
+            rates:
+              title: 费率版本
+              type: array
+              items: { $ref: "#/components/schemas/BillingRate" }
+
+
+    BillingOrderStatus:
+      type: string
+      enum: [pending, paid, closed]
+      x-enum-labels: { pending: 待支付, paid: 已支付, closed: 已关闭 }
+
+    BillingOrderKind:
+      type: string
+      enum: [purchase, upgrade]
+      x-enum-labels: { purchase: 购买, upgrade: 升级 }
+
+    BillingOrder:
+      type: object
+      required: [id, number, user_id, product_id, product_code, listing_id, kind, channel, channel_app, quantity, list_amount_cents, amount_cents, discount_cents, refunded_cents, currency, status, channel_txn_id, payment_scene, client_platform, client_version, expires_at, created_at, updated_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        number: { title: 订单号, type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        product_id: { title: 商品 ID, type: string, format: uuid, x-go-type: string }
+        product_code: { title: 商品编码, type: string }
+        listing_id: { title: 上架项 ID, type: string, format: uuid, x-go-type: string }
+        kind: { title: 类型, $ref: "#/components/schemas/BillingOrderKind" }
+        channel: { title: 渠道, type: string }
+        channel_app: { title: 渠道应用, type: string }
+        quantity: { title: 件数, type: integer, format: int64 }
+        list_amount_cents: { title: 原价, type: integer, format: int64, x-field: money }
+        amount_cents: { title: 实付, type: integer, format: int64, x-field: money }
+        promotion_id: { title: 优惠 ID, type: string, format: uuid, x-go-type: string }
+        promotion_code: { title: 优惠码, type: string }
+        discount_cents: { title: 优惠金额, type: integer, format: int64, x-field: money }
+        refunded_cents: { title: 已退款, type: integer, format: int64, x-field: money }
+        currency: { title: 币种, type: string, format: currency }
+        status: { title: 状态, $ref: "#/components/schemas/BillingOrderStatus" }
+        channel_txn_id: { title: 渠道交易号, type: string }
+        payment_scene: { title: 支付场景, type: string }
+        client_platform: { title: 客户端平台, type: string }
+        client_version: { title: 客户端版本, type: string }
+        expires_at: { title: 支付截止时间, type: string, format: date-time }
+        paid_at: { title: 支付时间, type: string, format: date-time }
+        closed_at: { title: 关闭时间, type: string, format: date-time }
+        created_at: { title: 创建时间, type: string, format: date-time }
+        updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingOrderPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items: { title: 订单, type: array, items: { $ref: "#/components/schemas/BillingOrder" } }
+
+    BillingSourceType:
+      type: string
+      enum: [order, award, allowance, subscription]
+      x-enum-labels: { order: 订单, award: 授予, allowance: 发放计划, subscription: 订阅 }
+
+    BillingEntitlementType:
+      type: string
+      enum: [tier, feature]
+      x-enum-labels: { tier: 档位, feature: 功能开关 }
+
+    BillingSegment:
+      type: object
+      required: [id, user_id, type, name, level, source_type, source_id, product_id, starts_at, created_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        type: { title: 类型, $ref: "#/components/schemas/BillingEntitlementType" }
+        name: { title: 档位组或功能 Key, type: string }
+        level: { title: 级别, type: integer }
+        source_type: { title: 来源类型, $ref: "#/components/schemas/BillingSourceType" }
+        source_id: { title: 来源 ID, type: string, format: uuid, x-go-type: string }
+        product_id: { title: 商品 ID, type: string, format: uuid, x-go-type: string }
+        card_id: { title: 依附的卡 ID, type: string, format: uuid, x-go-type: string }
+        starts_at: { title: 开始时间, type: string, format: date-time }
+        ends_at: { title: 结束时间, type: string, format: date-time }
+        created_at: { title: 创建时间, type: string, format: date-time }
+
+    BillingAllowance:
+      type: object
+      required: [id, user_id, key, amount, per, source_type, source_id, anchor_at, issued, next_at, ends_at, suspended, created_at, updated_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        key: { title: 额度 Key, type: string }
+        amount: { title: 每周期额度, type: integer, format: int64 }
+        per: { title: 额度周期, type: string }
+        source_type: { title: 来源类型, $ref: "#/components/schemas/BillingSourceType" }
+        source_id: { title: 来源 ID, type: string, format: uuid, x-go-type: string }
+        card_id: { title: 依附的卡 ID, type: string, format: uuid, x-go-type: string }
+        anchor_at: { title: 锚点, type: string, format: date-time }
+        issued: { title: 已发周期数, type: integer }
+        next_at: { title: 下周期起点, type: string, format: date-time }
+        ends_at: { title: 结束时间, type: string, format: date-time }
+        suspended: { title: 已暂停, type: boolean }
+        created_at: { title: 创建时间, type: string, format: date-time }
+        updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingQuotaBucketKind:
+      type: string
+      enum: [period, bonus, addon, award, topup]
+      x-enum-labels: { period: 周期额度, bonus: 优惠赠送, addon: 加油包, award: 授予, topup: 充值 }
+
+    BillingBucket:
+      type: object
+      required: [id, user_id, key, kind, source_type, source_id, granted, remaining, starts_at, created_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        key: { title: 额度 Key, type: string }
+        kind: { title: 种类, $ref: "#/components/schemas/BillingQuotaBucketKind" }
+        source_type: { title: 来源类型, $ref: "#/components/schemas/BillingSourceType" }
+        source_id: { title: 来源 ID, type: string, format: uuid, x-go-type: string }
+        period_start: { title: 周期起点, type: string, format: date-time }
+        granted: { title: 发放数量, type: integer, format: int64 }
+        remaining: { title: 剩余数量, type: integer, format: int64 }
+        starts_at: { title: 开始时间, type: string, format: date-time }
+        expires_at: { title: 到期时间, type: string, format: date-time }
+        frozen_at: { title: 冻结时间, type: string, format: date-time }
+        revoked_at: { title: 收回时间, type: string, format: date-time }
+        revoked_by: { title: 回收员工 ID, type: string, format: uuid, x-go-type: string }
+        revoke_reason: { title: 回收原因, type: string }
+        created_at: { title: 创建时间, type: string, format: date-time }
+
+    BillingRefundStatus:
+      type: string
+      enum: [pending, succeeded, failed, abnormal]
+      x-enum-labels: { pending: 处理中, succeeded: 已退款, failed: 已失败, abnormal: 异常 }
+
+    BillingRefundInitiator:
+      type: string
+      enum: [staff, system]
+      x-enum-labels: { staff: 员工, system: 系统 }
+
+    BillingRefund:
+      type: object
+      required: [id, number, order_id, user_id, channel, amount_cents, currency, status, initiator, reason, note, channel_refund_id, failure, created_at, updated_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        number: { title: 退款单号, type: string }
+        order_id: { title: 订单 ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        channel: { title: 渠道, type: string }
+        amount_cents: { title: 退款金额, type: integer, format: int64, x-field: money }
+        currency: { title: 币种, type: string, format: currency }
+        status: { title: 状态, $ref: "#/components/schemas/BillingRefundStatus" }
+        initiator: { title: 发起方, $ref: "#/components/schemas/BillingRefundInitiator" }
+        staff_id: { title: 员工 ID, type: string, format: uuid, x-go-type: string }
+        reason: { title: 退款原因（用户可见）, type: string }
+        note: { title: 内部说明, type: string, x-field: text }
+        channel_refund_id: { title: 渠道退款单号, type: string }
+        failure: { title: 失败或异常原因, type: string }
+        succeeded_at: { title: 退款成功时间, type: string, format: date-time }
+        created_at: { title: 创建时间, type: string, format: date-time }
+        updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingRefundCreateRequest:
+      type: object
+      required: [reason]
+      properties:
+        amount_cents:
+          title: 退款金额（留空或 0 表示全部可退余额）
+          type: integer
+          format: int64
+          minimum: 0
+          x-field: money
+          x-oapi-codegen-extra-tags: { validate: "omitempty,gte=0" }
+        reason:
+          title: 退款原因（用户可见，会发给渠道）
+          type: string
+          maxLength: 200
+          x-oapi-codegen-extra-tags: { validate: "required,max=200" }
+        note:
+          title: 内部说明（不发给渠道）
+          type: string
+          maxLength: 1000
+          x-field: text
+          x-oapi-codegen-extra-tags: { validate: "max=1000" }
+
+    BillingRefundPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items: { title: 退款, type: array, items: { $ref: "#/components/schemas/BillingRefund" } }
+
+    BillingIssueKind:
+      type: string
+      enum: [notification_failed, payment_mismatch, duplicate_payment, ineligible_payment, upgrade_invalid, refund_failed, refund_blocked, refund_abnormal, refund_unavailable]
+      x-enum-labels:
+        notification_failed: 通知处理失败
+        payment_mismatch: 支付信息不符
+        duplicate_payment: 重复支付
+        ineligible_payment: 付款后不满足资格
+        upgrade_invalid: 升级依赖失效
+        refund_failed: 退款失败
+        refund_blocked: 退款暂时受阻
+        refund_abnormal: 退款异常
+        refund_unavailable: 渠道不能退款
+
+    BillingIssueStatus:
+      type: string
+      enum: [open, resolved]
+      x-enum-labels: { open: 待处理, resolved: 已处理 }
+
+    BillingIssue:
+      type: object
+      required: [id, kind, user_id, order_id, refund_id, notification_id, detail, status, resolution, created_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        kind: { title: 类型, $ref: "#/components/schemas/BillingIssueKind" }
+        user_id: { title: 用户 ID, type: string }
+        order_id: { title: 订单 ID, type: string }
+        refund_id: { title: 退款 ID, type: string }
+        notification_id: { title: 通知 ID, type: string }
+        detail: { title: 详情, type: string, x-field: text }
+        status: { title: 状态, $ref: "#/components/schemas/BillingIssueStatus" }
+        resolved_by: { title: 处理人 ID, type: string }
+        resolution: { title: 处理说明, type: string, x-field: text }
+        resolved_at: { title: 处理时间, type: string, format: date-time }
+        created_at: { title: 创建时间, type: string, format: date-time }
+
+    BillingIssuePage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items, stuck_notifications]
+          properties:
+            items: { title: 待处理, type: array, items: { $ref: "#/components/schemas/BillingIssue" } }
+            stuck_notifications: { title: 卡住的通知数, type: integer }
+
+    BillingIssueResolveRequest:
+      type: object
+      required: [resolution]
+      properties:
+        resolution:
+          title: 处理说明
+          type: string
+          maxLength: 1000
+          x-field: text
+          x-oapi-codegen-extra-tags: { validate: "required,max=1000" }
+
+    BillingNotificationStatus:
+      type: string
+      enum: [pending, done, failed]
+      x-enum-labels: { pending: 待处理, done: 已完成, failed: 已失败 }
+
+    BillingPaymentResult:
+      type: object
+      required: [channel_txn_id, amount_cents, currency, paid_at]
+      properties:
+        channel_txn_id: { title: 渠道交易号, type: string }
+        amount_cents: { title: 金额, type: integer, format: int64, x-field: money }
+        currency: { title: 币种, type: string, format: currency }
+        paid_at: { title: 支付时间, type: string, format: date-time }
+
+    BillingChannelRefundState:
+      type: string
+      enum: [not_found, processing, succeeded, failed, blocked, abnormal]
+      x-enum-labels: { not_found: 渠道不存在, processing: 处理中, succeeded: 已退款, failed: 已失败, blocked: 暂时受阻, abnormal: 异常 }
+
+    BillingChannelRefund:
+      type: object
+      required: [state, channel_refund_id, amount_cents, reason]
+      properties:
+        state: { title: 状态, $ref: "#/components/schemas/BillingChannelRefundState" }
+        channel_refund_id: { title: 渠道退款单号, type: string }
+        amount_cents: { title: 金额, type: integer, format: int64, x-field: money }
+        succeeded_at: { title: 成功时间, type: string, format: date-time }
+        reason: { title: 原因, type: string }
+
+    BillingNotification:
+      type: object
+      required: [id, channel, notification_id, order_number, refund_number, status, error, received_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        channel: { title: 渠道, type: string }
+        notification_id: { title: 渠道通知 ID, type: string }
+        order_number: { title: 订单号, type: string }
+        payment: { title: 支付结果, $ref: "#/components/schemas/BillingPaymentResult" }
+        refund_number: { title: 退款单号, type: string }
+        refund: { title: 退款结果, $ref: "#/components/schemas/BillingChannelRefund" }
+        status: { title: 状态, $ref: "#/components/schemas/BillingNotificationStatus" }
+        error: { title: 错误, type: string, x-field: text }
+        received_at: { title: 接收时间, type: string, format: date-time }
+        processed_at: { title: 处理时间, type: string, format: date-time }
+
+    BillingNotificationPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items: { title: 通知, type: array, items: { $ref: "#/components/schemas/BillingNotification" } }
+
+    BillingOrderUpgrade:
+      type: object
+      required: [order_id, card_id, upgraded_id, from_product_id, window_start, window_end, periods, amount_cents, created_at]
+      properties:
+        order_id: { title: 升级订单 ID, type: string, format: uuid, x-go-type: string }
+        card_id: { title: 被升级的卡 ID, type: string, format: uuid, x-go-type: string }
+        upgraded_id: { title: 直接依赖的订单 ID, type: string, format: uuid, x-go-type: string }
+        from_product_id: { title: 原商品 ID, type: string, format: uuid, x-go-type: string }
+        window_start: { title: 窗口起点, type: string, format: date-time }
+        window_end: { title: 窗口终点, type: string, format: date-time }
+        periods: { title: 周期数, type: integer, format: int64 }
+        amount_cents: { title: 分到的差价, type: integer, format: int64, x-field: money }
+        created_at: { title: 创建时间, type: string, format: date-time }
+
+    BillingReclaimItem:
+      type: object
+      required: [kind, id]
+      properties:
+        kind: { title: 变化类型, type: string }
+        id: { title: 原对象 ID, type: string, format: uuid, x-go-type: string }
+        replacement_id: { title: 新对象 ID, type: string, format: uuid, x-go-type: string }
+        type: { title: 权益类型, type: string }
+        name: { title: 名称或额度 Key, type: string }
+        card_id: { title: 依附的卡 ID, type: string, format: uuid, x-go-type: string }
+        starts_at: { title: 开始时间, type: string, format: date-time }
+        previous_ends_at: { title: 原结束时间, type: string, format: date-time }
+        ends_at: { title: 新结束时间, type: string, format: date-time }
+        previous_remaining: { title: 原剩余数量, type: integer, format: int64 }
+        remaining: { title: 变更后剩余数量, type: integer, format: int64 }
+
+    BillingReclaimLog:
+      type: object
+      required: [id, user_id, source_type, source_id, cause_type, cause_id, items, created_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        source_type: { title: 来源类型, $ref: "#/components/schemas/BillingSourceType" }
+        source_id: { title: 来源 ID, type: string, format: uuid, x-go-type: string }
+        cause_type: { title: 原因类型, type: string }
+        cause_id: { title: 原因 ID, type: string, format: uuid, x-go-type: string }
+        items: { title: 变化项, type: array, items: { $ref: "#/components/schemas/BillingReclaimItem" } }
+        created_at: { title: 记录时间, type: string, format: date-time }
+
+    BillingOrderDetail:
+      type: object
+      required: [order, segments, allowances, buckets, refunds, upgrades, dependents, issues, notifications, reclaim_logs]
+      properties:
+        order: { title: 订单, $ref: "#/components/schemas/BillingOrder" }
+        segments: { title: 发放时段, type: array, items: { $ref: "#/components/schemas/BillingSegment" } }
+        allowances: { title: 发放计划, type: array, items: { $ref: "#/components/schemas/BillingAllowance" } }
+        buckets: { title: 额度桶, type: array, items: { $ref: "#/components/schemas/BillingBucket" } }
+        refunds: { title: 退款, type: array, items: { $ref: "#/components/schemas/BillingRefund" } }
+        upgrades: { title: 升级依赖, type: array, items: { $ref: "#/components/schemas/BillingOrderUpgrade" } }
+        dependents: { title: 依附升级, type: array, items: { $ref: "#/components/schemas/BillingOrderUpgrade" } }
+        issues: { title: 待处理, type: array, items: { $ref: "#/components/schemas/BillingIssue" } }
+        notifications: { title: 渠道通知, type: array, items: { $ref: "#/components/schemas/BillingNotification" } }
+        reclaim_logs: { title: 收回记录, type: array, items: { $ref: "#/components/schemas/BillingReclaimLog" } }
+
+    BillingRefundDetail:
+      type: object
+      required: [refund, reclaim_logs]
+      properties:
+        refund: { title: 退款, $ref: "#/components/schemas/BillingRefund" }
+        reclaim_logs: { title: 收回记录, type: array, items: { $ref: "#/components/schemas/BillingReclaimLog" } }
+
+
+    BillingUserEntitlements:
+      type: object
+      required: [segments, reclaim_logs]
+      properties:
+        segments: { title: 全部时段, type: array, items: { $ref: "#/components/schemas/BillingSegment" } }
+        reclaim_logs: { title: 收回记录, type: array, items: { $ref: "#/components/schemas/BillingReclaimLog" } }
+
+    BillingKindAmount:
+      type: object
+      required: [kind, amount]
+      properties:
+        kind: { title: 种类, $ref: "#/components/schemas/BillingQuotaBucketKind" }
+        amount: { title: 数量, type: integer, format: int64 }
+
+    BillingExpiry:
+      type: object
+      required: [at, amount]
+      properties:
+        at: { title: 到期时间, type: string, format: date-time }
+        amount: { title: 到期数量, type: integer, format: int64 }
+
+    BillingQuotaBalance:
+      type: object
+      required: [key, by_kind, total, debt]
+      properties:
+        key: { title: 额度 Key, type: string }
+        by_kind: { title: 按种类, type: array, items: { $ref: "#/components/schemas/BillingKindAmount" } }
+        total: { title: 可用余额, type: integer, format: int64 }
+        debt: { title: 欠额, type: integer, format: int64 }
+        next_expiry: { title: 最近到期, $ref: "#/components/schemas/BillingExpiry" }
+
+    BillingDebt:
+      type: object
+      required: [usage_id, user_id, key, amount, remaining, created_at]
+      properties:
+        usage_id: { title: 用量 ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        key: { title: 额度 Key, type: string }
+        amount: { title: 欠额, type: integer, format: int64 }
+        remaining: { title: 未抵扣, type: integer, format: int64 }
+        created_at: { title: 产生时间, type: string, format: date-time }
+
+    BillingUserQuota:
+      type: object
+      required: [balances, allowances, debts]
+      properties:
+        balances: { title: 余额, type: array, items: { $ref: "#/components/schemas/BillingQuotaBalance" } }
+        allowances: { title: 发放计划, type: array, items: { $ref: "#/components/schemas/BillingAllowance" } }
+        debts: { title: 欠额, type: array, items: { $ref: "#/components/schemas/BillingDebt" } }
+
+    BillingBucketPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items: { title: 额度桶, type: array, items: { $ref: "#/components/schemas/BillingBucket" } }
+
+    BillingUsage:
+      type: object
+      required: [usage_id, user_id, key, meter, quantity, rate_id, amount, overdraft, occurred_at, created_at]
+      properties:
+        usage_id: { title: 用量 ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        key: { title: 额度 Key, type: string }
+        meter: { title: 计量项, type: string }
+        quantity: { title: 原始用量, type: integer, format: int64 }
+        rate_id: { title: 费率 ID, type: string, format: uuid, x-go-type: string }
+        amount: { title: 扣减额度, type: integer, format: int64 }
+        overdraft: { title: 欠额, type: integer, format: int64 }
+        occurred_at: { title: 发生时间, type: string, format: date-time }
+        created_at: { title: 记录时间, type: string, format: date-time }
+
+    BillingUsagePage:
+      type: object
+      required: [items]
+      properties:
+        items: { title: 用量, type: array, items: { $ref: "#/components/schemas/BillingUsage" } }
+        next_cursor: { title: 下一页游标, type: string }
+
+    BillingAwardSource:
+      type: string
+      enum: [trial, redeem, admin, compensation]
+      x-enum-labels: { trial: 免费试用, redeem: 兑换码, admin: 运营发放, compensation: 补偿 }
+
+    BillingAward:
+      type: object
+      required: [id, user_id, source, source_ref, product_id, quantity, duration, tier_group, reason, idempotency_key, revoke_reason, created_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        source: { title: 来源, $ref: "#/components/schemas/BillingAwardSource" }
+        source_ref: { title: 来源对象 ID, type: string }
+        product_id: { title: 商品 ID, type: string, format: uuid, x-go-type: string }
+        quantity: { title: 件数, type: integer, format: int64 }
+        duration: { title: 试用时长, type: string }
+        tier_group: { title: 试用档位组, type: string }
+        staff_id: { title: 员工 ID, type: string, format: uuid, x-go-type: string }
+        reason: { title: 发放原因, type: string }
+        idempotency_key: { title: 幂等键, type: string }
+        revoked_at: { title: 收回时间, type: string, format: date-time }
+        revoked_by: { title: 收回员工 ID, type: string, format: uuid, x-go-type: string }
+        revoke_reason: { title: 收回原因, type: string }
+        created_at: { title: 发放时间, type: string, format: date-time }
+
+    BillingAwardPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items: { title: 授予记录, type: array, items: { $ref: "#/components/schemas/BillingAward" } }
+
+    BillingAwardCreateRequest:
+      type: object
+      required: [user_id, product_id, source, reason]
+      properties:
+        user_id:
+          title: 用户 ID
+          type: string
+          format: uuid
+          x-go-type: string
+          x-oapi-codegen-extra-tags: { validate: "required,uuid" }
+        product_id:
+          title: 商品 ID
+          type: string
+          format: uuid
+          x-go-type: string
+          x-oapi-codegen-extra-tags: { validate: "required,uuid" }
+        quantity: { title: 件数（留空按 1）, type: integer, format: int64, minimum: 1, x-oapi-codegen-extra-tags: { validate: "omitempty,gte=1" } }
+        source:
+          title: 来源
+          $ref: "#/components/schemas/BillingAwardSource"
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        reason:
+          title: 发放原因
+          type: string
+          maxLength: 1000
+          x-field: text
+          x-oapi-codegen-extra-tags: { validate: "required,max=1000" }
+
+    BillingRevokeRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          title: 原因
+          type: string
+          maxLength: 1000
+          x-field: text
+          x-oapi-codegen-extra-tags: { validate: "required,max=1000" }
+
+
+    BillingPromotionStatus:
+      type: string
+      enum: [active, disabled]
+      x-enum-labels: { active: 启用, disabled: 停用 }
+
+    BillingDiscountType:
+      type: string
+      enum: [percent, amount, fixed_price]
+      x-enum-labels: { percent: 按百分比减, amount: 每件减金额, fixed_price: 每件固定价格 }
+
+    BillingDiscount:
+      type: object
+      required: [type]
+      properties:
+        type:
+          title: 减价方式
+          $ref: "#/components/schemas/BillingDiscountType"
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        percent: { title: 减去的百分比（20 表示八折）, type: integer, format: int64, minimum: 1, maximum: 99, x-oapi-codegen-extra-tags: { validate: "omitempty,gte=1,lte=99" } }
+        amounts:
+          title: 币种金额
+          type: array
+          maxItems: 20
+          x-oapi-codegen-extra-tags: { validate: "omitempty,dive" }
+          items: { $ref: "#/components/schemas/BillingPrice" }
+
+    BillingBonus:
+      type: object
+      required: [key, amount]
+      properties:
+        key: { title: 额度 Key, type: string, x-oapi-codegen-extra-tags: { validate: "required" } }
+        amount: { title: 赠送数量, type: integer, format: int64, minimum: 1, x-oapi-codegen-extra-tags: { validate: "required,gt=0" } }
+        valid_for: { title: 有效期, type: string, examples: ["P30D"] }
+
+    BillingPromotionConditions:
+      type: object
+      properties:
+        min_tier: { title: 最低档位, $ref: "#/components/schemas/BillingRequirement" }
+        platforms: { title: 平台, type: array, items: { type: string } }
+        regions: { title: 地区, type: array, items: { type: string } }
+        user_ids:
+          title: 指定用户
+          type: array
+          x-oapi-codegen-extra-tags: { validate: "omitempty,dive,uuid" }
+          items: { type: string, format: uuid, x-go-type: string }
+        rules: { title: 资格规则, type: array, items: { type: string } }
+
+    BillingPromotionInput:
+      type: object
+      required: [name, product_ids, discount, conditions, total_limit, once_per_user, status]
+      properties:
+        name: { title: 名称, type: string, maxLength: 100, x-oapi-codegen-extra-tags: { validate: "required,max=100" } }
+        code: { title: 优惠码（留空表示自动适用）, type: string, maxLength: 32 }
+        product_ids:
+          title: 适用商品 ID
+          type: array
+          minItems: 1
+          x-oapi-codegen-extra-tags: { validate: "required,min=1,dive,uuid" }
+          items: { type: string, format: uuid, x-go-type: string }
+        discount: { title: 减价方式, $ref: "#/components/schemas/BillingDiscount", x-oapi-codegen-extra-tags: { validate: "required" } }
+        bonus: { title: 赠送额度, $ref: "#/components/schemas/BillingBonus" }
+        conditions: { title: 适用条件, $ref: "#/components/schemas/BillingPromotionConditions", x-oapi-codegen-extra-tags: { validate: "required" } }
+        total_limit: { title: 总名额（0 表示不限）, type: integer, format: int64, minimum: 0, x-oapi-codegen-extra-tags: { validate: "gte=0" } }
+        once_per_user: { title: 每人一次, type: boolean }
+        starts_at: { title: 开始时间, type: string, format: date-time }
+        ends_at: { title: 结束时间, type: string, format: date-time }
+        status: { title: 状态, $ref: "#/components/schemas/BillingPromotionStatus", x-oapi-codegen-extra-tags: { validate: "required" } }
+
+    BillingPromotionCreateRequest:
+      allOf: [{ $ref: "#/components/schemas/BillingPromotionInput" }]
+
+    BillingPromotionUpdateRequest:
+      allOf:
+        - $ref: "#/components/schemas/BillingPromotionInput"
+        - type: object
+          required: [version]
+          properties:
+            version: { title: 版本号, type: integer, format: int64, x-oapi-codegen-extra-tags: { validate: "required" } }
+
+    BillingPromotion:
+      allOf:
+        - $ref: "#/components/schemas/BillingPromotionInput"
+        - type: object
+          required: [id, used, version, created_at, updated_at]
+          properties:
+            id: { title: ID, type: string, format: uuid, x-go-type: string }
+            used: { title: 已占用次数, type: integer, format: int64 }
+            version: { title: 版本号, type: integer, format: int64 }
+            created_at: { title: 创建时间, type: string, format: date-time }
+            updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingPromotionPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items: { title: 优惠, type: array, items: { $ref: "#/components/schemas/BillingPromotion" } }
+
+    BillingRedeemPurpose:
+      type: string
+      enum: [distribution, enterprise, campaign, compensation]
+      x-enum-labels: { distribution: 渠道分销, enterprise: 企业采购, campaign: 活动赠送, compensation: 客服补偿 }
+
+    BillingRedeemBatchStatus:
+      type: string
+      enum: [active, voided]
+      x-enum-labels: { active: 有效, voided: 已作废 }
+
+    BillingRedeemBatch:
+      type: object
+      required: [id, name, purpose, product_id, quantity, code_count, once_per_user, settle_price_cents, settle_currency, status, created_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        name: { title: 名称, type: string }
+        purpose: { title: 用途, $ref: "#/components/schemas/BillingRedeemPurpose" }
+        product_id: { title: 商品 ID, type: string, format: uuid, x-go-type: string }
+        quantity: { title: 每码件数, type: integer, format: int64 }
+        code_count: { title: 码数量, type: integer }
+        once_per_user: { title: 每人限一个, type: boolean }
+        starts_at: { title: 开始时间, type: string, format: date-time }
+        expires_at: { title: 过期时间, type: string, format: date-time }
+        settle_price_cents: { title: 结算价, type: integer, format: int64, x-field: money }
+        settle_currency: { title: 结算币种, type: string, format: currency }
+        status: { title: 状态, $ref: "#/components/schemas/BillingRedeemBatchStatus" }
+        created_by: { title: 创建员工 ID, type: string, format: uuid, x-go-type: string }
+        voided_by: { title: 作废员工 ID, type: string, format: uuid, x-go-type: string }
+        void_reason: { title: 作废原因, type: string }
+        created_at: { title: 创建时间, type: string, format: date-time }
+
+    BillingRedeemBatchStats:
+      type: object
+      required: [redeemed, voided, unused, revoked]
+      properties:
+        redeemed: { title: 已兑换数, type: integer }
+        voided: { title: 已作废数, type: integer }
+        unused: { title: 未用数, type: integer }
+        revoked: { title: 已收回授予数, type: integer }
+
+    BillingRedeemBatchDetail:
+      type: object
+      required: [batch, stats]
+      properties:
+        batch: { title: 批次, $ref: "#/components/schemas/BillingRedeemBatch" }
+        stats: { title: 统计, $ref: "#/components/schemas/BillingRedeemBatchStats" }
+
+    BillingRedeemBatchCreateRequest:
+      type: object
+      required: [name, purpose, product_id, code_count, once_per_user]
+      properties:
+        name: { title: 名称, type: string, maxLength: 100, x-oapi-codegen-extra-tags: { validate: "required,max=100" } }
+        purpose: { title: 用途, $ref: "#/components/schemas/BillingRedeemPurpose", x-oapi-codegen-extra-tags: { validate: "required" } }
+        product_id: { title: 商品 ID, type: string, format: uuid, x-go-type: string, x-oapi-codegen-extra-tags: { validate: "required,uuid" } }
+        quantity: { title: 每码件数（留空按 1）, type: integer, format: int64, minimum: 1, x-oapi-codegen-extra-tags: { validate: "omitempty,gte=1" } }
+        code_count: { title: 码数量, type: integer, minimum: 1, maximum: 10000, x-oapi-codegen-extra-tags: { validate: "required,gte=1,lte=10000" } }
+        once_per_user: { title: 每人限一个, type: boolean }
+        starts_at: { title: 开始时间, type: string, format: date-time }
+        expires_at: { title: 过期时间, type: string, format: date-time }
+        settle_price_cents: { title: 每码结算价, type: integer, format: int64, minimum: 0, x-field: money, x-oapi-codegen-extra-tags: { validate: "omitempty,gte=0" } }
+        settle_currency: { title: 结算币种, type: string, format: currency }
+
+    BillingRedeemBatchCreateResponse:
+      allOf:
+        - $ref: "#/components/schemas/BillingRedeemBatchDetail"
+        - type: object
+          required: [codes_unavailable]
+          properties:
+            codes:
+              title: 兑换码明文（仅首次创建返回）
+              type: array
+              items: { type: string }
+            codes_unavailable: { title: 明文已经发过且不能再取, type: boolean }
+
+    BillingRedeemBatchPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items: { title: 批次, type: array, items: { $ref: "#/components/schemas/BillingRedeemBatchDetail" } }
+
+    BillingRedeemCodeStatus:
+      type: string
+      enum: [unused, redeemed, voided]
+      x-enum-labels: { unused: 未兑换, redeemed: 已兑换, voided: 已作废 }
+
+    BillingRedeemCode:
+      type: object
+      required: [hash, batch_id, status, void_reason]
+      properties:
+        hash: { title: 码哈希, type: string }
+        batch_id: { title: 批次 ID, type: string, format: uuid, x-go-type: string }
+        status: { title: 状态, $ref: "#/components/schemas/BillingRedeemCodeStatus" }
+        redeemed_by: { title: 兑换用户 ID, type: string, format: uuid, x-go-type: string }
+        redeemed_at: { title: 兑换时间, type: string, format: date-time }
+        award_id: { title: 授予 ID, type: string, format: uuid, x-go-type: string }
+        voided_by: { title: 作废员工 ID, type: string, format: uuid, x-go-type: string }
+        void_reason: { title: 作废原因, type: string }
+
+    BillingRedeemLookupRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { title: 兑换码, type: string, format: password, x-oapi-codegen-extra-tags: { validate: "required" } }
+
+    BillingRedeemVoidRequest:
+      type: object
+      required: [revoke, reason]
+      properties:
+        revoke: { title: 同时收回已兑换的授予, type: boolean }
+        reason: { title: 作废原因, type: string, maxLength: 1000, x-field: text, x-oapi-codegen-extra-tags: { validate: "required,max=1000" } }

@@ -515,6 +515,616 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/billing/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 商品：列表 */
+        get: operations["listBillingProducts"];
+        put?: never;
+        /** 商品：新建 */
+        post: operations["createBillingProduct"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/products/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 商品：详情 */
+        get: operations["getBillingProduct"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 商品：编辑 */
+        patch: operations["updateBillingProduct"];
+        trace?: never;
+    };
+    "/billing/products/{id}/listings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 上架项：新建 */
+        post: operations["createBillingListing"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/listings/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 上架项：编辑 */
+        patch: operations["updateBillingListing"];
+        trace?: never;
+    };
+    "/billing/meters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 计量项：列表 */
+        get: operations["listBillingMeters"];
+        put?: never;
+        /** 计量项：新建 */
+        post: operations["createBillingMeter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/meters/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 计量项：详情 */
+        get: operations["getBillingMeter"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 计量项：编辑 */
+        patch: operations["updateBillingMeter"];
+        trace?: never;
+    };
+    "/billing/meters/{code}/rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 费率：版本列表 */
+        get: operations["listBillingMeterRates"];
+        put?: never;
+        /** 费率：追加版本 */
+        post: operations["createBillingMeterRate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 订单：列表 */
+        get: operations["listBillingOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 订单：详情 */
+        get: operations["getBillingOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/orders/{id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 订单：入队同步
+         * @description 只入队，不在请求里调用渠道；pending 和 closed 订单都会查一次，关单后已付的照常入账。
+         */
+        post: operations["syncBillingOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/orders/{id}/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 退款：发起 */
+        post: operations["createBillingRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 退款：列表 */
+        get: operations["listBillingRefunds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/refunds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 退款：详情 */
+        get: operations["getBillingRefund"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/refunds/{id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 退款：入队同步 */
+        post: operations["syncBillingRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/issues": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 待处理：列表 */
+        get: operations["listBillingIssues"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/issues/{id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 待处理：标记已处理
+         * @description 已处理的记录重复提交返回成功；处理后同一问题再次发生时会重新打开。
+         */
+        post: operations["resolveBillingIssue"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 渠道通知：列表 */
+        get: operations["listBillingNotifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/notifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 渠道通知：详情 */
+        get: operations["getBillingNotification"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/notifications/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 渠道通知：重新入队 */
+        post: operations["retryBillingNotification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/users/{id}/entitlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用户权益：时段与收回记录 */
+        get: operations["getBillingUserEntitlements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/users/{id}/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用户权益：余额、计划与欠额 */
+        get: operations["getBillingUserQuota"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/users/{id}/buckets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用户权益：额度桶 */
+        get: operations["listBillingUserBuckets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/users/{id}/usages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用户权益：用量 */
+        get: operations["listBillingUserUsages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/users/{id}/awards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用户权益：授予记录 */
+        get: operations["listBillingUserAwards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/buckets/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 额度桶：回收剩余
+         * @description 只作废这个桶的剩余；周期额度的下个周期仍照常发放。
+         */
+        post: operations["revokeBillingBucket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/awards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 授予：发放 */
+        post: operations["createBillingAward"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/awards/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 授予：收回
+         * @description 收回这次授予的时段、后续周期额度和桶的剩余；已经用掉的不追扣。
+         */
+        post: operations["revokeBillingAward"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/promotions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 优惠：列表 */
+        get: operations["listBillingPromotions"];
+        put?: never;
+        /** 优惠：新建 */
+        post: operations["createBillingPromotion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/promotions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 优惠：详情 */
+        get: operations["getBillingPromotion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** 优惠：编辑 */
+        patch: operations["updateBillingPromotion"];
+        trace?: never;
+    };
+    "/billing/redeem-batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 兑换码：批次列表 */
+        get: operations["listBillingRedeemBatches"];
+        put?: never;
+        /**
+         * 兑换码：新建批次
+         * @description 明文只在首次创建时返回；重放返回 codes_unavailable=true，响应带 Cache-Control: no-store。
+         */
+        post: operations["createBillingRedeemBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/redeem-batches/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 兑换码：批次详情 */
+        get: operations["getBillingRedeemBatch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/redeem-batches/{id}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 兑换码：作废批次
+         * @description 未兑换的码同步失效；revoke=true 时已兑换的授予逐个入队收回，详情可查看进度。
+         */
+        post: operations["voidBillingRedeemBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/redeem-codes/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 兑换码：按码查状态
+         * @description 输入明文只用于计算哈希；响应返回哈希和状态，不回显明文，响应带 Cache-Control: no-store。
+         */
+        post: operations["lookupBillingRedeemCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/redeem-codes/{hash}/void": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 兑换码：按哈希作废单码
+         * @description 操作日志只记录哈希。revoke=true 时同步收回已兑换的授予。
+         */
+        post: operations["voidBillingRedeemCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1027,6 +1637,1520 @@ export interface components {
             /** 会话 */
             items: components["schemas"]["UserSession"][];
         };
+        /** @enum {string} */
+        BillingProductKind: "subscription" | "non_renewing" | "consumable" | "non_consumable";
+        /** @enum {string} */
+        BillingProductStatus: "draft" | "active" | "archived";
+        /** @enum {string} */
+        BillingGrantType: "tier" | "feature" | "quota";
+        /** @enum {string} */
+        BillingBucketKind: "period" | "addon" | "topup";
+        /** @enum {string} */
+        BillingRefundPolicy: "revoke" | "keep" | "revoke_remaining" | "prorate" | "revoke_refunded";
+        BillingGrant: {
+            /** 权益类型 */
+            type: components["schemas"]["BillingGrantType"];
+            /** 档位组 */
+            group?: string;
+            /** 档位级别 */
+            level?: number;
+            /** 功能或额度 Key */
+            key?: string;
+            /**
+             * 功能时长
+             * @example P30D
+             */
+            duration?: string;
+            /**
+             * 额度数量
+             * Format: int64
+             */
+            amount?: number;
+            /** 额度种类 */
+            kind?: components["schemas"]["BillingBucketKind"];
+            /**
+             * 额度周期
+             * @example P1M
+             */
+            per?: string;
+            /**
+             * 有效期
+             * @example P30D
+             */
+            valid_for?: string;
+            /** 退款策略 */
+            on_refund?: components["schemas"]["BillingRefundPolicy"];
+        };
+        BillingRequirement: {
+            /** 档位组 */
+            group: string;
+            /** 最低档位 */
+            min_tier_level: number;
+        };
+        BillingTrial: {
+            /**
+             * 试用时长
+             * @example P7D
+             */
+            duration: string;
+            /** 资格规则 */
+            rules?: string[];
+        };
+        BillingProductInput: {
+            /** 编码 */
+            code: string;
+            /** 类型 */
+            kind: components["schemas"]["BillingProductKind"];
+            /** 名称 */
+            title: string;
+            /** 说明 */
+            description?: string;
+            /**
+             * 计费周期
+             * @example P1M
+             */
+            period?: string;
+            /** 权益声明 */
+            grants: components["schemas"]["BillingGrant"][];
+            /** 购买资格 */
+            purchase_requires?: components["schemas"]["BillingRequirement"];
+            /** 免费试用 */
+            trial?: components["schemas"]["BillingTrial"];
+            /** 状态 */
+            status: components["schemas"]["BillingProductStatus"];
+        };
+        BillingProductCreateRequest: components["schemas"]["BillingProductInput"];
+        BillingProductUpdateRequest: components["schemas"]["BillingProductInput"] & {
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+        };
+        BillingProduct: components["schemas"]["BillingProductInput"] & {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingPrice: {
+            /**
+             * 币种
+             * Format: currency
+             */
+            currency: string;
+            /**
+             * 金额
+             * Format: int64
+             */
+            amount_cents: number;
+        };
+        BillingExternalRef: {
+            /** 标识名 */
+            key: string;
+            /** 标识值 */
+            value: string;
+        };
+        BillingAudience: {
+            /** 平台 */
+            platforms?: string[];
+            /** 宿主系统 */
+            os?: string[];
+            /** 最低版本 */
+            min_version?: string;
+            /** 最高版本 */
+            max_version?: string;
+            /** 地区 */
+            regions?: string[];
+        };
+        /** @enum {string} */
+        BillingPriceSource: "merchant" | "channel";
+        /** @enum {string} */
+        BillingListingStatus: "draft" | "active" | "archived";
+        BillingListingInput: {
+            /** 渠道 */
+            channel: string;
+            /** 渠道应用 */
+            channel_app?: string;
+            /** 渠道商品标识 */
+            external_ref?: components["schemas"]["BillingExternalRef"][];
+            /** 价格来源 */
+            price_source: components["schemas"]["BillingPriceSource"];
+            /** 可见范围 */
+            audience: components["schemas"]["BillingAudience"];
+            /**
+             * 上架时间
+             * Format: date-time
+             */
+            starts_at?: string;
+            /**
+             * 下架时间
+             * Format: date-time
+             */
+            ends_at?: string;
+            /** 排序 */
+            sort: number;
+            /** 状态 */
+            status: components["schemas"]["BillingListingStatus"];
+            /** 价格 */
+            prices?: components["schemas"]["BillingPrice"][];
+        };
+        BillingListingCreateRequest: components["schemas"]["BillingListingInput"];
+        BillingListingUpdateRequest: components["schemas"]["BillingListingInput"] & {
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+        };
+        BillingListing: components["schemas"]["BillingListingInput"] & {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 商品 ID
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingProductDetail: components["schemas"]["BillingProduct"] & {
+            /** 上架项 */
+            listings: components["schemas"]["BillingListing"][];
+        };
+        BillingProductPage: components["schemas"]["PageTotal"] & {
+            /** 商品 */
+            items: components["schemas"]["BillingProduct"][];
+        };
+        BillingMeterCreateRequest: {
+            /** 编码 */
+            code: string;
+            /** 名称 */
+            name: string;
+            /** 单位 */
+            unit: string;
+            /** 额度 Key */
+            quota_key: string;
+            /** 档位组 */
+            tier_group?: string;
+        };
+        BillingMeterUpdateRequest: {
+            /** 名称 */
+            name: string;
+            /** 单位 */
+            unit: string;
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+        };
+        BillingMeter: {
+            /** 编码 */
+            code: string;
+            /** 名称 */
+            name: string;
+            /** 单位 */
+            unit: string;
+            /** 额度 Key */
+            quota_key: string;
+            /** 档位组 */
+            tier_group?: string;
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingMeterList: {
+            /** 计量项 */
+            items: components["schemas"]["BillingMeter"][];
+        };
+        BillingRateCreateRequest: {
+            /** 档位级别 */
+            tier_level?: number;
+            /**
+             * 扣减额度
+             * Format: int64
+             */
+            credits: number;
+            /**
+             * 计价单位数
+             * Format: int64
+             */
+            per_units: number;
+            /**
+             * 生效时间
+             * Format: date-time
+             */
+            effective_from?: string;
+        };
+        BillingRate: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /** 计量项 */
+            meter_code: string;
+            /** 档位级别 */
+            tier_level?: number;
+            /**
+             * 扣减额度
+             * Format: int64
+             */
+            credits: number;
+            /**
+             * 计价单位数
+             * Format: int64
+             */
+            per_units: number;
+            /**
+             * 生效时间
+             * Format: date-time
+             */
+            effective_from: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingRateList: {
+            /** 费率版本 */
+            items: components["schemas"]["BillingRate"][];
+        };
+        BillingMeterDetail: components["schemas"]["BillingMeter"] & {
+            /** 费率版本 */
+            rates: components["schemas"]["BillingRate"][];
+        };
+        /** @enum {string} */
+        BillingOrderStatus: "pending" | "paid" | "closed";
+        /** @enum {string} */
+        BillingOrderKind: "purchase" | "upgrade";
+        BillingOrder: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /** 订单号 */
+            number: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /**
+             * 商品 ID
+             * Format: uuid
+             */
+            product_id: string;
+            /** 商品编码 */
+            product_code: string;
+            /**
+             * 上架项 ID
+             * Format: uuid
+             */
+            listing_id: string;
+            /** 类型 */
+            kind: components["schemas"]["BillingOrderKind"];
+            /** 渠道 */
+            channel: string;
+            /** 渠道应用 */
+            channel_app: string;
+            /**
+             * 件数
+             * Format: int64
+             */
+            quantity: number;
+            /**
+             * 原价
+             * Format: int64
+             */
+            list_amount_cents: number;
+            /**
+             * 实付
+             * Format: int64
+             */
+            amount_cents: number;
+            /**
+             * 优惠 ID
+             * Format: uuid
+             */
+            promotion_id?: string;
+            /** 优惠码 */
+            promotion_code?: string;
+            /**
+             * 优惠金额
+             * Format: int64
+             */
+            discount_cents: number;
+            /**
+             * 已退款
+             * Format: int64
+             */
+            refunded_cents: number;
+            /**
+             * 币种
+             * Format: currency
+             */
+            currency: string;
+            /** 状态 */
+            status: components["schemas"]["BillingOrderStatus"];
+            /** 渠道交易号 */
+            channel_txn_id: string;
+            /** 支付场景 */
+            payment_scene: string;
+            /** 客户端平台 */
+            client_platform: string;
+            /** 客户端版本 */
+            client_version: string;
+            /**
+             * 支付截止时间
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * 支付时间
+             * Format: date-time
+             */
+            paid_at?: string;
+            /**
+             * 关闭时间
+             * Format: date-time
+             */
+            closed_at?: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingOrderPage: components["schemas"]["PageTotal"] & {
+            /** 订单 */
+            items: components["schemas"]["BillingOrder"][];
+        };
+        /** @enum {string} */
+        BillingSourceType: "order" | "award" | "allowance" | "subscription";
+        /** @enum {string} */
+        BillingEntitlementType: "tier" | "feature";
+        BillingSegment: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 类型 */
+            type: components["schemas"]["BillingEntitlementType"];
+            /** 档位组或功能 Key */
+            name: string;
+            /** 级别 */
+            level: number;
+            /** 来源类型 */
+            source_type: components["schemas"]["BillingSourceType"];
+            /**
+             * 来源 ID
+             * Format: uuid
+             */
+            source_id: string;
+            /**
+             * 商品 ID
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * 依附的卡 ID
+             * Format: uuid
+             */
+            card_id?: string;
+            /**
+             * 开始时间
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * 结束时间
+             * Format: date-time
+             */
+            ends_at?: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingAllowance: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 额度 Key */
+            key: string;
+            /**
+             * 每周期额度
+             * Format: int64
+             */
+            amount: number;
+            /** 额度周期 */
+            per: string;
+            /** 来源类型 */
+            source_type: components["schemas"]["BillingSourceType"];
+            /**
+             * 来源 ID
+             * Format: uuid
+             */
+            source_id: string;
+            /**
+             * 依附的卡 ID
+             * Format: uuid
+             */
+            card_id?: string;
+            /**
+             * 锚点
+             * Format: date-time
+             */
+            anchor_at: string;
+            /** 已发周期数 */
+            issued: number;
+            /**
+             * 下周期起点
+             * Format: date-time
+             */
+            next_at: string;
+            /**
+             * 结束时间
+             * Format: date-time
+             */
+            ends_at: string;
+            /** 已暂停 */
+            suspended: boolean;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** @enum {string} */
+        BillingQuotaBucketKind: "period" | "bonus" | "addon" | "award" | "topup";
+        BillingBucket: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 额度 Key */
+            key: string;
+            /** 种类 */
+            kind: components["schemas"]["BillingQuotaBucketKind"];
+            /** 来源类型 */
+            source_type: components["schemas"]["BillingSourceType"];
+            /**
+             * 来源 ID
+             * Format: uuid
+             */
+            source_id: string;
+            /**
+             * 周期起点
+             * Format: date-time
+             */
+            period_start?: string;
+            /**
+             * 发放数量
+             * Format: int64
+             */
+            granted: number;
+            /**
+             * 剩余数量
+             * Format: int64
+             */
+            remaining: number;
+            /**
+             * 开始时间
+             * Format: date-time
+             */
+            starts_at: string;
+            /**
+             * 到期时间
+             * Format: date-time
+             */
+            expires_at?: string;
+            /**
+             * 冻结时间
+             * Format: date-time
+             */
+            frozen_at?: string;
+            /**
+             * 收回时间
+             * Format: date-time
+             */
+            revoked_at?: string;
+            /**
+             * 回收员工 ID
+             * Format: uuid
+             */
+            revoked_by?: string;
+            /** 回收原因 */
+            revoke_reason?: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** @enum {string} */
+        BillingRefundStatus: "pending" | "succeeded" | "failed" | "abnormal";
+        /** @enum {string} */
+        BillingRefundInitiator: "staff" | "system";
+        BillingRefund: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /** 退款单号 */
+            number: string;
+            /**
+             * 订单 ID
+             * Format: uuid
+             */
+            order_id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 渠道 */
+            channel: string;
+            /**
+             * 退款金额
+             * Format: int64
+             */
+            amount_cents: number;
+            /**
+             * 币种
+             * Format: currency
+             */
+            currency: string;
+            /** 状态 */
+            status: components["schemas"]["BillingRefundStatus"];
+            /** 发起方 */
+            initiator: components["schemas"]["BillingRefundInitiator"];
+            /**
+             * 员工 ID
+             * Format: uuid
+             */
+            staff_id?: string;
+            /** 退款原因（用户可见） */
+            reason: string;
+            /** 内部说明 */
+            note: string;
+            /** 渠道退款单号 */
+            channel_refund_id: string;
+            /** 失败或异常原因 */
+            failure: string;
+            /**
+             * 退款成功时间
+             * Format: date-time
+             */
+            succeeded_at?: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingRefundCreateRequest: {
+            /**
+             * 退款金额（留空或 0 表示全部可退余额）
+             * Format: int64
+             */
+            amount_cents?: number;
+            /** 退款原因（用户可见，会发给渠道） */
+            reason: string;
+            /** 内部说明（不发给渠道） */
+            note?: string;
+        };
+        BillingRefundPage: components["schemas"]["PageTotal"] & {
+            /** 退款 */
+            items: components["schemas"]["BillingRefund"][];
+        };
+        /** @enum {string} */
+        BillingIssueKind: "notification_failed" | "payment_mismatch" | "duplicate_payment" | "ineligible_payment" | "upgrade_invalid" | "refund_failed" | "refund_blocked" | "refund_abnormal" | "refund_unavailable";
+        /** @enum {string} */
+        BillingIssueStatus: "open" | "resolved";
+        BillingIssue: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /** 类型 */
+            kind: components["schemas"]["BillingIssueKind"];
+            /** 用户 ID */
+            user_id: string;
+            /** 订单 ID */
+            order_id: string;
+            /** 退款 ID */
+            refund_id: string;
+            /** 通知 ID */
+            notification_id: string;
+            /** 详情 */
+            detail: string;
+            /** 状态 */
+            status: components["schemas"]["BillingIssueStatus"];
+            /** 处理人 ID */
+            resolved_by?: string;
+            /** 处理说明 */
+            resolution: string;
+            /**
+             * 处理时间
+             * Format: date-time
+             */
+            resolved_at?: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingIssuePage: components["schemas"]["PageTotal"] & {
+            /** 待处理 */
+            items: components["schemas"]["BillingIssue"][];
+            /** 卡住的通知数 */
+            stuck_notifications: number;
+        };
+        BillingIssueResolveRequest: {
+            /** 处理说明 */
+            resolution: string;
+        };
+        /** @enum {string} */
+        BillingNotificationStatus: "pending" | "done" | "failed";
+        BillingPaymentResult: {
+            /** 渠道交易号 */
+            channel_txn_id: string;
+            /**
+             * 金额
+             * Format: int64
+             */
+            amount_cents: number;
+            /**
+             * 币种
+             * Format: currency
+             */
+            currency: string;
+            /**
+             * 支付时间
+             * Format: date-time
+             */
+            paid_at: string;
+        };
+        /** @enum {string} */
+        BillingChannelRefundState: "not_found" | "processing" | "succeeded" | "failed" | "blocked" | "abnormal";
+        BillingChannelRefund: {
+            /** 状态 */
+            state: components["schemas"]["BillingChannelRefundState"];
+            /** 渠道退款单号 */
+            channel_refund_id: string;
+            /**
+             * 金额
+             * Format: int64
+             */
+            amount_cents: number;
+            /**
+             * 成功时间
+             * Format: date-time
+             */
+            succeeded_at?: string;
+            /** 原因 */
+            reason: string;
+        };
+        BillingNotification: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /** 渠道 */
+            channel: string;
+            /** 渠道通知 ID */
+            notification_id: string;
+            /** 订单号 */
+            order_number: string;
+            /** 支付结果 */
+            payment?: components["schemas"]["BillingPaymentResult"];
+            /** 退款单号 */
+            refund_number: string;
+            /** 退款结果 */
+            refund?: components["schemas"]["BillingChannelRefund"];
+            /** 状态 */
+            status: components["schemas"]["BillingNotificationStatus"];
+            /** 错误 */
+            error: string;
+            /**
+             * 接收时间
+             * Format: date-time
+             */
+            received_at: string;
+            /**
+             * 处理时间
+             * Format: date-time
+             */
+            processed_at?: string;
+        };
+        BillingNotificationPage: components["schemas"]["PageTotal"] & {
+            /** 通知 */
+            items: components["schemas"]["BillingNotification"][];
+        };
+        BillingOrderUpgrade: {
+            /**
+             * 升级订单 ID
+             * Format: uuid
+             */
+            order_id: string;
+            /**
+             * 被升级的卡 ID
+             * Format: uuid
+             */
+            card_id: string;
+            /**
+             * 直接依赖的订单 ID
+             * Format: uuid
+             */
+            upgraded_id: string;
+            /**
+             * 原商品 ID
+             * Format: uuid
+             */
+            from_product_id: string;
+            /**
+             * 窗口起点
+             * Format: date-time
+             */
+            window_start: string;
+            /**
+             * 窗口终点
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * 周期数
+             * Format: int64
+             */
+            periods: number;
+            /**
+             * 分到的差价
+             * Format: int64
+             */
+            amount_cents: number;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingReclaimItem: {
+            /** 变化类型 */
+            kind: string;
+            /**
+             * 原对象 ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 新对象 ID
+             * Format: uuid
+             */
+            replacement_id?: string;
+            /** 权益类型 */
+            type?: string;
+            /** 名称或额度 Key */
+            name?: string;
+            /**
+             * 依附的卡 ID
+             * Format: uuid
+             */
+            card_id?: string;
+            /**
+             * 开始时间
+             * Format: date-time
+             */
+            starts_at?: string;
+            /**
+             * 原结束时间
+             * Format: date-time
+             */
+            previous_ends_at?: string;
+            /**
+             * 新结束时间
+             * Format: date-time
+             */
+            ends_at?: string;
+            /**
+             * 原剩余数量
+             * Format: int64
+             */
+            previous_remaining?: number;
+            /**
+             * 变更后剩余数量
+             * Format: int64
+             */
+            remaining?: number;
+        };
+        BillingReclaimLog: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 来源类型 */
+            source_type: components["schemas"]["BillingSourceType"];
+            /**
+             * 来源 ID
+             * Format: uuid
+             */
+            source_id: string;
+            /** 原因类型 */
+            cause_type: string;
+            /**
+             * 原因 ID
+             * Format: uuid
+             */
+            cause_id: string;
+            /** 变化项 */
+            items: components["schemas"]["BillingReclaimItem"][];
+            /**
+             * 记录时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingOrderDetail: {
+            /** 订单 */
+            order: components["schemas"]["BillingOrder"];
+            /** 发放时段 */
+            segments: components["schemas"]["BillingSegment"][];
+            /** 发放计划 */
+            allowances: components["schemas"]["BillingAllowance"][];
+            /** 额度桶 */
+            buckets: components["schemas"]["BillingBucket"][];
+            /** 退款 */
+            refunds: components["schemas"]["BillingRefund"][];
+            /** 升级依赖 */
+            upgrades: components["schemas"]["BillingOrderUpgrade"][];
+            /** 依附升级 */
+            dependents: components["schemas"]["BillingOrderUpgrade"][];
+            /** 待处理 */
+            issues: components["schemas"]["BillingIssue"][];
+            /** 渠道通知 */
+            notifications: components["schemas"]["BillingNotification"][];
+            /** 收回记录 */
+            reclaim_logs: components["schemas"]["BillingReclaimLog"][];
+        };
+        BillingRefundDetail: {
+            /** 退款 */
+            refund: components["schemas"]["BillingRefund"];
+            /** 收回记录 */
+            reclaim_logs: components["schemas"]["BillingReclaimLog"][];
+        };
+        BillingUserEntitlements: {
+            /** 全部时段 */
+            segments: components["schemas"]["BillingSegment"][];
+            /** 收回记录 */
+            reclaim_logs: components["schemas"]["BillingReclaimLog"][];
+        };
+        BillingKindAmount: {
+            /** 种类 */
+            kind: components["schemas"]["BillingQuotaBucketKind"];
+            /**
+             * 数量
+             * Format: int64
+             */
+            amount: number;
+        };
+        BillingExpiry: {
+            /**
+             * 到期时间
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * 到期数量
+             * Format: int64
+             */
+            amount: number;
+        };
+        BillingQuotaBalance: {
+            /** 额度 Key */
+            key: string;
+            /** 按种类 */
+            by_kind: components["schemas"]["BillingKindAmount"][];
+            /**
+             * 可用余额
+             * Format: int64
+             */
+            total: number;
+            /**
+             * 欠额
+             * Format: int64
+             */
+            debt: number;
+            /** 最近到期 */
+            next_expiry?: components["schemas"]["BillingExpiry"];
+        };
+        BillingDebt: {
+            /**
+             * 用量 ID
+             * Format: uuid
+             */
+            usage_id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 额度 Key */
+            key: string;
+            /**
+             * 欠额
+             * Format: int64
+             */
+            amount: number;
+            /**
+             * 未抵扣
+             * Format: int64
+             */
+            remaining: number;
+            /**
+             * 产生时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingUserQuota: {
+            /** 余额 */
+            balances: components["schemas"]["BillingQuotaBalance"][];
+            /** 发放计划 */
+            allowances: components["schemas"]["BillingAllowance"][];
+            /** 欠额 */
+            debts: components["schemas"]["BillingDebt"][];
+        };
+        BillingBucketPage: components["schemas"]["PageTotal"] & {
+            /** 额度桶 */
+            items: components["schemas"]["BillingBucket"][];
+        };
+        BillingUsage: {
+            /**
+             * 用量 ID
+             * Format: uuid
+             */
+            usage_id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 额度 Key */
+            key: string;
+            /** 计量项 */
+            meter: string;
+            /**
+             * 原始用量
+             * Format: int64
+             */
+            quantity: number;
+            /**
+             * 费率 ID
+             * Format: uuid
+             */
+            rate_id: string;
+            /**
+             * 扣减额度
+             * Format: int64
+             */
+            amount: number;
+            /**
+             * 欠额
+             * Format: int64
+             */
+            overdraft: number;
+            /**
+             * 发生时间
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * 记录时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingUsagePage: {
+            /** 用量 */
+            items: components["schemas"]["BillingUsage"][];
+            /** 下一页游标 */
+            next_cursor?: string;
+        };
+        /** @enum {string} */
+        BillingAwardSource: "trial" | "redeem" | "admin" | "compensation";
+        BillingAward: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 来源 */
+            source: components["schemas"]["BillingAwardSource"];
+            /** 来源对象 ID */
+            source_ref: string;
+            /**
+             * 商品 ID
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * 件数
+             * Format: int64
+             */
+            quantity: number;
+            /** 试用时长 */
+            duration: string;
+            /** 试用档位组 */
+            tier_group: string;
+            /**
+             * 员工 ID
+             * Format: uuid
+             */
+            staff_id?: string;
+            /** 发放原因 */
+            reason: string;
+            /** 幂等键 */
+            idempotency_key: string;
+            /**
+             * 收回时间
+             * Format: date-time
+             */
+            revoked_at?: string;
+            /**
+             * 收回员工 ID
+             * Format: uuid
+             */
+            revoked_by?: string;
+            /** 收回原因 */
+            revoke_reason: string;
+            /**
+             * 发放时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingAwardPage: components["schemas"]["PageTotal"] & {
+            /** 授予记录 */
+            items: components["schemas"]["BillingAward"][];
+        };
+        BillingAwardCreateRequest: {
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /**
+             * 商品 ID
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * 件数（留空按 1）
+             * Format: int64
+             */
+            quantity?: number;
+            /** 来源 */
+            source: components["schemas"]["BillingAwardSource"];
+            /** 发放原因 */
+            reason: string;
+        };
+        BillingRevokeRequest: {
+            /** 原因 */
+            reason: string;
+        };
+        /** @enum {string} */
+        BillingPromotionStatus: "active" | "disabled";
+        /** @enum {string} */
+        BillingDiscountType: "percent" | "amount" | "fixed_price";
+        BillingDiscount: {
+            /** 减价方式 */
+            type: components["schemas"]["BillingDiscountType"];
+            /**
+             * 减去的百分比（20 表示八折）
+             * Format: int64
+             */
+            percent?: number;
+            /** 币种金额 */
+            amounts?: components["schemas"]["BillingPrice"][];
+        };
+        BillingBonus: {
+            /** 额度 Key */
+            key: string;
+            /**
+             * 赠送数量
+             * Format: int64
+             */
+            amount: number;
+            /**
+             * 有效期
+             * @example P30D
+             */
+            valid_for?: string;
+        };
+        BillingPromotionConditions: {
+            /** 最低档位 */
+            min_tier?: components["schemas"]["BillingRequirement"];
+            /** 平台 */
+            platforms?: string[];
+            /** 地区 */
+            regions?: string[];
+            /** 指定用户 */
+            user_ids?: string[];
+            /** 资格规则 */
+            rules?: string[];
+        };
+        BillingPromotionInput: {
+            /** 名称 */
+            name: string;
+            /** 优惠码（留空表示自动适用） */
+            code?: string;
+            /** 适用商品 ID */
+            product_ids: string[];
+            /** 减价方式 */
+            discount: components["schemas"]["BillingDiscount"];
+            /** 赠送额度 */
+            bonus?: components["schemas"]["BillingBonus"];
+            /** 适用条件 */
+            conditions: components["schemas"]["BillingPromotionConditions"];
+            /**
+             * 总名额（0 表示不限）
+             * Format: int64
+             */
+            total_limit: number;
+            /** 每人一次 */
+            once_per_user: boolean;
+            /**
+             * 开始时间
+             * Format: date-time
+             */
+            starts_at?: string;
+            /**
+             * 结束时间
+             * Format: date-time
+             */
+            ends_at?: string;
+            /** 状态 */
+            status: components["schemas"]["BillingPromotionStatus"];
+        };
+        BillingPromotionCreateRequest: components["schemas"]["BillingPromotionInput"];
+        BillingPromotionUpdateRequest: components["schemas"]["BillingPromotionInput"] & {
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+        };
+        BillingPromotion: components["schemas"]["BillingPromotionInput"] & {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 已占用次数
+             * Format: int64
+             */
+            used: number;
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingPromotionPage: components["schemas"]["PageTotal"] & {
+            /** 优惠 */
+            items: components["schemas"]["BillingPromotion"][];
+        };
+        /** @enum {string} */
+        BillingRedeemPurpose: "distribution" | "enterprise" | "campaign" | "compensation";
+        /** @enum {string} */
+        BillingRedeemBatchStatus: "active" | "voided";
+        BillingRedeemBatch: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /** 名称 */
+            name: string;
+            /** 用途 */
+            purpose: components["schemas"]["BillingRedeemPurpose"];
+            /**
+             * 商品 ID
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * 每码件数
+             * Format: int64
+             */
+            quantity: number;
+            /** 码数量 */
+            code_count: number;
+            /** 每人限一个 */
+            once_per_user: boolean;
+            /**
+             * 开始时间
+             * Format: date-time
+             */
+            starts_at?: string;
+            /**
+             * 过期时间
+             * Format: date-time
+             */
+            expires_at?: string;
+            /**
+             * 结算价
+             * Format: int64
+             */
+            settle_price_cents: number;
+            /**
+             * 结算币种
+             * Format: currency
+             */
+            settle_currency: string;
+            /** 状态 */
+            status: components["schemas"]["BillingRedeemBatchStatus"];
+            /**
+             * 创建员工 ID
+             * Format: uuid
+             */
+            created_by?: string;
+            /**
+             * 作废员工 ID
+             * Format: uuid
+             */
+            voided_by?: string;
+            /** 作废原因 */
+            void_reason?: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        BillingRedeemBatchStats: {
+            /** 已兑换数 */
+            redeemed: number;
+            /** 已作废数 */
+            voided: number;
+            /** 未用数 */
+            unused: number;
+            /** 已收回授予数 */
+            revoked: number;
+        };
+        BillingRedeemBatchDetail: {
+            /** 批次 */
+            batch: components["schemas"]["BillingRedeemBatch"];
+            /** 统计 */
+            stats: components["schemas"]["BillingRedeemBatchStats"];
+        };
+        BillingRedeemBatchCreateRequest: {
+            /** 名称 */
+            name: string;
+            /** 用途 */
+            purpose: components["schemas"]["BillingRedeemPurpose"];
+            /**
+             * 商品 ID
+             * Format: uuid
+             */
+            product_id: string;
+            /**
+             * 每码件数（留空按 1）
+             * Format: int64
+             */
+            quantity?: number;
+            /** 码数量 */
+            code_count: number;
+            /** 每人限一个 */
+            once_per_user: boolean;
+            /**
+             * 开始时间
+             * Format: date-time
+             */
+            starts_at?: string;
+            /**
+             * 过期时间
+             * Format: date-time
+             */
+            expires_at?: string;
+            /**
+             * 每码结算价
+             * Format: int64
+             */
+            settle_price_cents?: number;
+            /**
+             * 结算币种
+             * Format: currency
+             */
+            settle_currency?: string;
+        };
+        BillingRedeemBatchCreateResponse: components["schemas"]["BillingRedeemBatchDetail"] & {
+            /** 兑换码明文（仅首次创建返回） */
+            codes?: string[];
+            /** 明文已经发过且不能再取 */
+            codes_unavailable: boolean;
+        };
+        BillingRedeemBatchPage: components["schemas"]["PageTotal"] & {
+            /** 批次 */
+            items: components["schemas"]["BillingRedeemBatchDetail"][];
+        };
+        /** @enum {string} */
+        BillingRedeemCodeStatus: "unused" | "redeemed" | "voided";
+        BillingRedeemCode: {
+            /** 码哈希 */
+            hash: string;
+            /**
+             * 批次 ID
+             * Format: uuid
+             */
+            batch_id: string;
+            /** 状态 */
+            status: components["schemas"]["BillingRedeemCodeStatus"];
+            /**
+             * 兑换用户 ID
+             * Format: uuid
+             */
+            redeemed_by?: string;
+            /**
+             * 兑换时间
+             * Format: date-time
+             */
+            redeemed_at?: string;
+            /**
+             * 授予 ID
+             * Format: uuid
+             */
+            award_id?: string;
+            /**
+             * 作废员工 ID
+             * Format: uuid
+             */
+            voided_by?: string;
+            /** 作废原因 */
+            void_reason: string;
+        };
+        BillingRedeemLookupRequest: {
+            /**
+             * 兑换码
+             * Format: password
+             */
+            code: string;
+        };
+        BillingRedeemVoidRequest: {
+            /** 同时收回已兑换的授予 */
+            revoke: boolean;
+            /** 作废原因 */
+            reason: string;
+        };
     };
     responses: {
         /** @description 请求参数不合法 */
@@ -1099,6 +3223,8 @@ export interface components {
         Page: number;
         /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
         Size: number;
+        /** @description 同一操作重复提交使用同一个值；同一个值带不同内容返回 409。 */
+        IdempotencyKey: string;
     };
     requestBodies: never;
     headers: never;
@@ -1877,6 +4003,1216 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listBillingProducts: {
+        parameters: {
+            query?: {
+                /** @description 按编码或名称搜索 */
+                q?: string;
+                kind?: components["schemas"]["BillingProductKind"][];
+                status?: components["schemas"]["BillingProductStatus"][];
+                sort?: "created_at" | "-created_at" | "code" | "-code";
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 商品页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProductPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createBillingProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingProductCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已新建 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProduct"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getBillingProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 商品详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProductDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateBillingProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingProductUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已保存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProduct"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    createBillingListing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingListingCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已新建 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingListing"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateBillingListing: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingListingUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已保存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingListing"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listBillingMeters: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部计量项 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingMeterList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createBillingMeter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingMeterCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已新建 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingMeter"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getBillingMeter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 计量项和费率版本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingMeterDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateBillingMeter: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingMeterUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已保存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingMeter"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listBillingMeterRates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 费率版本 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRateList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createBillingMeterRate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingRateCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已追加 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRate"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBillingOrders: {
+        parameters: {
+            query?: {
+                user_id?: string;
+                order_number?: string;
+                channel_txn_id?: string;
+                status?: components["schemas"]["BillingOrderStatus"][];
+                kind?: components["schemas"]["BillingOrderKind"][];
+                channel?: string;
+                product_id?: string;
+                created_at_from?: string;
+                created_at_to?: string;
+                sort?: "created_at" | "-created_at" | "amount_cents" | "-amount_cents";
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 订单页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingOrderPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getBillingOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 订单及发放、退款、升级、通知和收回记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingOrderDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    syncBillingOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已入队 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createBillingRefund: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 同一操作重复提交使用同一个值；同一个值带不同内容返回 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingRefundCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已建立并入队；结果由渠道异步对齐 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRefund"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listBillingRefunds: {
+        parameters: {
+            query?: {
+                user_id?: string;
+                order_id?: string;
+                status?: components["schemas"]["BillingRefundStatus"][];
+                channel?: string;
+                created_at_from?: string;
+                created_at_to?: string;
+                sort?: "created_at" | "-created_at" | "amount_cents" | "-amount_cents";
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退款页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRefundPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getBillingRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退款及这笔退款产生的收回记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRefundDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    syncBillingRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已入队或退款已有最终结果 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBillingIssues: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["BillingIssueKind"][];
+                status?: components["schemas"]["BillingIssueStatus"][];
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 待处理页及卡住的通知数 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingIssuePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    resolveBillingIssue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingIssueResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description 已处理 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBillingNotifications: {
+        parameters: {
+            query?: {
+                channel?: string;
+                status?: components["schemas"]["BillingNotificationStatus"][];
+                order_number?: string;
+                /** @description 只看 pending 超过一小时的记录 */
+                stuck?: boolean;
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 收件箱页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingNotificationPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getBillingNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 通知详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingNotification"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    retryBillingNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已重新入队 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getBillingUserEntitlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户的全部时段和收回记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingUserEntitlements"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getBillingUserQuota: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户额度聚合 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingUserQuota"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listBillingUserBuckets: {
+        parameters: {
+            query?: {
+                /** @description 是否只看有剩余且未收回的桶，默认 true */
+                remaining_only?: boolean;
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 额度桶页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingBucketPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listBillingUserUsages: {
+        parameters: {
+            query?: {
+                /** @description 上一页响应里的 next_cursor；不传表示取第一页。 */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description 默认 20，超过 100 会被服务端拉回默认值。 */
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用量页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingUsagePage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listBillingUserAwards: {
+        parameters: {
+            query?: {
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 授予记录页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingAwardPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    revokeBillingBucket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description 已回收或此前已回收 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingBucket"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createBillingAward: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 同一操作重复提交使用同一个值；同一个值带不同内容返回 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingAwardCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已发放；重放返回同一授予 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingAward"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    revokeBillingAward: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingRevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description 已收回或此前已收回 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBillingPromotions: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["BillingPromotionStatus"][];
+                has_code?: boolean;
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 优惠页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPromotionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createBillingPromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingPromotionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已新建 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getBillingPromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 优惠详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateBillingPromotion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingPromotionUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已保存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listBillingRedeemBatches: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["BillingRedeemBatchStatus"][];
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 批次页，含统计和收回进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRedeemBatchPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createBillingRedeemBatch: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 同一操作重复提交使用同一个值；同一个值带不同内容返回 409。 */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingRedeemBatchCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已创建或重放已有批次 */
+            200: {
+                headers: {
+                    /** @description 固定 no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRedeemBatchCreateResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getBillingRedeemBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 批次和收回进度 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRedeemBatchDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    voidBillingRedeemBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingRedeemVoidRequest"];
+            };
+        };
+        responses: {
+            /** @description 批次已作废；需要收回的授予已入队 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    lookupBillingRedeemCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingRedeemLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description 码状态 */
+            200: {
+                headers: {
+                    /** @description 固定 no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingRedeemCode"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    voidBillingRedeemCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hash: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingRedeemVoidRequest"];
+            };
+        };
+        responses: {
+            /** @description 已作废 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
 }

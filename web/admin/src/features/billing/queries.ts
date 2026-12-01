@@ -1,0 +1,331 @@
+import { keepPreviousData, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { z } from "zod";
+
+import { api } from "@/api/client";
+import { call } from "@/api/errors";
+import {
+  listBillingIssuesMeta,
+  listBillingNotificationsMeta,
+  listBillingOrdersMeta,
+  listBillingProductsMeta,
+  listBillingPromotionsMeta,
+  listBillingRedeemBatchesMeta,
+  listBillingRefundsMeta,
+  listBillingUserAwardsMeta,
+  listBillingUserBucketsMeta,
+} from "@/api/meta.gen";
+import type { components } from "@/api/schema";
+import { dayRange } from "@/lib/format";
+
+export type Grant = components["schemas"]["BillingGrant"];
+export type Product = components["schemas"]["BillingProduct"];
+export type Listing = components["schemas"]["BillingListing"];
+export type Meter = components["schemas"]["BillingMeter"];
+export type ProductFilters = z.output<typeof listBillingProductsMeta.search>;
+
+export const billingProductsQuery = (filters: ProductFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingProductsMeta.pageSize };
+  return queryOptions({
+    queryKey: ["billing", "products", query],
+    queryFn: () => call(api.GET("/billing/products", { params: { query } })),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const billingProductQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "products", "detail", id],
+    queryFn: () => call(api.GET("/billing/products/{id}", { params: { path: { id } } })),
+  });
+
+export const billingMetersQuery = () =>
+  queryOptions({
+    queryKey: ["billing", "meters"],
+    queryFn: () => call(api.GET("/billing/meters")),
+  });
+
+export const billingMeterQuery = (code: string) =>
+  queryOptions({
+    queryKey: ["billing", "meters", "detail", code],
+    queryFn: () => call(api.GET("/billing/meters/{code}", { params: { path: { code } } })),
+  });
+
+export function useBillingMutation<V, R>(fn: (value: V) => Promise<R>, handlesErrors?: readonly string[]) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["billing"] }),
+    meta: { handlesErrors },
+  });
+}
+
+export const useSaveProduct = () =>
+  useBillingMutation(
+    ({ id, body }: { id?: string; body: components["schemas"]["BillingProductInput"] & { version?: number } }) => {
+      if (id) {
+        const version = body.version ?? 1;
+        return call(api.PATCH("/billing/products/{id}", { params: { path: { id } }, body: { ...body, version } }));
+      }
+      const { version: _, ...create } = body;
+      return call(api.POST("/billing/products", { body: create }));
+    },
+    ["product_conflict"],
+  );
+
+export const useSaveListing = () =>
+  useBillingMutation(
+    ({
+      id,
+      productId,
+      body,
+    }: {
+      id?: string;
+      productId: string;
+      body: components["schemas"]["BillingListingInput"] & { version?: number };
+    }) => {
+      if (id) {
+        const version = body.version ?? 1;
+        return call(api.PATCH("/billing/listings/{id}", { params: { path: { id } }, body: { ...body, version } }));
+      }
+      const { version: _, ...create } = body;
+      return call(api.POST("/billing/products/{id}/listings", { params: { path: { id: productId } }, body: create }));
+    },
+    ["listing_conflict"],
+  );
+
+export const useSaveMeter = () =>
+  useBillingMutation(
+    ({ code, body }: { code?: string; body: components["schemas"]["BillingMeterCreateRequest"] & { version: number } }) => {
+      if (code) return call(api.PATCH("/billing/meters/{code}", { params: { path: { code } }, body }));
+      const { version: _, ...create } = body;
+      return call(api.POST("/billing/meters", { body: create }));
+    },
+    ["meter_conflict"],
+  );
+
+export const useCreateRate = (code: string) =>
+  useBillingMutation((body: components["schemas"]["BillingRateCreateRequest"]) =>
+    call(api.POST("/billing/meters/{code}/rates", { params: { path: { code } }, body })),
+  );
+
+export type Order = components["schemas"]["BillingOrder"];
+export type Refund = components["schemas"]["BillingRefund"];
+export type Issue = components["schemas"]["BillingIssue"];
+export type Notification = components["schemas"]["BillingNotification"];
+export type OrderFilters = z.output<typeof listBillingOrdersMeta.search>;
+export type RefundFilters = z.output<typeof listBillingRefundsMeta.search>;
+export type IssueFilters = z.output<typeof listBillingIssuesMeta.search>;
+export type NotificationFilters = z.output<typeof listBillingNotificationsMeta.search>;
+
+export const billingOrdersQuery = (filters: OrderFilters) => {
+  const { created_at_from, created_at_to, ...rest } = filters;
+  const range = dayRange(created_at_from, created_at_to);
+  const query = {
+    ...rest,
+    created_at_from: range.from,
+    created_at_to: range.to,
+    page: filters.page ?? 1,
+    size: listBillingOrdersMeta.pageSize,
+  };
+  return queryOptions({
+    queryKey: ["billing", "orders", query],
+    queryFn: () => call(api.GET("/billing/orders", { params: { query } })),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const billingOrderQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "orders", "detail", id],
+    queryFn: () => call(api.GET("/billing/orders/{id}", { params: { path: { id } } })),
+  });
+
+export const billingRefundsQuery = (filters: RefundFilters) => {
+  const { created_at_from, created_at_to, ...rest } = filters;
+  const range = dayRange(created_at_from, created_at_to);
+  const query = {
+    ...rest,
+    created_at_from: range.from,
+    created_at_to: range.to,
+    page: filters.page ?? 1,
+    size: listBillingRefundsMeta.pageSize,
+  };
+  return queryOptions({
+    queryKey: ["billing", "refunds", query],
+    queryFn: () => call(api.GET("/billing/refunds", { params: { query } })),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const billingRefundQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "refunds", "detail", id],
+    queryFn: () => call(api.GET("/billing/refunds/{id}", { params: { path: { id } } })),
+  });
+
+export const billingIssuesQuery = (filters: IssueFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingIssuesMeta.pageSize };
+  return queryOptions({
+    queryKey: ["billing", "issues", query],
+    queryFn: () => call(api.GET("/billing/issues", { params: { query } })),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const billingNotificationsQuery = (filters: NotificationFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingNotificationsMeta.pageSize };
+  return queryOptions({
+    queryKey: ["billing", "notifications", query],
+    queryFn: () => call(api.GET("/billing/notifications", { params: { query } })),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const billingNotificationQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "notifications", "detail", id],
+    queryFn: () => call(api.GET("/billing/notifications/{id}", { params: { path: { id } } })),
+  });
+
+export const useSyncOrder = () =>
+  useBillingMutation((id: string) => call(api.POST("/billing/orders/{id}/sync", { params: { path: { id } } })));
+
+export const useCreateRefund = () =>
+  useBillingMutation(({ id, key, body }: { id: string; key: string; body: components["schemas"]["BillingRefundCreateRequest"] }) =>
+    call(api.POST("/billing/orders/{id}/refunds", { params: { path: { id }, header: { "Idempotency-Key": key } }, body })),
+  );
+
+export const useSyncRefund = () =>
+  useBillingMutation((id: string) => call(api.POST("/billing/refunds/{id}/sync", { params: { path: { id } } })));
+
+export const useResolveIssue = () =>
+  useBillingMutation(({ id, resolution }: { id: string; resolution: string }) =>
+    call(api.POST("/billing/issues/{id}/resolve", { params: { path: { id } }, body: { resolution } })),
+  );
+
+export const useRetryNotification = () =>
+  useBillingMutation((id: string) => call(api.POST("/billing/notifications/{id}/retry", { params: { path: { id } } })));
+
+export type Award = components["schemas"]["BillingAward"];
+export type Bucket = components["schemas"]["BillingBucket"];
+export type BucketFilters = z.output<typeof listBillingUserBucketsMeta.search>;
+export type AwardFilters = z.output<typeof listBillingUserAwardsMeta.search>;
+
+export const billingUserEntitlementsQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "users", id, "entitlements"],
+    queryFn: () => call(api.GET("/billing/users/{id}/entitlements", { params: { path: { id } } })),
+  });
+
+export const billingUserQuotaQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "users", id, "quota"],
+    queryFn: () => call(api.GET("/billing/users/{id}/quota", { params: { path: { id } } })),
+  });
+
+export const billingUserBucketsQuery = (id: string, filters: BucketFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingUserBucketsMeta.pageSize };
+  return queryOptions({
+    queryKey: ["billing", "users", id, "buckets", query],
+    queryFn: () => call(api.GET("/billing/users/{id}/buckets", { params: { path: { id }, query } })),
+  });
+};
+
+export const billingUserAwardsQuery = (id: string, filters: AwardFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingUserAwardsMeta.pageSize };
+  return queryOptions({
+    queryKey: ["billing", "users", id, "awards", query],
+    queryFn: () => call(api.GET("/billing/users/{id}/awards", { params: { path: { id }, query } })),
+  });
+};
+
+export const billingUserUsagesQuery = (id: string, cursor?: string) =>
+  queryOptions({
+    queryKey: ["billing", "users", id, "usages", cursor],
+    queryFn: () => call(api.GET("/billing/users/{id}/usages", { params: { path: { id }, query: { cursor, limit: 20 } } })),
+  });
+
+export const useCreateAward = () =>
+  useBillingMutation(({ key, body }: { key: string; body: components["schemas"]["BillingAwardCreateRequest"] }) =>
+    call(api.POST("/billing/awards", { params: { header: { "Idempotency-Key": key } }, body })),
+  );
+
+export const useRevokeAward = () =>
+  useBillingMutation(({ id, reason }: { id: string; reason: string }) =>
+    call(api.POST("/billing/awards/{id}/revoke", { params: { path: { id } }, body: { reason } })),
+  );
+
+export const useRevokeBucket = () =>
+  useBillingMutation(({ id, reason }: { id: string; reason: string }) =>
+    call(api.POST("/billing/buckets/{id}/revoke", { params: { path: { id } }, body: { reason } })),
+  );
+
+export type Promotion = components["schemas"]["BillingPromotion"];
+export type PromotionFilters = z.output<typeof listBillingPromotionsMeta.search>;
+export type RedeemBatchDetail = components["schemas"]["BillingRedeemBatchDetail"];
+export type RedeemBatchCreateResponse = components["schemas"]["BillingRedeemBatchCreateResponse"];
+export type RedeemCode = components["schemas"]["BillingRedeemCode"];
+export type RedeemBatchFilters = z.output<typeof listBillingRedeemBatchesMeta.search>;
+
+export const billingPromotionsQuery = (filters: PromotionFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingPromotionsMeta.pageSize };
+  return queryOptions({
+    queryKey: ["billing", "promotions", query],
+    queryFn: () => call(api.GET("/billing/promotions", { params: { query } })),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const billingPromotionQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "promotions", "detail", id],
+    queryFn: () => call(api.GET("/billing/promotions/{id}", { params: { path: { id } } })),
+  });
+
+export const useSavePromotion = () =>
+  useBillingMutation(
+    ({ id, body }: { id?: string; body: components["schemas"]["BillingPromotionInput"] & { version?: number } }) => {
+      if (id) {
+        const version = body.version ?? 1;
+        return call(api.PATCH("/billing/promotions/{id}", { params: { path: { id } }, body: { ...body, version } }));
+      }
+      const { version: _, ...create } = body;
+      return call(api.POST("/billing/promotions", { body: create }));
+    },
+    ["promotion_conflict"],
+  );
+
+export const billingRedeemBatchesQuery = (filters: RedeemBatchFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingRedeemBatchesMeta.pageSize };
+  return queryOptions({
+    queryKey: ["billing", "redeem", query],
+    queryFn: () => call(api.GET("/billing/redeem-batches", { params: { query } })),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const billingRedeemBatchQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "redeem", "detail", id],
+    queryFn: () => call(api.GET("/billing/redeem-batches/{id}", { params: { path: { id } } })),
+  });
+
+export const useCreateRedeemBatch = () =>
+  useBillingMutation(({ key, body }: { key: string; body: components["schemas"]["BillingRedeemBatchCreateRequest"] }) =>
+    call(api.POST("/billing/redeem-batches", { params: { header: { "Idempotency-Key": key } }, body })),
+  );
+
+export const useVoidRedeemBatch = () =>
+  useBillingMutation(({ id, body }: { id: string; body: components["schemas"]["BillingRedeemVoidRequest"] }) =>
+    call(api.POST("/billing/redeem-batches/{id}/void", { params: { path: { id } }, body })),
+  );
+
+export const useLookupRedeemCode = () =>
+  useBillingMutation((body: components["schemas"]["BillingRedeemLookupRequest"]) =>
+    call(api.POST("/billing/redeem-codes/lookup", { body })),
+  );
+
+export const useVoidRedeemCode = () =>
+  useBillingMutation(({ hash, body }: { hash: string; body: components["schemas"]["BillingRedeemVoidRequest"] }) =>
+    call(api.POST("/billing/redeem-codes/{hash}/void", { params: { path: { hash } }, body })),
+  );

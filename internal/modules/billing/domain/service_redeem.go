@@ -2,9 +2,14 @@ package domain
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
+
+	"app.local/internal/kit/page"
 )
 
 // RedeemBatchInput 是新建一批兑换码的参数（后台）。
@@ -21,6 +26,23 @@ type RedeemBatchInput struct {
 	SettlePriceCents int64
 	SettleCurrency   string
 	StaffID          string
+	IdempotencyKey   string
+}
+
+type RedeemBatchFilter struct {
+	Status []RedeemBatchStatus
+}
+
+type RedeemBatchStats struct {
+	Redeemed int
+	Voided   int
+	Unused   int
+	Revoked  int
+}
+
+type RedeemBatchDetail struct {
+	Batch *RedeemBatch
+	Stats RedeemBatchStats
 }
 
 // CreateRedeemBatch 新建一批兑换码（后台），返回批次和全部码的明文。明文只在这里出现一次，由后台导出给员工，库里只存哈希。
@@ -32,7 +54,13 @@ func (s *Service) CreateRedeemBatch(ctx context.Context, in RedeemBatchInput) (*
 		ID: newID(), Name: strings.TrimSpace(in.Name), Purpose: in.Purpose, ProductID: in.ProductID, Quantity: in.Quantity,
 		CodeCount: in.CodeCount, OncePerUser: in.OncePerUser, StartsAt: in.StartsAt, ExpiresAt: in.ExpiresAt,
 		SettlePriceCents: in.SettlePriceCents, SettleCurrency: strings.ToUpper(strings.TrimSpace(in.SettleCurrency)),
-		Status: RedeemBatchActive, CreatedBy: in.StaffID,
+		Status: RedeemBatchActive, CreatedBy: in.StaffID, IdempotencyKey: in.IdempotencyKey,
+	}
+	if b.IdempotencyKey != "" {
+		existing, ok, err := s.replayRedeemBatch(ctx, b)
+		if ok || err != nil {
+			return existing, nil, err
+		}
 	}
 	if err := b.validate(); err != nil {
 		return nil, nil, err
@@ -55,13 +83,50 @@ func (s *Service) CreateRedeemBatch(ctx context.Context, in RedeemBatchInput) (*
 		hashes[i] = hashRedeemCode(normalized)
 	}
 	if err := s.uow.Run(ctx, func(ctx context.Context) error { return s.redeem.CreateRedeemBatch(ctx, b, hashes) }); err != nil {
+		if errors.Is(err, ErrRedeemBatchKeyTaken) {
+			if existing, ok, replayErr := s.replayRedeemBatch(ctx, b); ok || replayErr != nil {
+				return existing, nil, replayErr
+			}
+		}
 		return nil, nil, err
 	}
 	return b, codes, nil
 }
 
+func (s *Service) replayRedeemBatch(ctx context.Context, b *RedeemBatch) (*RedeemBatch, bool, error) {
+	existing, err := s.redeem.RedeemBatchByKey(ctx, b.CreatedBy, b.IdempotencyKey)
+	if errors.Is(err, ErrRedeemBatchNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if existing.Name != b.Name || existing.Purpose != b.Purpose || existing.ProductID != b.ProductID || existing.Quantity != b.Quantity ||
+		existing.CodeCount != b.CodeCount || existing.OncePerUser != b.OncePerUser || !reflect.DeepEqual(existing.StartsAt, b.StartsAt) ||
+		!reflect.DeepEqual(existing.ExpiresAt, b.ExpiresAt) || existing.SettlePriceCents != b.SettlePriceCents || existing.SettleCurrency != b.SettleCurrency {
+		return nil, false, ErrIdempotencyKeyReused
+	}
+	return existing, true, nil
+}
+
 func (s *Service) GetRedeemBatch(ctx context.Context, id string) (*RedeemBatch, error) {
 	return s.redeem.GetRedeemBatch(ctx, id)
+}
+
+func (s *Service) ListRedeemBatches(ctx context.Context, f RedeemBatchFilter, p page.Request) (page.Result[*RedeemBatchDetail], error) {
+	return s.redeem.ListRedeemBatches(ctx, f, p)
+}
+
+func (s *Service) RedeemBatchDetail(ctx context.Context, id string) (*RedeemBatchDetail, error) {
+	return s.redeem.RedeemBatchDetail(ctx, id)
+}
+
+func (s *Service) LookupRedeemCode(ctx context.Context, code string) (*RedeemCode, error) {
+	normalized, ok := normalizeRedeemCode(code)
+	if !ok {
+		return nil, ErrRedeemCodeInvalid
+	}
+	return s.redeem.GetRedeemCode(ctx, hashRedeemCode(normalized))
 }
 
 // Redeem 用兑换码兑换（前台），返回产生的授予。只在配置的端可用（RedeemPlatforms）。在一个事务里：校验批次状态和有效期、
@@ -126,7 +191,7 @@ func (s *Service) Redeem(ctx context.Context, userID, code string, client Client
 // VoidRedeemBatch 作废一批兑换码（后台）：没兑换的码立即失效；revoke 为 true 时已兑换的码产生的授予一并收回。
 func (s *Service) VoidRedeemBatch(ctx context.Context, id string, revoke bool, staffID, reason string) error {
 	return s.uow.Run(ctx, func(ctx context.Context) error {
-		if err := s.redeem.VoidRedeemBatch(ctx, id); err != nil {
+		if err := s.redeem.VoidRedeemBatch(ctx, id, staffID, strings.TrimSpace(reason)); err != nil {
 			return err
 		}
 		if !revoke {
@@ -137,7 +202,7 @@ func (s *Service) VoidRedeemBatch(ctx context.Context, id string, revoke bool, s
 			return err
 		}
 		for _, awardID := range ids {
-			if err := s.revokeAwardByID(ctx, awardID, staffID, reason); err != nil {
+			if err := s.publisher.EnqueueAwardRevoke(ctx, awardID, id, staffID, strings.TrimSpace(reason)); err != nil {
 				return err
 			}
 		}
@@ -145,18 +210,38 @@ func (s *Service) VoidRedeemBatch(ctx context.Context, id string, revoke bool, s
 	})
 }
 
-// VoidRedeemCode 作废一个兑换码（后台，员工输入码的明文）：没兑换的立即失效；已兑换的、revoke 为 true 时收回它产生的授予。
+// VoidRedeemCode 保留给已知明文的调用方；后台 HTTP 使用 VoidRedeemCodeByHash，避免操作日志记录明文。
 func (s *Service) VoidRedeemCode(ctx context.Context, code string, revoke bool, staffID, reason string) error {
 	normalized, ok := normalizeRedeemCode(code)
 	if !ok {
 		return ErrRedeemCodeInvalid
 	}
+	return s.VoidRedeemCodeByHash(ctx, hashRedeemCode(normalized), revoke, staffID, reason)
+}
+
+func (s *Service) VoidRedeemCodeByHash(ctx context.Context, hash string, revoke bool, staffID, reason string) error {
+	hash = strings.ToLower(strings.TrimSpace(hash))
+	decoded, err := hex.DecodeString(hash)
+	if err != nil || len(decoded) != 32 {
+		return ErrRedeemCodeInvalid
+	}
 	return s.uow.Run(ctx, func(ctx context.Context) error {
-		c, err := s.redeem.VoidRedeemCode(ctx, hashRedeemCode(normalized))
+		c, err := s.redeem.VoidRedeemCode(ctx, hash, staffID, strings.TrimSpace(reason))
 		if err != nil || !revoke || c.AwardID == "" {
 			return err
 		}
 		return s.revokeAwardByID(ctx, c.AwardID, staffID, reason)
+	})
+}
+
+// RevokeAwardFromBatch 是批次作废后的单授予任务；重复执行时已经收回的直接成功。
+func (s *Service) RevokeAwardFromBatch(ctx context.Context, awardID, batchID, staffID, reason string) error {
+	return s.uow.Run(ctx, func(ctx context.Context) error {
+		a, err := s.awards.LockAward(ctx, awardID)
+		if err != nil || a.RevokedAt != nil {
+			return err
+		}
+		return s.revokeAwardWithCause(ctx, a, staffID, strings.TrimSpace(reason), "redeem_batch_void", batchID)
 	})
 }
 

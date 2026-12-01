@@ -158,13 +158,13 @@ internal/
     buildinfo/             构建版本（process 的 service_version）
     healthcheck/           二进制自带的探活子命令
     cli/                   api 子命令的查找与执行（命令由模块提供）
-  modules/                 业务模块，每个目录自带 domain/postgres/httpapi[/events/jobs]、
+  modules/                 业务模块，每个目录自带 domain/postgres/httpapi[/adminapi/events/jobs]、
                            migrations + module.go
     user/                  前台用户：登录（微信四个入口）、会话、重新验证、注销（发布
                            user_deleted 事件），后台的用户管理，提供前台鉴权中间件
     staff/                 后台员工：账号、会话、角色权限、操作日志，提供后台鉴权
     billing/               计费：商品目录、订单、档位与功能开关、额度账本（周期发放、按量计价扣减、欠额），
-                           消费入站的用量事件、发布权益变化
+                           消费入站的用量事件、发布权益变化，完整的运营后台接口和页面
   archtest/                架构测试：依赖方向、表归属、接入包的写入口、出站 HTTP 只经 httpclient
   config/                  配置加载
 api/openapi.yaml           前台接口唯一真相源，operation 用 tag 归属到模块
@@ -219,9 +219,9 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 | river 队列、事务内入队、幂等消费、永久失败收口 | 已实现 |
 | 后台接入面（独立 server、`api/admin.yaml`、`adminapi/` 约定） | 已实现 |
 | 后台员工：账号、服务端会话、登录退避、角色与权限码、操作日志、CLI 创建管理员 | 已实现（`staff` 模块） |
-| 后台前端：登录、强制改密、员工、角色、操作日志、个人设置，嵌入二进制 | 已实现（`web/admin/`）；TOTP、文件上传、任务面板等未实现，按需扩展 |
+| 后台前端：登录、强制改密、员工、角色、操作日志、个人设置、计费运营，嵌入二进制 | 已实现（`web/admin/`）；TOTP、文件上传、任务面板等未实现，按需扩展 |
 | 定时任务、模块子命令 | 已实现（模块的 `PeriodicJobs()` / `Commands()`），staff 是第一个使用者 |
-| 计费：商品与上架项、订单（幂等、入账即发放、查单与关单、渠道通知收件箱）、档位与功能开关、额度账本、计量计价、权益变化事件、月卡升级补差价、退款与权益收回、待处理记录、不经支付的授予与免费试用、兑换码、优惠与优惠码、注销前确认放弃充值余额 | 核心已实现（`billing` 模块）；支付渠道已接微信支付、支付宝（含退款）；订阅、后台未实现 |
+| 计费：商品与上架项、订单（幂等、入账即发放、查单与关单、渠道通知收件箱）、档位与功能开关、额度账本、计量计价、权益变化事件、月卡升级补差价、退款与权益收回、待处理记录、不经支付的授予与免费试用、兑换码、优惠与优惠码、注销前确认放弃充值余额、运营后台 | 已实现（`billing` 模块）；支付渠道已接微信支付、支付宝（含退款）；订阅未实现 |
 | 集成测试（Repository 契约、dbtx、入队） | 已实现，需要 Docker |
 | 日志、Prometheus 指标、OpenTelemetry tracing（trace_id 贯穿网关、日志、trace，HTTP/SQL/Redis/微信/river 插桩）、健康检查 | 已实现；连接池、队列积压指标未接入 |
 | Docker 镜像、compose、CI、提交钩子、dependabot | 已实现；镜像漏洞扫描（trivy）未接入 |

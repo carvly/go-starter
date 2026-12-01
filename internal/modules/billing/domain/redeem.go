@@ -54,6 +54,9 @@ type RedeemBatch struct {
 	SettleCurrency   string
 	Status           RedeemBatchStatus
 	CreatedBy        string
+	IdempotencyKey   string
+	VoidedBy         string
+	VoidReason       string
 	CreatedAt        time.Time
 }
 
@@ -79,7 +82,9 @@ type RedeemCode struct {
 	RedeemedBy string
 	RedeemedAt *time.Time
 	// AwardID 是兑换产生的授予。
-	AwardID string
+	AwardID    string
+	VoidedBy   string
+	VoidReason string
 }
 
 // 兑换码的写法：16 位 Crockford Base32，分 4 组（XXXX-XXXX-XXXX-XXXX），约 80 位熵。

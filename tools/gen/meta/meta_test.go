@@ -144,7 +144,7 @@ components:
           title: 状态
     ThingRequest:
       type: object
-      required: [name, price_cents, secret, version, due]
+      required: [name, price_cents, secret, version, due, ids]
       properties:
         name: { title: 名称, type: string, maxLength: 20 }
         price_cents: { title: 价格, type: integer, minimum: 1, x-field: money }
@@ -154,6 +154,13 @@ components:
         version: { title: 版本号, type: integer }
         due: { title: 截止日期, type: string, format: date }
         at: { title: 时间, type: string, format: date-time }
+        ids: { title: 用户 ID, type: array, items: { type: string, format: uuid } }
+        names:
+          title: 名称列表
+          type: array
+          minItems: 1
+          maxItems: 3
+          items: { type: string, minLength: 2, maxLength: 5 }
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -170,6 +177,8 @@ components:
 		`status: enumInput(statusMeta.values, { title: "状态" })`,
 		`due: dateInput({ title: "截止日期", required: true })`,
 		`at: dateTimeInput({ title: "时间" })`,
+		`ids: z.array(uuidInput({ title: "用户 ID", required: true }))`,
+		`names: z.array(textInput({ title: "名称列表", required: true, min: 2, max: 5 })).min(1).max(3).optional()`,
 		`sort: enumSearch(["name", "-name"])`,
 		`flag: boolSearch`,
 		`version: z.number().int()`,
@@ -185,6 +194,67 @@ components:
 	}
 	if strings.Contains(out, "size:") {
 		t.Errorf("每页条数不应该进 URL：\n%s", out)
+	}
+}
+
+func TestGenerate_NestedForms(t *testing.T) {
+	out, err := generate(t, `
+openapi: 3.2.0
+paths:
+  /things:
+    post:
+      operationId: createThing
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ThingRequest"
+components:
+  schemas:
+    Rule:
+      type: object
+      required: [name, currency]
+      properties:
+        name: { title: 规则名, type: string }
+        currency: { title: 币种, type: string, format: currency }
+        id: { title: 记录 ID, type: string, format: uuid }
+        limit: { title: 上限, type: integer, minimum: 1 }
+    ThingRequest:
+      type: object
+      required: [rules, optional_rules]
+      properties:
+        requirement:
+          title: 购买资格
+          type: object
+          required: [group]
+          properties:
+            group: { title: 档位组, type: string }
+        rules:
+          title: 规则
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: "#/components/schemas/Rule"
+        optional_rules:
+          title: 可选规则
+          type: array
+          items:
+            type: object
+            properties:
+              enabled: { title: 启用, type: boolean }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`requirement: z.object({ group: textInput({ title: "档位组", required: true }), }).optional()`,
+		`rules: z.array(z.object({ name: textInput({ title: "规则名", required: true }), currency: currencyInput({ title: "币种", required: true }), id: uuidInput({ title: "记录 ID" }), limit: intInput({ title: "上限", min: 1 }), })).min(1).max(3)`,
+		`optional_rules: z.array(z.object({ enabled: z.boolean(), }))`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("输出里没有 %q：\n%s", want, out)
+		}
 	}
 }
 
@@ -210,13 +280,13 @@ components:
     ThingRequest:
       type: object
       properties:
-        due: { title: 截止时间, type: object }
+        due: { title: 截止时间, type: number }
 `)
 	if err == nil {
 		t.Fatal("want error")
 	}
 	for _, want := range []string{
-		"ThingRequest.properties.due：表单校验不支持 type: object、format: ",
+		"ThingRequest.properties.due：表单校验不支持 type: number、format: ",
 		"paths./things.get.parameters.n：列表的查询参数不支持 type: integer",
 	} {
 		if !strings.Contains(err.Error(), want) {

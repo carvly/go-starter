@@ -11,6 +11,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/riverqueue/river"
 
+	"app.local/internal/modules/billing/adminapi"
 	"app.local/internal/modules/billing/channel"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/modules/billing/httpapi"
@@ -84,6 +85,11 @@ func (m *Module) RegisterHTTP(g *echo.Group) {
 	})
 }
 
+// RegisterAdminHTTP 挂载 api/admin.yaml 中 tag=billing 的全部操作。
+func (m *Module) RegisterAdminHTTP(g *echo.Group) {
+	adminapi.Register(g, adminapi.NewHandler(m.Service))
+}
+
 // 兑换码的限流：码约 80 位熵，限流挡的是批量试码和撞库，正常用户一分钟内不会兑换几次。
 const (
 	redeemPerUserPerMinute = 5
@@ -95,7 +101,7 @@ func redeemRate(perMinute int) ratelimit.Limit {
 }
 
 // RegisterJobs 注册 river worker：用量扣减（入站事件）、权益变化的编排（逐个调用登记的监听方）、渠道通知的处理、查单、
-// 退款、定时任务。
+// 退款、批次授予收回、定时任务。
 func (m *Module) RegisterJobs(workers *queue.Workers) {
 	queue.AddWorker(workers, jobs.NewUsageRecordedWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewEntitlementChangedWorker(m.listeners))
@@ -103,6 +109,7 @@ func (m *Module) RegisterJobs(workers *queue.Workers) {
 	queue.AddWorker(workers, jobs.NewOrderSyncWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewOrderSweepWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewRefundWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewAwardRevokeWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewRefundSweepWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewAllowanceWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewEntitlementSweepWorker(m.Service))

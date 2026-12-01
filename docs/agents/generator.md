@@ -207,7 +207,12 @@ go run ./tools/gen meta <admin.yaml> <meta.gen.ts>   # 从后台 spec 生成前�
 | `datetime` | `TIMESTAMPTZ` | `time.Time` | `string/date-time` | — | `dateTimeInput` |
 
 可空时 Go 类型是指针，spec 里不在 `required` 中。required 的字符串只写 `NOT NULL`，不加
-`DEFAULT ''`（database.md：漏写时应当报错）。
+`DEFAULT ''`（database.md：漏写时应当报错）。可选指针的数值校验要写 `omitempty,gte=...`，否则未填时也会被范围标签拒绝。
+
+手写后台 spec 的请求体还可以用标量数组、嵌套对象和对象数组：标量数组的元素复用对应标量规则（元素必填，
+整个数组仍可选），meta 递归生成 zod，数组保留 `minItems` / `maxItems`，前端用 `ArrayField` 增删和排序。
+`format: uuid`、`format: currency` 分别对应 `uuidInput`、`currencyInput`；
+金额对象数组由接入层转成 domain 需要的 map，不在 spec 里用 map 表达表单。
 
 ### 后台接入面 `admin`
 
@@ -220,7 +225,7 @@ go run ./tools/gen meta <admin.yaml> <meta.gen.ts>   # 从后台 spec 生成前�
 | `list.sort` | 可排序的字段：`string`、`int`、`money`、`date`、`datetime`、两个系统时间；`created_at` 总是可以排序 |
 | `list.default_sort` | 默认排序，倒序写 `-<字段>`；不写时是 `-created_at` |
 | `actions` | 业务动作 |
-| `nav` | 侧边栏菜单项：`icon`（lucide-react 的图标名，默认 `Table`）、`group`（默认 `业务`）、`order`（默认 100） |
+| `nav` | 侧边栏菜单项：`icon`（lucide-react 的图标名，默认 `Table`）、`group`（默认 `业务`）、`section`（可选的二级折叠目录）、`order`（默认 100） |
 
 列表用 `platformpg.ListPage`：只放有值的条件，排序后总是再按 `id` 排，总数最多数到 10000。
 

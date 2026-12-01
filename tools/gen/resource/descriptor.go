@@ -51,9 +51,10 @@ type Admin struct {
 }
 
 type AdminNav struct {
-	Group string `yaml:"group" desc:"侧边栏分组，不写时是 业务"`
-	Icon  string `yaml:"icon" desc:"lucide-react 的图标名（PascalCase，如 Users），不写时是 Table"`
-	Order *int64 `yaml:"order" desc:"同组内的顺序，小的在前；不写时是 100（排在手写页面之后）"`
+	Group   string `yaml:"group" desc:"侧边栏分组，不写时是 业务"`
+	Section string `yaml:"section" desc:"组内的二级目录，不写则直接显示在分组下"`
+	Icon    string `yaml:"icon" desc:"lucide-react 的图标名（PascalCase，如 Users），不写时是 Table"`
+	Order   *int64 `yaml:"order" desc:"同组或同目录内的顺序，小的在前；不写时是 100（排在手写页面之后）"`
 }
 
 type AdminList struct {

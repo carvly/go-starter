@@ -25,9 +25,11 @@ type Bucket struct {
 	ExpiresAt *time.Time
 	// FrozenAt 在订阅暂停扣款时置位：冻结前发生的用量仍可从中扣。
 	FrozenAt *time.Time
-	// RevokedAt 在退款收回时置位。
-	RevokedAt *time.Time
-	CreatedAt time.Time
+	// RevokedAt 在退款收回或员工回收时置位。
+	RevokedAt    *time.Time
+	RevokedBy    string
+	RevokeReason string
+	CreatedAt    time.Time
 }
 
 // usableAt 报告发生在 t 的用量能不能从这个桶扣：按用量发生的时刻选桶，不按处理时刻。

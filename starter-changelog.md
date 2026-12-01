@@ -3,6 +3,46 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.7.0 — 2026-12-01
+
+billing 补齐运营后台接口和页面：商品、上架项、计量项与费率、订单、退款、待处理、渠道通知、用户权益、授予、优惠和兑换码。
+新增逐动作收回记录、授予与批次幂等、按哈希作废单码，以及批次作废后的异步逐个收回。后台表单工具支持嵌套对象和对象数组。
+没有线上数据，初始迁移直接到目标形态，不提供兼容层。
+
+### 破坏性变更
+
+- billing 初始建表迁移新增 `reclaim_logs`，并调整计量项版本、额度桶回收人、授予和兑换批次的幂等键、作废信息与查询索引。
+  已执行过旧版初始迁移的数据库不会自动得到这些结构，需要按下面的升级说明重建本地库。
+
+### 新增
+
+- `api/admin.yaml` 的 `billing` tag 与 `internal/modules/billing/adminapi/`：按资源拆分权限码，所有后台列表和详情只读不加锁；
+  订单详情聚合发放、退款、升级依赖、通知、待处理和收回记录。
+- 后台页面覆盖商品发布、退款、待处理重开、通知重试、用户权益与回收桶、授予与收回、优惠、兑换码和批次进度；
+  商品、上架项和优惠使用嵌套表单与乐观锁编辑。
+- 退款区分用户可见 `reason` 和内部 `note`；订单与退款同步只入队，关单后已付也能同步入账；失败和卡住的通知可重试。
+- `reclaim_logs` 记录每次时段截断 / 删除 / 前移、计划结束 / 删除、桶扣减 / 作废；部分退款再全额退款各有独立记录。
+- 授予按 `(员工, Idempotency-Key)` 去重。兑换批次重放不再返回明文，响应标记 `codes_unavailable`；CSV 只在浏览器生成一次。
+- 批次作废通过 `billing_award_revoke` 每个任务收回一个授予；查码只返回哈希，单码按哈希作废。
+- `tools/gen/meta` 与后台 `ArrayField` 支持嵌套对象、对象数组、行数约束、UUID 和币种输入。
+- `make run-local` 一键构建并启动本地完整服务，复用 Postgres 数据卷；首次创建管理员时输出临时密码，重复启动不修改已有密码。
+- 后台侧边栏支持按路由 `nav.section` 收拢二级目录，生成器用 `admin.nav.section` 声明；业务菜单按用户管理、计费管理分组。
+
+### 升级说明
+
+#### 合并前
+
+- 不需要 billing 的项目继续在 `starter-removed.yaml` 的 `removed_modules` 里保留 `billing`；`module.yaml` 会把后台 feature、
+  路由和 E2E 一并删除。新增 `reclaim_logs` 与项目已有表同名时，先改名或删除 billing，不要直接执行迁移。
+- 项目改过 `api/admin.yaml` 时，合并保留自己的操作，并把 billing 的 paths、schemas 和 tag 一起合入；不要把整个文件替换成目标版本。
+
+#### 合并后迁移前
+
+- 已执行过旧版 billing 初始迁移的本地开发库，先备份需要保留的数据，再删卷重建（`docker compose down -v`），
+  让初始迁移从空库执行；只删数据卷会清空其中的全部本地数据。不要直接对已有重要数据的环境执行这一步。
+- 有自定义后台页面或表单时，运行 `go generate ./...` 和 `cd web/admin && pnpm gen:api && pnpm gen:routes`，再运行
+  `go test ./...`、`make check-modules` 和 `cd web/admin && pnpm typecheck && pnpm test && pnpm build`。
+
 ## v0.6.0 — 2026-11-30
 
 billing 增加月卡升级补差价、退款与权益收回、授予与免费试用、兑换码、优惠与优惠码，微信支付和支付宝都支持退款；

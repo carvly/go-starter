@@ -56,9 +56,12 @@ spec 一致，并检查 spec 符合下面依赖的约定（见 [http.md](http.md
   `.refine()`（如增减量不能为 0、两次输入的新密码一致），不改生成的文件。
 - `search` 里每页条数和 cursor 不进 URL；时间范围（`date-time` 的查询参数）在 URL 里是日期，
   请求前用 `dayRange` 换算。
-- 生成器只支持 spec 里实际用到的写法，遇到不支持的（如请求体里的日期字段）报错，在
-  `tools/gen/meta` 里补上对应的规则和测试，以及 `src/lib/field-schemas.ts`、`src/lib/search.ts`
-  里的零件。
+- 请求体支持标量、标量数组、嵌套对象和对象数组。标量数组的元素复用对应标量规则：元素必填，整个数组仍可按
+  spec 设为可选；对象递归生成 `z.object`，对象数组生成 `z.array(z.object(...))` 并保留 `minItems` / `maxItems`。
+  表单用 `<f.ArrayField>` 增删和上下移动行，子字段名写成 `grants[0].type`；
+  `format: uuid` 和 `format: currency` 分别用 `uuidInput`、`currencyInput`。不用 `oneOf` / `discriminator` 或 map
+  表达后台表单；遇到其它不支持的写法时生成器报错，在 `tools/gen/meta` 补规则和测试，以及
+  `src/lib/field-schemas.ts`、`src/lib/search.ts` 里的零件。
 
 ## 本地开发
 
@@ -143,6 +146,9 @@ web/admin/src/
 - 侧边栏从路由树收集带 `nav` 的路由，按当前员工的权限过滤、按 `group` / `order` 排列（分组的
   先后固定为常用、业务、系统，见 `permissions.ts` 的 `groupOrder`）
   （`src/lib/permissions.ts` 的 `visibleNav`）。新增页面只在路由上写 `nav`，不改共享的菜单数据。
+  可选的 `section` 把同组页面收进二级折叠目录，目录按其中第一项的 `order` 排列；当前页面所在目录默认展开，
+  手动折叠状态在页面跳转后保留；侧边栏收起成图标栏时，点击目录图标会先展开侧边栏和该目录。
+  首页仍展示全部有权限的页面入口。
 - 当前员工和权限码只来自 `meQuery`、`permissionsQuery`（`src/lib/session.ts`，后台外壳的会话契约），不用
   全局状态库。登录时清空全部缓存，换身份不会看到上一个人的数据。
 - 员工和角色之间的引导：员工列表的"角色"列和顶部提示标出没有角色的启用员工（`needsRole`，
@@ -253,6 +259,15 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | `/audit-logs` | superadmin | 操作日志，按员工和日期筛选 |
 | `/users`、`/users/$id` | user:read | 前台用户（生成器生成，见 [generator.md](generator.md) 的"后台页面"）：按昵称搜索、按状态和注册日期筛选；详情里停用（user:disable，同时吊销对方的全部会话）、启用（user:enable）；详情里还有生成后手写加的登录方式列表、登录会话列表（user:read）和踢下线（user:kick，吊销指定会话） |
 | `/settings` | 登录 | 个人设置：修改密码、登录设备，从用户菜单进入。登录设备是最近 50 次登录的历史，含已退出、已过期的（不认识的登录即使已失效也值得看到）；状态用接口返回的 `status`（空闲超时只有服务端知道），设备名由 `src/lib/user-agent.ts` 从 User-Agent 换算，只用于展示 |
+| `/billing/orders`、`/billing/orders/$id` | billing_order:read | 订单筛选、发放 / 退款 / 升级 / 通知 / 待处理 / 收回详情；`billing_order:operate` 同步，`billing_refund:write` 退款 |
+| `/billing/refunds`、`/billing/refunds/$id` | billing_refund:read | 退款列表、渠道结果同步和逐笔收回记录 |
+| `/billing/issues` | billing_issue:read | 待处理筛选、卡住通知入口；`billing_issue:write` 处理 |
+| `/billing/users`、`/billing/users/$id` | billing_quota:read | 按用户 ID 查看全部权益、额度、用量、授予和收回；`billing_grant:write` 发放 / 收回，`billing_quota:write` 回收桶 |
+| `/billing/products`、`/billing/products/$id` | billing_catalog:read | 商品与上架项；`billing_catalog:write` 新建、编辑、发布 |
+| `/billing/meters`、`/billing/meters/$code` | billing_meter:read | 计量项和只追加的费率；`billing_meter:write` 新建、编辑 |
+| `/billing/promotions`、`/billing/promotions/$id` | billing_promotion:read | 优惠筛选、嵌套减价 / 赠送 / 条件；`billing_promotion:write` 新建、编辑、停用 |
+| `/billing/redeem`、`/billing/redeem/$id` | billing_redeem:read | 兑换码批次、一次性 CSV、查码、作废与收回进度；`billing_redeem:write` 新建、作废 |
+| `/billing/notifications`、`/billing/notifications/$id` | billing_notification:read | 渠道通知收件箱与卡住筛选；`billing_order:operate` 重试 |
 
 ## shadcn/ui
 
@@ -278,8 +293,9 @@ oxlint、oxfmt、knip 都忽略这些文件。主题改 `src/index.css` 里的 C
   对话框的交互），文件放在被测代码旁边（`*.test.ts(x)`）。happy-dom 不做布局，宽度、溢出这类
   问题放进 e2e；
 - `pnpm e2e`：Playwright（只用 Chromium）跑在真实后端上，访问嵌入了前端的后台 server，不经
-  Vite。只覆盖关键路径（`e2e/admin.spec.ts`）：首次登录强制改密、超级管理员新建员工、普通员工
-  看不到"系统"菜单、打开员工页被带到无权限页、直接调接口 403，以及窄屏上宽表格不把整页撑宽。
+  Vite。`e2e/admin.spec.ts` 覆盖首次登录强制改密、员工创建与权限、窄屏宽表格；`e2e/billing.spec.ts`
+  覆盖建商品、上架、发布、种子用户授予与收回、兑换码 CSV 和无权限菜单。两个文件各自用 compose CLI 建独立
+  超级管理员，避免共享账号；billing 的种子前台用户由测试经 `psql` 直接插入，不新增生产建号入口。
   首页也列出能进入的页面，菜单链接用 `menu(page, 名称)` 限定在侧边栏里找。测试会改掉超级管理员的
   临时密码，所以每次都要一个刚建的超级管理员（同一个库上换个用户名再建一个即可）：
 

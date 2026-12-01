@@ -22,23 +22,23 @@ func NewRefundRepository(handle *dbtx.Handle) *RefundRepository {
 	return &RefundRepository{handle: handle}
 }
 
-const refundColumns = `id, order_id, user_id, channel, amount_cents, currency, status, initiator, coalesce(staff_id::text, ''), reason,
+const refundColumns = `id, order_id, user_id, channel, amount_cents, currency, status, initiator, coalesce(staff_id::text, ''), reason, note,
 	idempotency_key, channel_refund_id, failure, succeeded_at, created_at, updated_at`
 
 func scanRefund(row pgx.CollectableRow) (*domain.Refund, error) {
 	var v domain.Refund
 	err := row.Scan(&v.ID, &v.OrderID, &v.UserID, &v.Channel, &v.AmountCents, &v.Currency, &v.Status, &v.Initiator, &v.StaffID, &v.Reason,
-		&v.IdempotencyKey, &v.ChannelRefundID, &v.Failure, &v.SucceededAt, &v.CreatedAt, &v.UpdatedAt)
+		&v.Note, &v.IdempotencyKey, &v.ChannelRefundID, &v.Failure, &v.SucceededAt, &v.CreatedAt, &v.UpdatedAt)
 	return &v, err
 }
 
 func (r *RefundRepository) CreateRefund(ctx context.Context, v *domain.Refund) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO refunds (id, order_id, user_id, channel, amount_cents, currency, status, initiator, staff_id, reason, idempotency_key,
+		INSERT INTO refunds (id, order_id, user_id, channel, amount_cents, currency, status, initiator, staff_id, reason, note, idempotency_key,
 			channel_refund_id, failure, succeeded_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11, $12, $13, $14, now(), now())
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11, $12, $13, $14, $15, now(), now())
 		RETURNING created_at, updated_at`,
-		v.ID, v.OrderID, v.UserID, v.Channel, v.AmountCents, v.Currency, v.Status, v.Initiator, v.StaffID, v.Reason, v.IdempotencyKey,
+		v.ID, v.OrderID, v.UserID, v.Channel, v.AmountCents, v.Currency, v.Status, v.Initiator, v.StaffID, v.Reason, v.Note, v.IdempotencyKey,
 		v.ChannelRefundID, v.Failure, v.SucceededAt).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if platformpg.UniqueViolation(err) == "uk_refunds_order_id_idempotency_key" {
 		return domain.ErrRefundKeyTaken
@@ -130,7 +130,11 @@ func (r *IssueRepository) RecordIssue(ctx context.Context, v *domain.Issue) (boo
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
 		INSERT INTO payment_issues (id, kind, dedupe_key, user_id, order_id, refund_id, notification_id, detail, status, created_at)
 		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, NULLIF($5, '')::uuid, NULLIF($6, '')::uuid, NULLIF($7, '')::uuid, $8, $9, now())
-		ON CONFLICT (dedupe_key) DO NOTHING RETURNING created_at`,
+		ON CONFLICT (dedupe_key) DO UPDATE SET
+			detail = payment_issues.detail || E'\n' || EXCLUDED.detail,
+			status = EXCLUDED.status, resolved_by = NULL, resolution = '', resolved_at = NULL
+		WHERE payment_issues.status = 'resolved'
+		RETURNING created_at`,
 		v.ID, v.Kind, v.DedupeKey, v.UserID, v.OrderID, v.RefundID, v.NotificationID, v.Detail, v.Status).Scan(&v.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -149,43 +153,12 @@ func (r *IssueRepository) ResolveIssue(ctx context.Context, id, staffID, resolut
 		return fmt.Errorf("postgres: resolve payment issue: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return domain.ErrIssueNotFound
+		var status domain.IssueStatus
+		err := r.handle.Resolve(ctx).QueryRow(ctx, `SELECT status FROM payment_issues WHERE id = $1`, id).Scan(&status)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrIssueNotFound
+		}
+		return err
 	}
 	return nil
-}
-
-func (r *IssueRepository) PageIssues(ctx context.Context, status domain.IssueStatus, cursor string, limit int) ([]*domain.Issue, string, error) {
-	limit = pageLimit(limit)
-	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)
-	if err != nil {
-		return nil, "", domain.ErrInvalidCursor
-	}
-	const cols = `id, kind, dedupe_key, coalesce(user_id::text, ''), coalesce(order_id::text, ''), coalesce(refund_id::text, ''),
-		coalesce(notification_id::text, ''), detail, status, coalesce(resolved_by::text, ''), resolution, resolved_at, created_at`
-	q := r.handle.Resolve(ctx)
-	var rows pgx.Rows
-	if hasCursor {
-		rows, err = q.Query(ctx, `SELECT `+cols+` FROM payment_issues WHERE ($1 = '' OR status = $1) AND (created_at, id) < ($2, $3)
-			ORDER BY created_at DESC, id DESC LIMIT $4`, string(status), createdAt, id, limit+1)
-	} else {
-		rows, err = q.Query(ctx, `SELECT `+cols+` FROM payment_issues WHERE ($1 = '' OR status = $1)
-			ORDER BY created_at DESC, id DESC LIMIT $2`, string(status), limit+1)
-	}
-	if err != nil {
-		return nil, "", fmt.Errorf("postgres: page payment issues: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.Issue, error) {
-		var v domain.Issue
-		err := row.Scan(&v.ID, &v.Kind, &v.DedupeKey, &v.UserID, &v.OrderID, &v.RefundID, &v.NotificationID, &v.Detail, &v.Status,
-			&v.ResolvedBy, &v.Resolution, &v.ResolvedAt, &v.CreatedAt)
-		return &v, err
-	})
-	if err != nil {
-		return nil, "", fmt.Errorf("postgres: page payment issues: %w", err)
-	}
-	if len(items) <= limit {
-		return items, "", nil
-	}
-	last := items[limit-1]
-	return items[:limit], platformpg.EncodeCursor(last.CreatedAt, last.ID), nil
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -25,6 +26,7 @@ type Stores struct {
 	Redeem        domain.RedeemRepository
 	Promotions    domain.PromotionRepository
 	Notifications domain.ChannelNotificationRepository
+	Reclaims      domain.ReclaimRepository
 	Entitlements  domain.EntitlementRepository
 	Quota         domain.QuotaRepository
 	UserData      domain.UserDataStore
@@ -37,8 +39,8 @@ type Stores struct {
 func StoresFrom(d domain.Deps) Stores {
 	return Stores{
 		Catalog: d.Catalog, Meters: d.Meters, Orders: d.Orders, Refunds: d.Refunds, Issues: d.Issues, Awards: d.Awards, Redeem: d.Redeem, Promotions: d.Promotions,
-		Notifications: d.Notifications,
-		Entitlements:  d.Entitlements, Quota: d.Quota, UserData: d.UserData, UoW: d.UoW,
+		Notifications: d.Notifications, Reclaims: d.Reclaims,
+		Entitlements: d.Entitlements, Quota: d.Quota, UserData: d.UserData, UoW: d.UoW,
 	}
 }
 
@@ -109,6 +111,7 @@ func RunContract(t *testing.T, newStores func(t *testing.T) Stores) {
 	t.Run("发放计划", func(t *testing.T) { allowanceContract(t, newStores(t)) })
 	t.Run("额度桶、用量与欠额", func(t *testing.T) { bucketContract(t, newStores(t)) })
 	t.Run("用户数据", func(t *testing.T) { userDataContract(t, newStores(t)) })
+	t.Run("后台只读与收回日志", func(t *testing.T) { adminReadContract(t, newStores(t)) })
 	t.Run("退款收回", func(t *testing.T) { reclaimContract(t, newStores(t)) })
 	t.Run("退款与待处理", func(t *testing.T) { refundContract(t, newStores(t)) })
 	t.Run("授予", func(t *testing.T) { awardContract(t, newStores(t)) })
@@ -317,7 +320,9 @@ func meterContract(t *testing.T, s Stores) {
 	wantErr(t, err, domain.ErrMeterNotFound)
 
 	got.Name, got.Unit, got.QuotaKey, got.TierGroup = "聊天", "token", "other", "other"
+	stale := *got
 	check(t, s.Meters.UpdateMeter(ctx, got))
+	wantErr(t, s.Meters.UpdateMeter(ctx, &stale), domain.ErrMeterConflict)
 	back, err := s.Meters.GetMeter(ctx, got.Code)
 	check(t, err)
 	if back.Name != "聊天" || back.Unit != "token" || back.QuotaKey != "credits" || back.TierGroup != m.TierGroup {
@@ -1106,28 +1111,48 @@ func refundContract(t *testing.T, s Stores) {
 	bare := &domain.Issue{ID: id(), Kind: domain.IssueNotificationFailed, DedupeKey: "n:1", NotificationID: id(), Detail: "y", Status: domain.IssueOpen}
 	_, err = s.Issues.RecordIssue(ctx, bare)
 	check(t, err)
-	open, next, err := s.Issues.PageIssues(ctx, domain.IssueOpen, "", 1)
+	firstPage, _ := page.New(1, 1)
+	secondPage, _ := page.New(2, 1)
+	open, err := s.Issues.PageIssues(ctx, domain.IssueFilter{Status: []domain.IssueStatus{domain.IssueOpen}}, firstPage)
 	check(t, err)
-	if len(open) != 1 || next == "" {
-		t.Fatalf("分页：%+v %q", open, next)
+	if len(open.Items) != 1 || open.Total != 2 {
+		t.Fatalf("分页：%+v", open)
 	}
-	rest, next2, err := s.Issues.PageIssues(ctx, domain.IssueOpen, next, 10)
+	rest, err := s.Issues.PageIssues(ctx, domain.IssueFilter{Status: []domain.IssueStatus{domain.IssueOpen}}, secondPage)
 	check(t, err)
-	if len(rest) != 1 || next2 != "" || rest[0].ID == open[0].ID {
+	if len(rest.Items) != 1 || rest.Items[0].ID == open.Items[0].ID {
 		t.Fatalf("下一页：%+v", rest)
 	}
 	check(t, s.Issues.ResolveIssue(ctx, first.ID, id(), "已退款", base))
-	wantErr(t, s.Issues.ResolveIssue(ctx, first.ID, id(), "again", base), domain.ErrIssueNotFound)
-	resolved, _, err := s.Issues.PageIssues(ctx, domain.IssueResolved, "", 10)
+	check(t, s.Issues.ResolveIssue(ctx, first.ID, id(), "重复处理也成功", base))
+	resolved, err := s.Issues.PageIssues(ctx, domain.IssueFilter{Status: []domain.IssueStatus{domain.IssueResolved}}, secondPage)
 	check(t, err)
-	if len(resolved) != 1 || resolved[0].Resolution != "已退款" || resolved[0].ResolvedBy == "" || resolved[0].RefundID != system.ID {
-		t.Fatalf("已处理：%+v", resolved)
+	if len(resolved.Items) != 0 || resolved.Total != 1 {
+		t.Fatalf("已处理总数不受页码影响：%+v", resolved)
 	}
-	if everything, _, _ := s.Issues.PageIssues(ctx, "", "", 10); len(everything) != 2 {
+	allPage, _ := page.New(1, 10)
+	resolved, err = s.Issues.PageIssues(ctx, domain.IssueFilter{Status: []domain.IssueStatus{domain.IssueResolved}}, allPage)
+	check(t, err)
+	if len(resolved.Items) != 1 || resolved.Items[0].Resolution != "已退款" || resolved.Items[0].ResolvedBy == "" || resolved.Items[0].RefundID != system.ID {
+		t.Fatalf("已处理：%+v", resolved.Items)
+	}
+	if everything, _ := s.Issues.PageIssues(ctx, domain.IssueFilter{}, allPage); len(everything.Items) != 2 {
 		t.Fatalf("不限状态：%+v", everything)
 	}
-	_, _, err = s.Issues.PageIssues(ctx, "", "bad", 10)
-	wantErr(t, err, domain.ErrInvalidCursor)
+	again.Detail = "new"
+	reopened, err := s.Issues.RecordIssue(ctx, &again)
+	check(t, err)
+	open, err = s.Issues.PageIssues(ctx, domain.IssueFilter{Status: []domain.IssueStatus{domain.IssueOpen}}, allPage)
+	check(t, err)
+	var reopenedItem *domain.Issue
+	for _, item := range open.Items {
+		if item.ID == first.ID {
+			reopenedItem = item
+		}
+	}
+	if !reopened || reopenedItem == nil || !strings.Contains(reopenedItem.Detail, "x\nnew") || reopenedItem.ResolvedAt != nil {
+		t.Fatalf("处理后再次发生要重新打开并追加详情：%+v", open.Items)
+	}
 }
 
 // ownedContract 是买断商品是否已拥有、时段的商品和依附的卡、差额计划的唯一键。

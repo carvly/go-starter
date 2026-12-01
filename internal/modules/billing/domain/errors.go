@@ -19,6 +19,7 @@ var (
 
 	ErrMeterNotFound  = errs.New(errs.KindNotFound, "meter_not_found", "计量项不存在")
 	ErrMeterCodeTaken = errs.New(errs.KindConflict, "meter_code_taken", "计量项编码已被使用")
+	ErrMeterConflict  = errs.New(errs.KindConflict, "meter_conflict", "计量项已被其他人修改，请刷新后重试")
 
 	ErrOrderNotFound       = errs.New(errs.KindNotFound, "order_not_found", "订单不存在")
 	ErrListingUnavailable  = errs.New(errs.KindConflict, "listing_unavailable", "这个商品当前不能购买，请刷新商品列表")
@@ -43,6 +44,7 @@ var (
 	ErrUserNotFound  = errs.New(errs.KindNotFound, "user_not_found", "用户不存在或已注销")
 	// ErrAwardProductInvalid 是授予引用的商品还是草稿：草稿能改权益声明，发出去的权益就对不上了。
 	ErrAwardProductInvalid = errs.New(errs.KindConflict, "award_product_invalid", "草稿商品不能用于授予，请先发布")
+	ErrAwardSourceInvalid  = errs.New(errs.KindInvalid, "award_source_invalid", "授予来源只能是 admin 或 compensation")
 	ErrTrialUnavailable    = errs.New(errs.KindConflict, "trial_unavailable", "你当前不能开通这个试用")
 	ErrTrialUsed           = errs.New(errs.KindConflict, "trial_used", "这个档位你已经试用过了")
 
@@ -72,11 +74,15 @@ var (
 	ErrRefundExceedsRefundable = errs.New(errs.KindConflict, "refund_exceeds_refundable", "退款金额超过可退余额")
 	ErrRefundAmountInvalid     = errs.New(errs.KindInvalid, "refund_amount_invalid", "退款金额必须大于 0")
 	// ErrRefundKeyReused 是同一个 Idempotency-Key 用于同一订单不同金额的退款。
-	ErrRefundKeyReused = errs.New(errs.KindConflict, "idempotency_key_reused", "同一个 Idempotency-Key 不能用于不同的退款参数")
-	ErrIssueNotFound   = errs.New(errs.KindNotFound, "issue_not_found", "待处理记录不存在或已处理")
+	ErrRefundKeyReused          = errs.New(errs.KindConflict, "idempotency_key_reused", "同一个 Idempotency-Key 不能用于不同的退款参数")
+	ErrIssueNotFound            = errs.New(errs.KindNotFound, "issue_not_found", "待处理记录不存在")
+	ErrNotificationNotRetryable = errs.New(errs.KindConflict, "notification_not_retryable", "只有失败或卡住超过一小时的待处理通知可以重试")
+	ErrBucketNotFound           = errs.New(errs.KindNotFound, "bucket_not_found", "额度桶不存在")
 
 	// 以下只在模块内部使用。
 	ErrIdempotencyKeyTaken = errs.New(errs.KindInternal, "billing_idempotency_key_taken", "idempotency key already used by this user")
+	ErrAwardKeyTaken       = errs.New(errs.KindInternal, "billing_award_key_taken", "idempotency key already used by this staff member")
+	ErrRedeemBatchKeyTaken = errs.New(errs.KindInternal, "billing_redeem_batch_key_taken", "idempotency key already used by this staff member")
 	// ErrRefundKeyTaken 是同一订单的退款 Idempotency-Key 已被使用（调用方读出已有退款比较参数）。
 	ErrRefundKeyTaken = errs.New(errs.KindInternal, "billing_refund_key_taken", "refund idempotency key already used for this order")
 	// ErrPaymentMismatch 是渠道确认的金额或币种与订单不一致：不入账，由调用方告警人工处理。
@@ -91,7 +97,7 @@ var (
 	// ErrNotificationInvalid 是渠道通知验签失败、解不开，或商户号、应用与配置不一致：不落库，应答失败。
 	ErrNotificationInvalid = errs.New(errs.KindInternal, "billing_notification_invalid", "channel notification failed verification")
 	// ErrChannelNotificationNotFound 是收件箱里没有这条通知。
-	ErrChannelNotificationNotFound = errs.New(errs.KindInternal, "billing_channel_notification_not_found", "channel notification not found")
+	ErrChannelNotificationNotFound = errs.New(errs.KindNotFound, "notification_not_found", "渠道通知不存在")
 	// ErrAllowanceNotFound 是发放计划不存在。
 	ErrAllowanceNotFound = errs.New(errs.KindInternal, "billing_allowance_not_found", "quota allowance not found")
 	// ErrUnpriceable 是计量项或费率还没配置，用量暂时没法计价：交给队列重试，补上配置后自动扣减。用量事件本身不合法、

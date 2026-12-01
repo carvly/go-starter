@@ -1,6 +1,6 @@
 # 配置、部署与 CI
 
-事实来源：`internal/config/`、`internal/platform/systemd/`、`internal/app/listeners.go`、`deploy/`、`configs/`、`.github/`、`Makefile`、`go.mod`、`scripts/check-versions.sh`、`scripts/outdated.sh`、`scripts/upgrade.sh`、`scripts/lib-deps.sh`
+事实来源：`internal/config/`、`internal/platform/systemd/`、`internal/app/listeners.go`、`deploy/`、`configs/`、`.github/`、`Makefile`、`go.mod`、`scripts/run-local.sh`、`scripts/check-versions.sh`、`scripts/outdated.sh`、`scripts/upgrade.sh`、`scripts/lib-deps.sh`
 
 改 `internal/config/`、`deploy/`、`configs/`、`Makefile`、`.github/` 之前读这篇。
 改受保护的检查文件（`Makefile`、CI 工作流、`scripts/check-*.sh` 等，完整清单只在
@@ -72,6 +72,9 @@
     看测试环境的文档；
 - `deploy/docker-compose.yml`：postgres → `migrate`（执行 `api migrate up`，只需 `DB_DSN`）→
   api / worker，长期运行的 service 都声明了资源上限。api/worker 不会自己建表；
+- 本地完整环境用 `make run-local`（`scripts/run-local.sh`）：构建并启动 compose 栈、保留 Postgres 数据卷、
+  等待后台就绪，然后创建默认超级管理员 `root`。只有首次创建时输出临时密码；账号已存在时不修改密码。
+  忘记密码需显式执行 `staff reset-password`；`ADMIN_URL`、`ADMIN_USERNAME` 可覆盖默认值，`COMPOSE` 可指定 compose 命令；
 - api 进程可以同时跑后台 server：配置 `HTTP_ADMIN_ADDR`（为空不启动）和
   `HTTP_ADMIN_ORIGIN`（后台前端的 origin，配置了地址时必填）。前台和后台端口都只绑
   localhost 或内网，由网关对外；它和前台共用数据库连接池，连接数上限按两者合计规划。后台必须用独立域名

@@ -21,6 +21,7 @@ type Service struct {
 	redeem        RedeemRepository
 	promotions    PromotionRepository
 	notifications ChannelNotificationRepository
+	reclaims      ReclaimRepository
 	entitlements  EntitlementRepository
 	quota         QuotaRepository
 	userData      UserDataStore
@@ -46,6 +47,7 @@ func NewService(d Deps) *Service {
 		redeem:        d.Redeem,
 		promotions:    d.Promotions,
 		notifications: d.Notifications,
+		reclaims:      d.Reclaims,
 		entitlements:  d.Entitlements,
 		quota:         d.Quota,
 		userData:      d.UserData,

@@ -3,8 +3,8 @@
 
 import { z } from "zod";
 
-import { textInput } from "@/lib/field-schemas";
-import { daySearch, enumListSearch, enumSearch, pageSearch, textSearch, uuidSearch } from "@/lib/search";
+import { currencyInput, dateTimeInput, enumInput, intInput, moneyInput, textInput, uuidInput } from "@/lib/field-schemas";
+import { boolSearch, daySearch, enumListSearch, enumSearch, pageSearch, textSearch, uuidSearch } from "@/lib/search";
 
 export const userStatusMeta = {
   values: ["active", "disabled", "deleted"],
@@ -24,6 +24,126 @@ export const userSessionClientMeta = {
 export const userSessionDeviceClassMeta = {
   values: ["phone", "tablet"],
   labels: { phone: "手机", tablet: "平板" },
+} as const;
+
+export const billingProductKindMeta = {
+  values: ["subscription", "non_renewing", "consumable", "non_consumable"],
+  labels: { subscription: "订阅", non_renewing: "月卡", consumable: "消耗型", non_consumable: "买断" },
+} as const;
+
+export const billingProductStatusMeta = {
+  values: ["draft", "active", "archived"],
+  labels: { draft: "草稿", active: "已发布", archived: "已归档" },
+} as const;
+
+export const billingGrantTypeMeta = {
+  values: ["tier", "feature", "quota"],
+  labels: { tier: "档位", feature: "功能开关", quota: "额度" },
+} as const;
+
+export const billingBucketKindMeta = {
+  values: ["period", "addon", "topup"],
+  labels: { period: "周期额度", addon: "加油包", topup: "充值" },
+} as const;
+
+export const billingRefundPolicyMeta = {
+  values: ["revoke", "keep", "revoke_remaining", "prorate", "revoke_refunded"],
+  labels: { revoke: "收回", keep: "保留", revoke_remaining: "剩余作废", prorate: "按比例扣减", revoke_refunded: "按退款折算" },
+} as const;
+
+export const billingPriceSourceMeta = {
+  values: ["merchant", "channel"],
+  labels: { merchant: "我方定价", channel: "渠道定价" },
+} as const;
+
+export const billingListingStatusMeta = {
+  values: ["draft", "active", "archived"],
+  labels: { draft: "草稿", active: "已上架", archived: "已下架" },
+} as const;
+
+export const billingOrderStatusMeta = {
+  values: ["pending", "paid", "closed"],
+  labels: { pending: "待支付", paid: "已支付", closed: "已关闭" },
+} as const;
+
+export const billingOrderKindMeta = {
+  values: ["purchase", "upgrade"],
+  labels: { purchase: "购买", upgrade: "升级" },
+} as const;
+
+export const billingSourceTypeMeta = {
+  values: ["order", "award", "allowance", "subscription"],
+  labels: { order: "订单", award: "授予", allowance: "发放计划", subscription: "订阅" },
+} as const;
+
+export const billingEntitlementTypeMeta = {
+  values: ["tier", "feature"],
+  labels: { tier: "档位", feature: "功能开关" },
+} as const;
+
+export const billingQuotaBucketKindMeta = {
+  values: ["period", "bonus", "addon", "award", "topup"],
+  labels: { period: "周期额度", bonus: "优惠赠送", addon: "加油包", award: "授予", topup: "充值" },
+} as const;
+
+export const billingRefundStatusMeta = {
+  values: ["pending", "succeeded", "failed", "abnormal"],
+  labels: { pending: "处理中", succeeded: "已退款", failed: "已失败", abnormal: "异常" },
+} as const;
+
+export const billingRefundInitiatorMeta = {
+  values: ["staff", "system"],
+  labels: { staff: "员工", system: "系统" },
+} as const;
+
+export const billingIssueKindMeta = {
+  values: ["notification_failed", "payment_mismatch", "duplicate_payment", "ineligible_payment", "upgrade_invalid", "refund_failed", "refund_blocked", "refund_abnormal", "refund_unavailable"],
+  labels: { notification_failed: "通知处理失败", payment_mismatch: "支付信息不符", duplicate_payment: "重复支付", ineligible_payment: "付款后不满足资格", upgrade_invalid: "升级依赖失效", refund_failed: "退款失败", refund_blocked: "退款暂时受阻", refund_abnormal: "退款异常", refund_unavailable: "渠道不能退款" },
+} as const;
+
+export const billingIssueStatusMeta = {
+  values: ["open", "resolved"],
+  labels: { open: "待处理", resolved: "已处理" },
+} as const;
+
+export const billingNotificationStatusMeta = {
+  values: ["pending", "done", "failed"],
+  labels: { pending: "待处理", done: "已完成", failed: "已失败" },
+} as const;
+
+export const billingChannelRefundStateMeta = {
+  values: ["not_found", "processing", "succeeded", "failed", "blocked", "abnormal"],
+  labels: { not_found: "渠道不存在", processing: "处理中", succeeded: "已退款", failed: "已失败", blocked: "暂时受阻", abnormal: "异常" },
+} as const;
+
+export const billingAwardSourceMeta = {
+  values: ["trial", "redeem", "admin", "compensation"],
+  labels: { trial: "免费试用", redeem: "兑换码", admin: "运营发放", compensation: "补偿" },
+} as const;
+
+export const billingPromotionStatusMeta = {
+  values: ["active", "disabled"],
+  labels: { active: "启用", disabled: "停用" },
+} as const;
+
+export const billingDiscountTypeMeta = {
+  values: ["percent", "amount", "fixed_price"],
+  labels: { percent: "按百分比减", amount: "每件减金额", fixed_price: "每件固定价格" },
+} as const;
+
+export const billingRedeemPurposeMeta = {
+  values: ["distribution", "enterprise", "campaign", "compensation"],
+  labels: { distribution: "渠道分销", enterprise: "企业采购", campaign: "活动赠送", compensation: "客服补偿" },
+} as const;
+
+export const billingRedeemBatchStatusMeta = {
+  values: ["active", "voided"],
+  labels: { active: "有效", voided: "已作废" },
+} as const;
+
+export const billingRedeemCodeStatusMeta = {
+  values: ["unused", "redeemed", "voided"],
+  labels: { unused: "未兑换", redeemed: "已兑换", voided: "已作废" },
 } as const;
 
 export const errorMeta = {
@@ -169,7 +289,7 @@ export const setAccountRolesRequestMeta = {
     role_ids: { title: "角色" },
   },
   form: z.object({
-    role_ids: z.array(z.string()),
+    role_ids: z.array(uuidInput({ title: "角色", required: true })),
   }),
 } as const;
 
@@ -205,7 +325,7 @@ export const setRolePermissionsRequestMeta = {
     permissions: { title: "权限码" },
   },
   form: z.object({
-    permissions: z.array(z.string()),
+    permissions: z.array(textInput({ title: "权限码", required: true })),
   }),
 } as const;
 
@@ -310,6 +430,1020 @@ export const userSessionListMeta = {
   },
 } as const;
 
+export const billingGrantMeta = {
+  fields: {
+    type: { title: "权益类型", labels: billingGrantTypeMeta.labels },
+    group: { title: "档位组", max: 64 },
+    level: { title: "档位级别", min: 1, max: 1000 },
+    key: { title: "功能或额度 Key", max: 64 },
+    duration: { title: "功能时长" },
+    amount: { title: "额度数量", min: 1 },
+    kind: { title: "额度种类", labels: billingBucketKindMeta.labels },
+    per: { title: "额度周期" },
+    valid_for: { title: "有效期" },
+    on_refund: { title: "退款策略", labels: billingRefundPolicyMeta.labels },
+  },
+} as const;
+
+export const billingRequirementMeta = {
+  fields: {
+    group: { title: "档位组" },
+    min_tier_level: { title: "最低档位", min: 1 },
+  },
+} as const;
+
+export const billingTrialMeta = {
+  fields: {
+    duration: { title: "试用时长" },
+    rules: { title: "资格规则" },
+  },
+} as const;
+
+export const billingProductInputMeta = {
+  fields: {
+    code: { title: "编码", max: 64 },
+    kind: { title: "类型", labels: billingProductKindMeta.labels },
+    title: { title: "名称", max: 100 },
+    description: { title: "说明", max: 1000 },
+    period: { title: "计费周期" },
+    grants: { title: "权益声明", min: 1, max: 50 },
+    purchase_requires: { title: "购买资格" },
+    trial: { title: "免费试用" },
+    status: { title: "状态", labels: billingProductStatusMeta.labels },
+  },
+} as const;
+
+export const billingProductCreateRequestMeta = {
+  fields: {
+    code: { title: "编码", max: 64 },
+    kind: { title: "类型", labels: billingProductKindMeta.labels },
+    title: { title: "名称", max: 100 },
+    description: { title: "说明", max: 1000 },
+    period: { title: "计费周期" },
+    grants: { title: "权益声明", min: 1, max: 50 },
+    purchase_requires: { title: "购买资格" },
+    trial: { title: "免费试用" },
+    status: { title: "状态", labels: billingProductStatusMeta.labels },
+  },
+  form: z.object({
+    code: textInput({ title: "编码", required: true, max: 64 }),
+    kind: enumInput(billingProductKindMeta.values, { title: "类型", required: true }),
+    title: textInput({ title: "名称", required: true, max: 100 }),
+    description: textInput({ title: "说明", max: 1000 }),
+    period: textInput({ title: "计费周期" }),
+    grants: z.array(z.object({ type: enumInput(billingGrantTypeMeta.values, { title: "权益类型", required: true }), group: textInput({ title: "档位组", max: 64 }), level: intInput({ title: "档位级别", min: 1, max: 1000 }), key: textInput({ title: "功能或额度 Key", max: 64 }), duration: textInput({ title: "功能时长" }), amount: intInput({ title: "额度数量", min: 1 }), kind: enumInput(billingBucketKindMeta.values, { title: "额度种类" }), per: textInput({ title: "额度周期" }), valid_for: textInput({ title: "有效期" }), on_refund: enumInput(billingRefundPolicyMeta.values, { title: "退款策略" }), })).min(1).max(50),
+    purchase_requires: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(),
+    trial: z.object({ duration: textInput({ title: "试用时长", required: true }), rules: z.array(textInput({ title: "资格规则", required: true })).optional(), }).optional(),
+    status: enumInput(billingProductStatusMeta.values, { title: "状态", required: true }),
+  }),
+} as const;
+
+export const billingProductUpdateRequestMeta = {
+  fields: {
+    code: { title: "编码", max: 64 },
+    kind: { title: "类型", labels: billingProductKindMeta.labels },
+    title: { title: "名称", max: 100 },
+    description: { title: "说明", max: 1000 },
+    period: { title: "计费周期" },
+    grants: { title: "权益声明", min: 1, max: 50 },
+    purchase_requires: { title: "购买资格" },
+    trial: { title: "免费试用" },
+    status: { title: "状态", labels: billingProductStatusMeta.labels },
+    version: { title: "版本号" },
+  },
+  form: z.object({
+    code: textInput({ title: "编码", required: true, max: 64 }),
+    kind: enumInput(billingProductKindMeta.values, { title: "类型", required: true }),
+    title: textInput({ title: "名称", required: true, max: 100 }),
+    description: textInput({ title: "说明", max: 1000 }),
+    period: textInput({ title: "计费周期" }),
+    grants: z.array(z.object({ type: enumInput(billingGrantTypeMeta.values, { title: "权益类型", required: true }), group: textInput({ title: "档位组", max: 64 }), level: intInput({ title: "档位级别", min: 1, max: 1000 }), key: textInput({ title: "功能或额度 Key", max: 64 }), duration: textInput({ title: "功能时长" }), amount: intInput({ title: "额度数量", min: 1 }), kind: enumInput(billingBucketKindMeta.values, { title: "额度种类" }), per: textInput({ title: "额度周期" }), valid_for: textInput({ title: "有效期" }), on_refund: enumInput(billingRefundPolicyMeta.values, { title: "退款策略" }), })).min(1).max(50),
+    purchase_requires: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(),
+    trial: z.object({ duration: textInput({ title: "试用时长", required: true }), rules: z.array(textInput({ title: "资格规则", required: true })).optional(), }).optional(),
+    status: enumInput(billingProductStatusMeta.values, { title: "状态", required: true }),
+    version: z.number().int(),
+  }),
+} as const;
+
+export const billingProductMeta = {
+  fields: {
+    code: { title: "编码", max: 64 },
+    kind: { title: "类型", labels: billingProductKindMeta.labels },
+    title: { title: "名称", max: 100 },
+    description: { title: "说明", max: 1000 },
+    period: { title: "计费周期" },
+    grants: { title: "权益声明", min: 1, max: 50 },
+    purchase_requires: { title: "购买资格" },
+    trial: { title: "免费试用" },
+    status: { title: "状态", labels: billingProductStatusMeta.labels },
+    id: { title: "ID" },
+    version: { title: "版本号" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingPriceMeta = {
+  fields: {
+    currency: { title: "币种" },
+    amount_cents: { title: "金额", min: 1 },
+  },
+} as const;
+
+export const billingExternalRefMeta = {
+  fields: {
+    key: { title: "标识名" },
+    value: { title: "标识值" },
+  },
+} as const;
+
+export const billingAudienceMeta = {
+  fields: {
+    platforms: { title: "平台" },
+    os: { title: "宿主系统" },
+    min_version: { title: "最低版本" },
+    max_version: { title: "最高版本" },
+    regions: { title: "地区" },
+  },
+} as const;
+
+export const billingListingInputMeta = {
+  fields: {
+    channel: { title: "渠道" },
+    channel_app: { title: "渠道应用" },
+    external_ref: { title: "渠道商品标识" },
+    price_source: { title: "价格来源", labels: billingPriceSourceMeta.labels },
+    audience: { title: "可见范围" },
+    starts_at: { title: "上架时间" },
+    ends_at: { title: "下架时间" },
+    sort: { title: "排序" },
+    status: { title: "状态", labels: billingListingStatusMeta.labels },
+    prices: { title: "价格", max: 20 },
+  },
+} as const;
+
+export const billingListingCreateRequestMeta = {
+  fields: {
+    channel: { title: "渠道" },
+    channel_app: { title: "渠道应用" },
+    external_ref: { title: "渠道商品标识" },
+    price_source: { title: "价格来源", labels: billingPriceSourceMeta.labels },
+    audience: { title: "可见范围" },
+    starts_at: { title: "上架时间" },
+    ends_at: { title: "下架时间" },
+    sort: { title: "排序" },
+    status: { title: "状态", labels: billingListingStatusMeta.labels },
+    prices: { title: "价格", max: 20 },
+  },
+  form: z.object({
+    channel: textInput({ title: "渠道", required: true }),
+    channel_app: textInput({ title: "渠道应用" }),
+    external_ref: z.array(z.object({ key: textInput({ title: "标识名", required: true }), value: textInput({ title: "标识值", required: true }), })).optional(),
+    price_source: enumInput(billingPriceSourceMeta.values, { title: "价格来源", required: true }),
+    audience: z.object({ platforms: z.array(textInput({ title: "平台", required: true })).optional(), os: z.array(textInput({ title: "宿主系统", required: true })).optional(), min_version: textInput({ title: "最低版本" }), max_version: textInput({ title: "最高版本" }), regions: z.array(textInput({ title: "地区", required: true })).optional(), }),
+    starts_at: dateTimeInput({ title: "上架时间" }),
+    ends_at: dateTimeInput({ title: "下架时间" }),
+    sort: intInput({ title: "排序", required: true }),
+    status: enumInput(billingListingStatusMeta.values, { title: "状态", required: true }),
+    prices: z.array(z.object({ currency: currencyInput({ title: "币种", required: true }), amount_cents: moneyInput({ title: "金额", required: true, min: 1 }), })).max(20).optional(),
+  }),
+} as const;
+
+export const billingListingUpdateRequestMeta = {
+  fields: {
+    channel: { title: "渠道" },
+    channel_app: { title: "渠道应用" },
+    external_ref: { title: "渠道商品标识" },
+    price_source: { title: "价格来源", labels: billingPriceSourceMeta.labels },
+    audience: { title: "可见范围" },
+    starts_at: { title: "上架时间" },
+    ends_at: { title: "下架时间" },
+    sort: { title: "排序" },
+    status: { title: "状态", labels: billingListingStatusMeta.labels },
+    prices: { title: "价格", max: 20 },
+    version: { title: "版本号" },
+  },
+  form: z.object({
+    channel: textInput({ title: "渠道", required: true }),
+    channel_app: textInput({ title: "渠道应用" }),
+    external_ref: z.array(z.object({ key: textInput({ title: "标识名", required: true }), value: textInput({ title: "标识值", required: true }), })).optional(),
+    price_source: enumInput(billingPriceSourceMeta.values, { title: "价格来源", required: true }),
+    audience: z.object({ platforms: z.array(textInput({ title: "平台", required: true })).optional(), os: z.array(textInput({ title: "宿主系统", required: true })).optional(), min_version: textInput({ title: "最低版本" }), max_version: textInput({ title: "最高版本" }), regions: z.array(textInput({ title: "地区", required: true })).optional(), }),
+    starts_at: dateTimeInput({ title: "上架时间" }),
+    ends_at: dateTimeInput({ title: "下架时间" }),
+    sort: intInput({ title: "排序", required: true }),
+    status: enumInput(billingListingStatusMeta.values, { title: "状态", required: true }),
+    prices: z.array(z.object({ currency: currencyInput({ title: "币种", required: true }), amount_cents: moneyInput({ title: "金额", required: true, min: 1 }), })).max(20).optional(),
+    version: z.number().int(),
+  }),
+} as const;
+
+export const billingListingMeta = {
+  fields: {
+    channel: { title: "渠道" },
+    channel_app: { title: "渠道应用" },
+    external_ref: { title: "渠道商品标识" },
+    price_source: { title: "价格来源", labels: billingPriceSourceMeta.labels },
+    audience: { title: "可见范围" },
+    starts_at: { title: "上架时间" },
+    ends_at: { title: "下架时间" },
+    sort: { title: "排序" },
+    status: { title: "状态", labels: billingListingStatusMeta.labels },
+    prices: { title: "价格", max: 20 },
+    id: { title: "ID" },
+    product_id: { title: "商品 ID" },
+    version: { title: "版本号" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingProductDetailMeta = {
+  fields: {
+    code: { title: "编码", max: 64 },
+    kind: { title: "类型", labels: billingProductKindMeta.labels },
+    title: { title: "名称", max: 100 },
+    description: { title: "说明", max: 1000 },
+    period: { title: "计费周期" },
+    grants: { title: "权益声明", min: 1, max: 50 },
+    purchase_requires: { title: "购买资格" },
+    trial: { title: "免费试用" },
+    status: { title: "状态", labels: billingProductStatusMeta.labels },
+    id: { title: "ID" },
+    version: { title: "版本号" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+    listings: { title: "上架项" },
+  },
+} as const;
+
+export const billingProductPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "商品" },
+  },
+} as const;
+
+export const billingMeterCreateRequestMeta = {
+  fields: {
+    code: { title: "编码", max: 64 },
+    name: { title: "名称", max: 50 },
+    unit: { title: "单位", max: 20 },
+    quota_key: { title: "额度 Key" },
+    tier_group: { title: "档位组" },
+  },
+  form: z.object({
+    code: textInput({ title: "编码", required: true, max: 64 }),
+    name: textInput({ title: "名称", required: true, max: 50 }),
+    unit: textInput({ title: "单位", required: true, max: 20 }),
+    quota_key: textInput({ title: "额度 Key", required: true }),
+    tier_group: textInput({ title: "档位组" }),
+  }),
+} as const;
+
+export const billingMeterUpdateRequestMeta = {
+  fields: {
+    name: { title: "名称", max: 50 },
+    unit: { title: "单位", max: 20 },
+    version: { title: "版本号" },
+  },
+  form: z.object({
+    name: textInput({ title: "名称", required: true, max: 50 }),
+    unit: textInput({ title: "单位", required: true, max: 20 }),
+    version: z.number().int(),
+  }),
+} as const;
+
+export const billingMeterMeta = {
+  fields: {
+    code: { title: "编码" },
+    name: { title: "名称" },
+    unit: { title: "单位" },
+    quota_key: { title: "额度 Key" },
+    tier_group: { title: "档位组" },
+    version: { title: "版本号" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingMeterListMeta = {
+  fields: {
+    items: { title: "计量项" },
+  },
+} as const;
+
+export const billingRateCreateRequestMeta = {
+  fields: {
+    tier_level: { title: "档位级别", min: 1, max: 1000 },
+    credits: { title: "扣减额度", min: 0, max: 1000000000 },
+    per_units: { title: "计价单位数", min: 1, max: 1000000000 },
+    effective_from: { title: "生效时间" },
+  },
+  form: z.object({
+    tier_level: intInput({ title: "档位级别", min: 1, max: 1000 }),
+    credits: intInput({ title: "扣减额度", required: true, min: 0, max: 1000000000 }),
+    per_units: intInput({ title: "计价单位数", required: true, min: 1, max: 1000000000 }),
+    effective_from: dateTimeInput({ title: "生效时间" }),
+  }),
+} as const;
+
+export const billingRateMeta = {
+  fields: {
+    id: { title: "ID" },
+    meter_code: { title: "计量项" },
+    tier_level: { title: "档位级别" },
+    credits: { title: "扣减额度" },
+    per_units: { title: "计价单位数" },
+    effective_from: { title: "生效时间" },
+    created_at: { title: "创建时间" },
+  },
+} as const;
+
+export const billingRateListMeta = {
+  fields: {
+    items: { title: "费率版本" },
+  },
+} as const;
+
+export const billingMeterDetailMeta = {
+  fields: {
+    code: { title: "编码" },
+    name: { title: "名称" },
+    unit: { title: "单位" },
+    quota_key: { title: "额度 Key" },
+    tier_group: { title: "档位组" },
+    version: { title: "版本号" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+    rates: { title: "费率版本" },
+  },
+} as const;
+
+export const billingOrderMeta = {
+  fields: {
+    id: { title: "ID" },
+    number: { title: "订单号" },
+    user_id: { title: "用户 ID" },
+    product_id: { title: "商品 ID" },
+    product_code: { title: "商品编码" },
+    listing_id: { title: "上架项 ID" },
+    kind: { title: "类型", labels: billingOrderKindMeta.labels },
+    channel: { title: "渠道" },
+    channel_app: { title: "渠道应用" },
+    quantity: { title: "件数" },
+    list_amount_cents: { title: "原价" },
+    amount_cents: { title: "实付" },
+    promotion_id: { title: "优惠 ID" },
+    promotion_code: { title: "优惠码" },
+    discount_cents: { title: "优惠金额" },
+    refunded_cents: { title: "已退款" },
+    currency: { title: "币种" },
+    status: { title: "状态", labels: billingOrderStatusMeta.labels },
+    channel_txn_id: { title: "渠道交易号" },
+    payment_scene: { title: "支付场景" },
+    client_platform: { title: "客户端平台" },
+    client_version: { title: "客户端版本" },
+    expires_at: { title: "支付截止时间" },
+    paid_at: { title: "支付时间" },
+    closed_at: { title: "关闭时间" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingOrderPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "订单" },
+  },
+} as const;
+
+export const billingSegmentMeta = {
+  fields: {
+    id: { title: "ID" },
+    user_id: { title: "用户 ID" },
+    type: { title: "类型", labels: billingEntitlementTypeMeta.labels },
+    name: { title: "档位组或功能 Key" },
+    level: { title: "级别" },
+    source_type: { title: "来源类型", labels: billingSourceTypeMeta.labels },
+    source_id: { title: "来源 ID" },
+    product_id: { title: "商品 ID" },
+    card_id: { title: "依附的卡 ID" },
+    starts_at: { title: "开始时间" },
+    ends_at: { title: "结束时间" },
+    created_at: { title: "创建时间" },
+  },
+} as const;
+
+export const billingAllowanceMeta = {
+  fields: {
+    id: { title: "ID" },
+    user_id: { title: "用户 ID" },
+    key: { title: "额度 Key" },
+    amount: { title: "每周期额度" },
+    per: { title: "额度周期" },
+    source_type: { title: "来源类型", labels: billingSourceTypeMeta.labels },
+    source_id: { title: "来源 ID" },
+    card_id: { title: "依附的卡 ID" },
+    anchor_at: { title: "锚点" },
+    issued: { title: "已发周期数" },
+    next_at: { title: "下周期起点" },
+    ends_at: { title: "结束时间" },
+    suspended: { title: "已暂停" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingBucketMeta = {
+  fields: {
+    id: { title: "ID" },
+    user_id: { title: "用户 ID" },
+    key: { title: "额度 Key" },
+    kind: { title: "种类", labels: billingQuotaBucketKindMeta.labels },
+    source_type: { title: "来源类型", labels: billingSourceTypeMeta.labels },
+    source_id: { title: "来源 ID" },
+    period_start: { title: "周期起点" },
+    granted: { title: "发放数量" },
+    remaining: { title: "剩余数量" },
+    starts_at: { title: "开始时间" },
+    expires_at: { title: "到期时间" },
+    frozen_at: { title: "冻结时间" },
+    revoked_at: { title: "收回时间" },
+    revoked_by: { title: "回收员工 ID" },
+    revoke_reason: { title: "回收原因" },
+    created_at: { title: "创建时间" },
+  },
+} as const;
+
+export const billingRefundMeta = {
+  fields: {
+    id: { title: "ID" },
+    number: { title: "退款单号" },
+    order_id: { title: "订单 ID" },
+    user_id: { title: "用户 ID" },
+    channel: { title: "渠道" },
+    amount_cents: { title: "退款金额" },
+    currency: { title: "币种" },
+    status: { title: "状态", labels: billingRefundStatusMeta.labels },
+    initiator: { title: "发起方", labels: billingRefundInitiatorMeta.labels },
+    staff_id: { title: "员工 ID" },
+    reason: { title: "退款原因（用户可见）" },
+    note: { title: "内部说明" },
+    channel_refund_id: { title: "渠道退款单号" },
+    failure: { title: "失败或异常原因" },
+    succeeded_at: { title: "退款成功时间" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingRefundCreateRequestMeta = {
+  fields: {
+    amount_cents: { title: "退款金额（留空或 0 表示全部可退余额）", min: 0 },
+    reason: { title: "退款原因（用户可见，会发给渠道）", max: 200 },
+    note: { title: "内部说明（不发给渠道）", max: 1000 },
+  },
+  form: z.object({
+    amount_cents: moneyInput({ title: "退款金额（留空或 0 表示全部可退余额）", min: 0 }),
+    reason: textInput({ title: "退款原因（用户可见，会发给渠道）", required: true, max: 200 }),
+    note: textInput({ title: "内部说明（不发给渠道）", max: 1000 }),
+  }),
+} as const;
+
+export const billingRefundPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "退款" },
+  },
+} as const;
+
+export const billingIssueMeta = {
+  fields: {
+    id: { title: "ID" },
+    kind: { title: "类型", labels: billingIssueKindMeta.labels },
+    user_id: { title: "用户 ID" },
+    order_id: { title: "订单 ID" },
+    refund_id: { title: "退款 ID" },
+    notification_id: { title: "通知 ID" },
+    detail: { title: "详情" },
+    status: { title: "状态", labels: billingIssueStatusMeta.labels },
+    resolved_by: { title: "处理人 ID" },
+    resolution: { title: "处理说明" },
+    resolved_at: { title: "处理时间" },
+    created_at: { title: "创建时间" },
+  },
+} as const;
+
+export const billingIssuePageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "待处理" },
+    stuck_notifications: { title: "卡住的通知数" },
+  },
+} as const;
+
+export const billingIssueResolveRequestMeta = {
+  fields: {
+    resolution: { title: "处理说明", max: 1000 },
+  },
+  form: z.object({
+    resolution: textInput({ title: "处理说明", required: true, max: 1000 }),
+  }),
+} as const;
+
+export const billingPaymentResultMeta = {
+  fields: {
+    channel_txn_id: { title: "渠道交易号" },
+    amount_cents: { title: "金额" },
+    currency: { title: "币种" },
+    paid_at: { title: "支付时间" },
+  },
+} as const;
+
+export const billingChannelRefundMeta = {
+  fields: {
+    state: { title: "状态", labels: billingChannelRefundStateMeta.labels },
+    channel_refund_id: { title: "渠道退款单号" },
+    amount_cents: { title: "金额" },
+    succeeded_at: { title: "成功时间" },
+    reason: { title: "原因" },
+  },
+} as const;
+
+export const billingNotificationMeta = {
+  fields: {
+    id: { title: "ID" },
+    channel: { title: "渠道" },
+    notification_id: { title: "渠道通知 ID" },
+    order_number: { title: "订单号" },
+    payment: { title: "支付结果" },
+    refund_number: { title: "退款单号" },
+    refund: { title: "退款结果" },
+    status: { title: "状态", labels: billingNotificationStatusMeta.labels },
+    error: { title: "错误" },
+    received_at: { title: "接收时间" },
+    processed_at: { title: "处理时间" },
+  },
+} as const;
+
+export const billingNotificationPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "通知" },
+  },
+} as const;
+
+export const billingOrderUpgradeMeta = {
+  fields: {
+    order_id: { title: "升级订单 ID" },
+    card_id: { title: "被升级的卡 ID" },
+    upgraded_id: { title: "直接依赖的订单 ID" },
+    from_product_id: { title: "原商品 ID" },
+    window_start: { title: "窗口起点" },
+    window_end: { title: "窗口终点" },
+    periods: { title: "周期数" },
+    amount_cents: { title: "分到的差价" },
+    created_at: { title: "创建时间" },
+  },
+} as const;
+
+export const billingReclaimItemMeta = {
+  fields: {
+    kind: { title: "变化类型" },
+    id: { title: "原对象 ID" },
+    replacement_id: { title: "新对象 ID" },
+    type: { title: "权益类型" },
+    name: { title: "名称或额度 Key" },
+    card_id: { title: "依附的卡 ID" },
+    starts_at: { title: "开始时间" },
+    previous_ends_at: { title: "原结束时间" },
+    ends_at: { title: "新结束时间" },
+    previous_remaining: { title: "原剩余数量" },
+    remaining: { title: "变更后剩余数量" },
+  },
+} as const;
+
+export const billingReclaimLogMeta = {
+  fields: {
+    id: { title: "ID" },
+    user_id: { title: "用户 ID" },
+    source_type: { title: "来源类型", labels: billingSourceTypeMeta.labels },
+    source_id: { title: "来源 ID" },
+    cause_type: { title: "原因类型" },
+    cause_id: { title: "原因 ID" },
+    items: { title: "变化项" },
+    created_at: { title: "记录时间" },
+  },
+} as const;
+
+export const billingOrderDetailMeta = {
+  fields: {
+    order: { title: "订单" },
+    segments: { title: "发放时段" },
+    allowances: { title: "发放计划" },
+    buckets: { title: "额度桶" },
+    refunds: { title: "退款" },
+    upgrades: { title: "升级依赖" },
+    dependents: { title: "依附升级" },
+    issues: { title: "待处理" },
+    notifications: { title: "渠道通知" },
+    reclaim_logs: { title: "收回记录" },
+  },
+} as const;
+
+export const billingRefundDetailMeta = {
+  fields: {
+    refund: { title: "退款" },
+    reclaim_logs: { title: "收回记录" },
+  },
+} as const;
+
+export const billingUserEntitlementsMeta = {
+  fields: {
+    segments: { title: "全部时段" },
+    reclaim_logs: { title: "收回记录" },
+  },
+} as const;
+
+export const billingKindAmountMeta = {
+  fields: {
+    kind: { title: "种类", labels: billingQuotaBucketKindMeta.labels },
+    amount: { title: "数量" },
+  },
+} as const;
+
+export const billingExpiryMeta = {
+  fields: {
+    at: { title: "到期时间" },
+    amount: { title: "到期数量" },
+  },
+} as const;
+
+export const billingQuotaBalanceMeta = {
+  fields: {
+    key: { title: "额度 Key" },
+    by_kind: { title: "按种类" },
+    total: { title: "可用余额" },
+    debt: { title: "欠额" },
+    next_expiry: { title: "最近到期" },
+  },
+} as const;
+
+export const billingDebtMeta = {
+  fields: {
+    usage_id: { title: "用量 ID" },
+    user_id: { title: "用户 ID" },
+    key: { title: "额度 Key" },
+    amount: { title: "欠额" },
+    remaining: { title: "未抵扣" },
+    created_at: { title: "产生时间" },
+  },
+} as const;
+
+export const billingUserQuotaMeta = {
+  fields: {
+    balances: { title: "余额" },
+    allowances: { title: "发放计划" },
+    debts: { title: "欠额" },
+  },
+} as const;
+
+export const billingBucketPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "额度桶" },
+  },
+} as const;
+
+export const billingUsageMeta = {
+  fields: {
+    usage_id: { title: "用量 ID" },
+    user_id: { title: "用户 ID" },
+    key: { title: "额度 Key" },
+    meter: { title: "计量项" },
+    quantity: { title: "原始用量" },
+    rate_id: { title: "费率 ID" },
+    amount: { title: "扣减额度" },
+    overdraft: { title: "欠额" },
+    occurred_at: { title: "发生时间" },
+    created_at: { title: "记录时间" },
+  },
+} as const;
+
+export const billingUsagePageMeta = {
+  fields: {
+    items: { title: "用量" },
+    next_cursor: { title: "下一页游标" },
+  },
+} as const;
+
+export const billingAwardMeta = {
+  fields: {
+    id: { title: "ID" },
+    user_id: { title: "用户 ID" },
+    source: { title: "来源", labels: billingAwardSourceMeta.labels },
+    source_ref: { title: "来源对象 ID" },
+    product_id: { title: "商品 ID" },
+    quantity: { title: "件数" },
+    duration: { title: "试用时长" },
+    tier_group: { title: "试用档位组" },
+    staff_id: { title: "员工 ID" },
+    reason: { title: "发放原因" },
+    idempotency_key: { title: "幂等键" },
+    revoked_at: { title: "收回时间" },
+    revoked_by: { title: "收回员工 ID" },
+    revoke_reason: { title: "收回原因" },
+    created_at: { title: "发放时间" },
+  },
+} as const;
+
+export const billingAwardPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "授予记录" },
+  },
+} as const;
+
+export const billingAwardCreateRequestMeta = {
+  fields: {
+    user_id: { title: "用户 ID" },
+    product_id: { title: "商品 ID" },
+    quantity: { title: "件数（留空按 1）", min: 1 },
+    source: { title: "来源", labels: billingAwardSourceMeta.labels },
+    reason: { title: "发放原因", max: 1000 },
+  },
+  form: z.object({
+    user_id: uuidInput({ title: "用户 ID", required: true }),
+    product_id: uuidInput({ title: "商品 ID", required: true }),
+    quantity: intInput({ title: "件数（留空按 1）", min: 1 }),
+    source: enumInput(billingAwardSourceMeta.values, { title: "来源", required: true }),
+    reason: textInput({ title: "发放原因", required: true, max: 1000 }),
+  }),
+} as const;
+
+export const billingRevokeRequestMeta = {
+  fields: {
+    reason: { title: "原因", max: 1000 },
+  },
+  form: z.object({
+    reason: textInput({ title: "原因", required: true, max: 1000 }),
+  }),
+} as const;
+
+export const billingDiscountMeta = {
+  fields: {
+    type: { title: "减价方式", labels: billingDiscountTypeMeta.labels },
+    percent: { title: "减去的百分比（20 表示八折）", min: 1, max: 99 },
+    amounts: { title: "币种金额", max: 20 },
+  },
+} as const;
+
+export const billingBonusMeta = {
+  fields: {
+    key: { title: "额度 Key" },
+    amount: { title: "赠送数量", min: 1 },
+    valid_for: { title: "有效期" },
+  },
+} as const;
+
+export const billingPromotionConditionsMeta = {
+  fields: {
+    min_tier: { title: "最低档位" },
+    platforms: { title: "平台" },
+    regions: { title: "地区" },
+    user_ids: { title: "指定用户" },
+    rules: { title: "资格规则" },
+  },
+} as const;
+
+export const billingPromotionInputMeta = {
+  fields: {
+    name: { title: "名称", max: 100 },
+    code: { title: "优惠码（留空表示自动适用）", max: 32 },
+    product_ids: { title: "适用商品 ID", min: 1 },
+    discount: { title: "减价方式" },
+    bonus: { title: "赠送额度" },
+    conditions: { title: "适用条件" },
+    total_limit: { title: "总名额（0 表示不限）", min: 0 },
+    once_per_user: { title: "每人一次" },
+    starts_at: { title: "开始时间" },
+    ends_at: { title: "结束时间" },
+    status: { title: "状态", labels: billingPromotionStatusMeta.labels },
+  },
+} as const;
+
+export const billingPromotionCreateRequestMeta = {
+  fields: {
+    name: { title: "名称", max: 100 },
+    code: { title: "优惠码（留空表示自动适用）", max: 32 },
+    product_ids: { title: "适用商品 ID", min: 1 },
+    discount: { title: "减价方式" },
+    bonus: { title: "赠送额度" },
+    conditions: { title: "适用条件" },
+    total_limit: { title: "总名额（0 表示不限）", min: 0 },
+    once_per_user: { title: "每人一次" },
+    starts_at: { title: "开始时间" },
+    ends_at: { title: "结束时间" },
+    status: { title: "状态", labels: billingPromotionStatusMeta.labels },
+  },
+  form: z.object({
+    name: textInput({ title: "名称", required: true, max: 100 }),
+    code: textInput({ title: "优惠码（留空表示自动适用）", max: 32 }),
+    product_ids: z.array(uuidInput({ title: "适用商品 ID", required: true })).min(1),
+    discount: z.object({ type: enumInput(billingDiscountTypeMeta.values, { title: "减价方式", required: true }), percent: intInput({ title: "减去的百分比（20 表示八折）", min: 1, max: 99 }), amounts: z.array(z.object({ currency: currencyInput({ title: "币种", required: true }), amount_cents: moneyInput({ title: "金额", required: true, min: 1 }), })).max(20).optional(), }),
+    bonus: z.object({ key: textInput({ title: "额度 Key", required: true }), amount: intInput({ title: "赠送数量", required: true, min: 1 }), valid_for: textInput({ title: "有效期" }), }).optional(),
+    conditions: z.object({ min_tier: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(), platforms: z.array(textInput({ title: "平台", required: true })).optional(), regions: z.array(textInput({ title: "地区", required: true })).optional(), user_ids: z.array(uuidInput({ title: "指定用户", required: true })).optional(), rules: z.array(textInput({ title: "资格规则", required: true })).optional(), }),
+    total_limit: intInput({ title: "总名额（0 表示不限）", required: true, min: 0 }),
+    once_per_user: z.boolean(),
+    starts_at: dateTimeInput({ title: "开始时间" }),
+    ends_at: dateTimeInput({ title: "结束时间" }),
+    status: enumInput(billingPromotionStatusMeta.values, { title: "状态", required: true }),
+  }),
+} as const;
+
+export const billingPromotionUpdateRequestMeta = {
+  fields: {
+    name: { title: "名称", max: 100 },
+    code: { title: "优惠码（留空表示自动适用）", max: 32 },
+    product_ids: { title: "适用商品 ID", min: 1 },
+    discount: { title: "减价方式" },
+    bonus: { title: "赠送额度" },
+    conditions: { title: "适用条件" },
+    total_limit: { title: "总名额（0 表示不限）", min: 0 },
+    once_per_user: { title: "每人一次" },
+    starts_at: { title: "开始时间" },
+    ends_at: { title: "结束时间" },
+    status: { title: "状态", labels: billingPromotionStatusMeta.labels },
+    version: { title: "版本号" },
+  },
+  form: z.object({
+    name: textInput({ title: "名称", required: true, max: 100 }),
+    code: textInput({ title: "优惠码（留空表示自动适用）", max: 32 }),
+    product_ids: z.array(uuidInput({ title: "适用商品 ID", required: true })).min(1),
+    discount: z.object({ type: enumInput(billingDiscountTypeMeta.values, { title: "减价方式", required: true }), percent: intInput({ title: "减去的百分比（20 表示八折）", min: 1, max: 99 }), amounts: z.array(z.object({ currency: currencyInput({ title: "币种", required: true }), amount_cents: moneyInput({ title: "金额", required: true, min: 1 }), })).max(20).optional(), }),
+    bonus: z.object({ key: textInput({ title: "额度 Key", required: true }), amount: intInput({ title: "赠送数量", required: true, min: 1 }), valid_for: textInput({ title: "有效期" }), }).optional(),
+    conditions: z.object({ min_tier: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(), platforms: z.array(textInput({ title: "平台", required: true })).optional(), regions: z.array(textInput({ title: "地区", required: true })).optional(), user_ids: z.array(uuidInput({ title: "指定用户", required: true })).optional(), rules: z.array(textInput({ title: "资格规则", required: true })).optional(), }),
+    total_limit: intInput({ title: "总名额（0 表示不限）", required: true, min: 0 }),
+    once_per_user: z.boolean(),
+    starts_at: dateTimeInput({ title: "开始时间" }),
+    ends_at: dateTimeInput({ title: "结束时间" }),
+    status: enumInput(billingPromotionStatusMeta.values, { title: "状态", required: true }),
+    version: z.number().int(),
+  }),
+} as const;
+
+export const billingPromotionMeta = {
+  fields: {
+    name: { title: "名称", max: 100 },
+    code: { title: "优惠码（留空表示自动适用）", max: 32 },
+    product_ids: { title: "适用商品 ID", min: 1 },
+    discount: { title: "减价方式" },
+    bonus: { title: "赠送额度" },
+    conditions: { title: "适用条件" },
+    total_limit: { title: "总名额（0 表示不限）", min: 0 },
+    once_per_user: { title: "每人一次" },
+    starts_at: { title: "开始时间" },
+    ends_at: { title: "结束时间" },
+    status: { title: "状态", labels: billingPromotionStatusMeta.labels },
+    id: { title: "ID" },
+    used: { title: "已占用次数" },
+    version: { title: "版本号" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingPromotionPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "优惠" },
+  },
+} as const;
+
+export const billingRedeemBatchMeta = {
+  fields: {
+    id: { title: "ID" },
+    name: { title: "名称" },
+    purpose: { title: "用途", labels: billingRedeemPurposeMeta.labels },
+    product_id: { title: "商品 ID" },
+    quantity: { title: "每码件数" },
+    code_count: { title: "码数量" },
+    once_per_user: { title: "每人限一个" },
+    starts_at: { title: "开始时间" },
+    expires_at: { title: "过期时间" },
+    settle_price_cents: { title: "结算价" },
+    settle_currency: { title: "结算币种" },
+    status: { title: "状态", labels: billingRedeemBatchStatusMeta.labels },
+    created_by: { title: "创建员工 ID" },
+    voided_by: { title: "作废员工 ID" },
+    void_reason: { title: "作废原因" },
+    created_at: { title: "创建时间" },
+  },
+} as const;
+
+export const billingRedeemBatchStatsMeta = {
+  fields: {
+    redeemed: { title: "已兑换数" },
+    voided: { title: "已作废数" },
+    unused: { title: "未用数" },
+    revoked: { title: "已收回授予数" },
+  },
+} as const;
+
+export const billingRedeemBatchDetailMeta = {
+  fields: {
+    batch: { title: "批次" },
+    stats: { title: "统计" },
+  },
+} as const;
+
+export const billingRedeemBatchCreateRequestMeta = {
+  fields: {
+    name: { title: "名称", max: 100 },
+    purpose: { title: "用途", labels: billingRedeemPurposeMeta.labels },
+    product_id: { title: "商品 ID" },
+    quantity: { title: "每码件数（留空按 1）", min: 1 },
+    code_count: { title: "码数量", min: 1, max: 10000 },
+    once_per_user: { title: "每人限一个" },
+    starts_at: { title: "开始时间" },
+    expires_at: { title: "过期时间" },
+    settle_price_cents: { title: "每码结算价", min: 0 },
+    settle_currency: { title: "结算币种" },
+  },
+  form: z.object({
+    name: textInput({ title: "名称", required: true, max: 100 }),
+    purpose: enumInput(billingRedeemPurposeMeta.values, { title: "用途", required: true }),
+    product_id: uuidInput({ title: "商品 ID", required: true }),
+    quantity: intInput({ title: "每码件数（留空按 1）", min: 1 }),
+    code_count: intInput({ title: "码数量", required: true, min: 1, max: 10000 }),
+    once_per_user: z.boolean(),
+    starts_at: dateTimeInput({ title: "开始时间" }),
+    expires_at: dateTimeInput({ title: "过期时间" }),
+    settle_price_cents: moneyInput({ title: "每码结算价", min: 0 }),
+    settle_currency: currencyInput({ title: "结算币种" }),
+  }),
+} as const;
+
+export const billingRedeemBatchCreateResponseMeta = {
+  fields: {
+    batch: { title: "批次" },
+    stats: { title: "统计" },
+    codes: { title: "兑换码明文（仅首次创建返回）" },
+    codes_unavailable: { title: "明文已经发过且不能再取" },
+  },
+} as const;
+
+export const billingRedeemBatchPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "批次" },
+  },
+} as const;
+
+export const billingRedeemCodeMeta = {
+  fields: {
+    hash: { title: "码哈希" },
+    batch_id: { title: "批次 ID" },
+    status: { title: "状态", labels: billingRedeemCodeStatusMeta.labels },
+    redeemed_by: { title: "兑换用户 ID" },
+    redeemed_at: { title: "兑换时间" },
+    award_id: { title: "授予 ID" },
+    voided_by: { title: "作废员工 ID" },
+    void_reason: { title: "作废原因" },
+  },
+} as const;
+
+export const billingRedeemLookupRequestMeta = {
+  fields: {
+    code: { title: "兑换码" },
+  },
+  form: z.object({
+    code: textInput({ title: "兑换码", required: true, trim: false }),
+  }),
+} as const;
+
+export const billingRedeemVoidRequestMeta = {
+  fields: {
+    revoke: { title: "同时收回已兑换的授予" },
+    reason: { title: "作废原因", max: 1000 },
+  },
+  form: z.object({
+    revoke: z.boolean(),
+    reason: textInput({ title: "作废原因", required: true, max: 1000 }),
+  }),
+} as const;
+
 export const listAuditLogsMeta = {
   search: z.object({
     staff_id: uuidSearch,
@@ -327,6 +1461,100 @@ export const listUsersMeta = {
     last_login_at_from: daySearch,
     last_login_at_to: daySearch,
     sort: enumSearch(["created_at", "-created_at", "last_login_at", "-last_login_at"]),
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingProductsMeta = {
+  search: z.object({
+    q: textSearch,
+    kind: enumListSearch(billingProductKindMeta.values),
+    status: enumListSearch(billingProductStatusMeta.values),
+    sort: enumSearch(["created_at", "-created_at", "code", "-code"]),
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingOrdersMeta = {
+  search: z.object({
+    user_id: uuidSearch,
+    order_number: textSearch,
+    channel_txn_id: textSearch,
+    status: enumListSearch(billingOrderStatusMeta.values),
+    kind: enumListSearch(billingOrderKindMeta.values),
+    channel: textSearch,
+    product_id: uuidSearch,
+    created_at_from: daySearch,
+    created_at_to: daySearch,
+    sort: enumSearch(["created_at", "-created_at", "amount_cents", "-amount_cents"]),
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingRefundsMeta = {
+  search: z.object({
+    user_id: uuidSearch,
+    order_id: uuidSearch,
+    status: enumListSearch(billingRefundStatusMeta.values),
+    channel: textSearch,
+    created_at_from: daySearch,
+    created_at_to: daySearch,
+    sort: enumSearch(["created_at", "-created_at", "amount_cents", "-amount_cents"]),
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingIssuesMeta = {
+  search: z.object({
+    kind: enumListSearch(billingIssueKindMeta.values),
+    status: enumListSearch(billingIssueStatusMeta.values),
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingNotificationsMeta = {
+  search: z.object({
+    channel: textSearch,
+    status: enumListSearch(billingNotificationStatusMeta.values),
+    order_number: textSearch,
+    stuck: boolSearch,
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingUserBucketsMeta = {
+  search: z.object({
+    remaining_only: boolSearch,
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingUserAwardsMeta = {
+  search: z.object({
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingPromotionsMeta = {
+  search: z.object({
+    status: enumListSearch(billingPromotionStatusMeta.values),
+    has_code: boolSearch,
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingRedeemBatchesMeta = {
+  search: z.object({
+    status: enumListSearch(billingRedeemBatchStatusMeta.values),
     page: pageSearch(20),
   }),
   pageSize: 20,

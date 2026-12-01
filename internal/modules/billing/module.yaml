@@ -1,1 +1,4 @@
-web_paths: []
+web_paths:
+  - web/admin/src/features/billing
+  - web/admin/src/routes/_authed/billing
+  - web/admin/e2e/billing.spec.ts

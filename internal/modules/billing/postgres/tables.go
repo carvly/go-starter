@@ -7,5 +7,5 @@ var Tables = []string{
 	"order_upgrades", "refunds", "payment_issues", "awards",
 	"redeem_batches", "redeem_codes", "redeem_claims", "promotions", "promotion_redemptions", "channel_notifications",
 	"entitlement_segments", "entitlement_states",
-	"quota_allowances", "quota_buckets", "quota_usages", "quota_allocations", "quota_debts",
+	"quota_allowances", "quota_buckets", "quota_usages", "quota_allocations", "quota_debts", "reclaim_logs",
 }

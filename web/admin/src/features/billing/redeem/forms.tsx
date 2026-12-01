@@ -1,0 +1,167 @@
+import { useRef, useState, type ReactElement } from "react";
+
+import { billingRedeemBatchCreateRequestMeta, billingRedeemPurposeMeta, billingRedeemVoidRequestMeta } from "@/api/meta.gen";
+import { useAppForm } from "@/components/form";
+import { FormDialog, useDialog } from "@/components/overlay";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { toast } from "@/components/ui/toast";
+import { enumOptions } from "@/lib/enum-options";
+
+import { downloadRedeemCSV } from "./csv";
+import { type RedeemBatchCreateResponse, useCreateRedeemBatch, useVoidRedeemBatch, useVoidRedeemCode } from "../queries";
+
+const createDefaults = {
+  name: "",
+  purpose: "campaign",
+  product_id: "",
+  quantity: "",
+  code_count: "10",
+  once_per_user: true,
+  starts_at: "",
+  expires_at: "",
+  settle_price_cents: "",
+  settle_currency: "",
+};
+
+export function CreateRedeemBatchDialog() {
+  const dialog = useDialog();
+  const create = useCreateRedeemBatch();
+  const key = useRef("");
+  const [result, setResult] = useState<RedeemBatchCreateResponse>();
+  const [downloaded, setDownloaded] = useState(false);
+  const schema = billingRedeemBatchCreateRequestMeta.form;
+  const fields = billingRedeemBatchCreateRequestMeta.fields;
+  const form = useAppForm({
+    defaultValues: createDefaults,
+    validators: { onSubmit: schema },
+    onSubmit: async ({ value }) => {
+      const created = await create.mutateAsync({ key: key.current, body: schema.parse(value) });
+      setResult(created);
+      setDownloaded(false);
+      dialog.close();
+    },
+  });
+  const closeResult = () => {
+    if (result?.codes?.length && !downloaded && !window.confirm("兑换码 CSV 还没下载。关闭后将无法再次取得这批明文，确定关闭吗？")) {
+      return;
+    }
+    setResult(undefined);
+  };
+  return (
+    <>
+      <FormDialog
+        trigger={<Button>新建批次</Button>}
+        title="新建兑换码批次"
+        description="明文只在创建成功时返回一次。同一个对话框里重试使用同一个幂等键，不会重复建批次。"
+        submitText="生成兑换码"
+        form={form}
+        open={dialog.open}
+        onOpenChange={dialog.onOpenChange}
+        onOpen={() => {
+          key.current = crypto.randomUUID();
+          form.reset(createDefaults);
+        }}
+      >
+        <form.AppField name="name">{(f) => <f.TextField label={fields.name.title} />}</form.AppField>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <form.AppField name="purpose">
+            {(f) => <f.SelectField label={fields.purpose.title} options={enumOptions(billingRedeemPurposeMeta)} />}
+          </form.AppField>
+          <form.AppField name="product_id">{(f) => <f.TextField label={fields.product_id.title} />}</form.AppField>
+          <form.AppField name="code_count">{(f) => <f.NumberField label={fields.code_count.title} />}</form.AppField>
+          <form.AppField name="quantity">{(f) => <f.NumberField label={fields.quantity.title} />}</form.AppField>
+          <form.AppField name="starts_at">{(f) => <f.DateTimeField label={fields.starts_at.title} />}</form.AppField>
+          <form.AppField name="expires_at">{(f) => <f.DateTimeField label={fields.expires_at.title} />}</form.AppField>
+          <form.AppField name="settle_price_cents">{(f) => <f.MoneyField label={fields.settle_price_cents.title} />}</form.AppField>
+          <form.AppField name="settle_currency">
+            {(f) => <f.TextField label={fields.settle_currency.title} placeholder="CNY" />}
+          </form.AppField>
+        </div>
+        <form.AppField name="once_per_user">{(f) => <f.SwitchField label={fields.once_per_user.title} />}</form.AppField>
+      </FormDialog>
+      <Dialog
+        open={result !== undefined}
+        onOpenChange={(open) => {
+          if (!open) closeResult();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{result?.codes_unavailable ? "批次已经创建过" : "兑换码已生成"}</DialogTitle>
+            <DialogDescription>
+              {result?.codes_unavailable
+                ? "这批码的明文已经发过一次。没拿到 CSV 的话，作废这批后重新生成。"
+                : "请立即下载 CSV。刷新页面或关闭后，服务端不会再次返回明文。"}
+            </DialogDescription>
+          </DialogHeader>
+          {result?.codes && (
+            <Button
+              disabled={downloaded}
+              onClick={() => {
+                downloadRedeemCSV(result.batch.name, result.codes ?? []);
+                setDownloaded(true);
+              }}
+            >
+              {downloaded ? "CSV 已下载" : "下载 CSV"}
+            </Button>
+          )}
+          <Button variant="outline" onClick={closeResult}>
+            关闭
+          </Button>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+export function VoidRedeemDialog({
+  batchID,
+  hash,
+  trigger,
+  onVoided,
+}: {
+  batchID?: string;
+  hash?: string;
+  trigger?: ReactElement;
+  onVoided?: () => void;
+}) {
+  const dialog = useDialog();
+  const voidBatch = useVoidRedeemBatch();
+  const voidCode = useVoidRedeemCode();
+  const schema = billingRedeemVoidRequestMeta.form;
+  const defaults = { revoke: false, reason: "" };
+  const form = useAppForm({
+    defaultValues: defaults,
+    validators: { onSubmit: schema },
+    onSubmit: async ({ value }) => {
+      const body = schema.parse(value);
+      if (batchID) await voidBatch.mutateAsync({ id: batchID, body });
+      else if (hash) await voidCode.mutateAsync({ hash, body });
+      dialog.close();
+      onVoided?.();
+      toast.add({ title: body.revoke && batchID ? "批次已作废，收回任务已入队" : "已作废" });
+    },
+  });
+  return (
+    <FormDialog
+      trigger={trigger ?? <Button variant="outline">作废</Button>}
+      title={batchID ? "作废兑换码批次" : "作废兑换码"}
+      description={
+        batchID
+          ? "未使用的码立即失效。选择收回时，已兑换的授予由后台任务逐个收回，可在详情查看进度。"
+          : "操作按码哈希执行。选择收回时，已兑换的授予会同步收回。"
+      }
+      submitText="确认作废"
+      form={form}
+      open={dialog.open}
+      onOpenChange={dialog.onOpenChange}
+      onOpen={() => form.reset(defaults)}
+    >
+      <form.AppField name="reason">{(f) => <f.TextareaField label="作废原因" />}</form.AppField>
+      <form.AppField name="revoke">
+        {(f) => <f.SwitchField label="同时收回已兑换的授予" description="剩余额度作废，档位和功能立即结束；已经用掉的不追扣。" />}
+      </form.AppField>
+    </FormDialog>
+  );
+}

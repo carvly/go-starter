@@ -57,9 +57,10 @@ func (m *Model) Permission(op string) string { return m.N.Permission + ":" + op 
 // Display 是代表一条记录的字段。
 func (m *Model) Display() *FieldM { return m.byName(m.D.Display) }
 
-// NavGroup、NavIcon、NavOrder 是侧边栏菜单项。
-func (m *Model) NavGroup() string { return cmp.Or(m.D.Admin.Nav.Group, "业务") }
-func (m *Model) NavIcon() string  { return cmp.Or(m.D.Admin.Nav.Icon, "Table") }
+// NavGroup、NavSection、NavIcon、NavOrder 是侧边栏菜单项。
+func (m *Model) NavGroup() string   { return cmp.Or(m.D.Admin.Nav.Group, "业务") }
+func (m *Model) NavSection() string { return m.D.Admin.Nav.Section }
+func (m *Model) NavIcon() string    { return cmp.Or(m.D.Admin.Nav.Icon, "Table") }
 func (m *Model) NavOrder() int64 {
 	if o := m.D.Admin.Nav.Order; o != nil {
 		return *o

@@ -1,6 +1,6 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { ChevronsUpDown, LayoutDashboard, LogOut, Settings } from "lucide-react";
-import { Suspense } from "react";
+import { ChevronRight, ChevronsUpDown, Folder, LayoutDashboard, LogOut, Settings } from "lucide-react";
+import { Suspense, useState } from "react";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -23,14 +23,55 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLogout, useMe } from "@/lib/session";
-import { isNavActive } from "@/lib/permissions";
+import { type NavSection, isNavActive } from "@/lib/permissions";
 
 import { useVisibleNav } from "./use-visible-nav";
+
+function NavSectionMenu({ section, pathname }: { section: NavSection; pathname: string }) {
+  const active = section.items.some((item) => isNavActive(pathname, item.to));
+  const [manualOpen, setManualOpen] = useState<boolean>();
+  const { state, setOpen } = useSidebar();
+  const open = manualOpen ?? active;
+  const toggle = () => {
+    if (state === "collapsed") {
+      setOpen(true);
+      setManualOpen(true);
+      return;
+    }
+    setManualOpen(!open);
+  };
+
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton isActive={active} tooltip={section.title} aria-expanded={open} onClick={toggle}>
+        <Folder />
+        <span>{section.title}</span>
+        <ChevronRight className={`ml-auto transition-transform ${open ? "rotate-90" : ""}`} />
+      </SidebarMenuButton>
+      {open && (
+        <SidebarMenuSub>
+          {section.items.map((item) => (
+            <SidebarMenuSubItem key={item.to}>
+              <SidebarMenuSubButton isActive={isNavActive(pathname, item.to)} render={<Link to={item.to} />}>
+                <item.icon />
+                <span>{item.title}</span>
+              </SidebarMenuSubButton>
+            </SidebarMenuSubItem>
+          ))}
+        </SidebarMenuSub>
+      )}
+    </SidebarMenuItem>
+  );
+}
 
 function NavMenu() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
@@ -47,6 +88,9 @@ function NavMenu() {
               <span>{item.title}</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
+        ))}
+        {group.sections.map((section) => (
+          <NavSectionMenu key={section.title} section={section} pathname={pathname} />
         ))}
       </SidebarMenu>
     </SidebarGroup>

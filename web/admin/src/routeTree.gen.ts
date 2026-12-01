@@ -21,6 +21,23 @@ import { Route as AuthedAccountsIndexRouteImport } from './routes/_authed/accoun
 import { Route as AuthedAccountsIdRouteImport } from './routes/_authed/accounts/$id'
 import { Route as AuthedUsersIndexRouteImport } from './routes/_authed/users/index'
 import { Route as AuthedUsersIdRouteImport } from './routes/_authed/users/$id'
+import { Route as AuthedBillingIssuesIndexRouteImport } from './routes/_authed/billing/issues/index'
+import { Route as AuthedBillingMetersIndexRouteImport } from './routes/_authed/billing/meters/index'
+import { Route as AuthedBillingMetersCodeRouteImport } from './routes/_authed/billing/meters/$code'
+import { Route as AuthedBillingNotificationsIndexRouteImport } from './routes/_authed/billing/notifications/index'
+import { Route as AuthedBillingNotificationsIdRouteImport } from './routes/_authed/billing/notifications/$id'
+import { Route as AuthedBillingOrdersIndexRouteImport } from './routes/_authed/billing/orders/index'
+import { Route as AuthedBillingOrdersIdRouteImport } from './routes/_authed/billing/orders/$id'
+import { Route as AuthedBillingProductsIndexRouteImport } from './routes/_authed/billing/products/index'
+import { Route as AuthedBillingProductsIdRouteImport } from './routes/_authed/billing/products/$id'
+import { Route as AuthedBillingPromotionsIndexRouteImport } from './routes/_authed/billing/promotions/index'
+import { Route as AuthedBillingPromotionsIdRouteImport } from './routes/_authed/billing/promotions/$id'
+import { Route as AuthedBillingRedeemIndexRouteImport } from './routes/_authed/billing/redeem/index'
+import { Route as AuthedBillingRedeemIdRouteImport } from './routes/_authed/billing/redeem/$id'
+import { Route as AuthedBillingRefundsIndexRouteImport } from './routes/_authed/billing/refunds/index'
+import { Route as AuthedBillingRefundsIdRouteImport } from './routes/_authed/billing/refunds/$id'
+import { Route as AuthedBillingUsersIndexRouteImport } from './routes/_authed/billing/users/index'
+import { Route as AuthedBillingUsersIdRouteImport } from './routes/_authed/billing/users/$id'
 
 const AuthedRoute = AuthedRouteImport.update({
   id: '/_authed',
@@ -81,6 +98,101 @@ const AuthedUsersIdRoute = AuthedUsersIdRouteImport.update({
   path: '/users/$id',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedBillingIssuesIndexRoute =
+  AuthedBillingIssuesIndexRouteImport.update({
+    id: '/billing/issues/',
+    path: '/billing/issues/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingMetersIndexRoute =
+  AuthedBillingMetersIndexRouteImport.update({
+    id: '/billing/meters/',
+    path: '/billing/meters/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingMetersCodeRoute = AuthedBillingMetersCodeRouteImport.update({
+  id: '/billing/meters/$code',
+  path: '/billing/meters/$code',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedBillingNotificationsIndexRoute =
+  AuthedBillingNotificationsIndexRouteImport.update({
+    id: '/billing/notifications/',
+    path: '/billing/notifications/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingNotificationsIdRoute =
+  AuthedBillingNotificationsIdRouteImport.update({
+    id: '/billing/notifications/$id',
+    path: '/billing/notifications/$id',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingOrdersIndexRoute =
+  AuthedBillingOrdersIndexRouteImport.update({
+    id: '/billing/orders/',
+    path: '/billing/orders/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingOrdersIdRoute = AuthedBillingOrdersIdRouteImport.update({
+  id: '/billing/orders/$id',
+  path: '/billing/orders/$id',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedBillingProductsIndexRoute =
+  AuthedBillingProductsIndexRouteImport.update({
+    id: '/billing/products/',
+    path: '/billing/products/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingProductsIdRoute = AuthedBillingProductsIdRouteImport.update({
+  id: '/billing/products/$id',
+  path: '/billing/products/$id',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedBillingPromotionsIndexRoute =
+  AuthedBillingPromotionsIndexRouteImport.update({
+    id: '/billing/promotions/',
+    path: '/billing/promotions/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingPromotionsIdRoute =
+  AuthedBillingPromotionsIdRouteImport.update({
+    id: '/billing/promotions/$id',
+    path: '/billing/promotions/$id',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingRedeemIndexRoute =
+  AuthedBillingRedeemIndexRouteImport.update({
+    id: '/billing/redeem/',
+    path: '/billing/redeem/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingRedeemIdRoute = AuthedBillingRedeemIdRouteImport.update({
+  id: '/billing/redeem/$id',
+  path: '/billing/redeem/$id',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedBillingRefundsIndexRoute =
+  AuthedBillingRefundsIndexRouteImport.update({
+    id: '/billing/refunds/',
+    path: '/billing/refunds/',
+    getParentRoute: () => AuthedRoute,
+  } as any)
+const AuthedBillingRefundsIdRoute = AuthedBillingRefundsIdRouteImport.update({
+  id: '/billing/refunds/$id',
+  path: '/billing/refunds/$id',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedBillingUsersIndexRoute = AuthedBillingUsersIndexRouteImport.update({
+  id: '/billing/users/',
+  path: '/billing/users/',
+  getParentRoute: () => AuthedRoute,
+} as any)
+const AuthedBillingUsersIdRoute = AuthedBillingUsersIdRouteImport.update({
+  id: '/billing/users/$id',
+  path: '/billing/users/$id',
+  getParentRoute: () => AuthedRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthedIndexRoute
@@ -94,6 +206,23 @@ export interface FileRoutesByFullPath {
   '/users/$id': typeof AuthedUsersIdRoute
   '/accounts/': typeof AuthedAccountsIndexRoute
   '/users/': typeof AuthedUsersIndexRoute
+  '/billing/meters/$code': typeof AuthedBillingMetersCodeRoute
+  '/billing/notifications/$id': typeof AuthedBillingNotificationsIdRoute
+  '/billing/orders/$id': typeof AuthedBillingOrdersIdRoute
+  '/billing/products/$id': typeof AuthedBillingProductsIdRoute
+  '/billing/promotions/$id': typeof AuthedBillingPromotionsIdRoute
+  '/billing/redeem/$id': typeof AuthedBillingRedeemIdRoute
+  '/billing/refunds/$id': typeof AuthedBillingRefundsIdRoute
+  '/billing/users/$id': typeof AuthedBillingUsersIdRoute
+  '/billing/issues/': typeof AuthedBillingIssuesIndexRoute
+  '/billing/meters/': typeof AuthedBillingMetersIndexRoute
+  '/billing/notifications/': typeof AuthedBillingNotificationsIndexRoute
+  '/billing/orders/': typeof AuthedBillingOrdersIndexRoute
+  '/billing/products/': typeof AuthedBillingProductsIndexRoute
+  '/billing/promotions/': typeof AuthedBillingPromotionsIndexRoute
+  '/billing/redeem/': typeof AuthedBillingRedeemIndexRoute
+  '/billing/refunds/': typeof AuthedBillingRefundsIndexRoute
+  '/billing/users/': typeof AuthedBillingUsersIndexRoute
 }
 export interface FileRoutesByTo {
   '/change-password': typeof ChangePasswordRoute
@@ -107,6 +236,23 @@ export interface FileRoutesByTo {
   '/users/$id': typeof AuthedUsersIdRoute
   '/accounts': typeof AuthedAccountsIndexRoute
   '/users': typeof AuthedUsersIndexRoute
+  '/billing/meters/$code': typeof AuthedBillingMetersCodeRoute
+  '/billing/notifications/$id': typeof AuthedBillingNotificationsIdRoute
+  '/billing/orders/$id': typeof AuthedBillingOrdersIdRoute
+  '/billing/products/$id': typeof AuthedBillingProductsIdRoute
+  '/billing/promotions/$id': typeof AuthedBillingPromotionsIdRoute
+  '/billing/redeem/$id': typeof AuthedBillingRedeemIdRoute
+  '/billing/refunds/$id': typeof AuthedBillingRefundsIdRoute
+  '/billing/users/$id': typeof AuthedBillingUsersIdRoute
+  '/billing/issues': typeof AuthedBillingIssuesIndexRoute
+  '/billing/meters': typeof AuthedBillingMetersIndexRoute
+  '/billing/notifications': typeof AuthedBillingNotificationsIndexRoute
+  '/billing/orders': typeof AuthedBillingOrdersIndexRoute
+  '/billing/products': typeof AuthedBillingProductsIndexRoute
+  '/billing/promotions': typeof AuthedBillingPromotionsIndexRoute
+  '/billing/redeem': typeof AuthedBillingRedeemIndexRoute
+  '/billing/refunds': typeof AuthedBillingRefundsIndexRoute
+  '/billing/users': typeof AuthedBillingUsersIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -122,6 +268,23 @@ export interface FileRoutesById {
   '/_authed/users/$id': typeof AuthedUsersIdRoute
   '/_authed/accounts/': typeof AuthedAccountsIndexRoute
   '/_authed/users/': typeof AuthedUsersIndexRoute
+  '/_authed/billing/meters/$code': typeof AuthedBillingMetersCodeRoute
+  '/_authed/billing/notifications/$id': typeof AuthedBillingNotificationsIdRoute
+  '/_authed/billing/orders/$id': typeof AuthedBillingOrdersIdRoute
+  '/_authed/billing/products/$id': typeof AuthedBillingProductsIdRoute
+  '/_authed/billing/promotions/$id': typeof AuthedBillingPromotionsIdRoute
+  '/_authed/billing/redeem/$id': typeof AuthedBillingRedeemIdRoute
+  '/_authed/billing/refunds/$id': typeof AuthedBillingRefundsIdRoute
+  '/_authed/billing/users/$id': typeof AuthedBillingUsersIdRoute
+  '/_authed/billing/issues/': typeof AuthedBillingIssuesIndexRoute
+  '/_authed/billing/meters/': typeof AuthedBillingMetersIndexRoute
+  '/_authed/billing/notifications/': typeof AuthedBillingNotificationsIndexRoute
+  '/_authed/billing/orders/': typeof AuthedBillingOrdersIndexRoute
+  '/_authed/billing/products/': typeof AuthedBillingProductsIndexRoute
+  '/_authed/billing/promotions/': typeof AuthedBillingPromotionsIndexRoute
+  '/_authed/billing/redeem/': typeof AuthedBillingRedeemIndexRoute
+  '/_authed/billing/refunds/': typeof AuthedBillingRefundsIndexRoute
+  '/_authed/billing/users/': typeof AuthedBillingUsersIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -137,6 +300,23 @@ export interface FileRouteTypes {
     | '/users/$id'
     | '/accounts/'
     | '/users/'
+    | '/billing/meters/$code'
+    | '/billing/notifications/$id'
+    | '/billing/orders/$id'
+    | '/billing/products/$id'
+    | '/billing/promotions/$id'
+    | '/billing/redeem/$id'
+    | '/billing/refunds/$id'
+    | '/billing/users/$id'
+    | '/billing/issues/'
+    | '/billing/meters/'
+    | '/billing/notifications/'
+    | '/billing/orders/'
+    | '/billing/products/'
+    | '/billing/promotions/'
+    | '/billing/redeem/'
+    | '/billing/refunds/'
+    | '/billing/users/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/change-password'
@@ -150,6 +330,23 @@ export interface FileRouteTypes {
     | '/users/$id'
     | '/accounts'
     | '/users'
+    | '/billing/meters/$code'
+    | '/billing/notifications/$id'
+    | '/billing/orders/$id'
+    | '/billing/products/$id'
+    | '/billing/promotions/$id'
+    | '/billing/redeem/$id'
+    | '/billing/refunds/$id'
+    | '/billing/users/$id'
+    | '/billing/issues'
+    | '/billing/meters'
+    | '/billing/notifications'
+    | '/billing/orders'
+    | '/billing/products'
+    | '/billing/promotions'
+    | '/billing/redeem'
+    | '/billing/refunds'
+    | '/billing/users'
   id:
     | '__root__'
     | '/_authed'
@@ -164,6 +361,23 @@ export interface FileRouteTypes {
     | '/_authed/users/$id'
     | '/_authed/accounts/'
     | '/_authed/users/'
+    | '/_authed/billing/meters/$code'
+    | '/_authed/billing/notifications/$id'
+    | '/_authed/billing/orders/$id'
+    | '/_authed/billing/products/$id'
+    | '/_authed/billing/promotions/$id'
+    | '/_authed/billing/redeem/$id'
+    | '/_authed/billing/refunds/$id'
+    | '/_authed/billing/users/$id'
+    | '/_authed/billing/issues/'
+    | '/_authed/billing/meters/'
+    | '/_authed/billing/notifications/'
+    | '/_authed/billing/orders/'
+    | '/_authed/billing/products/'
+    | '/_authed/billing/promotions/'
+    | '/_authed/billing/redeem/'
+    | '/_authed/billing/refunds/'
+    | '/_authed/billing/users/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -258,6 +472,125 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedUsersIdRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/billing/issues/': {
+      id: '/_authed/billing/issues/'
+      path: '/billing/issues'
+      fullPath: '/billing/issues/'
+      preLoaderRoute: typeof AuthedBillingIssuesIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/meters/': {
+      id: '/_authed/billing/meters/'
+      path: '/billing/meters'
+      fullPath: '/billing/meters/'
+      preLoaderRoute: typeof AuthedBillingMetersIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/meters/$code': {
+      id: '/_authed/billing/meters/$code'
+      path: '/billing/meters/$code'
+      fullPath: '/billing/meters/$code'
+      preLoaderRoute: typeof AuthedBillingMetersCodeRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/notifications/': {
+      id: '/_authed/billing/notifications/'
+      path: '/billing/notifications'
+      fullPath: '/billing/notifications/'
+      preLoaderRoute: typeof AuthedBillingNotificationsIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/notifications/$id': {
+      id: '/_authed/billing/notifications/$id'
+      path: '/billing/notifications/$id'
+      fullPath: '/billing/notifications/$id'
+      preLoaderRoute: typeof AuthedBillingNotificationsIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/orders/': {
+      id: '/_authed/billing/orders/'
+      path: '/billing/orders'
+      fullPath: '/billing/orders/'
+      preLoaderRoute: typeof AuthedBillingOrdersIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/orders/$id': {
+      id: '/_authed/billing/orders/$id'
+      path: '/billing/orders/$id'
+      fullPath: '/billing/orders/$id'
+      preLoaderRoute: typeof AuthedBillingOrdersIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/products/': {
+      id: '/_authed/billing/products/'
+      path: '/billing/products'
+      fullPath: '/billing/products/'
+      preLoaderRoute: typeof AuthedBillingProductsIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/products/$id': {
+      id: '/_authed/billing/products/$id'
+      path: '/billing/products/$id'
+      fullPath: '/billing/products/$id'
+      preLoaderRoute: typeof AuthedBillingProductsIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/promotions/': {
+      id: '/_authed/billing/promotions/'
+      path: '/billing/promotions'
+      fullPath: '/billing/promotions/'
+      preLoaderRoute: typeof AuthedBillingPromotionsIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/promotions/$id': {
+      id: '/_authed/billing/promotions/$id'
+      path: '/billing/promotions/$id'
+      fullPath: '/billing/promotions/$id'
+      preLoaderRoute: typeof AuthedBillingPromotionsIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/redeem/': {
+      id: '/_authed/billing/redeem/'
+      path: '/billing/redeem'
+      fullPath: '/billing/redeem/'
+      preLoaderRoute: typeof AuthedBillingRedeemIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/redeem/$id': {
+      id: '/_authed/billing/redeem/$id'
+      path: '/billing/redeem/$id'
+      fullPath: '/billing/redeem/$id'
+      preLoaderRoute: typeof AuthedBillingRedeemIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/refunds/': {
+      id: '/_authed/billing/refunds/'
+      path: '/billing/refunds'
+      fullPath: '/billing/refunds/'
+      preLoaderRoute: typeof AuthedBillingRefundsIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/refunds/$id': {
+      id: '/_authed/billing/refunds/$id'
+      path: '/billing/refunds/$id'
+      fullPath: '/billing/refunds/$id'
+      preLoaderRoute: typeof AuthedBillingRefundsIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/users/': {
+      id: '/_authed/billing/users/'
+      path: '/billing/users'
+      fullPath: '/billing/users/'
+      preLoaderRoute: typeof AuthedBillingUsersIndexRouteImport
+      parentRoute: typeof AuthedRoute
+    }
+    '/_authed/billing/users/$id': {
+      id: '/_authed/billing/users/$id'
+      path: '/billing/users/$id'
+      fullPath: '/billing/users/$id'
+      preLoaderRoute: typeof AuthedBillingUsersIdRouteImport
+      parentRoute: typeof AuthedRoute
+    }
   }
 }
 
@@ -271,6 +604,23 @@ interface AuthedRouteChildren {
   AuthedUsersIdRoute: typeof AuthedUsersIdRoute
   AuthedAccountsIndexRoute: typeof AuthedAccountsIndexRoute
   AuthedUsersIndexRoute: typeof AuthedUsersIndexRoute
+  AuthedBillingMetersCodeRoute: typeof AuthedBillingMetersCodeRoute
+  AuthedBillingNotificationsIdRoute: typeof AuthedBillingNotificationsIdRoute
+  AuthedBillingOrdersIdRoute: typeof AuthedBillingOrdersIdRoute
+  AuthedBillingProductsIdRoute: typeof AuthedBillingProductsIdRoute
+  AuthedBillingPromotionsIdRoute: typeof AuthedBillingPromotionsIdRoute
+  AuthedBillingRedeemIdRoute: typeof AuthedBillingRedeemIdRoute
+  AuthedBillingRefundsIdRoute: typeof AuthedBillingRefundsIdRoute
+  AuthedBillingUsersIdRoute: typeof AuthedBillingUsersIdRoute
+  AuthedBillingIssuesIndexRoute: typeof AuthedBillingIssuesIndexRoute
+  AuthedBillingMetersIndexRoute: typeof AuthedBillingMetersIndexRoute
+  AuthedBillingNotificationsIndexRoute: typeof AuthedBillingNotificationsIndexRoute
+  AuthedBillingOrdersIndexRoute: typeof AuthedBillingOrdersIndexRoute
+  AuthedBillingProductsIndexRoute: typeof AuthedBillingProductsIndexRoute
+  AuthedBillingPromotionsIndexRoute: typeof AuthedBillingPromotionsIndexRoute
+  AuthedBillingRedeemIndexRoute: typeof AuthedBillingRedeemIndexRoute
+  AuthedBillingRefundsIndexRoute: typeof AuthedBillingRefundsIndexRoute
+  AuthedBillingUsersIndexRoute: typeof AuthedBillingUsersIndexRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
@@ -283,6 +633,23 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedUsersIdRoute: AuthedUsersIdRoute,
   AuthedAccountsIndexRoute: AuthedAccountsIndexRoute,
   AuthedUsersIndexRoute: AuthedUsersIndexRoute,
+  AuthedBillingMetersCodeRoute: AuthedBillingMetersCodeRoute,
+  AuthedBillingNotificationsIdRoute: AuthedBillingNotificationsIdRoute,
+  AuthedBillingOrdersIdRoute: AuthedBillingOrdersIdRoute,
+  AuthedBillingProductsIdRoute: AuthedBillingProductsIdRoute,
+  AuthedBillingPromotionsIdRoute: AuthedBillingPromotionsIdRoute,
+  AuthedBillingRedeemIdRoute: AuthedBillingRedeemIdRoute,
+  AuthedBillingRefundsIdRoute: AuthedBillingRefundsIdRoute,
+  AuthedBillingUsersIdRoute: AuthedBillingUsersIdRoute,
+  AuthedBillingIssuesIndexRoute: AuthedBillingIssuesIndexRoute,
+  AuthedBillingMetersIndexRoute: AuthedBillingMetersIndexRoute,
+  AuthedBillingNotificationsIndexRoute: AuthedBillingNotificationsIndexRoute,
+  AuthedBillingOrdersIndexRoute: AuthedBillingOrdersIndexRoute,
+  AuthedBillingProductsIndexRoute: AuthedBillingProductsIndexRoute,
+  AuthedBillingPromotionsIndexRoute: AuthedBillingPromotionsIndexRoute,
+  AuthedBillingRedeemIndexRoute: AuthedBillingRedeemIndexRoute,
+  AuthedBillingRefundsIndexRoute: AuthedBillingRefundsIndexRoute,
+  AuthedBillingUsersIndexRoute: AuthedBillingUsersIndexRoute,
 }
 
 const AuthedRouteWithChildren =

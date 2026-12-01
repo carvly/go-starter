@@ -46,7 +46,9 @@ type Refund struct {
 	// StaffID 是发起的员工，系统发起时为空。
 	StaffID string
 	// Reason 会发给渠道（出现在用户的退款消息里），不带内部细节。
-	Reason         string
+	Reason string
+	// Note 是内部说明，只存库，不发给渠道。
+	Note           string
 	IdempotencyKey string
 	// ChannelRefundID 是渠道的退款单号，受理后写入。
 	ChannelRefundID string

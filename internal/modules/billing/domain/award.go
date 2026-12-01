@@ -31,12 +31,14 @@ type Award struct {
 	// TierGroup 只对免费试用有值：同一用户在同一档位组只能试用一次，由唯一索引保证。
 	TierGroup string
 	// StaffID 是发放的员工，Reason 是发放原因（给人看）；不是员工发放的为空。
-	StaffID      string
-	Reason       string
-	RevokedAt    *time.Time
-	RevokedBy    string
-	RevokeReason string
-	CreatedAt    time.Time
+	StaffID string
+	Reason  string
+	// IdempotencyKey 是员工发放的防重键；试用和兑换为空。
+	IdempotencyKey string
+	RevokedAt      *time.Time
+	RevokedBy      string
+	RevokeReason   string
+	CreatedAt      time.Time
 }
 
 func (a *Award) source() Source {

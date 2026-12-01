@@ -1,10 +1,13 @@
 package domaintest
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/domain"
 )
 
@@ -13,11 +16,12 @@ import (
 func (f *Store) CreateAward(_ context.Context, v *domain.Award) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if v.Source == domain.AwardTrial {
-		for _, a := range f.awards {
-			if a.Source == domain.AwardTrial && a.UserID == v.UserID && a.TierGroup == v.TierGroup {
-				return domain.ErrTrialUsed
-			}
+	for _, a := range f.awards {
+		if v.Source == domain.AwardTrial && a.Source == domain.AwardTrial && a.UserID == v.UserID && a.TierGroup == v.TierGroup {
+			return domain.ErrTrialUsed
+		}
+		if v.IdempotencyKey != "" && a.StaffID == v.StaffID && a.IdempotencyKey == v.IdempotencyKey {
+			return domain.ErrAwardKeyTaken
 		}
 	}
 	v.CreatedAt = f.now()
@@ -63,7 +67,7 @@ func (f *Store) TrialGroups(_ context.Context, userID string) ([]string, error) 
 	return out, nil
 }
 
-func (f *Store) PageAwardsByUser(_ context.Context, userID, cursor string, limit int) ([]*domain.Award, string, error) {
+func (f *Store) PageAwardsByUser(_ context.Context, userID string, p page.Request) (page.Result[*domain.Award], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var all []*domain.Award
@@ -72,5 +76,19 @@ func (f *Store) PageAwardsByUser(_ context.Context, userID, cursor string, limit
 			all = append(all, clone(a))
 		}
 	}
-	return pageDesc(all, func(a *domain.Award) (time.Time, string) { return a.CreatedAt, a.ID }, cursor, limit)
+	slices.SortFunc(all, func(a, b *domain.Award) int {
+		return cmp.Or(b.CreatedAt.Compare(a.CreatedAt), strings.Compare(b.ID, a.ID))
+	})
+	return resultPage(all, p), nil
+}
+
+func (f *Store) AwardByKey(_ context.Context, staffID, key string) (*domain.Award, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.awards {
+		if a.StaffID == staffID && a.IdempotencyKey == key {
+			return clone(a), nil
+		}
+	}
+	return nil, domain.ErrAwardNotFound
 }

@@ -20,19 +20,19 @@ func NewMeterRepository(handle *dbtx.Handle) *MeterRepository {
 	return &MeterRepository{handle: handle}
 }
 
-const meterColumns = `code, name, unit, quota_key, tier_group, created_at, updated_at`
+const meterColumns = `code, name, unit, quota_key, tier_group, version, created_at, updated_at`
 
 func scanMeter(row pgx.CollectableRow) (*domain.Meter, error) {
 	var v domain.Meter
-	err := row.Scan(&v.Code, &v.Name, &v.Unit, &v.QuotaKey, &v.TierGroup, &v.CreatedAt, &v.UpdatedAt)
+	err := row.Scan(&v.Code, &v.Name, &v.Unit, &v.QuotaKey, &v.TierGroup, &v.Version, &v.CreatedAt, &v.UpdatedAt)
 	return &v, err
 }
 
 func (r *MeterRepository) CreateMeter(ctx context.Context, v *domain.Meter) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO meters (code, name, unit, quota_key, tier_group, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, now(), now()) RETURNING created_at, updated_at`,
-		v.Code, v.Name, v.Unit, v.QuotaKey, v.TierGroup).Scan(&v.CreatedAt, &v.UpdatedAt)
+		INSERT INTO meters (code, name, unit, quota_key, tier_group, version, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, now(), now()) RETURNING created_at, updated_at`,
+		v.Code, v.Name, v.Unit, v.QuotaKey, v.TierGroup, v.Version).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if platformpg.UniqueViolation(err) == "pk_meters" {
 		return domain.ErrMeterCodeTaken
 	}
@@ -44,13 +44,17 @@ func (r *MeterRepository) CreateMeter(ctx context.Context, v *domain.Meter) erro
 
 func (r *MeterRepository) UpdateMeter(ctx context.Context, v *domain.Meter) error {
 	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		UPDATE meters SET name = $2, unit = $3, updated_at = now() WHERE code = $1 RETURNING `+meterColumns, v.Code, v.Name, v.Unit)
+		UPDATE meters SET name = $2, unit = $3, version = version + 1, updated_at = now()
+		WHERE code = $1 AND version = $4 RETURNING `+meterColumns, v.Code, v.Name, v.Unit, v.Version)
 	if err != nil {
 		return fmt.Errorf("postgres: update meter: %w", err)
 	}
 	got, err := pgx.CollectExactlyOneRow(rows, scanMeter)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.ErrMeterNotFound
+		if _, getErr := r.GetMeter(ctx, v.Code); getErr != nil {
+			return getErr
+		}
+		return domain.ErrMeterConflict
 	}
 	if err != nil {
 		return fmt.Errorf("postgres: update meter: %w", err)

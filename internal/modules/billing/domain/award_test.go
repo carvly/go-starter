@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -66,9 +67,13 @@ func TestAward_RevokeMovesLaterCardsForward(t *testing.T) {
 	if b := e.balance(user, "credits"); b.Total != 5000 || !b.NextExpiry.At.Equal(date(2, 25)) {
 		t.Fatalf("授予的周期额度作废，付费卡立即发第一个周期：%+v", b)
 	}
-	got, _, err := e.svc.Awards(t.Context(), user, "", 10)
-	if err != nil || len(got) != 1 || got[0].RevokedAt == nil || got[0].RevokeReason != "发错了" {
+	got, err := e.svc.Awards(t.Context(), user, firstPage(t))
+	if err != nil || len(got.Items) != 1 || got.Items[0].RevokedAt == nil || got.Items[0].RevokeReason != "发错了" {
 		t.Fatalf("记下收回：%+v %v", got, err)
+	}
+	logs, err := e.svc.ReclaimLogsBySource(t.Context(), domain.SourceAward, a.ID)
+	if err != nil || len(logs) != 1 || logs[0].CauseType != "award_revoke" || len(logs[0].Items) == 0 {
+		t.Fatalf("收回授予留下记录：%+v %v", logs, err)
 	}
 	e.revoke(a) // 重复收回什么也不做
 }
@@ -229,4 +234,23 @@ func TestTrial_EligibilityRules(t *testing.T) {
 	e.buy(newbie, maxCard, 1)
 	_, err = e.svc.StartTrial(ctx, newbie, p.Code, webClient)
 	wantIs(t, err, domain.ErrTrialUnavailable)
+}
+
+func TestAward_StaffIdempotency(t *testing.T) {
+	e := newEnv(t)
+	p := e.product(topup100())
+	in := domain.AwardInput{UserID: newUser(), ProductID: p.ID, Quantity: 1, Source: domain.AwardAdmin, StaffID: newUser(), Reason: "活动补偿", IdempotencyKey: "grant-1"}
+	e.users.Live[in.UserID] = true
+	first, err := e.svc.GrantAward(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := e.svc.GrantAward(t.Context(), in)
+	if err != nil || again.ID != first.ID || e.balance(in.UserID, "credits").Total != 100 {
+		t.Fatalf("重放返回同一授予且不重复发放：%+v %+v %v", first, again, err)
+	}
+	in.Reason = "不同内容"
+	if _, err := e.svc.GrantAward(t.Context(), in); !errors.Is(err, domain.ErrIdempotencyKeyReused) {
+		t.Fatalf("同 Key 换内容 = %v", err)
+	}
 }

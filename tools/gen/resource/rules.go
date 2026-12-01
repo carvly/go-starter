@@ -394,6 +394,9 @@ func (c *checker) admin(d *Descriptor) {
 	if a.Nav.Group != "" && strings.TrimSpace(a.Nav.Group) != a.Nav.Group {
 		c.add("ADMIN-NAV", "admin.nav.group", "分组名首尾有空格", "去掉空格；已有的分组是 常用、业务、系统（web/admin/src/lib/permissions.ts 的 groupOrder）")
 	}
+	if a.Nav.Section != "" && strings.TrimSpace(a.Nav.Section) != a.Nav.Section {
+		c.add("ADMIN-NAV", "admin.nav.section", "二级目录名首尾有空格", "去掉空格；同一个分组里的同名目录会收拢到一起")
+	}
 	editable := hasOp(a.Operations, "update")
 	for _, e := range a.Actions {
 		path := "admin.actions." + e.Key

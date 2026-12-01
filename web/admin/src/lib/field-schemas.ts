@@ -20,6 +20,43 @@ export function textInput({ title, required, min, max, trim = true }: Common & R
   return s;
 }
 
+export function uuidInput(o: Common & { required: true }): z.ZodType<string, string>;
+export function uuidInput(o: Common): z.ZodType<string | undefined, string>;
+export function uuidInput({ title, required }: Common): z.ZodType<string | undefined, string> {
+  return z.string().transform((raw, ctx) => {
+    const value = raw.trim().toLowerCase();
+    if (value === "") {
+      if (!required) return undefined;
+      ctx.addIssue({ code: "custom", message: `请输入${title}` });
+      return z.NEVER;
+    }
+    const result = z.uuid().safeParse(value);
+    if (!result.success) {
+      ctx.addIssue({ code: "custom", message: `${title} 要填合法的 UUID` });
+      return z.NEVER;
+    }
+    return result.data;
+  });
+}
+
+export function currencyInput(o: Common & { required: true }): z.ZodType<string, string>;
+export function currencyInput(o: Common): z.ZodType<string | undefined, string>;
+export function currencyInput({ title, required }: Common): z.ZodType<string | undefined, string> {
+  return z.string().transform((raw, ctx) => {
+    const value = raw.trim().toUpperCase();
+    if (value === "") {
+      if (!required) return undefined;
+      ctx.addIssue({ code: "custom", message: `请输入${title}` });
+      return z.NEVER;
+    }
+    if (!/^[A-Z]{3}$/.test(value)) {
+      ctx.addIssue({ code: "custom", message: `${title}要是三位币种代码，如 CNY` });
+      return z.NEVER;
+    }
+    return value;
+  });
+}
+
 // intInput 对应 NumberField：整数，范围 [min, max]。不是 required 时空着提交 undefined。
 export function intInput(o: Common & Range & { required: true }): z.ZodType<number, string>;
 export function intInput(o: Common & Range): z.ZodType<number | undefined, string>;

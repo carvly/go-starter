@@ -20,7 +20,9 @@ type RefundInput struct {
 	// AmountCents 为 0 时退全部可退余额。
 	AmountCents int64
 	// Reason 会发给渠道，出现在用户的退款消息里，不带内部细节。
-	Reason  string
+	Reason string
+	// Note 是员工填写的内部说明，不发给渠道。
+	Note    string
 	StaffID string
 	// IdempotencyKey 是后台请求的 Idempotency-Key，同一订单内唯一：重复提交返回同一笔退款，不会退两次。
 	IdempotencyKey string
@@ -41,7 +43,7 @@ func (s *Service) RefundOrder(ctx context.Context, in RefundInput) (*Refund, err
 		existing, err := s.refunds.RefundByKey(ctx, o.ID, in.IdempotencyKey)
 		switch {
 		case err == nil:
-			if in.AmountCents != 0 && existing.AmountCents != in.AmountCents {
+			if in.AmountCents != 0 && existing.AmountCents != in.AmountCents || existing.Reason != in.Reason || existing.Note != in.Note {
 				return ErrRefundKeyReused
 			}
 			out = existing
@@ -49,14 +51,14 @@ func (s *Service) RefundOrder(ctx context.Context, in RefundInput) (*Refund, err
 		case !errors.Is(err, ErrRefundNotFound):
 			return err
 		}
-		out, err = s.newRefund(ctx, o, in.AmountCents, RefundByStaff, in.StaffID, in.Reason, in.IdempotencyKey)
+		out, err = s.newRefund(ctx, o, in.AmountCents, RefundByStaff, in.StaffID, in.Reason, in.Note, in.IdempotencyKey)
 		return err
 	})
 	return out, err
 }
 
 // newRefund 在已经锁住订单的事务里建退款单并入队。amount 为 0 时退全部可退余额。
-func (s *Service) newRefund(ctx context.Context, o *Order, amount int64, by RefundInitiator, staffID, reason, key string) (*Refund, error) {
+func (s *Service) newRefund(ctx context.Context, o *Order, amount int64, by RefundInitiator, staffID, reason, note, key string) (*Refund, error) {
 	if o.Status != OrderPaid || s.orderRefunder(o) == nil {
 		return nil, ErrOrderNotRefundable
 	}
@@ -72,7 +74,7 @@ func (s *Service) newRefund(ctx context.Context, o *Order, amount int64, by Refu
 	}
 	r := &Refund{
 		ID: newID(), OrderID: o.ID, UserID: o.UserID, Channel: o.Channel, AmountCents: amount, Currency: o.Currency,
-		Status: RefundPending, Initiator: by, StaffID: staffID, Reason: reason, IdempotencyKey: key,
+		Status: RefundPending, Initiator: by, StaffID: staffID, Reason: reason, Note: note, IdempotencyKey: key,
 	}
 	if err := s.refunds.CreateRefund(ctx, r); err != nil {
 		return nil, err
@@ -129,7 +131,7 @@ func (s *Service) startSystemRefund(ctx context.Context, o *Order, amount int64,
 			Detail: fmt.Sprintf("need to refund %d %s (%s), but channel %s cannot refund or is disabled", amount, o.Currency, key, o.Channel),
 		})
 	}
-	_, err = s.newRefund(ctx, o, amount, RefundBySystem, "", reason, key)
+	_, err = s.newRefund(ctx, o, amount, RefundBySystem, "", reason, "", key)
 	return err
 }
 
@@ -203,7 +205,7 @@ func (s *Service) applyRefund(ctx context.Context, id string, st ChannelRefund) 
 		if err := s.orders.AddRefunded(ctx, o.ID, r.AmountCents); err != nil {
 			return err
 		}
-		if err := s.reclaim(ctx, o, Reclaim{AmountCents: r.AmountCents, OutstandingCents: outstanding, PaidCents: o.AmountCents}); err != nil {
+		if err := s.reclaim(ctx, o, Reclaim{AmountCents: r.AmountCents, OutstandingCents: outstanding, PaidCents: o.AmountCents}, r.ID); err != nil {
 			return err
 		}
 		at := s.now()
@@ -276,11 +278,6 @@ func (s *Service) recordIssue(ctx context.Context, v *Issue) error {
 	s.log().ErrorContext(ctx, "billing: payment issue needs manual handling", slog.String("kind", string(v.Kind)),
 		slog.String("order_id", v.OrderID), slog.String("refund_id", v.RefundID), slog.String("detail", v.Detail))
 	return nil
-}
-
-// Issues 是待处理记录，按记录时间倒序分页；status 为空表示不限。
-func (s *Service) Issues(ctx context.Context, status IssueStatus, cursor string, limit int) ([]*Issue, string, error) {
-	return s.issues.PageIssues(ctx, status, cursor, normalizeLimit(limit))
 }
 
 // ResolveIssue 把一条待处理标记为已处理，写处理说明。

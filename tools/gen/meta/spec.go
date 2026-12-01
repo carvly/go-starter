@@ -47,6 +47,8 @@ type schema struct {
 	MaxLength  *int64           `yaml:"maxLength"`
 	Minimum    *int64           `yaml:"minimum"`
 	Maximum    *int64           `yaml:"maximum"`
+	MinItems   *int64           `yaml:"minItems"`
+	MaxItems   *int64           `yaml:"maxItems"`
 	Default    any              `yaml:"default"`
 }
 

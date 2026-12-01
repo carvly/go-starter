@@ -28,3 +28,7 @@ func (p publisher) EnqueueOrderSync(ctx context.Context, orderID string) error {
 func (p publisher) EnqueueRefund(ctx context.Context, refundID string) error {
 	return p.q.InsertTx(ctx, jobs.RefundArgs{RefundID: refundID})
 }
+
+func (p publisher) EnqueueAwardRevoke(ctx context.Context, awardID, batchID, staffID, reason string) error {
+	return p.q.InsertTx(ctx, jobs.AwardRevokeArgs{AwardID: awardID, BatchID: batchID, StaffID: staffID, Reason: reason})
+}

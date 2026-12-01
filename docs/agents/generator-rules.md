@@ -118,8 +118,8 @@ YAML 语法错误。常见原因是缩进不对、冒号后面少了空格，或
 ### ADMIN-NAV
 
 `admin.nav.icon` 是 lucide-react 导出的组件名（PascalCase，如 `Users`），生成的路由文件直接 import 它；
-名字不存在时前端的 typecheck 失败。`group` 不能有首尾空格，已有的分组见 `web/admin/src/lib/permissions.ts`
-的 `groupOrder`，不在其中的分组排在后面。
+名字不存在时前端的 typecheck 失败。`group`、`section` 不能有首尾空格，已有的分组见 `web/admin/src/lib/permissions.ts`
+的 `groupOrder`，不在其中的分组排在后面；`section` 是组内的二级折叠目录，同名目录会收拢到一起。
 
 ### ACTION-NAME
 

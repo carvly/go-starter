@@ -127,7 +127,9 @@
 - 编辑整份表单的接口带乐观锁（生成器的 `update<资源>`）：资源返回 `version`，修改请求必须带上读到的
   `version`，已经不是最新时返回 409 `<资源>_conflict`，并提供直接读库、不经过缓存的详情接口
   （`get<资源>`），冲突后前端用它取最新内容；表结构见 [database.md](database.md) 的"写
-  Repository"；
+  Repository"；一次性明文、秘密查询等敏感响应声明并设置 `Cache-Control: no-store`，不能依赖前端不缓存；
+- 可选数值指针的校验标签带 `omitempty`；只在创建时交付的秘密不入库，幂等重放返回原资源和“明文不可再取”的标记，
+  不把响应体存进统一的幂等缓存；
 - 员工身份用 `httpserver.StaffSessionFrom(c)` 读，和前台的 `UserSession` 是两套键和类型；
   会话、权限检查、操作日志的实现见 [staff.md](../../internal/modules/staff/docs/staff.md)；
 - 可选托管后台前端的构建产物（`AdminDeps.Static`，组合根在 `internal/app/admin_ui.go` 接入，

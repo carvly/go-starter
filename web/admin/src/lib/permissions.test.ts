@@ -35,9 +35,42 @@ describe("visibleNav", () => {
           { title: "首页", icon: House, order: -1, to: "/" },
           { title: "文档", icon: Shield, order: 2, to: "/documents" },
         ],
+        sections: [],
       },
     ]);
     expect(visibleNav(routes, root, []).map((g) => g.title)).toEqual(["常用", "系统"]);
+  });
+
+  it("按 section 收拢二级目录，过滤无权限页面并保留顺序", () => {
+    const routes = [
+      { fullPath: "/reports", options: { staticData: { nav: { title: "报表", icon: Shield, group: "业务", order: 0 } } } },
+      {
+        fullPath: "/billing/orders/",
+        options: {
+          staticData: { permission: "order:read", nav: { title: "订单", icon: Shield, group: "业务", section: "计费管理", order: 1 } },
+        },
+      },
+      {
+        fullPath: "/billing/products/",
+        options: {
+          staticData: { permission: "catalog:read", nav: { title: "商品", icon: Shield, group: "业务", section: "计费管理", order: 2 } },
+        },
+      },
+      {
+        fullPath: "/users/",
+        options: {
+          staticData: { permission: "user:read", nav: { title: "用户", icon: Users, group: "业务", section: "用户管理", order: 3 } },
+        },
+      },
+    ];
+    const groups = visibleNav(routes, staff, ["catalog:read", "user:read"]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].items.map((item) => item.title)).toEqual(["报表"]);
+    expect(groups[0].sections.map((section) => [section.title, section.items.map((item) => item.title)])).toEqual([
+      ["计费管理", ["商品"]],
+      ["用户管理", ["用户"]],
+    ]);
+    expect(visibleNav(routes, staff, [])[0].sections).toEqual([]);
   });
 
   it("分组按固定顺序排列（常用、业务、系统，其余在后），不取决于路由树的遍历顺序", () => {

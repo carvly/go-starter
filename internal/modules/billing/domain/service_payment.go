@@ -49,13 +49,13 @@ func paymentQuery(o *Order) PaymentQuery {
 	return PaymentQuery{OrderID: o.ID, OrderNumber: o.Number(), ChannelApp: o.ChannelApp}
 }
 
-// SyncOrder 对 pending 订单查一次单，已支付就入账。客户端轮询时由查单任务调用；渠道没有启用时什么也不做，由关单扫描处理。
+// SyncOrder 对 pending 或 closed 订单查一次单，已支付就入账。关单后收到的支付也按现有入账规则处理。
 func (s *Service) SyncOrder(ctx context.Context, orderID string) error {
 	o, err := s.orders.Get(ctx, orderID)
 	if err != nil {
 		return err
 	}
-	if o.Status != OrderPending {
+	if o.Status != OrderPending && o.Status != OrderClosed {
 		return nil
 	}
 	c, err := s.orderCheckout(o)

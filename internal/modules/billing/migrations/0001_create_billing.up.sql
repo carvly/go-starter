@@ -98,6 +98,7 @@ CREATE TABLE meters (
     unit TEXT NOT NULL,
     quota_key TEXT NOT NULL,
     tier_group TEXT NOT NULL DEFAULT '',
+    version BIGINT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT pk_meters PRIMARY KEY (code)
@@ -109,6 +110,7 @@ COMMENT ON COLUMN meters.name IS '名称，展示用';
 COMMENT ON COLUMN meters.unit IS '单位，展示用，如"千 token"';
 COMMENT ON COLUMN meters.quota_key IS '扣哪种额度，如 credits';
 COMMENT ON COLUMN meters.tier_group IS '按哪个档位组选专属费率；空串表示只有通用费率';
+COMMENT ON COLUMN meters.version IS '后台编辑的乐观锁版本';
 COMMENT ON COLUMN meters.created_at IS '创建时间';
 COMMENT ON COLUMN meters.updated_at IS '最后修改时间';
 
@@ -255,6 +257,7 @@ CREATE TABLE refunds (
     initiator TEXT NOT NULL,
     staff_id UUID,
     reason TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
     idempotency_key TEXT NOT NULL,
     channel_refund_id TEXT NOT NULL DEFAULT '',
     failure TEXT NOT NULL DEFAULT '',
@@ -337,6 +340,7 @@ CREATE TABLE awards (
     tier_group TEXT NOT NULL DEFAULT '',
     staff_id UUID,
     reason TEXT NOT NULL DEFAULT '',
+    idempotency_key TEXT NOT NULL DEFAULT '',
     revoked_at TIMESTAMPTZ,
     revoked_by UUID,
     revoke_reason TEXT NOT NULL DEFAULT '',
@@ -347,6 +351,8 @@ CREATE TABLE awards (
 
 -- 同一用户在同一档位组只能试用一次（含已收回的），并发开通只成功一次；商品列表查试用过哪些组也走它。
 CREATE UNIQUE INDEX uk_awards_user_id_tier_group ON awards (user_id, tier_group) WHERE source = 'trial';
+-- 员工发放按员工和请求幂等键去重；试用、兑换没有员工和 Key，不受这个索引影响。
+CREATE UNIQUE INDEX uk_awards_staff_id_idempotency_key ON awards (staff_id, idempotency_key) WHERE idempotency_key <> '';
 -- 用户的授予记录（后台）：WHERE user_id = $1 ORDER BY created_at DESC, id DESC。
 CREATE INDEX idx_awards_user_id_created_at_id ON awards (user_id, created_at DESC, id DESC);
 
@@ -361,6 +367,7 @@ COMMENT ON COLUMN awards.duration IS '只对免费试用有值：时长（如 P7
 COMMENT ON COLUMN awards.tier_group IS '只对免费试用有值：试用的档位组，同一用户同一组只能试用一次';
 COMMENT ON COLUMN awards.staff_id IS '发放的员工（staff_users.id），无外键；不是员工发放的为 NULL';
 COMMENT ON COLUMN awards.reason IS '发放原因，给人看';
+COMMENT ON COLUMN awards.idempotency_key IS '员工发放的幂等键；试用、兑换等非员工授予为空串';
 COMMENT ON COLUMN awards.revoked_at IS '收回时间；NULL 表示没有收回';
 COMMENT ON COLUMN awards.revoked_by IS '收回的员工（staff_users.id），无外键';
 COMMENT ON COLUMN awards.revoke_reason IS '收回原因，给人看';
@@ -380,6 +387,9 @@ CREATE TABLE redeem_batches (
     settle_currency TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
     created_by UUID,
+    idempotency_key TEXT NOT NULL DEFAULT '',
+    voided_by UUID,
+    void_reason TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT pk_redeem_batches PRIMARY KEY (id),
@@ -387,7 +397,9 @@ CREATE TABLE redeem_batches (
     CONSTRAINT ck_redeem_batches_code_count CHECK (code_count > 0)
 );
 
--- 兑换码批次只有几百个，后台列表全表排序即可，不建排序索引。
+-- 后台批次列表按创建时间倒序分页。
+CREATE INDEX idx_redeem_batches_created_at_id ON redeem_batches (created_at DESC, id DESC);
+CREATE UNIQUE INDEX uk_redeem_batches_created_by_idempotency_key ON redeem_batches (created_by, idempotency_key) WHERE idempotency_key <> '';
 
 COMMENT ON TABLE redeem_batches IS '兑换码批次：每个码兑换一次，得到一份 product_id × quantity 的授予（awards.source=redeem）';
 COMMENT ON COLUMN redeem_batches.id IS '批次 ID，应用层生成的 UUIDv7';
@@ -403,6 +415,9 @@ COMMENT ON COLUMN redeem_batches.settle_price_cents IS '每个码的结算价，
 COMMENT ON COLUMN redeem_batches.settle_currency IS '结算价的币种；没有结算价时为空串';
 COMMENT ON COLUMN redeem_batches.status IS '状态：active（可兑换）、voided（已作废，没兑换的码失效）';
 COMMENT ON COLUMN redeem_batches.created_by IS '生成批次的员工（staff_users.id），无外键';
+COMMENT ON COLUMN redeem_batches.idempotency_key IS '新建批次的员工幂等键；重放不能再返回码明文';
+COMMENT ON COLUMN redeem_batches.voided_by IS '作废批次的员工（staff_users.id），无外键';
+COMMENT ON COLUMN redeem_batches.void_reason IS '作废原因，给人看';
 COMMENT ON COLUMN redeem_batches.created_at IS '生成时间';
 COMMENT ON COLUMN redeem_batches.updated_at IS '最后修改时间';
 
@@ -413,6 +428,8 @@ CREATE TABLE redeem_codes (
     redeemed_by UUID,
     redeemed_at TIMESTAMPTZ,
     award_id UUID,
+    voided_by UUID,
+    void_reason TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT pk_redeem_codes PRIMARY KEY (code_hash)
@@ -428,6 +445,8 @@ COMMENT ON COLUMN redeem_codes.status IS '状态：unused（未兑换）、redee
 COMMENT ON COLUMN redeem_codes.redeemed_by IS '兑换的用户（users.id），无外键';
 COMMENT ON COLUMN redeem_codes.redeemed_at IS '兑换时间';
 COMMENT ON COLUMN redeem_codes.award_id IS '兑换产生的授予（awards.id），无外键';
+COMMENT ON COLUMN redeem_codes.voided_by IS '作废单码的员工（staff_users.id），无外键；随批次作废时为 NULL';
+COMMENT ON COLUMN redeem_codes.void_reason IS '单码作废原因，给人看；随批次作废时为空串';
 COMMENT ON COLUMN redeem_codes.created_at IS '生成时间';
 COMMENT ON COLUMN redeem_codes.updated_at IS '最后修改时间';
 
@@ -666,6 +685,8 @@ CREATE TABLE quota_buckets (
     expires_at TIMESTAMPTZ,
     frozen_at TIMESTAMPTZ,
     revoked_at TIMESTAMPTZ,
+    revoked_by UUID,
+    revoke_reason TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT pk_quota_buckets PRIMARY KEY (id),
@@ -694,7 +715,9 @@ COMMENT ON COLUMN quota_buckets.remaining IS '剩余量';
 COMMENT ON COLUMN quota_buckets.starts_at IS '开始可用的时间';
 COMMENT ON COLUMN quota_buckets.expires_at IS '到期时间（不含）；NULL 表示永久';
 COMMENT ON COLUMN quota_buckets.frozen_at IS '冻结时间，冻结前发生的用量仍可扣；NULL 表示未冻结';
-COMMENT ON COLUMN quota_buckets.revoked_at IS '退款收回的时间；NULL 表示未收回';
+COMMENT ON COLUMN quota_buckets.revoked_at IS '退款收回或员工回收的时间；NULL 表示未收回';
+COMMENT ON COLUMN quota_buckets.revoked_by IS '执行回收的员工（staff_users.id），无外键；系统退款收回时为 NULL';
+COMMENT ON COLUMN quota_buckets.revoke_reason IS '员工回收原因，给人看';
 COMMENT ON COLUMN quota_buckets.created_at IS '发放时间';
 COMMENT ON COLUMN quota_buckets.updated_at IS '最后修改时间';
 
@@ -766,3 +789,42 @@ COMMENT ON COLUMN quota_debts.amount IS '欠额';
 COMMENT ON COLUMN quota_debts.remaining IS '未抵扣的部分';
 COMMENT ON COLUMN quota_debts.created_at IS '产生时间';
 COMMENT ON COLUMN quota_debts.updated_at IS '最后修改时间';
+
+
+-- 后台订单列表：默认按创建时间倒序；常用筛选各带时间索引。
+CREATE INDEX idx_orders_created_at_id ON orders (created_at DESC, id DESC);
+CREATE INDEX idx_orders_status_created_at_id ON orders (status, created_at DESC, id DESC);
+CREATE INDEX idx_orders_product_id_created_at_id ON orders (product_id, created_at DESC, id DESC);
+CREATE INDEX idx_orders_channel_txn_id ON orders (channel_txn_id) WHERE channel_txn_id <> '';
+
+-- 后台收件箱按订单号、退款号和接收时间排查；卡住的通知只看 pending。
+CREATE INDEX idx_channel_notifications_order_number ON channel_notifications (order_number) WHERE order_number <> '';
+CREATE INDEX idx_channel_notifications_refund_number ON channel_notifications (refund_number) WHERE refund_number <> '';
+CREATE INDEX idx_channel_notifications_received_at_id ON channel_notifications (received_at DESC, id DESC);
+CREATE INDEX idx_channel_notifications_pending_received_at ON channel_notifications (received_at, id) WHERE status = 'pending';
+
+COMMENT ON COLUMN refunds.note IS '员工填写的内部说明，只存库，不发给渠道';
+
+CREATE TABLE reclaim_logs (
+    id UUID,
+    user_id UUID NOT NULL,
+    source_type TEXT NOT NULL,
+    source_id UUID NOT NULL,
+    cause_type TEXT NOT NULL,
+    cause_id UUID NOT NULL,
+    items JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT pk_reclaim_logs PRIMARY KEY (id)
+);
+CREATE INDEX idx_reclaim_logs_source_id ON reclaim_logs (source_id, created_at, id);
+CREATE INDEX idx_reclaim_logs_cause_id ON reclaim_logs (cause_id, created_at, id);
+CREATE INDEX idx_reclaim_logs_user_id ON reclaim_logs (user_id, created_at, id);
+COMMENT ON TABLE reclaim_logs IS '收回记录：逐项保存时段、发放计划和额度桶的变化，与收回在同一事务写入';
+COMMENT ON COLUMN reclaim_logs.id IS '收回记录 ID，应用层生成的 UUIDv7';
+COMMENT ON COLUMN reclaim_logs.user_id IS '被收回权益的用户（users.id），无外键';
+COMMENT ON COLUMN reclaim_logs.source_type IS '被收回的来源：order 或 award';
+COMMENT ON COLUMN reclaim_logs.source_id IS '被收回的订单或授予 ID';
+COMMENT ON COLUMN reclaim_logs.cause_type IS '原因：refund、award_revoke、bucket_revoke、redeem_batch_void';
+COMMENT ON COLUMN reclaim_logs.cause_id IS '引起收回的退款、授予、桶或兑换码批次 ID';
+COMMENT ON COLUMN reclaim_logs.items IS '逐项变化：时段截断、删除、前移，计划结束、删除，桶剩余变化';
+COMMENT ON COLUMN reclaim_logs.created_at IS '记录时间';

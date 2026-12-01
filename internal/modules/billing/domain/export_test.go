@@ -18,6 +18,6 @@ func (s *Service) Reclaim(ctx context.Context, orderID string, r Reclaim) error 
 		if err != nil {
 			return err
 		}
-		return s.reclaim(ctx, o, r)
+		return s.reclaim(ctx, o, r, newID())
 	})
 }

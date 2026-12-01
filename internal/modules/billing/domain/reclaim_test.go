@@ -64,6 +64,12 @@ func TestReclaim_FullRefundMovesLaterCardsForward(t *testing.T) {
 	if b.Total != 5000 || !b.NextExpiry.At.Equal(date(2, 25)) {
 		t.Fatalf("退掉的卡的额度作废，前移的卡立即发第一个周期，2 月 25 日到期：%+v", b)
 	}
+	logs, err := e.svc.ReclaimLogsBySource(ctx, domain.SourceOrder, first.ID)
+	if err != nil || len(logs) != 1 || !slices.ContainsFunc(logs[0].Items, func(item domain.ReclaimItem) bool {
+		return item.Kind == "segment_moved" && item.StartsAt != nil && item.StartsAt.Equal(e.clock)
+	}) {
+		t.Fatalf("前移到当前时刻的时段也留记录：%+v %v", logs, err)
+	}
 	// 之后每一刻都有周期额度，到 3 月 25 日结束；退掉的卡不再发放。
 	for e.clock.Before(date(3, 25)) {
 		if _, err := e.svc.IssueDueAllowances(ctx); err != nil {
@@ -272,6 +278,26 @@ func TestReclaim_MixedPolicyKeepsChainsApart(t *testing.T) {
 	}
 	if until := featureUntil(); !until.Equal(date(4, 15)) {
 		t.Fatalf("功能：三张都还在（第二张保留），到 4 月 15 日：%s", until)
+	}
+	detail, err := e.svc.OrderDetail(t.Context(), second.ID)
+	if err != nil || len(detail.ReclaimLogs) != 1 {
+		t.Fatalf("收回记录：%+v %v", detail, err)
+	}
+	var tierMoved, featureMoved *domain.ReclaimItem
+	for i := range detail.ReclaimLogs[0].Items {
+		item := &detail.ReclaimLogs[0].Items[i]
+		if item.Kind != "segment_moved" {
+			continue
+		}
+		if item.Type == domain.EntitlementTier && item.StartsAt.Equal(date(2, 15)) {
+			tierMoved = item
+		}
+		if item.Type == domain.EntitlementFeature && item.StartsAt.Equal(date(3, 15)) {
+			featureMoved = item
+		}
+	}
+	if tierMoved == nil || featureMoved == nil {
+		t.Fatalf("档位链和功能链分别记录前移：%+v", detail.ReclaimLogs[0].Items)
 	}
 	e.buy(user, l, 1)
 	if until, f := e.planUntil(user), featureUntil(); !until.Equal(date(4, 15)) || !f.Equal(date(5, 15)) {

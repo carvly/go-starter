@@ -18,6 +18,7 @@ func Deps(handle *dbtx.Handle) domain.Deps {
 		Redeem:        NewRedeemRepository(handle),
 		Promotions:    NewPromotionRepository(handle),
 		Notifications: NewChannelNotificationRepository(handle),
+		Reclaims:      NewReclaimRepository(handle),
 		Entitlements:  NewEntitlementRepository(handle),
 		Quota:         NewQuotaRepository(handle),
 		UserData:      NewUserDataStore(handle),

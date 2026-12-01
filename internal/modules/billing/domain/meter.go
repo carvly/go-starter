@@ -19,6 +19,7 @@ type Meter struct {
 	QuotaKey string
 	// TierGroup 是按哪个档位组选专属费率；为空表示只有通用费率。
 	TierGroup string
+	Version   int64
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

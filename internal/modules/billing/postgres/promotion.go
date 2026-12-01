@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/platform/dbtx"
 	platformpg "app.local/internal/platform/postgres"
@@ -114,8 +115,17 @@ func (r *PromotionRepository) AutoPromotions(ctx context.Context) ([]*domain.Pro
 	return r.list(ctx, `WHERE status = 'active' AND code = '' ORDER BY created_at, id`)
 }
 
-func (r *PromotionRepository) ListPromotions(ctx context.Context) ([]*domain.Promotion, error) {
-	return r.list(ctx, `ORDER BY created_at DESC, id DESC`)
+func (r *PromotionRepository) ListPromotions(ctx context.Context, f domain.PromotionFilter, p page.Request) (page.Result[*domain.Promotion], error) {
+	var w platformpg.Where
+	w.In("status", enumStrings(f.Status))
+	if f.HasCode != nil {
+		if *f.HasCode {
+			w.Gt("code", "")
+		} else {
+			w.Eq("code", "")
+		}
+	}
+	return platformpg.ListPage(ctx, r.handle.Resolve(ctx), "promotions", promotionColumns, w, page.Sort{Field: "created_at", Desc: true}, p, scanPromotion)
 }
 
 func (r *PromotionRepository) UsedPromotions(ctx context.Context, userID string) ([]string, error) {

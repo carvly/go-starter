@@ -33,6 +33,7 @@
 
 ```bash
 go build ./... && go test ./<改动的包>/...   # 每改一次就跑，秒级
+make run-local                              # 本地完整服务；首次输出临时密码，保留数据库和已有密码
 go test ./internal/archtest/                 # 依赖方向，秒级
 go test ./...                                # 全部单元测试 + 架构测试 + 注册完整性测试
 make ci                                      # 本地复现 CI 主流程（要求改动已提交）

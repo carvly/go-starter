@@ -13,6 +13,7 @@ const conflictMessage = "这条数据在你打开表单之后被别人修改过�
 
 type FormApi = {
   handleSubmit: () => Promise<unknown>;
+  state: { isSubmitting: boolean };
   AppForm: ComponentType<{ children?: ReactNode }>;
 };
 
@@ -67,7 +68,7 @@ export function FormDialog({
       }}
     >
       <DialogTrigger render={trigger} />
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

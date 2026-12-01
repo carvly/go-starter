@@ -88,6 +88,8 @@ type OrderRepository interface {
 	MoveUpgrades(ctx context.Context, cardID string, start, end time.Time) error
 	// PageByUser 按 created_at、id 倒序分页；cursor 非法返回 ErrInvalidCursor。
 	PageByUser(ctx context.Context, userID, cursor string, limit int) (items []*Order, nextCursor string, err error)
+	ListOrders(ctx context.Context, f OrderFilter, s page.Sort, p page.Request) (page.Result[*Order], error)
+	DependentsByOrder(ctx context.Context, upgradedID string) ([]OrderUpgrade, error)
 }
 
 // RefundRepository 管 refunds。
@@ -106,16 +108,17 @@ type RefundRepository interface {
 	SaveRefund(ctx context.Context, v *Refund) error
 	// DueRefunds 是还没有结果（pending、abnormal）、updated_at 不晚于 before 的退款 ID，按 updated_at 排序，最多 limit 个。
 	DueRefunds(ctx context.Context, before time.Time, limit int) ([]string, error)
+	ListRefunds(ctx context.Context, f RefundFilter, s page.Sort, p page.Request) (page.Result[*Refund], error)
 }
 
 // IssueRepository 管 payment_issues（待处理记录）。
 type IssueRepository interface {
-	// RecordIssue 时同一个 DedupeKey 已有记录返回 false，不报错：同一个问题只记一条。
+	// RecordIssue 时同一个未处理的 DedupeKey 已有记录返回 false；已处理的记录重新打开并追加详情。
 	RecordIssue(ctx context.Context, v *Issue) (bool, error)
-	// ResolveIssue 把 open 的记录标记为已处理；不存在或已处理返回 ErrIssueNotFound。
+	// ResolveIssue 把 open 的记录标记为已处理；已处理是幂等成功，不存在返回 ErrIssueNotFound。
 	ResolveIssue(ctx context.Context, id, staffID, resolution string, at time.Time) error
-	// PageIssues 按 created_at、id 倒序分页，status 为空表示不限；cursor 非法返回 ErrInvalidCursor。
-	PageIssues(ctx context.Context, status IssueStatus, cursor string, limit int) (items []*Issue, nextCursor string, err error)
+	PageIssues(ctx context.Context, f IssueFilter, p page.Request) (page.Result[*Issue], error)
+	IssuesByOrder(ctx context.Context, orderID string) ([]*Issue, error)
 }
 
 // AwardRepository 管 awards。
@@ -130,14 +133,18 @@ type AwardRepository interface {
 	RevokeAward(ctx context.Context, id string, at time.Time, staffID, reason string) error
 	// TrialGroups 是用户试用过的档位组。
 	TrialGroups(ctx context.Context, userID string) ([]string, error)
-	// PageAwardsByUser 按 created_at、id 倒序分页；cursor 非法返回 ErrInvalidCursor。
-	PageAwardsByUser(ctx context.Context, userID, cursor string, limit int) (items []*Award, nextCursor string, err error)
+	PageAwardsByUser(ctx context.Context, userID string, p page.Request) (page.Result[*Award], error)
+	// AwardByKey 按员工和幂等键查授予；不存在返回 ErrAwardNotFound。
+	AwardByKey(ctx context.Context, staffID, key string) (*Award, error)
 }
 
 // RedeemRepository 管 redeem_batches、redeem_codes、redeem_claims。
 type RedeemRepository interface {
 	// CreateRedeemBatch 写入批次和它的全部码（规范化后的哈希），在一个事务里。
 	CreateRedeemBatch(ctx context.Context, b *RedeemBatch, hashes []string) error
+	RedeemBatchByKey(ctx context.Context, staffID, key string) (*RedeemBatch, error)
+	ListRedeemBatches(ctx context.Context, f RedeemBatchFilter, p page.Request) (page.Result[*RedeemBatchDetail], error)
+	RedeemBatchDetail(ctx context.Context, id string) (*RedeemBatchDetail, error)
 	// GetRedeemBatch 不存在返回 ErrRedeemBatchNotFound。
 	GetRedeemBatch(ctx context.Context, id string) (*RedeemBatch, error)
 	// ClaimRedeemCode 把未兑换的码标记为被 userID 在 at 兑换（同一条 SQL 判断状态，并发兑换只有一个成功），返回码；
@@ -149,10 +156,10 @@ type RedeemRepository interface {
 	InsertRedeemClaim(ctx context.Context, batchID, userID string) (bool, error)
 	// SetRedeemCodeAward 记下兑换产生的授予。
 	SetRedeemCodeAward(ctx context.Context, hash, awardID string) error
-	// VoidRedeemBatch 把批次和其中没兑换的码作废；不存在返回 ErrRedeemBatchNotFound。
-	VoidRedeemBatch(ctx context.Context, id string) error
+	// VoidRedeemBatch 把批次和其中没兑换的码作废，记下员工和原因；不存在返回 ErrRedeemBatchNotFound。
+	VoidRedeemBatch(ctx context.Context, id, staffID, reason string) error
 	// VoidRedeemCode 作废一个码（没兑换的、已兑换的都可以），返回作废前的码；不存在返回 ErrRedeemCodeInvalid。
-	VoidRedeemCode(ctx context.Context, hash string) (*RedeemCode, error)
+	VoidRedeemCode(ctx context.Context, hash, staffID, reason string) (*RedeemCode, error)
 	// RedeemedAwards 是这一批已兑换的码产生的授予 ID，按 ID 排序。
 	RedeemedAwards(ctx context.Context, batchID string) ([]string, error)
 }
@@ -170,8 +177,7 @@ type PromotionRepository interface {
 	PromotionByCode(ctx context.Context, code string) (*Promotion, error)
 	// AutoPromotions 是 active、不需要优惠码的优惠，按创建先后排序。
 	AutoPromotions(ctx context.Context) ([]*Promotion, error)
-	// ListPromotions 是全部优惠（后台），按创建时间倒序。
-	ListPromotions(ctx context.Context) ([]*Promotion, error)
+	ListPromotions(ctx context.Context, f PromotionFilter, p page.Request) (page.Result[*Promotion], error)
 	// UsedPromotions 是用户占用着（预占或已核销）的优惠 ID，去重。
 	UsedPromotions(ctx context.Context, userID string) ([]string, error)
 	// ReservePromotion 为订单预占一次优惠，必须在事务里调用：名额用条件更新判断（used < total_limit），用完返回
@@ -195,6 +201,10 @@ type ChannelNotificationRepository interface {
 	FinishNotification(ctx context.Context, id string, status NotificationStatus, reason string, at time.Time) error
 	// PurgeNotifications 删除 before 之前处理完（done）的通知，最多 limit 条，返回删除的条数。
 	PurgeNotifications(ctx context.Context, before time.Time, limit int) (int, error)
+	GetNotification(ctx context.Context, id string) (*ChannelNotification, error)
+	ListNotifications(ctx context.Context, f NotificationFilter, p page.Request) (page.Result[*ChannelNotification], error)
+	NotificationsByOrder(ctx context.Context, orderNumber string) ([]*ChannelNotification, error)
+	RequeueNotification(ctx context.Context, id string) error
 }
 
 // EntitlementRepository 管 entitlement_segments、entitlement_states。
@@ -204,6 +214,8 @@ type EntitlementRepository interface {
 	InsertSegment(ctx context.Context, v *Segment) error
 	// Segments 是用户在某个档位组或功能开关上的全部时段。
 	Segments(ctx context.Context, userID, typ, name string) ([]*Segment, error)
+	// UserSegments 是用户的全部时段，包括已截断的，后台只读不加锁。
+	UserSegments(ctx context.Context, userID string) ([]*Segment, error)
 	// SegmentsBySource 是一个来源写的全部时段。
 	SegmentsBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*Segment, error)
 	// OwnedProducts 是用户在 at 仍然有效或还没开始的时段（ends_at 为空或晚于 at）来自的商品 ID，去重。
@@ -237,6 +249,10 @@ type QuotaRepository interface {
 	DueAllowances(ctx context.Context, now time.Time, limit int) ([]string, error)
 	// AllowancesBySource 是一个来源的全部发放计划，按 ID 排序、加行锁；必须在事务里调用。
 	AllowancesBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*Allowance, error)
+	// ReadAllowancesBySource 是后台只读查询，不加锁，可以在事务外调用。
+	ReadAllowancesBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*Allowance, error)
+	GetAllowance(ctx context.Context, id string) (*Allowance, error)
+	AllowancesByUser(ctx context.Context, userID string) ([]*Allowance, error)
 	DeleteAllowance(ctx context.Context, id string) error
 
 	// InsertBucket 时同一计划同一周期已发过返回 false，不报错。
@@ -249,8 +265,14 @@ type QuotaRepository interface {
 	// BucketsBySources 是这些来源发放的全部桶（含已收回、已到期、已用完的），按 ID 排序、加行锁；必须在事务里调用，
 	// 调用方已经 LockAccount。
 	BucketsBySources(ctx context.Context, sourceType SourceType, sourceIDs []string) ([]*Bucket, error)
+	// ReadBucketsBySources 是后台只读查询，不加锁，可以在事务外调用。
+	ReadBucketsBySources(ctx context.Context, sourceType SourceType, sourceIDs []string) ([]*Bucket, error)
 	// RevokeBucket 把桶标记为在 at 收回，剩余量原样保留（收回了多少）。
 	RevokeBucket(ctx context.Context, id string, at time.Time) error
+	GetBucket(ctx context.Context, id string) (*Bucket, error)
+	RevokeBucketByStaff(ctx context.Context, id string, at time.Time, staffID, reason string) error
+	UserBuckets(ctx context.Context, userID string, remainingOnly bool, p page.Request) (page.Result[*Bucket], error)
+	DebtsByUser(ctx context.Context, userID string) ([]*Debt, error)
 
 	// InsertUsage 时 UsageID 已存在返回 false，不报错：重复投递只扣一次。
 	InsertUsage(ctx context.Context, v *Usage) (bool, error)
@@ -288,6 +310,8 @@ type Publisher interface {
 	EnqueueOrderSync(ctx context.Context, orderID string) error
 	// EnqueueRefund 入队向渠道发起或对齐一笔退款（Service.ProcessRefund）；同一退款短时间内重复入队只执行一次。
 	EnqueueRefund(ctx context.Context, refundID string) error
+	// EnqueueAwardRevoke 为批次作废后的一个授予入队收回；任务幂等。
+	EnqueueAwardRevoke(ctx context.Context, awardID, batchID, staffID, reason string) error
 }
 
 // Deps 是 Service 的全部依赖，由 module.go 组装。
@@ -301,6 +325,7 @@ type Deps struct {
 	Redeem        RedeemRepository
 	Promotions    PromotionRepository
 	Notifications ChannelNotificationRepository
+	Reclaims      ReclaimRepository
 	Entitlements  EntitlementRepository
 	Quota         QuotaRepository
 	UserData      UserDataStore

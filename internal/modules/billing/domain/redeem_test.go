@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -105,17 +106,32 @@ func TestRedeem_VoidBatchRevokes(t *testing.T) {
 	if _, err := e.svc.Redeem(ctx, user, codes[0], webClient); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.svc.VoidRedeemBatch(ctx, b.ID, true, newUser(), "渠道违约"); err != nil {
+	staff := newUser()
+	if err := e.svc.VoidRedeemBatch(ctx, b.ID, true, staff, "渠道违约"); err != nil {
+		t.Fatal(err)
+	}
+	if lvl := e.tier(user, "plan"); lvl != 2 || len(e.pub.AwardRevokes) != 1 {
+		t.Fatalf("作废请求只入队，不在请求里收回：%d %+v", lvl, e.pub.AwardRevokes)
+	}
+	task := e.pub.AwardRevokes[0]
+	if err := e.svc.RevokeAwardFromBatch(ctx, task.AwardID, task.BatchID, task.StaffID, task.Reason); err != nil {
 		t.Fatal(err)
 	}
 	if lvl := e.tier(user, "plan"); lvl != 0 {
-		t.Fatalf("收回已兑换的：%d", lvl)
+		t.Fatalf("任务收回已兑换的：%d", lvl)
+	}
+	if err := e.svc.RevokeAwardFromBatch(ctx, task.AwardID, task.BatchID, task.StaffID, task.Reason); err != nil {
+		t.Fatal(err)
 	}
 	_, err := e.svc.Redeem(ctx, newUser(), codes[1], webClient)
 	wantIs(t, err, domain.ErrRedeemCodeInvalid)
-	got, err := e.svc.GetRedeemBatch(ctx, b.ID)
-	if err != nil || got.Status != domain.RedeemBatchVoided {
-		t.Fatalf("%+v %v", got, err)
+	got, err := e.svc.RedeemBatchDetail(ctx, b.ID)
+	if err != nil || got.Batch.Status != domain.RedeemBatchVoided || got.Batch.VoidedBy != staff || got.Stats.Redeemed != 1 || got.Stats.Revoked != 1 {
+		t.Fatalf("批次进度：%+v %v", got, err)
+	}
+	logs, err := e.svc.ReclaimLogsBySource(t.Context(), domain.SourceAward, task.AwardID)
+	if err != nil || len(logs) != 1 || logs[0].CauseType != "redeem_batch_void" || logs[0].CauseID != b.ID {
+		t.Fatalf("重复任务不新增记录：%+v %v", logs, err)
 	}
 }
 
@@ -133,5 +149,34 @@ func TestRedeem_BatchValidation(t *testing.T) {
 		if err == nil {
 			t.Errorf("%s：应当拒绝", name)
 		}
+	}
+}
+
+func TestRedeem_BatchIdempotencyAndHashOperations(t *testing.T) {
+	e := newEnv(t)
+	p := e.product(topup100())
+	in := domain.RedeemBatchInput{Name: "活动码", Purpose: domain.RedeemCampaign, ProductID: p.ID, CodeCount: 2, StaffID: newUser(), IdempotencyKey: "batch-1"}
+	first, codes, err := e.svc.CreateRedeemBatch(t.Context(), in)
+	if err != nil || len(codes) != 2 {
+		t.Fatal(err)
+	}
+	again, replayCodes, err := e.svc.CreateRedeemBatch(t.Context(), in)
+	if err != nil || again.ID != first.ID || replayCodes != nil {
+		t.Fatalf("重放不返回明文：%+v %v %v", again, replayCodes, err)
+	}
+	in.CodeCount = 1
+	if _, _, err := e.svc.CreateRedeemBatch(t.Context(), in); !errors.Is(err, domain.ErrIdempotencyKeyReused) {
+		t.Fatalf("同 Key 换内容 = %v", err)
+	}
+	lookup, err := e.svc.LookupRedeemCode(t.Context(), strings.ToLower(codes[0]))
+	if err != nil || len(lookup.Hash) != 64 || lookup.Status != domain.RedeemCodeUnused {
+		t.Fatalf("按明文查状态只返回哈希：%+v %v", lookup, err)
+	}
+	if err := e.svc.VoidRedeemCodeByHash(t.Context(), lookup.Hash, false, in.StaffID, "泄露"); err != nil {
+		t.Fatal(err)
+	}
+	lookup, err = e.svc.LookupRedeemCode(t.Context(), codes[0])
+	if err != nil || lookup.Status != domain.RedeemCodeVoided || lookup.VoidedBy != in.StaffID || lookup.VoidReason != "泄露" {
+		t.Fatalf("按哈希作废并记人：%+v %v", lookup, err)
 	}
 }

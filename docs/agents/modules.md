@@ -33,7 +33,9 @@ internal/modules/<m>/
   各模块的清理（`AddDataCleaner` 扩展点，见下面"跨模块协作"），还有定时清理过期行的
   `PeriodicJobs()`；
 - `internal/modules/staff/`：后台接入面（`adminapi/`）、提供后台鉴权（`AdminGuard`）、
-  子命令（`Commands()`）和定时任务（`PeriodicJobs()`）。
+  子命令（`Commands()`）和定时任务（`PeriodicJobs()`）；
+- `internal/modules/billing/`：前台与后台共用一个 domain Service，Repository fake / Postgres 跑同一套后台只读契约，
+  前端 feature、路由和 E2E 都由 `module.yaml` 的 `web_paths` 归属。
 
 ### 命名
 

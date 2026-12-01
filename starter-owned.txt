@@ -30,6 +30,7 @@ internal/app/admin_staff_integration_test.go
 internal/app/user_data_cleaner_test.go
 internal/app/adapters_billing_user_test.go
 internal/app/billing_integration_test.go
+internal/app/admin_billing_integration_test.go
 internal/modules/user/
 internal/modules/staff/
 internal/modules/billing/

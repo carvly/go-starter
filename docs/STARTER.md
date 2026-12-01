@@ -10,14 +10,19 @@ starter 的使用说明：怎么跑起来、常用命令、怎么加模块、怎
 
 **方式一：docker compose（推荐，一条命令跑通 api+worker+postgres）**
 
+```bash
+make run-local
+```
+
+命令构建并启动完整服务，复用 compose 已有的 Postgres 数据卷，等后台就绪后输出后台地址和用户名。
+默认用户名是 `root`：首次创建时输出临时密码；账号已存在时不修改密码，也不会清空数据库。
+可用 `ADMIN_URL`、`ADMIN_USERNAME` 覆盖默认后台地址和用户名，用 `COMPOSE` 指定其它 compose 命令。
+忘记密码时显式执行 `docker compose -f deploy/docker-compose.yml run --rm --no-deps api staff reset-password -username root`，
+它会重设临时密码并吊销该账号的全部会话。
+
 compose 给必需配置填了开发用的默认值。微信登录的四个入口默认都不启用，要用哪个入口就在
 compose 文件同级的 `.env` 里配上它的 appid 和 secret（变量见 `configs/.env.example`）。
-
-```bash
-docker compose -f deploy/docker-compose.yml up -d
-# 或用 Podman（见 deploy/docker-compose.yml 文件末尾的说明）：
-podman compose -f deploy/docker-compose.yml up -d
-```
+Podman 的注意事项见 `deploy/docker-compose.yml` 文件末尾。
 
 **方式二：本地运行**
 
@@ -32,11 +37,8 @@ make run-worker
 跑起来之后，浏览器打开 `http://localhost:8080/docs` 看 Redoc 版 API 文档。文档路由默认关闭，
 `.env.example` 和 docker-compose 为本地开发打开了（`HTTP_API_DOCS_ENABLED=true`）。
 
-compose 栈里的后台在 `http://localhost:8081`，先创建首个超级管理员，用输出的临时密码登录：
-
-```bash
-docker compose -f deploy/docker-compose.yml run --rm api staff create -username root
-```
+compose 栈里的后台在 `http://localhost:8081`。不使用 `make run-local` 时，首个超级管理员用
+`docker compose -f deploy/docker-compose.yml run --rm api staff create -username root` 创建。
 
 本地运行时后台前端要先构建（`cd web/admin && pnpm install && pnpm build`），开发用
 `pnpm dev`，见 [`docs/agents/admin.md`](agents/admin.md)。
@@ -44,6 +46,7 @@ docker compose -f deploy/docker-compose.yml run --rm api staff create -username 
 ## 常用命令
 
 ```bash
+make run-local         # 启动完整本地服务并输出后台登录信息
 make setup             # 安装提交钩子（lefthook）
 make test              # 单元测试 + 架构测试，秒级，不需要 Docker
 make test-integration  # 真实 Postgres（testcontainers）上的集成测试，需要 Docker、Podman 或 socktainer

@@ -21,11 +21,6 @@
   `project` 标签、`INSTANCE_ID` 带项目名区分，但 trace 的资源属性里没有项目维度，Tempo 里不同项目的 api 会混在同一个
   service 下。影响：多项目共用 Tempo 时按服务筛 trace 会看到别的项目。建议的反哺去向：给进程身份加一个可配置的项目名
   （进日志字段、`service_info` 标签和 trace 资源属性），属于可观测性的设计改动，需要单独决定。
-- **后台 spec 的请求体不能有数组对象和嵌套对象**（2026-11-28，信号：规范没找到 / 流程互相矛盾）。`tools/gen/meta` 只为
-  字符串、整数、金额、枚举、日期、布尔和标量数组生成表单规则，请求体里出现 `type: array` 的对象元素或嵌套的 `object`
-  时报"表单校验不支持"。billing 的商品（`grants`）、上架项（价格、可见范围）都是这种形状，所以它们的后台接口还没写。
-  影响：带结构化配置的后台资源写不进 `api/admin.yaml`，要么把结构压成字符串（破坏契约），要么推迟。建议的反哺去向：
-  给 `tools/gen/meta` 和 `web/admin/src/components/form` 补数组对象、嵌套对象的表单规则与组件，同时补 meta 的测试。
 - **入库文本引用本地提案的分期、章节编号没有检查**（2026-11-29，信号：违规发现得晚 / 用户纠正了结果）。workflow.md
   的"文档"一节要求入库的文本不用编号提及提案，但 `scripts/check-docs.sh` 只拦链接和路径指向 `docs/proposals/`，拦不住
   "P1a""P2""§6.6"这类写法；billing 的代码注释、`api/openapi.yaml` 的接口说明和 `starter-changelog.md` 都漏进过，到

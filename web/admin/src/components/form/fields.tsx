@@ -59,7 +59,8 @@ function FieldShell({
   );
 }
 
-type TextFieldProps = BaseProps & Pick<ComponentProps<typeof Input>, "type" | "autoComplete" | "autoFocus" | "placeholder" | "inputMode">;
+type TextFieldProps = BaseProps &
+  Pick<ComponentProps<typeof Input>, "type" | "autoComplete" | "autoFocus" | "placeholder" | "inputMode" | "disabled">;
 
 export function TextField({ label, description, type = "text", ...props }: TextFieldProps) {
   const { field, invalid, change } = useStringField();
@@ -149,7 +150,15 @@ export function SelectField({
   options,
   placeholder = "请选择",
   clearable,
-}: BaseProps & { options: readonly Option[]; placeholder?: string; clearable?: boolean }) {
+  disabled,
+  onChange,
+}: BaseProps & {
+  options: readonly Option[];
+  placeholder?: string;
+  clearable?: boolean;
+  disabled?: boolean;
+  onChange?: (value: string) => void;
+}) {
   const { field, invalid, change } = useStringField();
   const items = options.map((o) => ({ value: o.value, label: o.label }));
   return (
@@ -158,8 +167,10 @@ export function SelectField({
         <Select
           items={items}
           value={field.state.value || null}
+          disabled={disabled}
           onValueChange={(v) => {
             change(v ?? "");
+            onChange?.(v ?? "");
             field.handleBlur();
           }}
         >

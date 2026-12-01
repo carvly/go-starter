@@ -35,12 +35,26 @@ func (w *Where) Eq(col string, v any) {
 	w.conds = append(w.conds, col+" = "+w.arg(v))
 }
 
+// Gt 加一个 col > v 的条件；列名来自代码，值仍是参数绑定。
+func (w *Where) Gt(col string, v any) {
+	w.conds = append(w.conds, col+" > "+w.arg(v))
+}
+
 // In 加一个 col 取 values 之一的条件（枚举多选）；values 为空时不加。
 func (w *Where) In(col string, values []string) {
 	if len(values) == 0 {
 		return
 	}
 	w.conds = append(w.conds, col+" = ANY("+w.arg(values)+")")
+}
+
+// IsNull 加一个 IS NULL / IS NOT NULL 条件。
+func (w *Where) IsNull(col string, null bool) {
+	if null {
+		w.conds = append(w.conds, col+" IS NULL")
+	} else {
+		w.conds = append(w.conds, col+" IS NOT NULL")
+	}
 }
 
 // Range 加半开区间 [from, to) 的条件，两端各自可以为空。

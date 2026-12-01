@@ -1,7 +1,7 @@
 # billing：商品、订单、权益与额度
 
 事实来源：`internal/modules/billing/`、`internal/platform/payment/`、`internal/app/adapters_billing_user.go`、
-`internal/app/adapters_user_billing.go`、`api/openapi.yaml`（tag `billing`）
+`internal/app/adapters_user_billing.go`、`api/openapi.yaml`、`api/admin.yaml`（tag 均为 `billing`）
 
 改 billing 模块、接入支付渠道、让业务模块使用额度或档位之前读这篇。
 
@@ -10,7 +10,8 @@
 已实现渠道无关的核心：商品目录、订单（下单、幂等、入账、查单与关单）、渠道通知收件箱、档位与功能开关、额度账本、
 计量计价、权益快照与事件、前台查询和下单接口、月卡升级补差价、退款与权益收回、待处理记录、不经支付的授予与免费试用、
 兑换码、我方算价的优惠与优惠码、注销前确认放弃充值余额。支付渠道已接微信支付、支付宝（见下文"支付渠道"）；订阅还没有。
-后台（商品、上架项、计量项与费率、优惠、兑换码批次的维护，授予与收回，订单和额度的查看）还没有接入面，Service 方法已经就绪。
+后台已覆盖商品与上架项、计量项与费率、订单、退款、待处理、渠道通知、用户权益与额度、授予、优惠和兑换码；
+接口和页面都归在同一个 `billing` tag / feature 下，按资源拆分权限码。订阅还没有。
 
 ## 术语
 
@@ -191,8 +192,8 @@
 
 ## 退款
 
-`internal/modules/billing/domain/service_refund.go`。员工发起（`RefundOrder`，后台接口在后台那一步接入），或系统发起
-（入账时不能发放、升级依赖的卡被收回）。
+`internal/modules/billing/domain/service_refund.go`。员工经后台 `RefundOrder` 发起，或系统发起（入账时不能发放、升级依赖的
+卡被收回）。员工填写的 `reason` 会发给渠道并出现在用户退款消息里，`note` 是只存库的内部说明。
 
 - **流程**：锁住订单，建 `pending` 的退款单（`refunds`）并在同一事务里入队 `billing_refund`；任务在事务外先按退款单号
   查询渠道，查不到才发起；结果对齐到退款单时锁住它，只从 `pending`、`abnormal` 变一次。成功的同一事务里累加订单的
@@ -236,6 +237,9 @@
   `keep`），已经收回的部分不会因为前移复活。还没开始的时长没有生效过、也没发过额度，重排只改时间；前移到现在的卡立即发第一个周期；依附在卡上
   的升级（时段、差额计划、`order_upgrades` 的窗口）跟着卡一起挪。订阅的时段不接链，不参与。
 - 受影响的权益在同一事务里重新计算快照，级别变化时事件的 `reason` 是 `refund`。
+- 每次实际收回都在同一事务写一条 `reclaim_logs`：逐项记录时段截断、删除、前移，计划结束、删除，以及桶扣减、作废的前后值。
+  退款详情按退款、订单详情按来源、用户权益按用户读取这些记录；空变化不写空日志，重复收回不新增记录。后台读取订单、用户
+  权益一律不加锁、不开事务，不复用收回用的 `FOR UPDATE` 查询。
 
 ## 授予与免费试用
 
@@ -244,7 +248,8 @@
 `topup`，不算用户花钱买的）。来源有四种：`trial`（免费试用）、`redeem`（兑换码）、`admin`（运营发放）、`compensation`（补偿）。
 
 - **运营发放、补偿**：`GrantAward`（后台），商品不能是草稿（草稿能改权益声明），用户必须存在且没有注销。补偿送时长、送额度
-  还是送优惠码是业务的决定，这里只负责发放并留下记录（员工、原因）。
+  还是送优惠码是业务的决定，这里只负责发放并留下记录（员工、原因）。按 `(员工, Idempotency-Key)` 去重，重放返回原授予，
+  同一个 Key 换内容返回 409；试用和兑换产生的授予不受这个索引影响。
 - **收回**：`RevokeAward` 一律收回，不看商品的退款策略：时段截到现在、还没开始的删除，周期额度停发，发出的桶作废剩余（用掉
   的不追扣），后面还没开始的时长前移补上（与退款收回同一套计算）；事件的 `reason` 是 `revoked`，发放时是 `award`。
 - **免费试用**：订阅、月卡商品可以设 `trial`（`{duration, rules}`）。`StartTrial` 按商品的权益发放 `duration` 这么长（周期
@@ -267,7 +272,10 @@
   `redeem_code_used`。前台接口按 IP（每分钟 20 次）和用户（每分钟 5 次）限流，配了 Redis 时多实例共享额度。
 - **端的限制**：Apple 不允许 App 内用自己的码解锁功能，只在 `BILLING_REDEEM_PLATFORMS` 列出的端可用（默认只有 `web`），
   权益随账户在各端生效。
-- **作废**：`VoidRedeemBatch`、`VoidRedeemCode`（后台）让没兑换的码立即失效；已兑换的是否收回授予由员工选择。
+- **作废**：批次和单码作废让未兑换的码立即失效，已兑换的是否收回授予由员工选择。批次收回在作废的同一事务里逐个入队
+  `billing_award_revoke`，每个任务只收回一个授予且可以重复执行，详情按 `award_id` 统计已兑换数、按授予状态显示收回进度；
+  单码收回仍同步完成。后台查码只返回哈希和状态，按哈希作废，操作日志不接触明文。批次按 `(员工, Idempotency-Key)` 去重，
+  重放返回 `codes_unavailable=true`，不会再次返回明文。
 
 ## 优惠
 
@@ -394,6 +402,48 @@
 `GET /v1/billing/orders/{id}`、`GET /v1/billing/entitlements`、`GET /v1/billing/quota`、`GET /v1/billing/quota/usages`；
 `POST /v1/billing/notify/{channel}` 给渠道服务器调用，不登录，由渠道验签，应答的状态码和内容由渠道决定。
 
+## 后台
+
+后台接口以 `/admin/v1/billing/` 开头，全部使用 `billing` tag；页面在 `web/admin/src/features/billing/`，路由和 E2E 由
+`module.yaml` 的 `web_paths` 一并登记。侧边栏顺序是订单、退款、待处理、用户权益、商品、计量项、优惠、兑换码、渠道通知。
+
+| 区域 | 读取权限 | 写操作权限 | 页面与操作 |
+|---|---|---|---|
+| 商品、上架项 | `billing_catalog:read` | `billing_catalog:write` | 商品筛选、嵌套权益与试用、价格行、发布和乐观锁编辑；发布后不可改的字段只读 |
+| 计量项、费率 | `billing_meter:read` | `billing_meter:write` | 计量项乐观锁编辑；费率按生效时间只追加 |
+| 订单 | `billing_order:read` | `billing_order:operate` | 精确订单号 / 交易号筛选、发放与收回详情、同步入账；同步只入队，不在请求里调渠道 |
+| 退款 | `billing_refund:read` | `billing_refund:write` | 发起、列表、详情、同步；表单区分用户可见原因与内部说明，每笔退款详情带自己的收回记录 |
+| 待处理 | `billing_issue:read` | `billing_issue:write` | 默认看未处理；处理后再次发生会重新打开，重复处理返回成功 |
+| 渠道通知 | `billing_notification:read` | `billing_order:operate` | 收件箱与卡住筛选；`failed` 和超过一小时的 `pending` 可以重新入队 |
+| 用户权益、回收桶 | `billing_quota:read` | `billing_quota:write` | 全部时段、余额 / 计划 / 欠额、桶分页、cursor 用量；回收只作废当前桶，周期计划下期照常发放 |
+| 授予 | 经用户权益读取 | `billing_grant:write` | 按商品发放、收回，授予分页；授予与收回都有原因，收回写记录 |
+| 优惠 | `billing_promotion:read` | `billing_promotion:write` | 状态 / 有无码筛选，减价、币种金额、赠送和条件；新建默认停用，编辑带乐观锁 |
+| 兑换码 | `billing_redeem:read` | `billing_redeem:write` | 批次、一次性 CSV、作废进度、按码查询、按哈希作废；重放不返回明文 |
+
+退款、授予和新建批次由前端在每次打开对话框时生成 `Idempotency-Key`，同一对话框里的重试复用它。CSV 由浏览器 Blob
+生成，带 BOM；只有首次创建响应带明文和 `Cache-Control: no-store`，下载前关闭结果对话框要再次确认。作废批次收回是异步的，
+页面显示“已收回数 / 已兑换数”。用户权益页只按用户 ID 进入，不与 user 模块页面互相链接，两个模块仍可分别删除。
+
+### 最终效果验收
+
+compose 栈上准备种子用户、一个只有“订单只读 + 退款”的员工和一个超级管理员，手工走一遍：
+
+1. 新建含档位与周期额度的月卡并配置试用，加微信支付 CNY 上架项并发布；前台商品列表能看到它和试用。
+2. 已发布商品的 grants 在页面上不可改；直接改接口返回 400。
+3. 两个员工同时编辑一个商品，后保存的一方看到冲突提示，表单刷新为最新内容。
+4. 只读员工看不到商品、优惠菜单和退款按钮，直接调写接口返回 403。
+5. 授予一个月，权益时段接在原时段后；收回后截到当前时刻并留下收回记录。
+6. 回收一个周期额度桶，确认框说明下期照常发放；余额减少且留下记录。
+7. 新建五个码并下载一次 CSV；刷新拿不到明文，查码不回显明文，按哈希作废单码。
+8. 用 SQL 分别构造 failed 和一小时前 pending 的通知，在页面重试；卡住筛选正确。
+9. 待处理连续处理两次不报错。
+10. 操作日志覆盖每个写操作，路径参数正确，单码作废的 target 是哈希，没有兑换码明文。
+
+支付、前台兑换和队列的验收以 `internal/app/admin_billing_integration_test.go` 的 `TestBillingAdmin_AcceptanceFlow` 为准：
+下单通知入账、部分退款再全额退款及各自收回记录、授予与权益事件、兑换后作废并跑完收回任务、关单后已付同步入账、
+处理后的通知再次失败重新打开待处理，以及只有订单只读权限退款得到 403。自动优惠与赠送由 `TestPromotion_AutoAppliesOncePerUser`
+和 `TestPromotion_BonusRevokedOnFullRefund` 覆盖；运营主路径与无权限菜单由 `web/admin/e2e/billing.spec.ts` 覆盖。
+
 ## 定时任务与配置
 
 | kind | 周期 | 作用 |
@@ -407,10 +457,10 @@
 扫描到期记录的任务每次最多处理 500 条，单条失败记一条带记录标识的错误日志后跳过；有失败时任务返回只带失败条数的错误，
 由队列记录。一直失败的记录按到期时间一直排在最前面，积到 500 条以上会挡住正常记录，失败条数持续出现就要人工处理。
 
-另有三个随业务入队的任务：`billing_channel_notification`（处理一条通知）、`billing_order_sync`（查一次单）、
-`billing_refund`（向渠道发起或对齐一笔退款，同一退款 30 秒内只入队一次）。
+另有四个随业务入队的任务：`billing_channel_notification`（处理一条通知）、`billing_order_sync`（查一次单）、
+`billing_refund`（向渠道发起或对齐一笔退款，同一退款 30 秒内只入队一次）、`billing_award_revoke`（批次作废后收回一个授予）。
 
-注销时 user 的 `user_deleted` worker 调 billing 的清理器，删除时段、快照、发放计划、额度桶和欠额；订单、升级依赖、
+注销时 user 的 `user_deleted` worker 调 billing 的清理器，删除时段、快照、发放计划、额度桶、欠额和收回记录；订单、升级依赖、
 退款、待处理记录和用量是财务记录，保留；授予、兑换记录和优惠占用也保留（试用、每人一次的判断依赖它们）。
 
 配置：`BILLING_TIMEZONE`（默认 `Asia/Shanghai`）、`BILLING_ORDER_TTL`（默认 30 分钟，5 分钟到 24 小时）、`BILLING_DEFAULT_CHANNELS`

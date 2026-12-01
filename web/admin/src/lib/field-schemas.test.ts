@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { dateInput, dateTimeInput, enumInput, intInput, moneyInput, textInput } from "./field-schemas";
+import { currencyInput, dateInput, dateTimeInput, enumInput, intInput, moneyInput, textInput, uuidInput } from "./field-schemas";
 
 const message = (r: { success: boolean; error?: { issues: { message: string }[] } }) => r.error?.issues[0]?.message;
 
@@ -20,6 +20,25 @@ describe("textInput", () => {
 
   it("不是 required 时可以空着", () => {
     expect(textInput({ title: "说明" }).parse("")).toBe("");
+  });
+});
+
+describe("uuidInput", () => {
+  it("校验 UUID 并转成小写", () => {
+    const id = uuidInput({ title: "用户 ID", required: true });
+    expect(id.parse("01936F3E-8A2B-7C4D-9E5F-0A1B2C3D4E5F")).toBe("01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f");
+    expect(message(id.safeParse("nope"))).toBe("用户 ID 要填合法的 UUID");
+    expect(message(id.safeParse(""))).toBe("请输入用户 ID");
+  });
+});
+
+describe("currencyInput", () => {
+  const currency = currencyInput({ title: "币种", required: true });
+  it("规范化三位币种代码", () => {
+    expect(currency.parse(" cny ")).toBe("CNY");
+    expect(message(currency.safeParse("人民币"))).toBe("币种要是三位币种代码，如 CNY");
+    expect(message(currency.safeParse(""))).toBe("请输入币种");
+    expect(currencyInput({ title: "币种" }).parse("")).toBeUndefined();
   });
 });
 

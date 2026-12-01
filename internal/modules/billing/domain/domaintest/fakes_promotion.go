@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/domain"
 )
 
@@ -112,10 +113,16 @@ func (f *Store) AutoPromotions(context.Context) ([]*domain.Promotion, error) {
 	return f.sortedPromotions(func(p *domain.Promotion) bool { return p.Status == domain.PromotionActive && p.Code == "" }, false), nil
 }
 
-func (f *Store) ListPromotions(context.Context) ([]*domain.Promotion, error) {
+func (f *Store) ListPromotions(_ context.Context, filter domain.PromotionFilter, p page.Request) (page.Result[*domain.Promotion], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.sortedPromotions(func(*domain.Promotion) bool { return true }, true), nil
+	items := f.sortedPromotions(func(v *domain.Promotion) bool {
+		if len(filter.Status) > 0 && !slices.Contains(filter.Status, v.Status) {
+			return false
+		}
+		return filter.HasCode == nil || *filter.HasCode == (v.Code != "")
+	}, true)
+	return resultPage(items, p), nil
 }
 
 func (f *Store) UsedPromotions(_ context.Context, userID string) ([]string, error) {

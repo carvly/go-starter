@@ -274,11 +274,15 @@ func (g *gen) writeObject(b *strings.Builder, name string, s *schema, isBody boo
 	for _, f := range fields {
 		entry := "title: " + quote(f.s.Title)
 		t := g.deref(loc, f.s)
-		// min / max：字符串是字符数，整数是数值，金额的单位是分；页面的说明文字用它们，不再抄一遍数字。
+		// min / max：字符串是字符数，整数是数值，数组是行数；金额的单位是分。
+		min, max := cmp.Or(t.MinLength, t.Minimum), cmp.Or(t.MaxLength, t.Maximum)
+		if t.Type == "array" {
+			min, max = t.MinItems, t.MaxItems
+		}
 		for _, c := range []struct {
 			k string
 			v *int64
-		}{{"min", cmp.Or(t.MinLength, t.Minimum)}, {"max", cmp.Or(t.MaxLength, t.Maximum)}} {
+		}{{"min", min}, {"max", max}} {
 			if c.v != nil {
 				entry += fmt.Sprintf(", %s: %d", c.k, *c.v)
 			}
@@ -319,6 +323,12 @@ func (g *gen) formField(loc string, f field) string {
 	case s.Type == "string" && s.Format == "date-time":
 		g.use("@/lib/field-schemas", "dateTimeInput")
 		return "dateTimeInput(" + object("title", title, "required", boolOpt(f.required)) + ")"
+	case s.Type == "string" && s.Format == "currency":
+		g.use("@/lib/field-schemas", "currencyInput")
+		return "currencyInput(" + object("title", title, "required", boolOpt(f.required)) + ")"
+	case s.Type == "string" && s.Format == "uuid":
+		g.use("@/lib/field-schemas", "uuidInput")
+		return "uuidInput(" + object("title", title, "required", boolOpt(f.required)) + ")"
 	case s.Type == "string" && (s.Format == "" || s.Format == "password"):
 		g.use("@/lib/field-schemas", "textInput")
 		opts := []string{"title", title, "required", boolOpt(f.required), "min", intOpt(s.MinLength), "max", intOpt(s.MaxLength)}
@@ -337,17 +347,57 @@ func (g *gen) formField(loc string, f field) string {
 		return "intInput(" + object("title", title, "required", boolOpt(f.required), "min", intOpt(s.Minimum), "max", intOpt(s.Maximum)) + ")"
 	case s.Type == "boolean":
 		return "z.boolean()"
+	case s.Type == "object" || len(s.Properties) > 0 || len(s.AllOf) > 0:
+		g.use("zod", "z")
+		expr := g.formObject(loc, s)
+		if !f.required {
+			expr += ".optional()"
+		}
+		return expr
 	case s.Type == "array" && s.Items != nil:
 		items := g.deref(loc, s.Items)
+		var item string
 		switch {
-		case len(items.Enum) > 0:
-			return "z.array(z.enum(" + g.enumValues(s.Items, items) + "))"
-		case items.Type == "string":
-			return "z.array(z.string())"
+		case items.Type == "object" || len(items.Properties) > 0 || len(items.AllOf) > 0:
+			g.use("zod", "z")
+			item = g.formObject(loc+".items", items)
+		case items.Type == "array":
+			g.fail(loc, "数组的元素不支持嵌套数组", "把 items 写成标量、对象或对象引用")
+			return "z.never()"
+		default:
+			itemSchema := s.Items
+			if itemSchema.Title == "" {
+				cloned := *itemSchema
+				cloned.Title = f.s.Title
+				itemSchema = &cloned
+			}
+			item = g.formField(loc+".items", field{name: f.name, s: itemSchema, required: true})
 		}
+		expr := "z.array(" + item + ")"
+		if s.MinItems != nil {
+			expr += fmt.Sprintf(".min(%d)", *s.MinItems)
+		}
+		if s.MaxItems != nil {
+			expr += fmt.Sprintf(".max(%d)", *s.MaxItems)
+		}
+		if !f.required {
+			expr += ".optional()"
+		}
+		return expr
 	}
 	g.fail(loc, fmt.Sprintf("表单校验不支持 type: %s、format: %s", s.Type, s.Format), "在 tools/gen/meta 里给这种写法补上对应的表单规则和测试，或者不把它放进请求体")
 	return "z.never()"
+}
+
+func (g *gen) formObject(loc string, s *schema) string {
+	fields := g.flatten(loc, s)
+	var b strings.Builder
+	b.WriteString("z.object({")
+	for _, f := range fields {
+		fmt.Fprintf(&b, " %s: %s,", key(f.name), g.formField(loc+".properties."+f.name, f))
+	}
+	b.WriteString(" })")
+	return b.String()
 }
 
 // enumValues 引用枚举 schema 的取值，内联的枚举直接写出取值。

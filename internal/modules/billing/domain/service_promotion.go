@@ -6,11 +6,21 @@ import (
 	"log/slog"
 	"slices"
 	"time"
+
+	"app.local/internal/kit/page"
 )
 
 // CreatePromotion 新建优惠（后台）。
+type PromotionFilter struct {
+	Status  []PromotionStatus
+	HasCode *bool
+}
+
 func (s *Service) CreatePromotion(ctx context.Context, p *Promotion) error {
 	p.ID, p.Version, p.Used = newID(), 1, 0
+	if p.Status == "" {
+		p.Status = PromotionDisabled
+	}
 	if err := s.preparePromotion(ctx, p); err != nil {
 		return err
 	}
@@ -29,8 +39,8 @@ func (s *Service) GetPromotion(ctx context.Context, id string) (*Promotion, erro
 	return s.promotions.GetPromotion(ctx, id)
 }
 
-func (s *Service) ListPromotions(ctx context.Context) ([]*Promotion, error) {
-	return s.promotions.ListPromotions(ctx)
+func (s *Service) ListPromotions(ctx context.Context, f PromotionFilter, p page.Request) (page.Result[*Promotion], error) {
+	return s.promotions.ListPromotions(ctx, f, p)
 }
 
 // preparePromotion 规范化并校验优惠：声明合法，适用的商品都存在，引用的资格规则都已登记。

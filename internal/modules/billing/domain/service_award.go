@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/events"
 )
 
@@ -62,6 +63,8 @@ type AwardInput struct {
 	Source  AwardSource
 	StaffID string
 	Reason  string
+	// IdempotencyKey 在同一员工内唯一；空串只用于试用、兑换等非员工操作。
+	IdempotencyKey string
 }
 
 // GrantAward 是员工给用户发放一份商品的权益（后台）：不经支付，派生的权益与买了这件商品相同，带时长的接在同级时长之后。
@@ -71,9 +74,15 @@ func (s *Service) GrantAward(ctx context.Context, in AwardInput) (*Award, error)
 		in.Quantity = 1
 	}
 	if in.Source != AwardAdmin && in.Source != AwardCompensation {
-		return nil, fmt.Errorf("billing: award source %q is not granted by staff", in.Source)
+		return nil, ErrAwardSourceInvalid
 	}
 	in.Reason = strings.TrimSpace(in.Reason)
+	if in.IdempotencyKey != "" {
+		a, ok, err := s.replayAward(ctx, in)
+		if ok || err != nil {
+			return a, err
+		}
+	}
 	p, err := s.catalog.GetProduct(ctx, in.ProductID)
 	if err != nil {
 		return nil, err
@@ -93,12 +102,31 @@ func (s *Service) GrantAward(ctx context.Context, in AwardInput) (*Award, error)
 	}
 	a := &Award{
 		ID: newID(), UserID: in.UserID, Source: in.Source, ProductID: p.ID, Quantity: in.Quantity,
-		StaffID: in.StaffID, Reason: in.Reason,
+		StaffID: in.StaffID, Reason: in.Reason, IdempotencyKey: in.IdempotencyKey,
 	}
 	if err := s.uow.Run(ctx, func(ctx context.Context) error { return s.award(ctx, a, p) }); err != nil {
+		if errors.Is(err, ErrAwardKeyTaken) {
+			if existing, ok, replayErr := s.replayAward(ctx, in); ok || replayErr != nil {
+				return existing, replayErr
+			}
+		}
 		return nil, err
 	}
 	return a, nil
+}
+
+func (s *Service) replayAward(ctx context.Context, in AwardInput) (*Award, bool, error) {
+	a, err := s.awards.AwardByKey(ctx, in.StaffID, in.IdempotencyKey)
+	if errors.Is(err, ErrAwardNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if a.UserID != in.UserID || a.ProductID != in.ProductID || a.Quantity != in.Quantity || a.Source != in.Source || a.Reason != in.Reason {
+		return nil, false, ErrIdempotencyKeyReused
+	}
+	return a, true, nil
 }
 
 // award 记下授予并发放，必须在事务里调用。
@@ -117,6 +145,10 @@ func (s *Service) RevokeAward(ctx context.Context, id, staffID, reason string) e
 
 // revokeAward 收回已加锁、还没收回的授予。
 func (s *Service) revokeAward(ctx context.Context, a *Award, staffID, reason string) error {
+	return s.revokeAwardWithCause(ctx, a, staffID, reason, "award_revoke", a.ID)
+}
+
+func (s *Service) revokeAwardWithCause(ctx context.Context, a *Award, staffID, reason, causeType, causeID string) error {
 	p, err := s.catalog.GetProduct(ctx, a.ProductID)
 	if err != nil {
 		return err
@@ -124,12 +156,12 @@ func (s *Service) revokeAward(ctx context.Context, a *Award, staffID, reason str
 	if err := s.awards.RevokeAward(ctx, a.ID, s.now(), staffID, reason); err != nil {
 		return err
 	}
-	return s.reclaimSource(ctx, a.source(), p, Reclaim{RevokesAccess: true}, events.ReasonRevoked)
+	return s.reclaimSource(ctx, a.source(), p, Reclaim{RevokesAccess: true}, events.ReasonRevoked, causeType, causeID)
 }
 
-// Awards 是用户的授予记录（后台），cursor 分页。
-func (s *Service) Awards(ctx context.Context, userID, cursor string, limit int) ([]*Award, string, error) {
-	return s.awards.PageAwardsByUser(ctx, userID, cursor, normalizeLimit(limit))
+// Awards 是用户的授予记录（后台），页码分页。
+func (s *Service) Awards(ctx context.Context, userID string, p page.Request) (page.Result[*Award], error) {
+	return s.awards.PageAwardsByUser(ctx, userID, p)
 }
 
 // StartTrial 给用户开通商品的免费试用：商品已发布并且设了试用，用户当前在这个档位组的级别低于它（试用低档位会被盖住），

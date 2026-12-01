@@ -6,7 +6,7 @@ import { page } from "@/lib/guard";
 import { {{.PageComponent}} } from "@/features/{{.Feature}}/list-page";
 
 export const Route = createFileRoute("/_authed{{.Route}}/")({
-  ...page({ permission: "{{.Permission "read"}}", nav: { title: {{js .D.Title}}, icon: NavIcon, group: {{js .NavGroup}}, order: {{.NavOrder}} } }),
+  ...page({ permission: "{{.Permission "read"}}", nav: { title: {{js .D.Title}}, icon: NavIcon, group: {{js .NavGroup}}, {{if .NavSection}}section: {{js .NavSection}}, {{end}}order: {{.NavOrder}} } }),
   // 筛选条件不合法时丢掉，不报错。
   validateSearch: {{.ListMeta}}.search,
   component: function {{pascal .N.Plural}}() {

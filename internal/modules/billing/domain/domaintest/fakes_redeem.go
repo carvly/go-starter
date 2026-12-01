@@ -13,6 +13,13 @@ import (
 func (f *Store) CreateRedeemBatch(_ context.Context, b *domain.RedeemBatch, hashes []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if b.IdempotencyKey != "" {
+		for _, existing := range f.redeemBatches {
+			if existing.CreatedBy == b.CreatedBy && existing.IdempotencyKey == b.IdempotencyKey {
+				return domain.ErrRedeemBatchKeyTaken
+			}
+		}
+	}
 	b.CreatedAt = f.now()
 	f.redeemBatches[b.ID] = clone(b)
 	for _, h := range hashes {
@@ -72,14 +79,14 @@ func (f *Store) SetRedeemCodeAward(_ context.Context, hash, awardID string) erro
 	return nil
 }
 
-func (f *Store) VoidRedeemBatch(_ context.Context, id string) error {
+func (f *Store) VoidRedeemBatch(_ context.Context, id, staffID, reason string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b, ok := f.redeemBatches[id]
 	if !ok {
 		return domain.ErrRedeemBatchNotFound
 	}
-	b.Status = domain.RedeemBatchVoided
+	b.Status, b.VoidedBy, b.VoidReason = domain.RedeemBatchVoided, staffID, reason
 	for _, c := range f.redeemCodes {
 		if c.BatchID == id && c.Status == domain.RedeemCodeUnused {
 			c.Status = domain.RedeemCodeVoided
@@ -88,7 +95,7 @@ func (f *Store) VoidRedeemBatch(_ context.Context, id string) error {
 	return nil
 }
 
-func (f *Store) VoidRedeemCode(_ context.Context, hash string) (*domain.RedeemCode, error) {
+func (f *Store) VoidRedeemCode(_ context.Context, hash, staffID, reason string) (*domain.RedeemCode, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.redeemCodes[hash]
@@ -96,7 +103,7 @@ func (f *Store) VoidRedeemCode(_ context.Context, hash string) (*domain.RedeemCo
 		return nil, domain.ErrRedeemCodeInvalid
 	}
 	before := clone(c)
-	c.Status = domain.RedeemCodeVoided
+	c.Status, c.VoidedBy, c.VoidReason = domain.RedeemCodeVoided, staffID, reason
 	return before, nil
 }
 

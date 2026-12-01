@@ -37,6 +37,7 @@ func TestJobKinds_AreFrozen(t *testing.T) {
 		jobs.OrderSyncArgs{}.Kind():           "billing_order_sync",
 		jobs.RefundArgs{}.Kind():              "billing_refund",
 		jobs.RefundSweepArgs{}.Kind():         "billing_refund_sweep",
+		jobs.AwardRevokeArgs{}.Kind():         "billing_award_revoke",
 	} {
 		if got != want {
 			t.Errorf("Kind() = %q, want %q", got, want)

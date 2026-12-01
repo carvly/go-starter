@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/platform/dbtx"
 	platformpg "app.local/internal/platform/postgres"
@@ -22,24 +23,27 @@ func NewAwardRepository(handle *dbtx.Handle) *AwardRepository {
 	return &AwardRepository{handle: handle}
 }
 
-const awardColumns = `id, user_id, source, source_ref, product_id, quantity, duration, tier_group, coalesce(staff_id::text, ''), reason,
+const awardColumns = `id, user_id, source, source_ref, product_id, quantity, duration, tier_group, coalesce(staff_id::text, ''), reason, idempotency_key,
 	revoked_at, coalesce(revoked_by::text, ''), revoke_reason, created_at`
 
 func scanAward(row pgx.CollectableRow) (*domain.Award, error) {
 	var v domain.Award
-	err := row.Scan(&v.ID, &v.UserID, &v.Source, &v.SourceRef, &v.ProductID, &v.Quantity, &v.Duration, &v.TierGroup, &v.StaffID, &v.Reason,
+	err := row.Scan(&v.ID, &v.UserID, &v.Source, &v.SourceRef, &v.ProductID, &v.Quantity, &v.Duration, &v.TierGroup, &v.StaffID, &v.Reason, &v.IdempotencyKey,
 		&v.RevokedAt, &v.RevokedBy, &v.RevokeReason, &v.CreatedAt)
 	return &v, err
 }
 
 func (r *AwardRepository) CreateAward(ctx context.Context, v *domain.Award) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO awards (id, user_id, source, source_ref, product_id, quantity, duration, tier_group, staff_id, reason, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, now())
+		INSERT INTO awards (id, user_id, source, source_ref, product_id, quantity, duration, tier_group, staff_id, reason, idempotency_key, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11, now())
 		RETURNING created_at`,
-		v.ID, v.UserID, v.Source, v.SourceRef, v.ProductID, v.Quantity, v.Duration, v.TierGroup, v.StaffID, v.Reason).Scan(&v.CreatedAt)
-	if platformpg.UniqueViolation(err) == "uk_awards_user_id_tier_group" {
+		v.ID, v.UserID, v.Source, v.SourceRef, v.ProductID, v.Quantity, v.Duration, v.TierGroup, v.StaffID, v.Reason, v.IdempotencyKey).Scan(&v.CreatedAt)
+	switch platformpg.UniqueViolation(err) {
+	case "uk_awards_user_id_tier_group":
 		return domain.ErrTrialUsed
+	case "uk_awards_staff_id_idempotency_key":
+		return domain.ErrAwardKeyTaken
 	}
 	if err != nil {
 		return fmt.Errorf("postgres: create award: %w", err)
@@ -99,31 +103,12 @@ func (r *AwardRepository) TrialGroups(ctx context.Context, userID string) ([]str
 	return out, nil
 }
 
-func (r *AwardRepository) PageAwardsByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Award, string, error) {
-	limit = pageLimit(limit)
-	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)
-	if err != nil {
-		return nil, "", domain.ErrInvalidCursor
-	}
-	q := r.handle.Resolve(ctx)
-	var rows pgx.Rows
-	if hasCursor {
-		rows, err = q.Query(ctx, `SELECT `+awardColumns+` FROM awards WHERE user_id = $1 AND (created_at, id) < ($2, $3)
-			ORDER BY created_at DESC, id DESC LIMIT $4`, userID, createdAt, id, limit+1)
-	} else {
-		rows, err = q.Query(ctx, `SELECT `+awardColumns+` FROM awards WHERE user_id = $1
-			ORDER BY created_at DESC, id DESC LIMIT $2`, userID, limit+1)
-	}
-	if err != nil {
-		return nil, "", fmt.Errorf("postgres: page awards: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, scanAward)
-	if err != nil {
-		return nil, "", fmt.Errorf("postgres: page awards: %w", err)
-	}
-	if len(items) <= limit {
-		return items, "", nil
-	}
-	last := items[limit-1]
-	return items[:limit], platformpg.EncodeCursor(last.CreatedAt, last.ID), nil
+func (r *AwardRepository) PageAwardsByUser(ctx context.Context, userID string, p page.Request) (page.Result[*domain.Award], error) {
+	var w platformpg.Where
+	w.Eq("user_id", userID)
+	return platformpg.ListPage(ctx, r.handle.Resolve(ctx), "awards", awardColumns, w, page.Sort{Field: "created_at", Desc: true}, p, scanAward)
+}
+
+func (r *AwardRepository) AwardByKey(ctx context.Context, staffID, key string) (*domain.Award, error) {
+	return r.one(ctx, `WHERE staff_id = $1 AND idempotency_key = $2`, staffID, key)
 }

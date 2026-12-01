@@ -28,6 +28,7 @@ type Ledger interface {
 	PurgeChannelNotifications(ctx context.Context) (int, error)
 	ProcessRefund(ctx context.Context, id string) error
 	SyncDueRefunds(ctx context.Context) (int, error)
+	RevokeAwardFromBatch(ctx context.Context, awardID, batchID, staffID, reason string) error
 }
 
 // UsageRecordedWorker 消费业务模块上报的用量（入站事件），按 usage_id 幂等扣减。

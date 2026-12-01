@@ -55,6 +55,7 @@ func (m *Modules) internalRegistrars() []func(*echo.Group) {
 // adminRegistrars 是有后台操作的模块（RegisterAdminHTTP，挂在 /admin/v1 下）。
 func (m *Modules) adminRegistrars() []func(*echo.Group) {
 	return []func(*echo.Group){
+		m.Billing.RegisterAdminHTTP,
 		m.Staff.RegisterAdminHTTP,
 		m.User.RegisterAdminHTTP,
 	}

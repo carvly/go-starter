@@ -22,7 +22,7 @@ admin:
     filter: [status]
     sort: [sort_order, created_at]
     default_sort: sort_order
-  nav: { icon: Tags, order: 3 }   # 侧边栏菜单项：lucide-react 的图标名；分组不写时是 业务，顺序不写时是 100
+  nav: { icon: Tags, section: 商品管理, order: 3 }   # 菜单：图标、可选二级目录；分组默认 业务，顺序默认 100
   actions:
     disable:
       title: 停用

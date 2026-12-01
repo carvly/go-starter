@@ -1,0 +1,101 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, type ReactElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "@/api/errors";
+
+import { ListingFormDialog } from "./listing-form";
+import { ProductFormDialog } from "./form";
+import type { Product } from "../queries";
+
+const { saveProductMock } = vi.hoisted(() => ({ saveProductMock: vi.fn() }));
+vi.mock("../queries", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useSaveProduct: () => ({ mutate: saveProductMock, mutateAsync: saveProductMock }),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root | undefined;
+
+function mount(node: ReactElement, client = new QueryClient()) {
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  act(() => root?.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
+}
+
+function button(name: string) {
+  return [...document.querySelectorAll<HTMLButtonElement>("button")].find((v) => v.textContent === name)!;
+}
+
+async function choose(id: string, option: string) {
+  await act(async () => document.getElementById(id)?.click());
+  const item = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((v) => v.textContent === option)!;
+  await act(async () => item.click());
+}
+
+afterEach(() => {
+  if (root) act(() => root?.unmount());
+  root = undefined;
+  document.body.innerHTML = "";
+  saveProductMock.mockReset();
+  vi.restoreAllMocks();
+});
+
+describe("billing 嵌套表单", () => {
+  it("grant 按类型显示对应字段", async () => {
+    mount(<ProductFormDialog />);
+    await act(async () => button("新建商品").click());
+    expect(document.getElementById("grants[0].group")).not.toBeNull();
+    expect(document.getElementById("grants[0].amount")).toBeNull();
+
+    await choose("grants[0].type", "功能开关");
+    expect(document.getElementById("grants[0].key")).not.toBeNull();
+    expect(document.getElementById("grants[0].duration")).not.toBeNull();
+    expect(document.getElementById("grants[0].amount")).toBeNull();
+
+    await choose("grants[0].type", "额度");
+    expect(document.getElementById("grants[0].key")).not.toBeNull();
+    expect(document.getElementById("grants[0].amount")).not.toBeNull();
+    expect(document.getElementById("grants[0].kind")).not.toBeNull();
+    expect(document.getElementById("grants[0].duration")).toBeNull();
+  });
+
+  it("渠道定价时币种和金额行只读", async () => {
+    mount(<ListingFormDialog productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" />);
+    await act(async () => button("添加上架项").click());
+    const amount = document.getElementById("prices[0].amount_cents") as HTMLInputElement;
+    expect((document.getElementById("sort") as HTMLInputElement).value).toBe("0");
+    expect(amount.disabled).toBe(false);
+    await choose("price_source", "渠道定价");
+    expect((document.getElementById("prices[0].currency") as HTMLInputElement).disabled).toBe(true);
+    expect((document.getElementById("prices[0].amount_cents") as HTMLInputElement).disabled).toBe(true);
+    expect(button("添加价格").disabled).toBe(true);
+  });
+
+  it("乐观锁冲突后刷新到最新版本", async () => {
+    const product: Product = {
+      id: "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f",
+      code: "pro",
+      kind: "non_renewing",
+      title: "旧商品",
+      grants: [{ type: "feature", key: "pro" }],
+      status: "draft",
+      version: 1,
+      created_at: "2026-12-01T00:00:00Z",
+      updated_at: "2026-12-01T00:00:00Z",
+    };
+    const latest = { ...product, title: "最新商品", version: 2 };
+    const client = new QueryClient();
+    const fetchQuery = vi.spyOn(client, "fetchQuery").mockResolvedValue(latest);
+    saveProductMock.mockRejectedValue(new ApiError(409, "product_conflict", "版本冲突"));
+    mount(<ProductFormDialog product={product} trigger={<button>编辑商品</button>} />, client);
+    await act(async () => button("编辑商品").click());
+
+    await act(async () => document.querySelector<HTMLFormElement>('[data-slot="dialog-content"] form')?.requestSubmit());
+    await vi.waitFor(() => expect(fetchQuery).toHaveBeenCalledOnce());
+    expect((document.getElementById("title") as HTMLInputElement).value).toBe("最新商品");
+    expect(document.body.textContent).toContain("表单已换成最新内容");
+    expect(saveProductMock).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ version: 1 }) }));
+  });
+});

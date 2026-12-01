@@ -22,6 +22,7 @@ func (r *UserDataStore) DeleteUserData(ctx context.Context, userID string) error
 	return r.handle.Run(ctx, func(ctx context.Context) error {
 		q := r.handle.Resolve(ctx)
 		for _, stmt := range []string{
+			`DELETE FROM reclaim_logs WHERE user_id = $1`,
 			`DELETE FROM entitlement_segments WHERE user_id = $1`,
 			`DELETE FROM entitlement_states WHERE user_id = $1`,
 			`DELETE FROM quota_allowances WHERE user_id = $1`,
@@ -47,6 +48,7 @@ func (r *UserDataStore) UserIDsAfter(ctx context.Context, after string, limit in
 			UNION (SELECT DISTINCT user_id FROM quota_allowances WHERE user_id > $1 ORDER BY user_id LIMIT $2)
 			UNION (SELECT DISTINCT user_id FROM quota_buckets WHERE user_id > $1 ORDER BY user_id LIMIT $2)
 			UNION (SELECT DISTINCT user_id FROM quota_debts WHERE user_id > $1 ORDER BY user_id LIMIT $2)
+			UNION (SELECT DISTINCT user_id FROM reclaim_logs WHERE user_id > $1 ORDER BY user_id LIMIT $2)
 		) AS ids ORDER BY user_id LIMIT $2`, after, limit)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: billing user ids: %w", err)

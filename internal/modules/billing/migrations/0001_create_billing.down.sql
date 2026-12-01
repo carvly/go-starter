@@ -1,3 +1,4 @@
+DROP TABLE IF EXISTS reclaim_logs;
 DROP TABLE IF EXISTS quota_debts;
 DROP TABLE IF EXISTS quota_allocations;
 DROP TABLE IF EXISTS quota_usages;

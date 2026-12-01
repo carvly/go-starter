@@ -47,6 +47,7 @@ type Store struct {
 	redeemClaims  map[string]bool
 	promotions    map[string]*domain.Promotion
 	redemptions   map[string]*domain.Redemption
+	reclaims      []*domain.ReclaimLog
 	// Now 是 fake 写 created_at 用的时钟，为 nil 时用 time.Now；测试让它和 Service 的时钟一致。
 	Now func() time.Time
 }
@@ -79,7 +80,7 @@ func clone[T any](v *T) *T { return new(*v) }
 func (f *Store) Deps() domain.Deps {
 	return domain.Deps{
 		Catalog: f, Meters: f, Orders: f, Refunds: f, Issues: f, Awards: f, Redeem: f, Promotions: f,
-		Notifications: f, Entitlements: f, Quota: f, UserData: f,
+		Notifications: f, Reclaims: f, Entitlements: f, Quota: f, UserData: f,
 		Users: Users{}, UoW: immediate{}, Now: f.Now,
 	}
 }
@@ -301,6 +302,7 @@ func (f *Store) CreateMeter(_ context.Context, v *domain.Meter) error {
 		return domain.ErrMeterCodeTaken
 	}
 	now := f.now()
+	v.Version = 1
 	v.CreatedAt, v.UpdatedAt = now, now
 	f.meters[v.Code] = clone(v)
 	return nil
@@ -313,7 +315,11 @@ func (f *Store) UpdateMeter(_ context.Context, v *domain.Meter) error {
 	if !ok {
 		return domain.ErrMeterNotFound
 	}
+	if cur.Version != v.Version {
+		return domain.ErrMeterConflict
+	}
 	cur.Name, cur.Unit, cur.UpdatedAt = v.Name, v.Unit, f.now()
+	cur.Version++
 	*v = *clone(cur)
 	return nil
 }
@@ -649,7 +655,12 @@ func (f *Store) RecordIssue(_ context.Context, v *domain.Issue) (bool, error) {
 	defer f.mu.Unlock()
 	for _, x := range f.issues {
 		if x.DedupeKey == v.DedupeKey {
-			return false, nil
+			if x.Status != domain.IssueResolved {
+				return false, nil
+			}
+			x.Detail += "\n" + v.Detail
+			x.Status, x.ResolvedBy, x.Resolution, x.ResolvedAt = domain.IssueOpen, "", "", nil
+			return true, nil
 		}
 	}
 	v.CreatedAt = f.now()
@@ -661,23 +672,14 @@ func (f *Store) ResolveIssue(_ context.Context, id, staffID, resolution string, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	x, ok := f.issues[id]
-	if !ok || x.Status != domain.IssueOpen {
+	if !ok {
 		return domain.ErrIssueNotFound
+	}
+	if x.Status == domain.IssueResolved {
+		return nil
 	}
 	x.Status, x.ResolvedBy, x.Resolution, x.ResolvedAt = domain.IssueResolved, staffID, resolution, &at
 	return nil
-}
-
-func (f *Store) PageIssues(_ context.Context, status domain.IssueStatus, cursor string, limit int) ([]*domain.Issue, string, error) {
-	f.mu.Lock()
-	all := []*domain.Issue{}
-	for _, x := range f.issues {
-		if status == "" || x.Status == status {
-			all = append(all, clone(x))
-		}
-	}
-	f.mu.Unlock()
-	return pageDesc(all, func(x *domain.Issue) (time.Time, string) { return x.CreatedAt, x.ID }, cursor, limit)
 }
 
 // Issues 是全部待处理记录，按 ID 排序。
@@ -1149,6 +1151,7 @@ func (f *Store) Allocations() []domain.Allocation {
 func (f *Store) DeleteUserData(_ context.Context, userID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.reclaims = slices.DeleteFunc(f.reclaims, func(v *domain.ReclaimLog) bool { return v.UserID == userID })
 	f.segments = slices.DeleteFunc(f.segments, func(s *domain.Segment) bool { return s.UserID == userID })
 	maps.DeleteFunc(f.states, func(_ string, s *domain.EntitlementState) bool { return s.UserID == userID })
 	maps.DeleteFunc(f.allowances, func(_ string, a *domain.Allowance) bool { return a.UserID == userID })
@@ -1161,6 +1164,9 @@ func (f *Store) UserIDsAfter(_ context.Context, after string, limit int) ([]stri
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	set := map[string]bool{}
+	for _, v := range f.reclaims {
+		set[v.UserID] = true
+	}
 	for _, s := range f.segments {
 		set[s.UserID] = true
 	}
@@ -1266,6 +1272,14 @@ type Publisher struct {
 	ChannelNotifications []string
 	OrderSyncs           []string
 	Refunds              []string
+	AwardRevokes         []AwardRevokeTask
+}
+
+type AwardRevokeTask struct {
+	AwardID string
+	BatchID string
+	StaffID string
+	Reason  string
 }
 
 func (p *Publisher) EnqueueRefund(_ context.Context, id string) error {
@@ -1280,6 +1294,13 @@ func (p *Publisher) EnqueueChannelNotification(_ context.Context, id string) err
 	defer p.mu.Unlock()
 	p.ChannelNotifications = append(p.ChannelNotifications, id)
 	return nil
+}
+
+func (p *Publisher) EnqueueAwardRevoke(_ context.Context, awardID, batchID, staffID, reason string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.AwardRevokes = append(p.AwardRevokes, AwardRevokeTask{AwardID: awardID, BatchID: batchID, StaffID: staffID, Reason: reason})
+	return p.Err
 }
 
 func (p *Publisher) EnqueueOrderSync(_ context.Context, orderID string) error {

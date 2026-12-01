@@ -12,7 +12,10 @@ import { RoleFlowGuide } from "@/features/roles";
 export function HomePage() {
   const me = useMe();
   const groups = useVisibleNav()
-    .map((g) => ({ ...g, items: g.items.filter((item) => item.to !== "/") }))
+    .map((g) => ({
+      ...g,
+      items: [...g.items, ...g.sections.flatMap((section) => section.items)].filter((item) => item.to !== "/"),
+    }))
     .filter((g) => g.items.length > 0);
 
   return (

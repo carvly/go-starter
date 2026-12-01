@@ -84,7 +84,7 @@ func mulDiv(a, b, c int64) (int64, uint64) {
 // reclaim 按一次退款收回订单发放的权益，必须在记下退款成功的同一个事务里调用（授予的收回走 reclaimSource）。要收回的时段截到现在（已经过去的部分
 // 不改），还没开始的删除；周期额度的发放计划随卡停发；依附在被收回的卡上的升级联动收回（reclaimDependents）；之后把
 // 用户还没开始的时长重新接到链上（replacePending），被收回的卡留下的空档由后面的卡补上。
-func (s *Service) reclaim(ctx context.Context, o *Order, r Reclaim) error {
+func (s *Service) reclaim(ctx context.Context, o *Order, r Reclaim, refundID string) error {
 	if !r.valid() {
 		return fmt.Errorf("billing: invalid reclaim %+v for order %s", r, o.ID)
 	}
@@ -92,48 +92,51 @@ func (s *Service) reclaim(ctx context.Context, o *Order, r Reclaim) error {
 	if err != nil {
 		return err
 	}
-	return s.reclaimSource(ctx, o.source(), p, r, events.ReasonRefund)
+	return s.reclaimSource(ctx, o.source(), p, r, events.ReasonRefund, "refund", refundID)
 }
 
 // reclaimSource 收回一个来源（订单、授予）发放的权益，reason 是权益变化事件的原因。
-func (s *Service) reclaimSource(ctx context.Context, src Source, p *Product, r Reclaim, reason string) error {
+func (s *Service) reclaimSource(ctx context.Context, src Source, p *Product, r Reclaim, reason, causeType, causeID string) error {
 	now := s.now()
 	if err := s.entitlements.LockUser(ctx, src.UserID); err != nil {
 		return err
 	}
-	cards, cut, err := s.cutSegments(ctx, src, p, r, now)
+	collector := &reclaimCollector{}
+	cards, cut, err := s.cutSegments(ctx, src, p, r, now, collector)
 	if err != nil {
 		return err
 	}
-	allowances, err := s.endAllowances(ctx, src, p, r, now)
+	allowances, err := s.endAllowances(ctx, src, p, r, now, collector)
 	if err != nil {
 		return err
 	}
-	if err := s.reclaimQuota(ctx, src, p, allowances, r, now); err != nil {
+	if err := s.reclaimQuota(ctx, src, p, allowances, r, now, collector); err != nil {
 		return err
 	}
-	if !cut {
-		return nil
-	}
-	keys := entitlementKeys(p)
-	for _, card := range cards {
-		k, err := s.reclaimDependents(ctx, src.ID, card, now)
+	if cut {
+		keys := entitlementKeys(p)
+		for _, card := range cards {
+			k, err := s.reclaimDependents(ctx, src.ID, card, now, collector)
+			if err != nil {
+				return err
+			}
+			keys = append(keys, k...)
+		}
+		moved, err := s.replacePending(ctx, src.UserID, now, collector)
 		if err != nil {
 			return err
 		}
-		keys = append(keys, k...)
+		if err := s.refreshEntitlements(ctx, src.UserID, sortKeys(append(keys, moved...)), reason); err != nil {
+			return err
+		}
 	}
-	moved, err := s.replacePending(ctx, src.UserID, now)
-	if err != nil {
-		return err
-	}
-	return s.refreshEntitlements(ctx, src.UserID, sortKeys(append(keys, moved...)), reason)
+	return s.writeReclaimLog(ctx, src, causeType, causeID, collector)
 }
 
 // reclaimDependents 收回依附在 card 这张卡上、直接依赖 upgradedID 的升级，并沿依赖继续传递（Ultra 的升级依赖 Max 的
 // 升级，Max 的升级依赖 Pro 卡）。每笔升级只收回它在这张卡上的那一段（时段、差额计划和它发的桶），这一段分到的差价按
 // 剩余时长折算，由系统发起退款（startSystemRefund）；它在别的卡上的部分不受影响。返回涉及的权益。
-func (s *Service) reclaimDependents(ctx context.Context, upgradedID, card string, now time.Time) ([]entitlementKey, error) {
+func (s *Service) reclaimDependents(ctx context.Context, upgradedID, card string, now time.Time, collector *reclaimCollector) ([]entitlementKey, error) {
 	deps, err := s.orders.Dependents(ctx, upgradedID, card)
 	if err != nil {
 		return nil, err
@@ -148,7 +151,7 @@ func (s *Service) reclaimDependents(ctx context.Context, upgradedID, card string
 		if err != nil {
 			return nil, err
 		}
-		share, active, err := s.cutOverlay(ctx, u, up, card, d, now)
+		share, active, err := s.cutOverlay(ctx, u, up, card, d, now, collector)
 		if err != nil {
 			return nil, err
 		}
@@ -159,7 +162,7 @@ func (s *Service) reclaimDependents(ctx context.Context, upgradedID, card string
 		if err := s.startSystemRefund(ctx, u, share, "cascade:"+card, "升级所依附的月卡已退款，退回剩余时长的差价"); err != nil {
 			return nil, err
 		}
-		k, err := s.reclaimDependents(ctx, u.ID, card, now)
+		k, err := s.reclaimDependents(ctx, u.ID, card, now, collector)
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +173,7 @@ func (s *Service) reclaimDependents(ctx context.Context, upgradedID, card string
 
 // cutOverlay 收回升级订单 u 在 card 这张卡上的一段：时段截到 now（还没开始的删除），差额计划停发，它发的桶剩余作废。
 // 返回这一段按剩余时长折算的差价，和这一段在收回前是否还有效（已经收回过的什么也不做）。
-func (s *Service) cutOverlay(ctx context.Context, u *Order, up *Product, card string, d OrderUpgrade, now time.Time) (int64, bool, error) {
+func (s *Service) cutOverlay(ctx context.Context, u *Order, up *Product, card string, d OrderUpgrade, now time.Time, collector *reclaimCollector) (int64, bool, error) {
 	segs, err := s.entitlements.SegmentsBySource(ctx, SourceOrder, u.ID)
 	if err != nil {
 		return 0, false, err
@@ -196,6 +199,11 @@ func (s *Service) cutOverlay(ctx context.Context, u *Order, up *Product, card st
 		if err != nil {
 			return 0, false, err
 		}
+		if seg.StartsAt.After(now) {
+			collector.segment("segment_deleted", seg, seg.EndsAt)
+		} else {
+			collector.segment("segment_ended", seg, &now)
+		}
 	}
 	if !active {
 		return 0, false, nil
@@ -210,6 +218,7 @@ func (s *Service) cutOverlay(ctx context.Context, u *Order, up *Product, card st
 			continue
 		}
 		ids = append(ids, a.ID)
+		before := *a
 		switch {
 		case a.AnchorAt.After(now):
 			err = s.quota.DeleteAllowance(ctx, a.ID)
@@ -219,6 +228,12 @@ func (s *Service) cutOverlay(ctx context.Context, u *Order, up *Product, card st
 		}
 		if err != nil {
 			return 0, false, err
+		}
+		switch {
+		case before.AnchorAt.After(now):
+			collector.allowance("allowance_deleted", &before, before.EndsAt)
+		case before.EndsAt.After(now):
+			collector.allowance("allowance_ended", &before, now)
 		}
 	}
 	if len(ids) == 0 {
@@ -236,6 +251,7 @@ func (s *Service) cutOverlay(ctx context.Context, u *Order, up *Product, card st
 			if err := s.quota.RevokeBucket(ctx, b.ID, now); err != nil {
 				return 0, false, err
 			}
+			collector.bucket("bucket_revoked", b, b.Remaining)
 		}
 	}
 	return share, true, nil
@@ -260,7 +276,7 @@ func (s *Service) lockQuotaAccounts(ctx context.Context, userID string, p *Produ
 
 // cutSegments 收回来源的时段：已经开始的截到 now，还没开始的删除。返回档位时段被收回的那些卡（卡本身，或升级时段依附的
 // 卡），和是否改动了时段。
-func (s *Service) cutSegments(ctx context.Context, src Source, p *Product, r Reclaim, now time.Time) ([]string, bool, error) {
+func (s *Service) cutSegments(ctx context.Context, src Source, p *Product, r Reclaim, now time.Time, collector *reclaimCollector) ([]string, bool, error) {
 	segs, err := s.entitlements.SegmentsBySource(ctx, src.Type, src.ID)
 	if err != nil {
 		return nil, false, err
@@ -286,6 +302,11 @@ func (s *Service) cutSegments(ctx context.Context, src Source, p *Product, r Rec
 		if err != nil {
 			return nil, false, err
 		}
+		if seg.StartsAt.After(now) {
+			collector.segment("segment_deleted", seg, seg.EndsAt)
+		} else {
+			collector.segment("segment_ended", seg, &now)
+		}
 		cut = true
 		if seg.Type == EntitlementTier {
 			cards = append(cards, cmp.Or(seg.CardID, seg.SourceID))
@@ -296,7 +317,7 @@ func (s *Service) cutSegments(ctx context.Context, src Source, p *Product, r Rec
 
 // endAllowances 在卡的档位被收回时停掉它的周期额度：还没开始的计划删除，已经开始的结束在 now（当前周期已经发出的桶由
 // 额度的退款策略处理）。返回来源的全部计划 ID（含删除的），用来找它们发过的桶。
-func (s *Service) endAllowances(ctx context.Context, src Source, p *Product, r Reclaim, now time.Time) ([]string, error) {
+func (s *Service) endAllowances(ctx context.Context, src Source, p *Product, r Reclaim, now time.Time, collector *reclaimCollector) ([]string, error) {
 	as, err := s.quota.AllowancesBySource(ctx, src.Type, src.ID)
 	if err != nil {
 		return nil, err
@@ -306,6 +327,7 @@ func (s *Service) endAllowances(ctx context.Context, src Source, p *Product, r R
 	ids := make([]string, 0, len(as))
 	for _, a := range as {
 		ids = append(ids, a.ID)
+		before := *a
 		switch {
 		case !stop:
 		case a.AnchorAt.After(now):
@@ -317,12 +339,20 @@ func (s *Service) endAllowances(ctx context.Context, src Source, p *Product, r R
 		if err != nil {
 			return nil, err
 		}
+		if stop {
+			switch {
+			case before.AnchorAt.After(now):
+				collector.allowance("allowance_deleted", &before, before.EndsAt)
+			case before.EndsAt.After(now):
+				collector.allowance("allowance_ended", &before, now)
+			}
+		}
 	}
 	return ids, nil
 }
 
 // reclaimQuota 按额度的退款策略处理来源发过的桶：一次性的桶直接属于订单，周期额度的桶属于它的发放计划。
-func (s *Service) reclaimQuota(ctx context.Context, src Source, p *Product, allowances []string, r Reclaim, now time.Time) error {
+func (s *Service) reclaimQuota(ctx context.Context, src Source, p *Product, allowances []string, r Reclaim, now time.Time, collector *reclaimCollector) error {
 	if err := s.lockQuotaAccounts(ctx, src.UserID, p); err != nil {
 		return err
 	}
@@ -355,6 +385,7 @@ func (s *Service) reclaimQuota(ctx context.Context, src Source, p *Product, allo
 			policy = g.OnRefund
 		}
 		remaining, revoke := r.bucket(policy, b)
+		previous := b.Remaining
 		switch {
 		case revoke:
 			err = s.quota.RevokeBucket(ctx, b.ID, now)
@@ -363,6 +394,11 @@ func (s *Service) reclaimQuota(ctx context.Context, src Source, p *Product, allo
 		}
 		if err != nil {
 			return err
+		}
+		if revoke {
+			collector.bucket("bucket_revoked", b, previous)
+		} else if remaining != previous {
+			collector.bucket("bucket_reduced", b, remaining)
 		}
 	}
 	return nil
@@ -373,7 +409,7 @@ func (s *Service) reclaimQuota(ctx context.Context, src Source, p *Product, allo
 // 已经收回的部分不能因为前移而复活。还没开始的时长没有生效过、也还没发过额度，重排只改时间：先删掉全部还没开始的时段和
 // 它们的发放计划，再按原来的先后逐个接上，否则排在后面、还在原位的卡会被当成链尾。依附在卡上的升级（时段、差额计划、
 // order_upgrades 的窗口）跟着卡一起挪。订阅的时段不接链，不参与。返回涉及的权益。
-func (s *Service) replacePending(ctx context.Context, userID string, now time.Time) ([]entitlementKey, error) {
+func (s *Service) replacePending(ctx context.Context, userID string, now time.Time, collector *reclaimCollector) ([]entitlementKey, error) {
 	segs, err := s.entitlements.PendingSegments(ctx, userID, now)
 	if err != nil {
 		return nil, err
@@ -438,6 +474,7 @@ func (s *Service) replacePending(ctx context.Context, userID string, now time.Ti
 			if err := s.quota.DeleteAllowance(ctx, a.ID); err != nil {
 				return nil, err
 			}
+			collector.allowance("allowance_deleted", a, a.EndsAt)
 		}
 		for _, seg := range overlays[u.src.ID] {
 			if seg.Type != EntitlementTier {
@@ -451,6 +488,7 @@ func (s *Service) replacePending(ctx context.Context, userID string, now time.Ti
 				if err := s.quota.DeleteAllowance(ctx, a.ID); err != nil {
 					return nil, err
 				}
+				collector.allowance("allowance_deleted", a, a.EndsAt)
 			}
 			diffs[u.src.ID] = append(diffs[u.src.ID], as...)
 		}
@@ -466,10 +504,25 @@ func (s *Service) replacePending(ctx context.Context, userID string, now time.Ti
 		if err != nil {
 			return nil, err
 		}
-		if err := s.moveOverlays(ctx, u.src.ID, overlays[u.src.ID], diffs[u.src.ID], start, end, now); err != nil {
+		if err := s.moveOverlays(ctx, u.src.ID, overlays[u.src.ID], diffs[u.src.ID], start, end, now, collector); err != nil {
 			return nil, err
 		}
 		delete(overlays, u.src.ID)
+	}
+	for _, original := range segs {
+		if original.CardID != "" {
+			continue
+		}
+		current, err := s.entitlements.SegmentsBySource(ctx, original.SourceType, original.SourceID)
+		if err != nil {
+			return nil, err
+		}
+		for _, moved := range current {
+			if moved.CardID == "" && moved.Type == original.Type && moved.Name == original.Name && !moved.StartsAt.Before(now) {
+				collector.add(ReclaimItem{Kind: "segment_moved", ID: original.ID, ReplacementID: moved.ID, Type: moved.Type, Name: moved.Name, StartsAt: &moved.StartsAt, EndsAt: moved.EndsAt})
+				break
+			}
+		}
 	}
 	for card := range overlays {
 		return nil, fmt.Errorf("billing: pending upgrade segments on card %s whose card is not pending", card)
@@ -498,13 +551,14 @@ func (s *Service) pendingAllowances(ctx context.Context, typ SourceType, sourceI
 }
 
 // moveOverlays 把依附在卡上的升级挪到卡新的起止：时段原样重新插入，差额计划按新的锚点重建，order_upgrades 的窗口一起改。
-func (s *Service) moveOverlays(ctx context.Context, card string, segs []*Segment, diffs []*Allowance, start, end, now time.Time) error {
+func (s *Service) moveOverlays(ctx context.Context, card string, segs []*Segment, diffs []*Allowance, start, end, now time.Time, collector *reclaimCollector) error {
 	for _, seg := range segs {
 		moved := *seg
 		moved.ID, moved.StartsAt, moved.EndsAt = newID(), start, &end
 		if err := s.entitlements.InsertSegment(ctx, &moved); err != nil {
 			return err
 		}
+		collector.add(ReclaimItem{Kind: "segment_moved", ID: seg.ID, ReplacementID: moved.ID, Type: moved.Type, Name: moved.Name, CardID: moved.CardID, StartsAt: &moved.StartsAt, EndsAt: moved.EndsAt})
 	}
 	for _, a := range diffs {
 		src := Source{Type: a.SourceType, ID: a.SourceID, UserID: a.UserID}

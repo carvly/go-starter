@@ -1,4 +1,4 @@
-.PHONY: setup run-api run-worker build test test-integration vet fmt lint lint-new tidy verify \
+.PHONY: setup run-api run-worker run-local build test test-integration vet fmt lint lint-new tidy verify \
 	migrate-up migrate-down govulncheck generate check-docs check-versions check-modules remove-modules ci \
 	outdated upgrade doc-impact starter-upgrade actionlint gitleaks
 
@@ -24,6 +24,9 @@ run-api:
 
 run-worker:
 	go run ./cmd/worker
+
+run-local:
+	scripts/run-local.sh
 
 build:
 	go build -o bin/api ./cmd/api
