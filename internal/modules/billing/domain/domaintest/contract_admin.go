@@ -10,7 +10,7 @@ import (
 
 func adminReadContract(t *testing.T, s Stores) {
 	ctx := t.Context()
-	now := time.Now()
+	now := time.Now().Truncate(time.Microsecond)
 	user, other := id(), id()
 	product, order := id(), id()
 	first := validOrder(user)
