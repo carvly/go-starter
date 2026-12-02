@@ -74,10 +74,18 @@ var (
 	ErrRefundExceedsRefundable = errs.New(errs.KindConflict, "refund_exceeds_refundable", "退款金额超过可退余额")
 	ErrRefundAmountInvalid     = errs.New(errs.KindInvalid, "refund_amount_invalid", "退款金额必须大于 0")
 	// ErrRefundKeyReused 是同一个 Idempotency-Key 用于同一订单不同金额的退款。
-	ErrRefundKeyReused          = errs.New(errs.KindConflict, "idempotency_key_reused", "同一个 Idempotency-Key 不能用于不同的退款参数")
-	ErrIssueNotFound            = errs.New(errs.KindNotFound, "issue_not_found", "待处理记录不存在")
-	ErrNotificationNotRetryable = errs.New(errs.KindConflict, "notification_not_retryable", "只有失败或卡住超过一小时的待处理通知可以重试")
-	ErrBucketNotFound           = errs.New(errs.KindNotFound, "bucket_not_found", "额度桶不存在")
+	ErrRefundKeyReused             = errs.New(errs.KindConflict, "idempotency_key_reused", "同一个 Idempotency-Key 不能用于不同的退款参数")
+	ErrIssueNotFound               = errs.New(errs.KindNotFound, "issue_not_found", "待处理记录不存在")
+	ErrNotificationNotRetryable    = errs.New(errs.KindConflict, "notification_not_retryable", "只有失败或卡住超过一小时的待处理通知可以重试")
+	ErrBucketNotFound              = errs.New(errs.KindNotFound, "bucket_not_found", "额度桶不存在")
+	ErrSubscriptionNotFound        = errs.New(errs.KindNotFound, "subscription_not_found", "订阅不存在")
+	ErrPurchaseInvalid             = errs.New(errs.KindInvalid, "purchase_invalid", "购买凭证无效")
+	ErrPurchaseOwnedByOther        = errs.New(errs.KindConflict, "purchase_owned_by_other_account", "这笔购买已归属其他账号")
+	ErrPurchaseProductUnmapped     = errs.New(errs.KindConflict, "purchase_product_unmapped", "购买商品尚未配置，请联系客服")
+	ErrStoreUnavailable            = errs.New(errs.KindUnavailable, "store_unavailable", "商店服务暂时不可用，请稍后重试")
+	ErrAlreadySubscribed           = errs.New(errs.KindConflict, "already_subscribed", "你已有自动续费订阅，请先管理现有订阅")
+	ErrDeletionSubscriptionActive  = errs.New(errs.KindConflict, "billing_active_subscription", "仍有自动续费订阅，请先在 App Store 取消")
+	ErrDeletionSubscriptionUnknown = errs.New(errs.KindUnavailable, "billing_subscription_status_unknown", "暂时无法确认订阅状态，请稍后重试")
 
 	// 以下只在模块内部使用。
 	ErrIdempotencyKeyTaken = errs.New(errs.KindInternal, "billing_idempotency_key_taken", "idempotency key already used by this user")
@@ -98,6 +106,8 @@ var (
 	ErrNotificationInvalid = errs.New(errs.KindInternal, "billing_notification_invalid", "channel notification failed verification")
 	// ErrChannelNotificationNotFound 是收件箱里没有这条通知。
 	ErrChannelNotificationNotFound = errs.New(errs.KindNotFound, "notification_not_found", "渠道通知不存在")
+	ErrSubscriptionTaken           = errs.New(errs.KindInternal, "billing_subscription_taken", "channel subscription already exists")
+	ErrInvalidHistoryRevision      = errs.New(errs.KindInternal, "billing_invalid_history_revision", "store history revision is invalid")
 	// ErrAllowanceNotFound 是发放计划不存在。
 	ErrAllowanceNotFound = errs.New(errs.KindInternal, "billing_allowance_not_found", "quota allowance not found")
 	// ErrUnpriceable 是计量项或费率还没配置，用量暂时没法计价：交给队列重试，补上配置后自动扣减。用量事件本身不合法、

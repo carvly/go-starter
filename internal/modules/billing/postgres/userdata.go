@@ -48,6 +48,7 @@ func (r *UserDataStore) UserIDsAfter(ctx context.Context, after string, limit in
 			UNION (SELECT DISTINCT user_id FROM quota_allowances WHERE user_id > $1 ORDER BY user_id LIMIT $2)
 			UNION (SELECT DISTINCT user_id FROM quota_buckets WHERE user_id > $1 ORDER BY user_id LIMIT $2)
 			UNION (SELECT DISTINCT user_id FROM quota_debts WHERE user_id > $1 ORDER BY user_id LIMIT $2)
+			UNION (SELECT user_id FROM subscriptions WHERE user_id > $1 ORDER BY user_id LIMIT $2)
 			UNION (SELECT DISTINCT user_id FROM reclaim_logs WHERE user_id > $1 ORDER BY user_id LIMIT $2)
 		) AS ids ORDER BY user_id LIMIT $2`, after, limit)
 	if err != nil {

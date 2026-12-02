@@ -84,7 +84,20 @@ func (r *IssueRepository) IssuesByOrder(ctx context.Context, orderID string) ([]
 	return items, nil
 }
 
-const notificationColumns = `id, channel, notification_id, order_number, payment, refund_number, refund, status, error, received_at, processed_at`
+func (r *IssueRepository) IssuesByUser(ctx context.Context, userID string) ([]*domain.Issue, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+issueColumns+` FROM payment_issues WHERE user_id = $1 ORDER BY created_at, id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list payment issues by user: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, scanIssue)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list payment issues by user: %w", err)
+	}
+	return items, nil
+}
+
+const notificationColumns = `id, channel, notification_id, order_number, payment, refund_number, refund, status, error,
+	notification_type, transaction_id, original_transaction_id, store_event, received_at, processed_at`
 
 func scanNotification(row pgx.CollectableRow) (*domain.ChannelNotification, error) {
 	return scanNotificationRow(row)
@@ -92,9 +105,10 @@ func scanNotification(row pgx.CollectableRow) (*domain.ChannelNotification, erro
 
 func scanNotificationRow(row interface{ Scan(...any) error }) (*domain.ChannelNotification, error) {
 	var v domain.ChannelNotification
-	var data, refundData []byte
+	var data, refundData, storeData []byte
 	if err := row.Scan(&v.ID, &v.Channel, &v.Notification.NotificationID, &v.Notification.OrderNumber, &data, &v.Notification.RefundNumber, &refundData,
-		&v.Status, &v.Error, &v.ReceivedAt, &v.ProcessedAt); err != nil {
+		&v.Status, &v.Error, &v.Notification.Type, &v.Notification.TransactionID, &v.Notification.OriginalTransactionID, &storeData,
+		&v.ReceivedAt, &v.ProcessedAt); err != nil {
 		return nil, err
 	}
 	if data != nil {
@@ -110,6 +124,13 @@ func scanNotificationRow(row interface{ Scan(...any) error }) (*domain.ChannelNo
 			return nil, fmt.Errorf("postgres: decode refund of channel notification %s: %w", v.ID, err)
 		}
 		v.Notification.Refund = &domain.ChannelRefund{State: x.State, ChannelRefundID: x.ChannelRefundID, AmountCents: x.AmountCents, SucceededAt: x.SucceededAt, Reason: x.Reason}
+	}
+	if storeData != nil {
+		var event domain.StoreEvent
+		if err := json.Unmarshal(storeData, &event); err != nil {
+			return nil, fmt.Errorf("postgres: decode store event of channel notification %s: %w", v.ID, err)
+		}
+		v.Notification.StoreEvent = &event
 	}
 	return &v, nil
 }

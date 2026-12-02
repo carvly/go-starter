@@ -67,17 +67,17 @@ func (h *Handler) GetBillingCatalog(c *echo.Context, params oapi.GetBillingCatal
 	for _, g := range cat.Groups {
 		og := oapi.BillingCatalogGroup{Group: g.Group, CurrentLevel: g.CurrentLevel, CurrentValidUntil: g.CurrentValidUntil, Tiers: []oapi.BillingCatalogItem{}}
 		for _, it := range g.Tiers {
-			og.Tiers = append(og.Tiers, catalogItem(it))
+			og.Tiers = append(og.Tiers, h.catalogItem(it))
 		}
 		out.Groups = append(out.Groups, og)
 	}
 	for _, it := range cat.Addons {
-		out.Addons = append(out.Addons, catalogItem(it))
+		out.Addons = append(out.Addons, h.catalogItem(it))
 	}
 	return c.JSON(http.StatusOK, out)
 }
 
-func catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
+func (h *Handler) catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 	p := it.Product
 	out := oapi.BillingCatalogItem{
 		ProductCode: p.Code, Kind: oapi.BillingCatalogItemKind(p.Kind), Title: p.Title, Description: p.Description,
@@ -122,6 +122,10 @@ func catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 			}
 		}
 		out.Options = append(out.Options, o)
+	}
+	if it.Subscription != nil {
+		subscription := h.subscriptionForAPI(it.Subscription)
+		out.Subscription = &subscription
 	}
 	return out
 }
@@ -214,6 +218,8 @@ func order(o *domain.Order) oapi.BillingOrder {
 		ListAmountCents: o.ListAmountCents, AmountCents: o.AmountCents, DiscountCents: optional(o.DiscountCents),
 		PromotionCode: optional(o.PromotionCode), RefundedCents: o.RefundedCents, Currency: o.Currency, Status: oapi.BillingOrderStatus(o.Status),
 		ExpiresAt: o.ExpiresAt, PaidAt: o.PaidAt, CreatedAt: o.CreatedAt, PaymentScene: optional(o.PaymentScene),
+		Origin: oapi.BillingOrderOrigin(o.Origin), SubscriptionId: optional(o.SubscriptionID),
+		Ownership: oapi.BillingOrderOwnership(o.Ownership), Sandbox: o.Sandbox, AmountKnown: o.AmountKnown,
 	}
 	if o.Status == domain.OrderPending && o.ClientPayload != nil {
 		out.ClientPayload = &o.ClientPayload

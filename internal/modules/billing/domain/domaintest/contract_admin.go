@@ -34,7 +34,7 @@ func adminReadContract(t *testing.T, s Stores) {
 		t.Fatalf("订单页码分页：%+v", all)
 	}
 
-	r := &domain.Refund{ID: id(), OrderID: order, UserID: user, Channel: "wechatpay", AmountCents: 100, Currency: "CNY", Status: domain.RefundPending, Note: "内部"}
+	r := &domain.Refund{ID: id(), OrderID: order, UserID: user, Channel: "wechatpay", AmountCents: 100, Currency: "CNY", Status: domain.RefundPending, Note: "内部", AmountKnown: true}
 	check(t, s.Refunds.CreateRefund(ctx, r))
 	refunds, err := s.Refunds.ListRefunds(ctx, domain.RefundFilter{UserID: user, OrderID: order, Status: []domain.RefundStatus{domain.RefundPending}, Channel: []string{"wechatpay"}},
 		page.Sort{Field: "created_at", Desc: true}, pg)

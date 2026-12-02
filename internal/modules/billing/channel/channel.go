@@ -43,7 +43,7 @@ type WeChatOpenIDs interface {
 }
 
 // Defs 是已实现渠道的唯一清单，接入一个渠道就在这里加一项。
-var Defs = []Def{WeChatPay{}, Alipay{}}
+var Defs = []Def{WeChatPay{}, Alipay{}, Apple{}}
 
 // Names 是已实现渠道的编码。
 func Names() []string {

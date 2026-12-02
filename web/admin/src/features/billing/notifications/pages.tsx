@@ -56,6 +56,9 @@ export function NotificationListPage({
       ),
     },
     { header: "渠道", cell: ({ row }) => row.original.channel },
+    { header: "通知类型", cell: ({ row }) => row.original.notification_type || "—" },
+    { header: "交易号", cell: ({ row }) => row.original.transaction_id || "—" },
+    { header: "原交易号", cell: ({ row }) => row.original.original_transaction_id || "—" },
     { header: "订单号", cell: ({ row }) => row.original.order_number || "—" },
     { header: "退款单号", cell: ({ row }) => row.original.refund_number || "—" },
     { header: "状态", cell: ({ row }) => <EnumCell value={row.original.status} labels={billingNotificationStatusMeta.labels} /> },
@@ -124,6 +127,9 @@ export function NotificationDetailPage({ id }: { id: string }) {
             <DescriptionItem label="状态">
               <EnumCell value={n.status} labels={billingNotificationStatusMeta.labels} />
             </DescriptionItem>
+            <DescriptionItem label="通知类型">{n.notification_type || "—"}</DescriptionItem>
+            <DescriptionItem label="交易号">{n.transaction_id || "—"}</DescriptionItem>
+            <DescriptionItem label="原交易号">{n.original_transaction_id || "—"}</DescriptionItem>
             <DescriptionItem label="订单号">{n.order_number || "—"}</DescriptionItem>
             <DescriptionItem label="退款单号">{n.refund_number || "—"}</DescriptionItem>
             <DescriptionItem label="错误">{n.error || "—"}</DescriptionItem>
@@ -133,6 +139,11 @@ export function NotificationDetailPage({ id }: { id: string }) {
             <DescriptionItem label="处理时间">
               <DateTimeCell value={n.processed_at} />
             </DescriptionItem>
+            {n.store_event && (
+              <DescriptionItem label="商店事件">
+                <pre className="max-w-full overflow-auto text-xs whitespace-pre-wrap">{JSON.stringify(n.store_event, null, 2)}</pre>
+              </DescriptionItem>
+            )}
             {n.payment && (
               <>
                 <DescriptionItem label="渠道交易号">{n.payment.channel_txn_id}</DescriptionItem>

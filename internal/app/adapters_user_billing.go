@@ -20,17 +20,29 @@ type userBilling struct {
 const deletionTopupBalance = "billing_topup_balance"
 
 func (a userBilling) DeletionBlockers(ctx context.Context, userID string) ([]userdomain.DeletionBlocker, error) {
-	balances, err := a.billing.TopupBalances(ctx, userID)
-	if err != nil || len(balances) == 0 {
+	var blockers []userdomain.DeletionBlocker
+	code, err := a.billing.SubscriptionDeletionBlocker(ctx, userID)
+	if err != nil {
 		return nil, err
 	}
-	parts := make([]string, 0, len(balances))
-	for _, key := range slices.Sorted(maps.Keys(balances)) {
-		parts = append(parts, fmt.Sprintf("%s %d", key, balances[key]))
+	switch code {
+	case "billing_active_subscription":
+		blockers = append(blockers, userdomain.DeletionBlocker{Code: code, Message: "仍有自动续费订阅，请先在 App Store 取消后再注销", Acknowledgeable: false})
+	case "billing_subscription_status_unknown":
+		blockers = append(blockers, userdomain.DeletionBlocker{Code: code, Message: "暂时无法向 App Store 确认订阅状态，请稍后重试", Acknowledgeable: false})
 	}
-	return []userdomain.DeletionBlocker{{
-		Code:            deletionTopupBalance,
-		Message:         "你还有未用完的充值余额（" + strings.Join(parts, "、") + "），注销后作废，不能退回",
-		Acknowledgeable: true,
-	}}, nil
+	balances, err := a.billing.TopupBalances(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if len(balances) > 0 {
+		parts := make([]string, 0, len(balances))
+		for _, key := range slices.Sorted(maps.Keys(balances)) {
+			parts = append(parts, fmt.Sprintf("%s %d", key, balances[key]))
+		}
+		blockers = append(blockers, userdomain.DeletionBlocker{
+			Code: deletionTopupBalance, Message: "你还有未用完的充值余额（" + strings.Join(parts, "、") + "），注销后作废，不能退回", Acknowledgeable: true,
+		})
+	}
+	return blockers, nil
 }

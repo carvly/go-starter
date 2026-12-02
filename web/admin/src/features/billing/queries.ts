@@ -11,6 +11,7 @@ import {
   listBillingPromotionsMeta,
   listBillingRedeemBatchesMeta,
   listBillingRefundsMeta,
+  listBillingSubscriptionsMeta,
   listBillingUserAwardsMeta,
   listBillingUserBucketsMeta,
 } from "@/api/meta.gen";
@@ -189,6 +190,35 @@ export const billingNotificationQuery = (id: string) =>
 
 export const useSyncOrder = () =>
   useBillingMutation((id: string) => call(api.POST("/billing/orders/{id}/sync", { params: { path: { id } } })));
+
+export type Subscription = components["schemas"]["BillingSubscription"];
+export type SubscriptionFilters = z.output<typeof listBillingSubscriptionsMeta.search>;
+
+export const billingSubscriptionsQuery = (filters: SubscriptionFilters) => {
+  const { expires_at_from, expires_at_to, ...rest } = filters;
+  const range = dayRange(expires_at_from, expires_at_to);
+  const query = {
+    ...rest,
+    expires_at_from: range.from,
+    expires_at_to: range.to,
+    page: filters.page ?? 1,
+    size: listBillingSubscriptionsMeta.pageSize,
+  };
+  return queryOptions({
+    queryKey: ["billing", "subscriptions", query],
+    queryFn: () => call(api.GET("/billing/subscriptions", { params: { query } })),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const billingSubscriptionQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "subscriptions", "detail", id],
+    queryFn: () => call(api.GET("/billing/subscriptions/{id}", { params: { path: { id } } })),
+  });
+
+export const useSyncSubscription = () =>
+  useBillingMutation((id: string) => call(api.POST("/billing/subscriptions/{id}/sync", { params: { path: { id } } })));
 
 export const useCreateRefund = () =>
   useBillingMutation(({ id, key, body }: { id: string; key: string; body: components["schemas"]["BillingRefundCreateRequest"] }) =>

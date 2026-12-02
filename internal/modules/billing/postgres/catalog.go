@@ -277,6 +277,18 @@ func (r *CatalogRepository) GetListing(ctx context.Context, id string) (*domain.
 	return ls[0], nil
 }
 
+func (r *CatalogRepository) ListingByExternalRef(ctx context.Context, channel, channelApp, externalKey string) (*domain.Listing, error) {
+	ls, err := r.listings(ctx, `SELECT `+listingColumns+` FROM product_listings
+		WHERE channel = $1 AND channel_app = $2 AND external_key = $3`, channel, channelApp, externalKey)
+	if err != nil {
+		return nil, err
+	}
+	if len(ls) == 0 {
+		return nil, domain.ErrListingNotFound
+	}
+	return ls[0], nil
+}
+
 func (r *CatalogRepository) ListingsByProduct(ctx context.Context, productID string) ([]*domain.Listing, error) {
 	return r.listings(ctx, `SELECT `+listingColumns+` FROM product_listings WHERE product_id = $1 ORDER BY sort, created_at, id`, productID)
 }

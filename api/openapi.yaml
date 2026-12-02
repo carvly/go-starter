@@ -671,6 +671,63 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /billing/purchases/{channel}:
+    post:
+      operationId: submitBillingPurchase
+      tags: [billing]
+      summary: 提交商店购买
+      description: |
+        提交 StoreKit 签名交易。服务端验签并向 Apple 查询权威状态与交易历史后才返回；只有收到 200 或确定的归属冲突后，
+        客户端才应对 StoreKit 交易调用 finish()。网络错误和 5xx 时保留交易并重试。
+      parameters:
+        - name: channel
+          in: path
+          required: true
+          schema: { type: string, enum: [apple] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubmitBillingPurchaseRequest" }
+      responses:
+        "200":
+          description: 已验签并入账
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingPurchase" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /billing/subscriptions:
+    get:
+      operationId: listBillingSubscriptions
+      tags: [billing]
+      summary: 我的订阅
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: 订阅，按创建时间倒序
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingSubscriptionList" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  /billing/subscriptions/{id}:
+    get:
+      operationId: getBillingSubscription
+      tags: [billing]
+      summary: 订阅详情
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: 订阅
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingSubscription" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /billing/notify/{channel}:
     post:
       operationId: receiveBillingNotification
@@ -1379,8 +1436,8 @@ components:
           type: string
           enum: [new, upgrade, current, downgrade]
           description: |
-            订阅、月卡相对当前有效档位的关系；其它类型不返回。downgrade 不能买（eligible 为 false）：当前档位更高时低档位
-            会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported。
+            订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
+            低档位会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported；商店订阅由渠道延期降级。
         eligible:
           examples: [true]
           type: boolean
@@ -1403,6 +1460,9 @@ components:
           examples: [true]
           type: boolean
           description: 有免费试用时，当前用户现在能不能开通（startBillingTrial）；没有试用不返回。
+        subscription:
+          $ref: "#/components/schemas/BillingSubscription"
+          description: 当前生效、宽限期或账单重试中的订阅；仅在该商品是这条订阅的当前商品时返回。
 
     BillingGrant:
       type: object
@@ -1602,6 +1662,74 @@ components:
           x-oapi-codegen-extra-tags:
             validate: "required,max=64"
 
+    SubmitBillingPurchaseRequest:
+      type: object
+      required: [signed_transaction]
+      properties:
+        signed_transaction:
+          examples: ["eyJhbGciOiJFUzI1NiIsIng1YyI6WyJ..."]
+          type: string
+          minLength: 1
+          maxLength: 32768
+          description: StoreKit 返回的签名交易 JWS。
+          x-oapi-codegen-extra-tags:
+            validate: "required,max=32768"
+
+    BillingPurchase:
+      type: object
+      required: [order, subscription]
+      properties:
+        order: { $ref: "#/components/schemas/BillingOrder" }
+        subscription: { $ref: "#/components/schemas/BillingSubscription" }
+
+    BillingSubscription:
+      type: object
+      required: [id, product_code, channel, status, auto_renew, current_period_start, current_period_end, ownership, sandbox, manage_url, created_at, updated_at]
+      properties:
+        id:
+          examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
+          type: string
+          format: uuid
+          x-go-type: string
+        product_code: { examples: ["plan_pro_monthly"], type: string }
+        channel: { examples: ["apple"], type: string }
+        status:
+          examples: ["active"]
+          type: string
+          enum: [active, grace, on_hold, expired, revoked]
+          description: active 有效、grace 宽限期、on_hold 账单重试期、expired 已到期、revoked 已撤销。
+        auto_renew:
+          examples: [true]
+          type: boolean
+          description: 关闭后仍保留已付周期权益，取消续费不等于立即失效。
+        current_period_start: { examples: ["2026-11-06T08:00:00Z"], type: string, format: date-time }
+        current_period_end: { examples: ["2026-12-06T08:00:00Z"], type: string, format: date-time }
+        grace_until: { examples: ["2026-12-16T08:00:00Z"], type: string, format: date-time }
+        pending_product_code:
+          examples: ["plan_basic_monthly"]
+          type: string
+          description: 已延期到下个周期生效的商品。
+        ownership: { examples: ["purchased"], type: string, enum: [purchased, family_shared] }
+        sandbox: { examples: [false], type: boolean }
+        manage_url:
+          examples: ["https://apps.apple.com/account/subscriptions"]
+          type: string
+          description: 渠道订阅管理页；取消或重开续费在渠道侧完成。
+        created_at: { examples: ["2026-11-06T08:00:00Z"], type: string, format: date-time }
+        updated_at: { examples: ["2026-11-06T08:00:00Z"], type: string, format: date-time }
+
+    BillingSubscriptionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BillingSubscription" }
+        next_cursor:
+          examples: ["MTc2MjQxMjQwMDAwMDAwMDAwMHwwMTkzNmYzZS04YTJiLTdjNGQtOWU1Zi0wYTFiMmMzZDRlNWY"]
+          type: string
+          description: 为空表示没有下一页。
+
     BillingAward:
       type: object
       required: [id, source, product_code, quantity, created_at]
@@ -1631,7 +1759,7 @@ components:
 
     BillingOrder:
       type: object
-      required: [id, number, product_code, kind, channel, quantity, list_amount_cents, amount_cents, refunded_cents, currency, status, expires_at, created_at]
+      required: [id, number, product_code, kind, channel, quantity, list_amount_cents, amount_cents, refunded_cents, currency, status, origin, ownership, sandbox, amount_known, expires_at, created_at]
       properties:
         id:
           examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
@@ -1648,8 +1776,8 @@ components:
         kind:
           examples: ["purchase"]
           type: string
-          enum: [purchase, upgrade]
-          description: purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）。
+          enum: [purchase, upgrade, renewal]
+          description: purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）；renewal 商店订阅续费。
         channel:
           examples: ["wechatpay"]
           type: string
@@ -1684,6 +1812,22 @@ components:
         currency:
           examples: ["CNY"]
           type: string
+        origin:
+          examples: ["client"]
+          type: string
+          enum: [client, channel]
+          description: client 由客户端下单或提交购买创建；channel 由商店交易历史补建。
+        subscription_id:
+          examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
+          type: string
+          format: uuid
+          x-go-type: string
+        ownership: { examples: ["purchased"], type: string, enum: [purchased, family_shared] }
+        sandbox: { examples: [false], type: boolean }
+        amount_known:
+          examples: [true]
+          type: boolean
+          description: false 时 amount_cents 为 0、currency 为空，表示渠道未提供金额，不是免费。
         status:
           examples: ["pending"]
           type: string

@@ -36,11 +36,14 @@ const columns: DataTableColumn<Refund>[] = [
   { header: "用户 ID", cell: ({ row }) => row.original.user_id },
   {
     header: "金额",
-    cell: ({ row }) => (
-      <span>
-        {row.original.currency} <MoneyCell cents={row.original.amount_cents} />
-      </span>
-    ),
+    cell: ({ row }) =>
+      row.original.amount_known ? (
+        <span>
+          {row.original.currency} <MoneyCell cents={row.original.amount_cents} />
+        </span>
+      ) : (
+        "渠道未提供"
+      ),
   },
   { header: "状态", cell: ({ row }) => <EnumCell value={row.original.status} labels={billingRefundStatusMeta.labels} /> },
   { header: "发起方", cell: ({ row }) => row.original.initiator },
@@ -130,7 +133,13 @@ export function RefundDetailPage({ id }: { id: string }) {
             </DescriptionItem>
             <DescriptionItem label="用户 ID">{r.user_id}</DescriptionItem>
             <DescriptionItem label="金额">
-              {r.currency} <MoneyCell cents={r.amount_cents} />
+              {r.amount_known ? (
+                <>
+                  {r.currency} <MoneyCell cents={r.amount_cents} />
+                </>
+              ) : (
+                "渠道未提供"
+              )}
             </DescriptionItem>
             <DescriptionItem label="状态">
               <EnumCell value={r.status} labels={billingRefundStatusMeta.labels} />

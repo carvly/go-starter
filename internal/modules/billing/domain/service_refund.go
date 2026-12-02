@@ -75,6 +75,7 @@ func (s *Service) newRefund(ctx context.Context, o *Order, amount int64, by Refu
 	r := &Refund{
 		ID: newID(), OrderID: o.ID, UserID: o.UserID, Channel: o.Channel, AmountCents: amount, Currency: o.Currency,
 		Status: RefundPending, Initiator: by, StaffID: staffID, Reason: reason, Note: note, IdempotencyKey: key,
+		AmountKnown: true, RevokesAccess: false,
 	}
 	if err := s.refunds.CreateRefund(ctx, r); err != nil {
 		return nil, err

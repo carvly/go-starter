@@ -9,6 +9,8 @@ const (
 	OrderKindPurchase OrderKind = "purchase"
 	// OrderKindUpgrade 是月卡升级补差价：金额是我方算出的差价，依赖记在 OrderUpgrade。
 	OrderKindUpgrade OrderKind = "upgrade"
+	// OrderKindRenewal 是同商品的商店订阅续费；首购和档位变化仍是 purchase。
+	OrderKindRenewal OrderKind = "renewal"
 )
 
 // OrderUpgrade 是升级订单升级的一张卡，下单时快照。升级是叠加：原卡的时段和发放计划不动，升级订单按每张卡各插一段新档位

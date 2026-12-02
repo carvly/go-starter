@@ -331,3 +331,22 @@ func TestBillingAdmin_AcceptanceFlow(t *testing.T) {
 		return reopened != nil && strings.Contains(reopened.Detail, "\n"), nil
 	})
 }
+
+func TestBillingSubscriptionPermissions(t *testing.T) {
+	h := newBillingAdminHarness(t)
+	_, reader := h.staff("subscription-reader", "billing_subscription:read")
+	if code, body := h.call(http.MethodGet, "/admin/v1/billing/subscriptions", reader, ""); code != http.StatusOK || body["total"] != float64(0) {
+		t.Fatalf("订阅读取权限 = %d %v", code, body)
+	}
+	id := uuid.NewV7().String()
+	if code, _ := h.call(http.MethodPost, "/admin/v1/billing/subscriptions/"+id+"/sync", reader, ""); code != http.StatusForbidden {
+		t.Fatalf("读取权限不能同步订阅 = %d, want 403", code)
+	}
+	_, operator := h.staff("subscription-operator", "billing_order:operate")
+	if code, _ := h.call(http.MethodGet, "/admin/v1/billing/subscriptions", operator, ""); code != http.StatusForbidden {
+		t.Fatalf("操作权限不能读取订阅 = %d, want 403", code)
+	}
+	if code, _ := h.call(http.MethodPost, "/admin/v1/billing/subscriptions/"+id+"/sync", operator, ""); code != http.StatusNotFound {
+		t.Fatalf("同步不存在的订阅 = %d, want 404", code)
+	}
+}

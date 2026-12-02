@@ -26,6 +26,7 @@ type Stores struct {
 	Redeem        domain.RedeemRepository
 	Promotions    domain.PromotionRepository
 	Notifications domain.ChannelNotificationRepository
+	Subscriptions domain.SubscriptionRepository
 	Reclaims      domain.ReclaimRepository
 	Entitlements  domain.EntitlementRepository
 	Quota         domain.QuotaRepository
@@ -39,7 +40,7 @@ type Stores struct {
 func StoresFrom(d domain.Deps) Stores {
 	return Stores{
 		Catalog: d.Catalog, Meters: d.Meters, Orders: d.Orders, Refunds: d.Refunds, Issues: d.Issues, Awards: d.Awards, Redeem: d.Redeem, Promotions: d.Promotions,
-		Notifications: d.Notifications, Reclaims: d.Reclaims,
+		Notifications: d.Notifications, Subscriptions: d.Subscriptions, Reclaims: d.Reclaims,
 		Entitlements: d.Entitlements, Quota: d.Quota, UserData: d.UserData, UoW: d.UoW,
 	}
 }
@@ -107,6 +108,7 @@ func RunContract(t *testing.T, newStores func(t *testing.T) Stores) {
 	t.Run("关单", func(t *testing.T) { closeContract(t, newStores(t)) })
 	t.Run("边界语义", func(t *testing.T) { edgeContract(t, newStores(t)) })
 	t.Run("渠道通知收件箱", func(t *testing.T) { channelNotificationContract(t, newStores(t)) })
+	t.Run("商店订阅与交易存储", func(t *testing.T) { subscriptionContract(t, newStores(t)); storeRepositoryContract(t, newStores(t)) })
 	t.Run("权益时段与快照", func(t *testing.T) { entitlementContract(t, newStores(t)) })
 	t.Run("发放计划", func(t *testing.T) { allowanceContract(t, newStores(t)) })
 	t.Run("额度桶、用量与欠额", func(t *testing.T) { bucketContract(t, newStores(t)) })
@@ -354,6 +356,7 @@ func validOrder(userID string) *domain.Order {
 	return &domain.Order{
 		ID: id(), UserID: userID, ProductID: id(), ProductCode: "plan_pro_card", ListingID: id(), Channel: "wechatpay",
 		ChannelApp: "wx1", Quantity: 2, ListAmountCents: 11600, AmountCents: 11600, Currency: "CNY", Status: domain.OrderPending,
+		Origin: domain.OrderOriginClient, Ownership: domain.OwnershipPurchased, AmountKnown: true,
 		PaymentScene: "native", ClientPayload: map[string]any{"prepay_id": "p1"}, ClientPayloadExpiresAt: ptr(base.Add(2 * time.Hour)),
 		IdempotencyKey: id(), ClientPlatform: "web", ClientVersion: "abc",
 		ExpiresAt: base.Add(30 * time.Minute),
@@ -1019,7 +1022,8 @@ func refundContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	user := id()
 	o := &domain.Order{ID: id(), UserID: user, ProductID: id(), ProductCode: "p", ListingID: id(), Kind: domain.OrderKindUpgrade, Channel: "wechatpay",
-		Quantity: 1, ListAmountCents: 9800, AmountCents: 2710, Currency: "CNY", Status: domain.OrderPending, IdempotencyKey: id(), ExpiresAt: base}
+		Quantity: 1, ListAmountCents: 9800, AmountCents: 2710, Currency: "CNY", Status: domain.OrderPending, IdempotencyKey: id(), ExpiresAt: base,
+		Origin: domain.OrderOriginClient, Ownership: domain.OwnershipPurchased, AmountKnown: true}
 	check(t, s.Orders.Create(ctx, o))
 	check(t, s.Orders.AddRefunded(ctx, o.ID, 1000))
 	got, err := s.Orders.Get(ctx, o.ID)
@@ -1056,10 +1060,10 @@ func refundContract(t *testing.T, s Stores) {
 	}
 
 	staff := &domain.Refund{ID: id(), OrderID: o.ID, UserID: user, Channel: "wechatpay", AmountCents: 500, Currency: "CNY",
-		Status: domain.RefundPending, Initiator: domain.RefundByStaff, StaffID: id(), Reason: "客服", IdempotencyKey: "k1"}
+		Status: domain.RefundPending, Initiator: domain.RefundByStaff, StaffID: id(), Reason: "客服", IdempotencyKey: "k1", AmountKnown: true}
 	check(t, s.Refunds.CreateRefund(ctx, staff))
 	system := &domain.Refund{ID: id(), OrderID: o.ID, UserID: user, Channel: "wechatpay", AmountCents: 300, Currency: "CNY",
-		Status: domain.RefundPending, Initiator: domain.RefundBySystem, IdempotencyKey: "system:x"}
+		Status: domain.RefundPending, Initiator: domain.RefundBySystem, IdempotencyKey: "system:x", AmountKnown: true}
 	check(t, s.Refunds.CreateRefund(ctx, system))
 	dup := *staff
 	dup.ID = id()
@@ -1089,6 +1093,18 @@ func refundContract(t *testing.T, s Stores) {
 	check(t, err)
 	if saved.Status != domain.RefundSucceeded || saved.ChannelRefundID != "rf-1" || !saved.SucceededAt.Equal(base.Add(time.Minute)) {
 		t.Fatalf("SaveRefund：%+v", saved)
+	}
+	reversedAt := base.Add(2 * time.Minute)
+	saved.Status, saved.ReversedAt = domain.RefundReversed, &reversedAt
+	reversed, err := s.Refunds.ReverseRefund(ctx, saved)
+	check(t, err)
+	if !reversed {
+		t.Fatal("succeeded → reversed 应成功")
+	}
+	reversedAgain, err := s.Refunds.ReverseRefund(ctx, saved)
+	check(t, err)
+	if reversedAgain {
+		t.Fatal("重复反转不能再次成功")
 	}
 	due, err := s.Refunds.DueRefunds(ctx, time.Now().Add(time.Hour), 10)
 	check(t, err)

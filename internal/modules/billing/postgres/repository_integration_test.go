@@ -53,6 +53,7 @@ func TestRepositories_AdminReadsDoNotLock(t *testing.T) {
 	user, source := uuid.NewV7().String(), uuid.NewV7().String()
 	o := &domain.Order{ID: source, UserID: user, ProductID: uuid.NewV7().String(), ListingID: uuid.NewV7().String(), ProductCode: "p",
 		Channel: "wechatpay", Quantity: 1, ListAmountCents: 100, AmountCents: 100, Currency: "CNY", Status: domain.OrderPending,
+		Origin: domain.OrderOriginClient, Ownership: domain.OwnershipPurchased, AmountKnown: true,
 		IdempotencyKey: "admin-read", ExpiresAt: time.Now().Add(time.Hour)}
 	if err := s.Orders.Create(ctx, o); err != nil {
 		t.Fatal(err)

@@ -150,25 +150,36 @@ func (e BillingGrantType) Valid() bool {
 
 // Defines values for BillingIssueKind.
 const (
-	DuplicatePayment   BillingIssueKind = "duplicate_payment"
-	IneligiblePayment  BillingIssueKind = "ineligible_payment"
-	NotificationFailed BillingIssueKind = "notification_failed"
-	PaymentMismatch    BillingIssueKind = "payment_mismatch"
-	RefundAbnormal     BillingIssueKind = "refund_abnormal"
-	RefundBlocked      BillingIssueKind = "refund_blocked"
-	RefundFailed       BillingIssueKind = "refund_failed"
-	RefundUnavailable  BillingIssueKind = "refund_unavailable"
-	UpgradeInvalid     BillingIssueKind = "upgrade_invalid"
+	DeletedUserTransaction BillingIssueKind = "deleted_user_transaction"
+	DuplicatePayment       BillingIssueKind = "duplicate_payment"
+	DuplicateSubscription  BillingIssueKind = "duplicate_subscription"
+	IneligiblePayment      BillingIssueKind = "ineligible_payment"
+	NotificationFailed     BillingIssueKind = "notification_failed"
+	OwnershipConflict      BillingIssueKind = "ownership_conflict"
+	PaymentMismatch        BillingIssueKind = "payment_mismatch"
+	RefundAbnormal         BillingIssueKind = "refund_abnormal"
+	RefundBlocked          BillingIssueKind = "refund_blocked"
+	RefundFailed           BillingIssueKind = "refund_failed"
+	RefundUnavailable      BillingIssueKind = "refund_unavailable"
+	StoreProductUnmapped   BillingIssueKind = "store_product_unmapped"
+	SubscriptionSyncFailed BillingIssueKind = "subscription_sync_failed"
+	UpgradeInvalid         BillingIssueKind = "upgrade_invalid"
 )
 
 // Valid indicates whether the value is a known member of the BillingIssueKind enum.
 func (e BillingIssueKind) Valid() bool {
 	switch e {
+	case DeletedUserTransaction:
+		return true
 	case DuplicatePayment:
+		return true
+	case DuplicateSubscription:
 		return true
 	case IneligiblePayment:
 		return true
 	case NotificationFailed:
+		return true
+	case OwnershipConflict:
 		return true
 	case PaymentMismatch:
 		return true
@@ -179,6 +190,10 @@ func (e BillingIssueKind) Valid() bool {
 	case RefundFailed:
 		return true
 	case RefundUnavailable:
+		return true
+	case StoreProductUnmapped:
+		return true
+	case SubscriptionSyncFailed:
 		return true
 	case UpgradeInvalid:
 		return true
@@ -228,9 +243,10 @@ func (e BillingListingStatus) Valid() bool {
 
 // Defines values for BillingNotificationStatus.
 const (
-	BillingNotificationStatusDone    BillingNotificationStatus = "done"
-	BillingNotificationStatusFailed  BillingNotificationStatus = "failed"
-	BillingNotificationStatusPending BillingNotificationStatus = "pending"
+	BillingNotificationStatusDone      BillingNotificationStatus = "done"
+	BillingNotificationStatusFailed    BillingNotificationStatus = "failed"
+	BillingNotificationStatusPending   BillingNotificationStatus = "pending"
+	BillingNotificationStatusUnclaimed BillingNotificationStatus = "unclaimed"
 )
 
 // Valid indicates whether the value is a known member of the BillingNotificationStatus enum.
@@ -242,6 +258,8 @@ func (e BillingNotificationStatus) Valid() bool {
 		return true
 	case BillingNotificationStatusPending:
 		return true
+	case BillingNotificationStatusUnclaimed:
+		return true
 	default:
 		return false
 	}
@@ -250,6 +268,7 @@ func (e BillingNotificationStatus) Valid() bool {
 // Defines values for BillingOrderKind.
 const (
 	Purchase BillingOrderKind = "purchase"
+	Renewal  BillingOrderKind = "renewal"
 	Upgrade  BillingOrderKind = "upgrade"
 )
 
@@ -258,7 +277,27 @@ func (e BillingOrderKind) Valid() bool {
 	switch e {
 	case Purchase:
 		return true
+	case Renewal:
+		return true
 	case Upgrade:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingOrderOrigin.
+const (
+	BillingOrderOriginChannel BillingOrderOrigin = "channel"
+	BillingOrderOriginClient  BillingOrderOrigin = "client"
+)
+
+// Valid indicates whether the value is a known member of the BillingOrderOrigin enum.
+func (e BillingOrderOrigin) Valid() bool {
+	switch e {
+	case BillingOrderOriginChannel:
+		return true
+	case BillingOrderOriginClient:
 		return true
 	default:
 		return false
@@ -286,18 +325,36 @@ func (e BillingOrderStatus) Valid() bool {
 	}
 }
 
+// Defines values for BillingOwnership.
+const (
+	FamilyShared BillingOwnership = "family_shared"
+	Purchased    BillingOwnership = "purchased"
+)
+
+// Valid indicates whether the value is a known member of the BillingOwnership enum.
+func (e BillingOwnership) Valid() bool {
+	switch e {
+	case FamilyShared:
+		return true
+	case Purchased:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BillingPriceSource.
 const (
-	Channel  BillingPriceSource = "channel"
-	Merchant BillingPriceSource = "merchant"
+	BillingPriceSourceChannel  BillingPriceSource = "channel"
+	BillingPriceSourceMerchant BillingPriceSource = "merchant"
 )
 
 // Valid indicates whether the value is a known member of the BillingPriceSource enum.
 func (e BillingPriceSource) Valid() bool {
 	switch e {
-	case Channel:
+	case BillingPriceSourceChannel:
 		return true
-	case Merchant:
+	case BillingPriceSourceMerchant:
 		return true
 	default:
 		return false
@@ -459,16 +516,19 @@ func (e BillingRedeemPurpose) Valid() bool {
 
 // Defines values for BillingRefundInitiator.
 const (
-	Staff  BillingRefundInitiator = "staff"
-	System BillingRefundInitiator = "system"
+	BillingRefundInitiatorChannel BillingRefundInitiator = "channel"
+	BillingRefundInitiatorStaff   BillingRefundInitiator = "staff"
+	BillingRefundInitiatorSystem  BillingRefundInitiator = "system"
 )
 
 // Valid indicates whether the value is a known member of the BillingRefundInitiator enum.
 func (e BillingRefundInitiator) Valid() bool {
 	switch e {
-	case Staff:
+	case BillingRefundInitiatorChannel:
 		return true
-	case System:
+	case BillingRefundInitiatorStaff:
+		return true
+	case BillingRefundInitiatorSystem:
 		return true
 	default:
 		return false
@@ -507,6 +567,7 @@ const (
 	BillingRefundStatusAbnormal  BillingRefundStatus = "abnormal"
 	BillingRefundStatusFailed    BillingRefundStatus = "failed"
 	BillingRefundStatusPending   BillingRefundStatus = "pending"
+	BillingRefundStatusReversed  BillingRefundStatus = "reversed"
 	BillingRefundStatusSucceeded BillingRefundStatus = "succeeded"
 )
 
@@ -518,6 +579,8 @@ func (e BillingRefundStatus) Valid() bool {
 	case BillingRefundStatusFailed:
 		return true
 	case BillingRefundStatusPending:
+		return true
+	case BillingRefundStatusReversed:
 		return true
 	case BillingRefundStatusSucceeded:
 		return true
@@ -544,6 +607,33 @@ func (e BillingSourceType) Valid() bool {
 	case BillingSourceTypeOrder:
 		return true
 	case BillingSourceTypeSubscription:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingSubscriptionStatus.
+const (
+	BillingSubscriptionStatusActive  BillingSubscriptionStatus = "active"
+	BillingSubscriptionStatusExpired BillingSubscriptionStatus = "expired"
+	BillingSubscriptionStatusGrace   BillingSubscriptionStatus = "grace"
+	BillingSubscriptionStatusOnHold  BillingSubscriptionStatus = "on_hold"
+	BillingSubscriptionStatusRevoked BillingSubscriptionStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the BillingSubscriptionStatus enum.
+func (e BillingSubscriptionStatus) Valid() bool {
+	switch e {
+	case BillingSubscriptionStatusActive:
+		return true
+	case BillingSubscriptionStatusExpired:
+		return true
+	case BillingSubscriptionStatusGrace:
+		return true
+	case BillingSubscriptionStatusOnHold:
+		return true
+	case BillingSubscriptionStatusRevoked:
 		return true
 	default:
 		return false
@@ -713,6 +803,7 @@ type BillingBucket struct {
 	Key          string                 `json:"key"`
 	Kind         BillingQuotaBucketKind `json:"kind"`
 	PeriodStart  *time.Time             `json:"period_start,omitempty"`
+	RefundId     *string                `json:"refund_id,omitempty"`
 	Remaining    int64                  `json:"remaining"`
 	RevokeReason *string                `json:"revoke_reason,omitempty"`
 	RevokedAt    *time.Time             `json:"revoked_at,omitempty"`
@@ -958,17 +1049,21 @@ type BillingMeterUpdateRequest struct {
 
 // BillingNotification defines model for BillingNotification.
 type BillingNotification struct {
-	Channel        string                    `json:"channel"`
-	Error          string                    `json:"error"`
-	Id             string                    `json:"id"`
-	NotificationId string                    `json:"notification_id"`
-	OrderNumber    string                    `json:"order_number"`
-	Payment        *BillingPaymentResult     `json:"payment,omitempty"`
-	ProcessedAt    *time.Time                `json:"processed_at,omitempty"`
-	ReceivedAt     time.Time                 `json:"received_at"`
-	Refund         *BillingChannelRefund     `json:"refund,omitempty"`
-	RefundNumber   string                    `json:"refund_number"`
-	Status         BillingNotificationStatus `json:"status"`
+	Channel               string                    `json:"channel"`
+	Error                 string                    `json:"error"`
+	Id                    string                    `json:"id"`
+	NotificationId        string                    `json:"notification_id"`
+	NotificationType      string                    `json:"notification_type"`
+	OrderNumber           string                    `json:"order_number"`
+	OriginalTransactionId string                    `json:"original_transaction_id"`
+	Payment               *BillingPaymentResult     `json:"payment,omitempty"`
+	ProcessedAt           *time.Time                `json:"processed_at,omitempty"`
+	ReceivedAt            time.Time                 `json:"received_at"`
+	Refund                *BillingChannelRefund     `json:"refund,omitempty"`
+	RefundNumber          string                    `json:"refund_number"`
+	Status                BillingNotificationStatus `json:"status"`
+	StoreEvent            *map[string]interface{}   `json:"store_event,omitempty"`
+	TransactionId         string                    `json:"transaction_id"`
 }
 
 // BillingNotificationPage defines model for BillingNotificationPage.
@@ -990,6 +1085,7 @@ type BillingNotificationStatus string
 // BillingOrder defines model for BillingOrder.
 type BillingOrder struct {
 	AmountCents     int64              `json:"amount_cents"`
+	AmountKnown     bool               `json:"amount_known"`
 	Channel         string             `json:"channel"`
 	ChannelApp      string             `json:"channel_app"`
 	ChannelTxnId    string             `json:"channel_txn_id"`
@@ -1005,15 +1101,21 @@ type BillingOrder struct {
 	ListAmountCents int64              `json:"list_amount_cents"`
 	ListingId       string             `json:"listing_id"`
 	Number          string             `json:"number"`
+	Origin          BillingOrderOrigin `json:"origin"`
+	Ownership       BillingOwnership   `json:"ownership"`
 	PaidAt          *time.Time         `json:"paid_at,omitempty"`
 	PaymentScene    string             `json:"payment_scene"`
+	PeriodEnd       *time.Time         `json:"period_end,omitempty"`
+	PeriodStart     *time.Time         `json:"period_start,omitempty"`
 	ProductCode     string             `json:"product_code"`
 	ProductId       string             `json:"product_id"`
 	PromotionCode   *string            `json:"promotion_code,omitempty"`
 	PromotionId     *string            `json:"promotion_id,omitempty"`
 	Quantity        int64              `json:"quantity"`
 	RefundedCents   int64              `json:"refunded_cents"`
+	Sandbox         bool               `json:"sandbox"`
 	Status          BillingOrderStatus `json:"status"`
+	SubscriptionId  *string            `json:"subscription_id,omitempty"`
 	UpdatedAt       time.Time          `json:"updated_at"`
 	UserId          string             `json:"user_id"`
 }
@@ -1034,6 +1136,9 @@ type BillingOrderDetail struct {
 
 // BillingOrderKind defines model for BillingOrderKind.
 type BillingOrderKind string
+
+// BillingOrderOrigin defines model for BillingOrderOrigin.
+type BillingOrderOrigin string
 
 // BillingOrderPage defines model for BillingOrderPage.
 type BillingOrderPage struct {
@@ -1063,6 +1168,9 @@ type BillingOrderUpgrade struct {
 	WindowEnd     time.Time `json:"window_end"`
 	WindowStart   time.Time `json:"window_start"`
 }
+
+// BillingOwnership defines model for BillingOwnership.
+type BillingOwnership string
 
 // BillingPaymentResult defines model for BillingPaymentResult.
 type BillingPaymentResult struct {
@@ -1419,6 +1527,7 @@ type BillingRedeemVoidRequest struct {
 // BillingRefund defines model for BillingRefund.
 type BillingRefund struct {
 	AmountCents     int64                  `json:"amount_cents"`
+	AmountKnown     bool                   `json:"amount_known"`
 	Channel         string                 `json:"channel"`
 	ChannelRefundId string                 `json:"channel_refund_id"`
 	CreatedAt       time.Time              `json:"created_at"`
@@ -1428,8 +1537,11 @@ type BillingRefund struct {
 	Initiator       BillingRefundInitiator `json:"initiator"`
 	Note            string                 `json:"note"`
 	Number          string                 `json:"number"`
+	ObservedAt      *time.Time             `json:"observed_at,omitempty"`
 	OrderId         string                 `json:"order_id"`
 	Reason          string                 `json:"reason"`
+	ReversedAt      *time.Time             `json:"reversed_at,omitempty"`
+	RevokesAccess   bool                   `json:"revokes_access"`
 	StaffId         *string                `json:"staff_id,omitempty"`
 	Status          BillingRefundStatus    `json:"status"`
 	SucceededAt     *time.Time             `json:"succeeded_at,omitempty"`
@@ -1501,6 +1613,79 @@ type BillingSegment struct {
 
 // BillingSourceType defines model for BillingSourceType.
 type BillingSourceType string
+
+// BillingStoreRevocation defines model for BillingStoreRevocation.
+type BillingStoreRevocation struct {
+	Channel       string    `json:"channel"`
+	CreatedAt     time.Time `json:"created_at"`
+	Id            string    `json:"id"`
+	ObservedAt    time.Time `json:"observed_at"`
+	OrderId       string    `json:"order_id"`
+	RevokedAt     time.Time `json:"revoked_at"`
+	TransactionId string    `json:"transaction_id"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	UserId        string    `json:"user_id"`
+}
+
+// BillingSubscription defines model for BillingSubscription.
+type BillingSubscription struct {
+	AutoRenew            bool                      `json:"auto_renew"`
+	Channel              string                    `json:"channel"`
+	ChannelApp           string                    `json:"channel_app"`
+	ChannelGroup         string                    `json:"channel_group"`
+	ChannelRef           string                    `json:"channel_ref"`
+	ChannelRevokedAt     *time.Time                `json:"channel_revoked_at,omitempty"`
+	CreatedAt            time.Time                 `json:"created_at"`
+	CurrentPeriodEnd     time.Time                 `json:"current_period_end"`
+	CurrentPeriodStart   time.Time                 `json:"current_period_start"`
+	CurrentTransactionId string                    `json:"current_transaction_id"`
+	EndedAt              *time.Time                `json:"ended_at,omitempty"`
+	GraceUntil           *time.Time                `json:"grace_until,omitempty"`
+	Id                   string                    `json:"id"`
+	NextSyncAt           *time.Time                `json:"next_sync_at,omitempty"`
+	ObservedAt           time.Time                 `json:"observed_at"`
+	Ownership            BillingOwnership          `json:"ownership"`
+	PendingProductCode   *string                   `json:"pending_product_code,omitempty"`
+	PendingProductId     *string                   `json:"pending_product_id,omitempty"`
+	ProductCode          string                    `json:"product_code"`
+	ProductId            string                    `json:"product_id"`
+	Sandbox              bool                      `json:"sandbox"`
+	Status               BillingSubscriptionStatus `json:"status"`
+	SyncError            string                    `json:"sync_error"`
+	SyncedAt             *time.Time                `json:"synced_at,omitempty"`
+	TierGroup            string                    `json:"tier_group"`
+	UpdatedAt            time.Time                 `json:"updated_at"`
+	UserId               string                    `json:"user_id"`
+}
+
+// BillingSubscriptionDetail defines model for BillingSubscriptionDetail.
+type BillingSubscriptionDetail struct {
+	Allowances    []BillingAllowance       `json:"allowances"`
+	Buckets       []BillingBucket          `json:"buckets"`
+	Issues        []BillingIssue           `json:"issues"`
+	Notifications []BillingNotification    `json:"notifications"`
+	Orders        []BillingOrder           `json:"orders"`
+	ReclaimLogs   []BillingReclaimLog      `json:"reclaim_logs"`
+	Revocations   []BillingStoreRevocation `json:"revocations"`
+	Segments      []BillingSegment         `json:"segments"`
+	Subscription  BillingSubscription      `json:"subscription"`
+}
+
+// BillingSubscriptionPage defines model for BillingSubscriptionPage.
+type BillingSubscriptionPage struct {
+	Items []BillingSubscription `json:"items"`
+
+	// Total 符合条件的条数，超过 10000 时为 10000
+	//
+	// Examples: 42
+	Total int `json:"total"`
+
+	// TotalCapped 为 true 时实际条数超过 10000，页面显示"10000+"
+	TotalCapped bool `json:"total_capped"`
+}
+
+// BillingSubscriptionStatus defines model for BillingSubscriptionStatus.
+type BillingSubscriptionStatus string
 
 // BillingTrial defines model for BillingTrial.
 type BillingTrial struct {
@@ -1732,6 +1917,22 @@ type ListBillingRefundsParams struct {
 // ListBillingRefundsParamsSort defines parameters for ListBillingRefunds.
 type ListBillingRefundsParamsSort string
 
+// ListBillingSubscriptionsParams defines parameters for ListBillingSubscriptions.
+type ListBillingSubscriptionsParams struct {
+	UserId        *openapi_types.UUID          `form:"user_id,omitempty" json:"user_id,omitempty"`
+	Status        *[]BillingSubscriptionStatus `form:"status,omitempty" json:"status,omitempty"`
+	Channel       *string                      `form:"channel,omitempty" json:"channel,omitempty"`
+	AutoRenew     *bool                        `form:"auto_renew,omitempty" json:"auto_renew,omitempty"`
+	ExpiresAtFrom *time.Time                   `form:"expires_at_from,omitempty" json:"expires_at_from,omitempty"`
+	ExpiresAtTo   *time.Time                   `form:"expires_at_to,omitempty" json:"expires_at_to,omitempty"`
+
+	// Page 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。
+	Page *Page `form:"page,omitempty" json:"page,omitempty"`
+
+	// Size 每页条数，默认 20，超过 100 会被服务端拉回默认值。
+	Size *Size `form:"size,omitempty" json:"size,omitempty"`
+}
+
 // ListBillingUserAwardsParams defines parameters for ListBillingUserAwards.
 type ListBillingUserAwardsParams struct {
 	// Page 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。
@@ -1929,6 +2130,15 @@ type ServerInterface interface {
 	// SyncBillingRefund 退款：入队同步
 	// (POST /billing/refunds/{id}/sync)
 	SyncBillingRefund(ctx *echo.Context, id ID) error
+	// ListBillingSubscriptions 订阅：列表
+	// (GET /billing/subscriptions)
+	ListBillingSubscriptions(ctx *echo.Context, params ListBillingSubscriptionsParams) error
+	// GetBillingSubscription 订阅：详情
+	// (GET /billing/subscriptions/{id})
+	GetBillingSubscription(ctx *echo.Context, id ID) error
+	// SyncBillingSubscription 订阅：入队同步
+	// (POST /billing/subscriptions/{id}/sync)
+	SyncBillingSubscription(ctx *echo.Context, id ID) error
 	// ListBillingUserAwards 用户权益：授予记录
 	// (GET /billing/users/{id}/awards)
 	ListBillingUserAwards(ctx *echo.Context, id ID, params ListBillingUserAwardsParams) error
@@ -2833,6 +3043,105 @@ func (w *ServerInterfaceWrapper) SyncBillingRefund(ctx *echo.Context) error {
 	return err
 }
 
+// ListBillingSubscriptions converts echo context to params.
+func (w *ServerInterfaceWrapper) ListBillingSubscriptions(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBillingSubscriptionsParams
+	// ------------- Optional query parameter "user_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "user_id", ctx.QueryParams(), &params.UserId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter user_id: %s", err))
+	}
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "status", ctx.QueryParams(), &params.Status, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter status: %s", err))
+	}
+
+	// ------------- Optional query parameter "channel" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "channel", ctx.QueryParams(), &params.Channel, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter channel: %s", err))
+	}
+
+	// ------------- Optional query parameter "auto_renew" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "auto_renew", ctx.QueryParams(), &params.AutoRenew, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter auto_renew: %s", err))
+	}
+
+	// ------------- Optional query parameter "expires_at_from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expires_at_from", ctx.QueryParams(), &params.ExpiresAtFrom, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter expires_at_from: %s", err))
+	}
+
+	// ------------- Optional query parameter "expires_at_to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "expires_at_to", ctx.QueryParams(), &params.ExpiresAtTo, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter expires_at_to: %s", err))
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", ctx.QueryParams(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter page: %s", err))
+	}
+
+	// ------------- Optional query parameter "size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "size", ctx.QueryParams(), &params.Size, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter size: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListBillingSubscriptions(ctx, params)
+	return err
+}
+
+// GetBillingSubscription converts echo context to params.
+func (w *ServerInterfaceWrapper) GetBillingSubscription(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetBillingSubscription(ctx, id)
+	return err
+}
+
+// SyncBillingSubscription converts echo context to params.
+func (w *ServerInterfaceWrapper) SyncBillingSubscription(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.SyncBillingSubscription(ctx, id)
+	return err
+}
+
 // ListBillingUserAwards converts echo context to params.
 func (w *ServerInterfaceWrapper) ListBillingUserAwards(ctx *echo.Context) error {
 	var err error
@@ -3034,6 +3343,9 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/billing/refunds", wrapper.ListBillingRefunds, options.OperationMiddlewares["listBillingRefunds"]...)
 	router.GET(options.BaseURL+"/billing/refunds/:id", wrapper.GetBillingRefund, options.OperationMiddlewares["getBillingRefund"]...)
 	router.POST(options.BaseURL+"/billing/refunds/:id/sync", wrapper.SyncBillingRefund, options.OperationMiddlewares["syncBillingRefund"]...)
+	router.GET(options.BaseURL+"/billing/subscriptions", wrapper.ListBillingSubscriptions, options.OperationMiddlewares["listBillingSubscriptions"]...)
+	router.GET(options.BaseURL+"/billing/subscriptions/:id", wrapper.GetBillingSubscription, options.OperationMiddlewares["getBillingSubscription"]...)
+	router.POST(options.BaseURL+"/billing/subscriptions/:id/sync", wrapper.SyncBillingSubscription, options.OperationMiddlewares["syncBillingSubscription"]...)
 	router.GET(options.BaseURL+"/billing/issues", wrapper.ListBillingIssues, options.OperationMiddlewares["listBillingIssues"]...)
 	router.POST(options.BaseURL+"/billing/issues/:id/resolve", wrapper.ResolveBillingIssue, options.OperationMiddlewares["resolveBillingIssue"]...)
 	router.GET(options.BaseURL+"/billing/notifications", wrapper.ListBillingNotifications, options.OperationMiddlewares["listBillingNotifications"]...)

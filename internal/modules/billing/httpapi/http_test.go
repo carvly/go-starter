@@ -426,3 +426,23 @@ func TestQuota_ByKind(t *testing.T) {
 		t.Fatalf("余额 = %d %v", code, q)
 	}
 }
+
+func TestSubscriptionHTTPAuthAndValidation(t *testing.T) {
+	h := newServer(t)
+	for _, path := range []string{"/v1/billing/subscriptions", "/v1/billing/subscriptions/" + uuid.NewV7().String()} {
+		if code, _ := h.do(t, http.MethodGet, path, "", "X-Test-User", "-"); code != http.StatusUnauthorized {
+			t.Errorf("未登录 GET %s = %d, want 401", path, code)
+		}
+	}
+	if code, body := h.do(t, http.MethodGet, "/v1/billing/subscriptions", ""); code != http.StatusOK || len(items(t, body, "items")) != 0 {
+		t.Fatalf("订阅列表 = %d %v", code, body)
+	}
+	if code, _ := h.do(t, http.MethodPost, "/v1/billing/purchases/apple", `{}`, "X-Test-User", "-"); code != http.StatusUnauthorized {
+		t.Fatalf("未登录提交购买 = %d, want 401", code)
+	}
+	for _, body := range []string{`{}`, `{"signed_transaction":""}`, `{"signed_transaction":"` + strings.Repeat("x", 32769) + `"}`} {
+		if code, resp := h.do(t, http.MethodPost, "/v1/billing/purchases/apple", body); code != http.StatusBadRequest || resp["code"] != "invalid_request" {
+			t.Errorf("购买请求校验 = %d %v", code, resp)
+		}
+	}
+}

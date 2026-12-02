@@ -28,6 +28,8 @@ type Ledger interface {
 	PurgeChannelNotifications(ctx context.Context) (int, error)
 	ProcessRefund(ctx context.Context, id string) error
 	SyncDueRefunds(ctx context.Context) (int, error)
+	SyncSubscription(ctx context.Context, subscriptionID string) error
+	SyncDueSubscriptions(ctx context.Context) (int, error)
 	RevokeAwardFromBatch(ctx context.Context, awardID, batchID, staffID, reason string) error
 }
 

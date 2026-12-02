@@ -87,16 +87,16 @@ func (e BillingCatalogItemRelation) Valid() bool {
 
 // Defines values for BillingCatalogOptionPriceSource.
 const (
-	Channel  BillingCatalogOptionPriceSource = "channel"
-	Merchant BillingCatalogOptionPriceSource = "merchant"
+	BillingCatalogOptionPriceSourceChannel  BillingCatalogOptionPriceSource = "channel"
+	BillingCatalogOptionPriceSourceMerchant BillingCatalogOptionPriceSource = "merchant"
 )
 
 // Valid indicates whether the value is a known member of the BillingCatalogOptionPriceSource enum.
 func (e BillingCatalogOptionPriceSource) Valid() bool {
 	switch e {
-	case Channel:
+	case BillingCatalogOptionPriceSourceChannel:
 		return true
-	case Merchant:
+	case BillingCatalogOptionPriceSourceMerchant:
 		return true
 	default:
 		return false
@@ -166,6 +166,7 @@ func (e BillingGrantType) Valid() bool {
 // Defines values for BillingOrderKind.
 const (
 	BillingOrderKindPurchase BillingOrderKind = "purchase"
+	BillingOrderKindRenewal  BillingOrderKind = "renewal"
 	BillingOrderKindUpgrade  BillingOrderKind = "upgrade"
 )
 
@@ -174,7 +175,45 @@ func (e BillingOrderKind) Valid() bool {
 	switch e {
 	case BillingOrderKindPurchase:
 		return true
+	case BillingOrderKindRenewal:
+		return true
 	case BillingOrderKindUpgrade:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingOrderOrigin.
+const (
+	BillingOrderOriginChannel BillingOrderOrigin = "channel"
+	BillingOrderOriginClient  BillingOrderOrigin = "client"
+)
+
+// Valid indicates whether the value is a known member of the BillingOrderOrigin enum.
+func (e BillingOrderOrigin) Valid() bool {
+	switch e {
+	case BillingOrderOriginChannel:
+		return true
+	case BillingOrderOriginClient:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingOrderOwnership.
+const (
+	BillingOrderOwnershipFamilyShared BillingOrderOwnership = "family_shared"
+	BillingOrderOwnershipPurchased    BillingOrderOwnership = "purchased"
+)
+
+// Valid indicates whether the value is a known member of the BillingOrderOwnership enum.
+func (e BillingOrderOwnership) Valid() bool {
+	switch e {
+	case BillingOrderOwnershipFamilyShared:
+		return true
+	case BillingOrderOwnershipPurchased:
 		return true
 	default:
 		return false
@@ -196,6 +235,66 @@ func (e BillingOrderStatus) Valid() bool {
 	case Paid:
 		return true
 	case Pending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingSubscriptionOwnership.
+const (
+	BillingSubscriptionOwnershipFamilyShared BillingSubscriptionOwnership = "family_shared"
+	BillingSubscriptionOwnershipPurchased    BillingSubscriptionOwnership = "purchased"
+)
+
+// Valid indicates whether the value is a known member of the BillingSubscriptionOwnership enum.
+func (e BillingSubscriptionOwnership) Valid() bool {
+	switch e {
+	case BillingSubscriptionOwnershipFamilyShared:
+		return true
+	case BillingSubscriptionOwnershipPurchased:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingSubscriptionStatus.
+const (
+	Active  BillingSubscriptionStatus = "active"
+	Expired BillingSubscriptionStatus = "expired"
+	Grace   BillingSubscriptionStatus = "grace"
+	OnHold  BillingSubscriptionStatus = "on_hold"
+	Revoked BillingSubscriptionStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the BillingSubscriptionStatus enum.
+func (e BillingSubscriptionStatus) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case Expired:
+		return true
+	case Grace:
+		return true
+	case OnHold:
+		return true
+	case Revoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SubmitBillingPurchaseParamsChannel.
+const (
+	Apple SubmitBillingPurchaseParamsChannel = "apple"
+)
+
+// Valid indicates whether the value is a known member of the SubmitBillingPurchaseParamsChannel enum.
+func (e SubmitBillingPurchaseParamsChannel) Valid() bool {
+	switch e {
+	case Apple:
 		return true
 	default:
 		return false
@@ -296,12 +395,15 @@ type BillingCatalogItem struct {
 	// ProductCode Examples: plan_pro_card
 	ProductCode string `json:"product_code"`
 
-	// Relation 订阅、月卡相对当前有效档位的关系；其它类型不返回。downgrade 不能买（eligible 为 false）：当前档位更高时低档位
-	// 会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported。
+	// Relation 订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
+	// 低档位会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported；商店订阅由渠道延期降级。
 	//
 	//
 	// Examples: upgrade
 	Relation *BillingCatalogItemRelation `json:"relation,omitempty"`
+
+	// Subscription 当前生效、宽限期或账单重试中的订阅；仅在该商品是这条订阅的当前商品时返回。
+	Subscription *BillingSubscription `json:"subscription,omitempty"`
 
 	// Title Examples: Pro 月卡
 	Title string `json:"title"`
@@ -322,8 +424,8 @@ type BillingCatalogItem struct {
 // Examples: non_renewing
 type BillingCatalogItemKind string
 
-// BillingCatalogItemRelation 订阅、月卡相对当前有效档位的关系；其它类型不返回。downgrade 不能买（eligible 为 false）：当前档位更高时低档位
-// 会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported。
+// BillingCatalogItemRelation 订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
+// 低档位会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported；商店订阅由渠道延期降级。
 //
 // Examples: upgrade
 type BillingCatalogItemRelation string
@@ -455,6 +557,11 @@ type BillingOrder struct {
 	// Examples: 5800
 	AmountCents int64 `json:"amount_cents"`
 
+	// AmountKnown false 时 amount_cents 为 0、currency 为空，表示渠道未提供金额，不是免费。
+	//
+	// Examples: true
+	AmountKnown bool `json:"amount_known"`
+
 	// Channel Examples: wechatpay
 	Channel string `json:"channel"`
 
@@ -488,7 +595,7 @@ type BillingOrder struct {
 	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	Id string `json:"id"`
 
-	// Kind purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）。
+	// Kind purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）；renewal 商店订阅续费。
 	//
 	// Examples: purchase
 	Kind BillingOrderKind `json:"kind"`
@@ -502,6 +609,14 @@ type BillingOrder struct {
 	//
 	// Examples: 01J4Q7MBH6K7Q8R9STVWXYZ012
 	Number string `json:"number"`
+
+	// Origin client 由客户端下单或提交购买创建；channel 由商店交易历史补建。
+	//
+	// Examples: client
+	Origin BillingOrderOrigin `json:"origin"`
+
+	// Ownership Examples: purchased
+	Ownership BillingOrderOwnership `json:"ownership"`
 
 	// PaidAt Examples: 2026-11-06T08:01:00Z
 	PaidAt *time.Time `json:"paid_at,omitempty"`
@@ -527,16 +642,30 @@ type BillingOrder struct {
 	// Examples: 0
 	RefundedCents int64 `json:"refunded_cents"`
 
+	// Sandbox Examples: false
+	Sandbox bool `json:"sandbox"`
+
 	// Status pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
 	//
 	// Examples: pending
 	Status BillingOrderStatus `json:"status"`
+
+	// SubscriptionId Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
+	SubscriptionId *string `json:"subscription_id,omitempty"`
 }
 
-// BillingOrderKind purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）。
+// BillingOrderKind purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）；renewal 商店订阅续费。
 //
 // Examples: purchase
 type BillingOrderKind string
+
+// BillingOrderOrigin client 由客户端下单或提交购买创建；channel 由商店交易历史补建。
+//
+// Examples: client
+type BillingOrderOrigin string
+
+// BillingOrderOwnership Examples: purchased
+type BillingOrderOwnership string
 
 // BillingOrderStatus pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
 //
@@ -578,6 +707,12 @@ type BillingPromotionPrice struct {
 	PromotionName string `json:"promotion_name"`
 }
 
+// BillingPurchase defines model for BillingPurchase.
+type BillingPurchase struct {
+	Order        BillingOrder        `json:"order"`
+	Subscription BillingSubscription `json:"subscription"`
+}
+
 // BillingQuota defines model for BillingQuota.
 type BillingQuota struct {
 	Items []BillingQuotaBalance `json:"items"`
@@ -617,6 +752,77 @@ type BillingQuotaExpiry struct {
 
 	// At Examples: 2026-12-01T08:00:00Z
 	At time.Time `json:"at"`
+}
+
+// BillingSubscription defines model for BillingSubscription.
+type BillingSubscription struct {
+	// AutoRenew 关闭后仍保留已付周期权益，取消续费不等于立即失效。
+	//
+	// Examples: true
+	AutoRenew bool `json:"auto_renew"`
+
+	// Channel Examples: apple
+	Channel string `json:"channel"`
+
+	// CreatedAt Examples: 2026-11-06T08:00:00Z
+	CreatedAt time.Time `json:"created_at"`
+
+	// CurrentPeriodEnd Examples: 2026-12-06T08:00:00Z
+	CurrentPeriodEnd time.Time `json:"current_period_end"`
+
+	// CurrentPeriodStart Examples: 2026-11-06T08:00:00Z
+	CurrentPeriodStart time.Time `json:"current_period_start"`
+
+	// GraceUntil Examples: 2026-12-16T08:00:00Z
+	GraceUntil *time.Time `json:"grace_until,omitempty"`
+
+	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
+	Id string `json:"id"`
+
+	// ManageUrl 渠道订阅管理页；取消或重开续费在渠道侧完成。
+	//
+	// Examples: https://apps.apple.com/account/subscriptions
+	ManageUrl string `json:"manage_url"`
+
+	// Ownership Examples: purchased
+	Ownership BillingSubscriptionOwnership `json:"ownership"`
+
+	// PendingProductCode 已延期到下个周期生效的商品。
+	//
+	// Examples: plan_basic_monthly
+	PendingProductCode *string `json:"pending_product_code,omitempty"`
+
+	// ProductCode Examples: plan_pro_monthly
+	ProductCode string `json:"product_code"`
+
+	// Sandbox Examples: false
+	Sandbox bool `json:"sandbox"`
+
+	// Status active 有效、grace 宽限期、on_hold 账单重试期、expired 已到期、revoked 已撤销。
+	//
+	// Examples: active
+	Status BillingSubscriptionStatus `json:"status"`
+
+	// UpdatedAt Examples: 2026-11-06T08:00:00Z
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// BillingSubscriptionOwnership Examples: purchased
+type BillingSubscriptionOwnership string
+
+// BillingSubscriptionStatus active 有效、grace 宽限期、on_hold 账单重试期、expired 已到期、revoked 已撤销。
+//
+// Examples: active
+type BillingSubscriptionStatus string
+
+// BillingSubscriptionList defines model for BillingSubscriptionList.
+type BillingSubscriptionList struct {
+	Items []BillingSubscription `json:"items"`
+
+	// NextCursor 为空表示没有下一页。
+	//
+	// Examples: MTc2MjQxMjQwMDAwMDAwMDAwMHwwMTkzNmYzZS04YTJiLTdjNGQtOWU1Zi0wYTFiMmMzZDRlNWY
+	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
 // BillingUsage defines model for BillingUsage.
@@ -739,6 +945,14 @@ type StartBillingTrialRequest struct {
 	ProductCode string `json:"product_code" validate:"required,max=64"`
 }
 
+// SubmitBillingPurchaseRequest defines model for SubmitBillingPurchaseRequest.
+type SubmitBillingPurchaseRequest struct {
+	// SignedTransaction StoreKit 返回的签名交易 JWS。
+	//
+	// Examples: eyJhbGciOiJFUzI1NiIsIng1YyI6WyJ...
+	SignedTransaction string `json:"signed_transaction" validate:"required,max=32768"`
+}
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -826,6 +1040,9 @@ type CreateBillingOrderParams struct {
 	XClientVersion *XClientVersion `json:"X-Client-Version,omitempty"`
 }
 
+// SubmitBillingPurchaseParamsChannel defines parameters for SubmitBillingPurchase.
+type SubmitBillingPurchaseParamsChannel string
+
 // ListBillingUsagesParams defines parameters for ListBillingUsages.
 type ListBillingUsagesParams struct {
 	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
@@ -848,6 +1065,15 @@ type RedeemBillingCodeParams struct {
 	XClientVersion *XClientVersion `json:"X-Client-Version,omitempty"`
 }
 
+// ListBillingSubscriptionsParams defines parameters for ListBillingSubscriptions.
+type ListBillingSubscriptionsParams struct {
+	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+
+	// Limit 默认 20，超过 100 会被服务端拉回默认值。
+	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // StartBillingTrialParams defines parameters for StartBillingTrial.
 type StartBillingTrialParams struct {
 	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
@@ -863,6 +1089,9 @@ type StartBillingTrialParams struct {
 
 // CreateBillingOrderJSONRequestBody defines body for CreateBillingOrder for application/json ContentType.
 type CreateBillingOrderJSONRequestBody = CreateBillingOrderRequest
+
+// SubmitBillingPurchaseJSONRequestBody defines body for SubmitBillingPurchase for application/json ContentType.
+type SubmitBillingPurchaseJSONRequestBody = SubmitBillingPurchaseRequest
 
 // RedeemBillingCodeJSONRequestBody defines body for RedeemBillingCode for application/json ContentType.
 type RedeemBillingCodeJSONRequestBody = RedeemBillingCodeRequest
@@ -890,6 +1119,9 @@ type ServerInterface interface {
 	// GetBillingOrder 订单详情
 	// (GET /billing/orders/{id})
 	GetBillingOrder(ctx *echo.Context, id ID) error
+	// SubmitBillingPurchase 提交商店购买
+	// (POST /billing/purchases/{channel})
+	SubmitBillingPurchase(ctx *echo.Context, channel SubmitBillingPurchaseParamsChannel) error
 	// GetBillingQuota 额度余额
 	// (GET /billing/quota)
 	GetBillingQuota(ctx *echo.Context) error
@@ -899,6 +1131,12 @@ type ServerInterface interface {
 	// RedeemBillingCode 兑换码兑换
 	// (POST /billing/redeem)
 	RedeemBillingCode(ctx *echo.Context, params RedeemBillingCodeParams) error
+	// ListBillingSubscriptions 我的订阅
+	// (GET /billing/subscriptions)
+	ListBillingSubscriptions(ctx *echo.Context, params ListBillingSubscriptionsParams) error
+	// GetBillingSubscription 订阅详情
+	// (GET /billing/subscriptions/{id})
+	GetBillingSubscription(ctx *echo.Context, id ID) error
 	// StartBillingTrial 开通免费试用
 	// (POST /billing/trials)
 	StartBillingTrial(ctx *echo.Context, params StartBillingTrialParams) error
@@ -1123,6 +1361,22 @@ func (w *ServerInterfaceWrapper) GetBillingOrder(ctx *echo.Context) error {
 	return err
 }
 
+// SubmitBillingPurchase converts echo context to params.
+func (w *ServerInterfaceWrapper) SubmitBillingPurchase(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "channel" -------------
+	var channel SubmitBillingPurchaseParamsChannel
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", ctx.Param("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter channel: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.SubmitBillingPurchase(ctx, channel)
+	return err
+}
+
 // GetBillingQuota converts echo context to params.
 func (w *ServerInterfaceWrapper) GetBillingQuota(ctx *echo.Context) error {
 	var err error
@@ -1213,6 +1467,47 @@ func (w *ServerInterfaceWrapper) RedeemBillingCode(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.RedeemBillingCode(ctx, params)
+	return err
+}
+
+// ListBillingSubscriptions converts echo context to params.
+func (w *ServerInterfaceWrapper) ListBillingSubscriptions(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBillingSubscriptionsParams
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", ctx.QueryParams(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter cursor: %s", err))
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", ctx.QueryParams(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter limit: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListBillingSubscriptions(ctx, params)
+	return err
+}
+
+// GetBillingSubscription converts echo context to params.
+func (w *ServerInterfaceWrapper) GetBillingSubscription(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetBillingSubscription(ctx, id)
 	return err
 }
 
@@ -1326,6 +1621,9 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/billing/orders", wrapper.ListBillingOrders, options.OperationMiddlewares["listBillingOrders"]...)
 	router.POST(options.BaseURL+"/billing/orders", wrapper.CreateBillingOrder, options.OperationMiddlewares["createBillingOrder"]...)
 	router.GET(options.BaseURL+"/billing/orders/:id", wrapper.GetBillingOrder, options.OperationMiddlewares["getBillingOrder"]...)
+	router.POST(options.BaseURL+"/billing/purchases/:channel", wrapper.SubmitBillingPurchase, options.OperationMiddlewares["submitBillingPurchase"]...)
+	router.GET(options.BaseURL+"/billing/subscriptions", wrapper.ListBillingSubscriptions, options.OperationMiddlewares["listBillingSubscriptions"]...)
+	router.GET(options.BaseURL+"/billing/subscriptions/:id", wrapper.GetBillingSubscription, options.OperationMiddlewares["getBillingSubscription"]...)
 	router.POST(options.BaseURL+"/billing/notify/:channel", wrapper.ReceiveBillingNotification, options.OperationMiddlewares["receiveBillingNotification"]...)
 	router.POST(options.BaseURL+"/billing/trials", wrapper.StartBillingTrial, options.OperationMiddlewares["startBillingTrial"]...)
 	router.POST(options.BaseURL+"/billing/redeem", wrapper.RedeemBillingCode, options.OperationMiddlewares["redeemBillingCode"]...)

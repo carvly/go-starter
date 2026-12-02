@@ -81,8 +81,8 @@ func (r *QuotaRepository) LockAllowance(ctx context.Context, id string) (*domain
 
 func (r *QuotaRepository) SaveAllowance(ctx context.Context, v *domain.Allowance) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		UPDATE quota_allowances SET amount = $2, issued = $3, next_at = $4, ends_at = $5, suspended = $6, updated_at = now()
-		WHERE id = $1 RETURNING updated_at`, v.ID, v.Amount, v.Issued, v.NextAt, v.EndsAt, v.Suspended).Scan(&v.UpdatedAt)
+		UPDATE quota_allowances SET amount = $2, per = $3, anchor_at = $4, issued = $5, next_at = $6, ends_at = $7, suspended = $8, updated_at = now()
+		WHERE id = $1 RETURNING updated_at`, v.ID, v.Amount, v.Per, v.AnchorAt, v.Issued, v.NextAt, v.EndsAt, v.Suspended).Scan(&v.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ErrAllowanceNotFound
 	}
@@ -129,24 +129,25 @@ func (r *QuotaRepository) DeleteAllowance(ctx context.Context, id string) error 
 	return nil
 }
 
-const bucketColumns = `id, user_id, key, kind, source_type, source_id, period_start, granted, remaining, starts_at, expires_at, frozen_at, revoked_at, created_at`
+const bucketColumns = `id, user_id, key, kind, source_type, source_id, period_start, granted, remaining, starts_at, expires_at, frozen_at, revoked_at,
+	coalesce(refund_id::text, ''), created_at`
 
 func scanBucket(row pgx.CollectableRow) (*domain.Bucket, error) {
 	var v domain.Bucket
 	err := row.Scan(&v.ID, &v.UserID, &v.Key, &v.Kind, &v.SourceType, &v.SourceID, &v.PeriodStart, &v.Granted, &v.Remaining,
-		&v.StartsAt, &v.ExpiresAt, &v.FrozenAt, &v.RevokedAt, &v.CreatedAt)
+		&v.StartsAt, &v.ExpiresAt, &v.FrozenAt, &v.RevokedAt, &v.RefundID, &v.CreatedAt)
 	return &v, err
 }
 
 func (r *QuotaRepository) InsertBucket(ctx context.Context, v *domain.Bucket) (bool, error) {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
 		INSERT INTO quota_buckets (id, user_id, key, kind, source_type, source_id, period_start, granted, remaining, starts_at,
-			expires_at, frozen_at, revoked_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now())
+			expires_at, frozen_at, revoked_at, refund_id, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULLIF($14, '')::uuid, now(), now())
 		ON CONFLICT (source_id, period_start) WHERE period_start IS NOT NULL DO NOTHING
 		RETURNING created_at`,
 		v.ID, v.UserID, v.Key, v.Kind, v.SourceType, v.SourceID, v.PeriodStart, v.Granted, v.Remaining, v.StartsAt,
-		v.ExpiresAt, v.FrozenAt, v.RevokedAt).Scan(&v.CreatedAt)
+		v.ExpiresAt, v.FrozenAt, v.RevokedAt, v.RefundID).Scan(&v.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -206,6 +207,23 @@ func (r *QuotaRepository) RevokeBucket(ctx context.Context, id string, at time.T
 		return fmt.Errorf("postgres: revoke quota bucket: %w", err)
 	}
 	return nil
+}
+
+func (r *QuotaRepository) SaveSubscriptionBucket(ctx context.Context, v *domain.Bucket) error {
+	_, err := r.handle.Resolve(ctx).Exec(ctx, `UPDATE quota_buckets SET expires_at = $2, frozen_at = $3,
+		revoked_at = $4, refund_id = NULLIF($5, '')::uuid, updated_at = now() WHERE id = $1`,
+		v.ID, v.ExpiresAt, v.FrozenAt, v.RevokedAt, v.RefundID)
+	if err != nil {
+		return fmt.Errorf("postgres: save subscription bucket: %w", err)
+	}
+	return nil
+}
+
+func (r *QuotaRepository) BucketsByRefund(ctx context.Context, refundID string) ([]*domain.Bucket, error) {
+	if err := requireTx(ctx, r.handle); err != nil {
+		return nil, err
+	}
+	return r.buckets(ctx, `SELECT `+bucketColumns+` FROM quota_buckets WHERE refund_id = $1 ORDER BY id FOR UPDATE`, refundID)
 }
 
 func (r *QuotaRepository) InsertUsage(ctx context.Context, v *domain.Usage) (bool, error) {

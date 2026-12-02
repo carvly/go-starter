@@ -761,6 +761,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/billing/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 订阅：列表 */
+        get: operations["listBillingSubscriptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/subscriptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 订阅：详情 */
+        get: operations["getBillingSubscription"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/subscriptions/{id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 订阅：入队同步
+         * @description 只入队，不在后台请求里调用 Apple。
+         */
+        post: operations["syncBillingSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/billing/issues": {
         parameters: {
             query?: never;
@@ -1967,9 +2021,117 @@ export interface components {
             rates: components["schemas"]["BillingRate"][];
         };
         /** @enum {string} */
+        BillingSubscriptionStatus: "active" | "grace" | "on_hold" | "expired" | "revoked";
+        /** @enum {string} */
+        BillingOwnership: "purchased" | "family_shared";
+        BillingSubscription: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /**
+             * 商品 ID
+             * Format: uuid
+             */
+            product_id: string;
+            /** 商品编码 */
+            product_code: string;
+            /** 档位组 */
+            tier_group: string;
+            /** 渠道 */
+            channel: string;
+            /** 渠道应用 */
+            channel_app: string;
+            /** 原交易号 */
+            channel_ref: string;
+            /** 渠道订阅组 */
+            channel_group: string;
+            /** 状态 */
+            status: components["schemas"]["BillingSubscriptionStatus"];
+            /** 自动续费 */
+            auto_renew: boolean;
+            /** 归属方式 */
+            ownership: components["schemas"]["BillingOwnership"];
+            /** Sandbox */
+            sandbox: boolean;
+            /** 当前交易号 */
+            current_transaction_id: string;
+            /**
+             * 当前周期开始
+             * Format: date-time
+             */
+            current_period_start: string;
+            /**
+             * 当前周期结束
+             * Format: date-time
+             */
+            current_period_end: string;
+            /**
+             * 宽限期截止
+             * Format: date-time
+             */
+            grace_until?: string;
+            /**
+             * 下期商品 ID
+             * Format: uuid
+             */
+            pending_product_id?: string;
+            /** 下期商品编码 */
+            pending_product_code?: string;
+            /**
+             * 渠道观察时间
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * 渠道撤销时间
+             * Format: date-time
+             */
+            channel_revoked_at?: string;
+            /**
+             * 下次同步时间
+             * Format: date-time
+             */
+            next_sync_at?: string;
+            /**
+             * 最近同步时间
+             * Format: date-time
+             */
+            synced_at?: string;
+            /** 同步错误 */
+            sync_error: string;
+            /**
+             * 结束时间
+             * Format: date-time
+             */
+            ended_at?: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingSubscriptionPage: components["schemas"]["PageTotal"] & {
+            /** 订阅 */
+            items: components["schemas"]["BillingSubscription"][];
+        };
+        /** @enum {string} */
         BillingOrderStatus: "pending" | "paid" | "closed";
         /** @enum {string} */
-        BillingOrderKind: "purchase" | "upgrade";
+        BillingOrderKind: "purchase" | "upgrade" | "renewal";
+        /** @enum {string} */
+        BillingOrderOrigin: "client" | "channel";
         BillingOrder: {
             /**
              * ID
@@ -2044,6 +2206,29 @@ export interface components {
             channel_txn_id: string;
             /** 支付场景 */
             payment_scene: string;
+            /** 来源 */
+            origin: components["schemas"]["BillingOrderOrigin"];
+            /**
+             * 订阅 ID
+             * Format: uuid
+             */
+            subscription_id?: string;
+            /**
+             * 计费周期开始
+             * Format: date-time
+             */
+            period_start?: string;
+            /**
+             * 计费周期结束
+             * Format: date-time
+             */
+            period_end?: string;
+            /** 归属方式 */
+            ownership: components["schemas"]["BillingOwnership"];
+            /** Sandbox */
+            sandbox: boolean;
+            /** 金额已知 */
+            amount_known: boolean;
             /** 客户端平台 */
             client_platform: string;
             /** 客户端版本 */
@@ -2261,15 +2446,20 @@ export interface components {
             /** 回收原因 */
             revoke_reason?: string;
             /**
+             * 关联退款 ID
+             * Format: uuid
+             */
+            refund_id?: string;
+            /**
              * 创建时间
              * Format: date-time
              */
             created_at: string;
         };
         /** @enum {string} */
-        BillingRefundStatus: "pending" | "succeeded" | "failed" | "abnormal";
+        BillingRefundStatus: "pending" | "succeeded" | "failed" | "abnormal" | "reversed";
         /** @enum {string} */
-        BillingRefundInitiator: "staff" | "system";
+        BillingRefundInitiator: "staff" | "system" | "channel";
         BillingRefund: {
             /**
              * ID
@@ -2317,6 +2507,20 @@ export interface components {
             channel_refund_id: string;
             /** 失败或异常原因 */
             failure: string;
+            /** 金额已知 */
+            amount_known: boolean;
+            /** 撤销访问 */
+            revokes_access: boolean;
+            /**
+             * 渠道观察时间
+             * Format: date-time
+             */
+            observed_at?: string;
+            /**
+             * 退款反转时间
+             * Format: date-time
+             */
+            reversed_at?: string;
             /**
              * 退款成功时间
              * Format: date-time
@@ -2349,7 +2553,7 @@ export interface components {
             items: components["schemas"]["BillingRefund"][];
         };
         /** @enum {string} */
-        BillingIssueKind: "notification_failed" | "payment_mismatch" | "duplicate_payment" | "ineligible_payment" | "upgrade_invalid" | "refund_failed" | "refund_blocked" | "refund_abnormal" | "refund_unavailable";
+        BillingIssueKind: "notification_failed" | "payment_mismatch" | "duplicate_payment" | "ineligible_payment" | "upgrade_invalid" | "refund_failed" | "refund_blocked" | "refund_abnormal" | "refund_unavailable" | "duplicate_subscription" | "store_product_unmapped" | "ownership_conflict" | "subscription_sync_failed" | "deleted_user_transaction";
         /** @enum {string} */
         BillingIssueStatus: "open" | "resolved";
         BillingIssue: {
@@ -2398,7 +2602,7 @@ export interface components {
             resolution: string;
         };
         /** @enum {string} */
-        BillingNotificationStatus: "pending" | "done" | "failed";
+        BillingNotificationStatus: "pending" | "done" | "failed" | "unclaimed";
         BillingPaymentResult: {
             /** 渠道交易号 */
             channel_txn_id: string;
@@ -2460,6 +2664,16 @@ export interface components {
             status: components["schemas"]["BillingNotificationStatus"];
             /** 错误 */
             error: string;
+            /** 通知类型 */
+            notification_type: string;
+            /** 交易号 */
+            transaction_id: string;
+            /** 原交易号 */
+            original_transaction_id: string;
+            /** 商店事件 */
+            store_event?: {
+                [key: string]: unknown;
+            };
             /**
              * 接收时间
              * Format: date-time
@@ -2629,6 +2843,67 @@ export interface components {
             /** 退款 */
             refund: components["schemas"]["BillingRefund"];
             /** 收回记录 */
+            reclaim_logs: components["schemas"]["BillingReclaimLog"][];
+        };
+        BillingStoreRevocation: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 订单 ID
+             * Format: uuid
+             */
+            order_id: string;
+            /**
+             * 用户 ID
+             * Format: uuid
+             */
+            user_id: string;
+            /** 渠道 */
+            channel: string;
+            /** 交易号 */
+            transaction_id: string;
+            /**
+             * 渠道观察时间
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * 撤销生效时间
+             * Format: date-time
+             */
+            revoked_at: string;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingSubscriptionDetail: {
+            /** 订阅 */
+            subscription: components["schemas"]["BillingSubscription"];
+            /** 关联订单 */
+            orders: components["schemas"]["BillingOrder"][];
+            /** 家庭共享撤销 */
+            revocations: components["schemas"]["BillingStoreRevocation"][];
+            /** 渠道通知 */
+            notifications: components["schemas"]["BillingNotification"][];
+            /** 待处理 */
+            issues: components["schemas"]["BillingIssue"][];
+            /** 权益时段 */
+            segments: components["schemas"]["BillingSegment"][];
+            /** 发放计划 */
+            allowances: components["schemas"]["BillingAllowance"][];
+            /** 额度桶 */
+            buckets: components["schemas"]["BillingBucket"][];
+            /** 收回与恢复记录 */
             reclaim_logs: components["schemas"]["BillingReclaimLog"][];
         };
         BillingUserEntitlements: {
@@ -4541,6 +4816,90 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description 已入队或退款已有最终结果 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBillingSubscriptions: {
+        parameters: {
+            query?: {
+                user_id?: string;
+                status?: components["schemas"]["BillingSubscriptionStatus"][];
+                channel?: string;
+                auto_renew?: boolean;
+                expires_at_from?: string;
+                expires_at_to?: string;
+                /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
+                page?: components["parameters"]["Page"];
+                /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
+                size?: components["parameters"]["Size"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 订阅页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSubscriptionPage"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getBillingSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 订阅及关联订单、通知、待处理、权益和收回记录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingSubscriptionDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    syncBillingSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已入队 */
             202: {
                 headers: {
                     [name: string]: unknown;

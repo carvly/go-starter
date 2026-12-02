@@ -39,6 +39,8 @@ type CatalogRepository interface {
 	// UpdateListing 是乐观锁更新，价格整体替换；错误同 UpdateProduct（ErrListingNotFound、ErrListingConflict）。
 	UpdateListing(ctx context.Context, v *Listing) error
 	GetListing(ctx context.Context, id string) (*Listing, error)
+	// ListingByExternalRef 包含已下架和归档上架项，供历史商店交易恢复商品映射。
+	ListingByExternalRef(ctx context.Context, channel, channelApp, externalKey string) (*Listing, error)
 	// ListingsByProduct 按 sort、创建时间排序。
 	ListingsByProduct(ctx context.Context, productID string) ([]*Listing, error)
 	// ActiveListings 是全部 active 的上架项（商品列表据此按端过滤），按 sort、创建时间排序。
@@ -63,6 +65,14 @@ type OrderRepository interface {
 	// Create 时同一用户的 Idempotency-Key 已被使用返回 ErrIdempotencyKeyTaken（调用方读出已有订单比较参数）。
 	Create(ctx context.Context, v *Order) error
 	Get(ctx context.Context, id string) (*Order, error)
+	// OrderByChannelTxn 按渠道交易号查找；不存在返回 ErrOrderNotFound。
+	OrderByChannelTxn(ctx context.Context, channel, txnID string) (*Order, error)
+	// LockByChannelTxn 按渠道交易号锁定订单；不存在返回 ErrOrderNotFound。
+	LockByChannelTxn(ctx context.Context, channel, txnID string) (*Order, error)
+	// SaveStoreOrder 用验签交易回填预建订单，或保存历史订单的金额、归属、订阅周期与支付状态。
+	SaveStoreOrder(ctx context.Context, v *Order) error
+	// OrdersBySubscription 是订阅的全部交易订单，按购买时间排序。
+	OrdersBySubscription(ctx context.Context, subscriptionID string) ([]*Order, error)
 	// GetByIdempotencyKey 不存在返回 ErrOrderNotFound。
 	GetByIdempotencyKey(ctx context.Context, userID, key string) (*Order, error)
 	// SetClientPayload 保存调起参数和它的有效期，只对 pending 订单生效（其它状态什么也不做）；订单不存在返回 ErrOrderNotFound。
@@ -106,6 +116,8 @@ type RefundRepository interface {
 	RefundsByOrder(ctx context.Context, orderID string) ([]*Refund, error)
 	// SaveRefund 保存状态、渠道退款单号、原因和成功时间。
 	SaveRefund(ctx context.Context, v *Refund) error
+	// ReverseRefund 只允许 succeeded → reversed 成功一次。
+	ReverseRefund(ctx context.Context, v *Refund) (bool, error)
 	// DueRefunds 是还没有结果（pending、abnormal）、updated_at 不晚于 before 的退款 ID，按 updated_at 排序，最多 limit 个。
 	DueRefunds(ctx context.Context, before time.Time, limit int) ([]string, error)
 	ListRefunds(ctx context.Context, f RefundFilter, s page.Sort, p page.Request) (page.Result[*Refund], error)
@@ -119,6 +131,7 @@ type IssueRepository interface {
 	ResolveIssue(ctx context.Context, id, staffID, resolution string, at time.Time) error
 	PageIssues(ctx context.Context, f IssueFilter, p page.Request) (page.Result[*Issue], error)
 	IssuesByOrder(ctx context.Context, orderID string) ([]*Issue, error)
+	IssuesByUser(ctx context.Context, userID string) ([]*Issue, error)
 }
 
 // AwardRepository 管 awards。
@@ -205,6 +218,11 @@ type ChannelNotificationRepository interface {
 	ListNotifications(ctx context.Context, f NotificationFilter, p page.Request) (page.Result[*ChannelNotification], error)
 	NotificationsByOrder(ctx context.Context, orderNumber string) ([]*ChannelNotification, error)
 	RequeueNotification(ctx context.Context, id string) error
+	// LockClaimable 按通知外层 signedDate、通知 ID 排序并锁定一个订阅链的 pending / unclaimed 事件。
+	// pending 也参与认领，关闭“worker 刚置 unclaimed、客户端已查完”之间的丢事件窗口。
+	LockClaimable(ctx context.Context, channel, originalTransactionID string) ([]*ChannelNotification, error)
+	// NotificationsByOriginalTransaction 是后台详情用的只读查询。
+	NotificationsByOriginalTransaction(ctx context.Context, channel, originalTransactionID string) ([]*ChannelNotification, error)
 }
 
 // EntitlementRepository 管 entitlement_segments、entitlement_states。
@@ -269,6 +287,10 @@ type QuotaRepository interface {
 	ReadBucketsBySources(ctx context.Context, sourceType SourceType, sourceIDs []string) ([]*Bucket, error)
 	// RevokeBucket 把桶标记为在 at 收回，剩余量原样保留（收回了多少）。
 	RevokeBucket(ctx context.Context, id string, at time.Time) error
+	// SaveSubscriptionBucket 保存订阅投影改动的到期、冻结、撤销和关联退款，不改已用数量。
+	SaveSubscriptionBucket(ctx context.Context, v *Bucket) error
+	// BucketsByRefund 是因该退款收回的桶，按 ID 排序并加行锁。
+	BucketsByRefund(ctx context.Context, refundID string) ([]*Bucket, error)
 	GetBucket(ctx context.Context, id string) (*Bucket, error)
 	RevokeBucketByStaff(ctx context.Context, id string, at time.Time, staffID, reason string) error
 	UserBuckets(ctx context.Context, userID string, remainingOnly bool, p page.Request) (page.Result[*Bucket], error)
@@ -286,6 +308,23 @@ type QuotaRepository interface {
 	DebtTotals(ctx context.Context, userID string) (map[string]int64, error)
 	// PageUsages 按 created_at、usage_id 倒序分页；cursor 非法返回 ErrInvalidCursor。
 	PageUsages(ctx context.Context, userID, cursor string, limit int) (items []*Usage, nextCursor string, err error)
+}
+
+// SubscriptionRepository 管 subscriptions 和 subscription_revocations。
+type SubscriptionRepository interface {
+	CreateSubscription(ctx context.Context, v *Subscription) error
+	GetSubscription(ctx context.Context, id string) (*Subscription, error)
+	LockSubscription(ctx context.Context, id string) (*Subscription, error)
+	SubscriptionByChannelRef(ctx context.Context, channel, channelApp, ref string) (*Subscription, error)
+	LockSubscriptionByChannelRef(ctx context.Context, channel, channelApp, ref string) (*Subscription, error)
+	SaveSubscription(ctx context.Context, v *Subscription) error
+	PageSubscriptionsByUser(ctx context.Context, userID, cursor string, limit int) (items []*Subscription, nextCursor string, err error)
+	SubscriptionsByUser(ctx context.Context, userID string) ([]*Subscription, error)
+	DueSubscriptions(ctx context.Context, now time.Time, limit int) ([]string, error)
+	ListSubscriptions(ctx context.Context, f SubscriptionFilter, p page.Request) (page.Result[*Subscription], error)
+	// RecordRevocation 按渠道交易号幂等保存家庭共享撤销，只让更新的观察时间覆盖旧事实。
+	RecordRevocation(ctx context.Context, v *StoreRevocation) (bool, error)
+	RevocationsBySubscription(ctx context.Context, subscriptionID string) ([]*StoreRevocation, error)
 }
 
 // UserDataStore 是 billing 里按用户存的、注销时要删除的数据：档位与功能时段、权益快照、发放计划、额度桶、欠额。
@@ -312,6 +351,13 @@ type Publisher interface {
 	EnqueueRefund(ctx context.Context, refundID string) error
 	// EnqueueAwardRevoke 为批次作废后的一个授予入队收回；任务幂等。
 	EnqueueAwardRevoke(ctx context.Context, awardID, batchID, staffID, reason string) error
+	// EnqueueSubscriptionSync 入队一个原交易号的一次 Status 与一页 History 对齐。
+	EnqueueSubscriptionSync(ctx context.Context, subscriptionID string) error
+}
+
+// SubscriptionMetrics 记录订阅对齐的结果与事务耗时，实现方只使用低基数标签。
+type SubscriptionMetrics interface {
+	ObserveSubscriptionSync(ctx context.Context, channel, status, errorType string, sandbox bool, duration time.Duration)
 }
 
 // Deps 是 Service 的全部依赖，由 module.go 组装。
@@ -325,6 +371,7 @@ type Deps struct {
 	Redeem        RedeemRepository
 	Promotions    PromotionRepository
 	Notifications ChannelNotificationRepository
+	Subscriptions SubscriptionRepository
 	Reclaims      ReclaimRepository
 	Entitlements  EntitlementRepository
 	Quota         QuotaRepository
@@ -334,6 +381,7 @@ type Deps struct {
 	Channels      Channels
 	UoW           uow.UnitOfWork
 	Logger        *slog.Logger
+	Metrics       SubscriptionMetrics
 	Config        Config
 	// Now 为 nil 时用 time.Now；测试用它控制时间。
 	Now func() time.Time

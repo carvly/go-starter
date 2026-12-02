@@ -12,6 +12,8 @@ const (
 	NotificationDone NotificationStatus = "done"
 	// NotificationFailed 是需要人工处理：金额不符、重复支付，或超过 orphanTimeout 仍找不到订单。
 	NotificationFailed NotificationStatus = "failed"
+	// NotificationUnclaimed 是商店通知先到、还没有账号可以认领；不做 orphan 重试。
+	NotificationUnclaimed NotificationStatus = "unclaimed"
 )
 
 // ChannelNotification 是收件箱里的一条渠道通知：验签通过后先落库再应答，worker 按它与本地状态对齐。

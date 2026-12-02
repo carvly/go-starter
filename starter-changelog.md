@@ -3,6 +3,37 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.8.0 — 2026-12-02
+
+billing 接入 Apple 自动续费订阅：App Store Server API、签名交易与通知验签、Status / History 对齐、续费与换档、宽限期、
+退款 / 撤销及反转、订阅补漏和注销复核。后台新增订阅列表与详情，订单、退款和通知补充商店事实。
+
+### 新增
+
+- Apple 作为 billing 的第三个渠道，不新建模块；一个 `originalTransactionId` 对应一条订阅，归属不可转移，未知归属通知等待认领。
+- 前台购买提交、订阅查询和商品目录订阅摘要；订单支持续费、周期、归属、Sandbox 与金额未知，渠道未提供的金额不再显示为免费。
+- 权益和额度由当前订阅状态投影：年付按周期发放，换档或断档开启新计划，旧交易退款不影响新周期，退款反转只恢复可恢复的剩余量；
+  家庭共享撤销独立存入 `subscription_revocations`，不冒充成功退款。
+- 新增 `billing_subscription_sync` / `billing_subscription_sweep`、同步失败指标、注销 tombstone 和 Apple 状态复核；
+  `CONSUMPTION_REQUEST` 只留痕，不自动发送消耗信息，Apple 不提供商户主动退款。
+- 后台订阅运营页面与 `billing_subscription:read` 权限；同步操作沿用 `billing_order:operate`。
+
+### 升级说明
+
+#### 合并前
+
+- 项目改过 `api/openapi.yaml`、`api/admin.yaml` 时保留自己的操作，合入 billing 新增 paths 和 schemas，再运行
+  `go generate ./...` 与 `cd web/admin && pnpm gen:api && pnpm gen:routes`，不要覆盖整份 spec。
+- 不需要 billing 的项目继续从 `starter-removed.yaml` 删除整个模块；不需要 Apple 的项目保持 `APPLE_IAP_*` 全部未配置即可，
+  渠道只登记不启用，不影响微信支付和支付宝。
+
+#### 合并后迁移前
+
+- 正常执行新增 expand migration：创建 `subscriptions`，扩展订单、退款、通知和额度桶，并把发放计划唯一约束扩展到周期锚点；
+  不需要删卷重建。回滚旧代码前不要执行 down migration。
+- 首次启用 Apple 按“迁移 → 全量部署但保持未启用 → 旧 worker 退出 → 配置凭据和通知”的顺序，变量见
+  `configs/.env.example`；上线前用真实 App Store Connect / TestFlight 验收，不能用自签 JWS 测试替代。
+
 ## v0.7.0 — 2026-12-01
 
 billing 补齐运营后台接口和页面：商品、上架项、计量项与费率、订单、退款、待处理、渠道通知、用户权益、授予、优惠和兑换码。

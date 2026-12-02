@@ -40,7 +40,13 @@ type refund struct {
 }
 
 func (r *ChannelNotificationRepository) InsertNotification(ctx context.Context, v *domain.ChannelNotification) (bool, error) {
-	var data, refundData []byte
+	var data, refundData, storeData []byte
+	if e := v.Notification.StoreEvent; e != nil {
+		var err error
+		if storeData, err = json.Marshal(e); err != nil {
+			return false, fmt.Errorf("postgres: insert channel notification: %w", err)
+		}
+	}
 	if p := v.Notification.Payment; p != nil {
 		var err error
 		if data, err = json.Marshal(payment{ChannelTxnID: p.ChannelTxnID, AmountCents: p.AmountCents, Currency: p.Currency, PaidAt: p.PaidAt}); err != nil {
@@ -54,11 +60,12 @@ func (r *ChannelNotificationRepository) InsertNotification(ctx context.Context, 
 		}
 	}
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
-		INSERT INTO channel_notifications (id, channel, notification_id, order_number, payment, refund_number, refund, status, error, received_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO channel_notifications (id, channel, notification_id, order_number, payment, refund_number, refund, status, error,
+			notification_type, transaction_id, original_transaction_id, store_event, received_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (channel, notification_id) DO NOTHING`,
 		v.ID, v.Channel, v.Notification.NotificationID, v.Notification.OrderNumber, data, v.Notification.RefundNumber, refundData,
-		v.Status, v.Error, v.ReceivedAt)
+		v.Status, v.Error, v.Notification.Type, v.Notification.TransactionID, v.Notification.OriginalTransactionID, storeData, v.ReceivedAt)
 	if err != nil {
 		return false, fmt.Errorf("postgres: insert channel notification: %w", err)
 	}
@@ -79,6 +86,36 @@ func (r *ChannelNotificationRepository) LockNotification(ctx context.Context, id
 	return v, nil
 }
 
+func (r *ChannelNotificationRepository) LockClaimable(ctx context.Context, channel, originalTransactionID string) ([]*domain.ChannelNotification, error) {
+	if err := requireTx(ctx, r.handle); err != nil {
+		return nil, err
+	}
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+notificationColumns+` FROM channel_notifications
+		WHERE channel = $1 AND original_transaction_id = $2 AND status IN ($3, $4)
+		ORDER BY (store_event->>'observed_at'), notification_id FOR UPDATE`, channel, originalTransactionID, domain.NotificationPending, domain.NotificationUnclaimed)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: lock claimable notifications: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, scanNotification)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: lock claimable notifications: %w", err)
+	}
+	return items, nil
+}
+
+func (r *ChannelNotificationRepository) NotificationsByOriginalTransaction(ctx context.Context, channel, originalTransactionID string) ([]*domain.ChannelNotification, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+notificationColumns+` FROM channel_notifications
+		WHERE channel = $1 AND original_transaction_id = $2 ORDER BY received_at, id`, channel, originalTransactionID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list subscription notifications: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, scanNotification)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list subscription notifications: %w", err)
+	}
+	return items, nil
+}
+
 func (r *ChannelNotificationRepository) FinishNotification(ctx context.Context, id string, status domain.NotificationStatus, reason string, at time.Time) error {
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
 		UPDATE channel_notifications SET status = $2, error = $3, processed_at = $4 WHERE id = $1`, id, status, reason, at)
@@ -94,8 +131,8 @@ func (r *ChannelNotificationRepository) FinishNotification(ctx context.Context, 
 func (r *ChannelNotificationRepository) PurgeNotifications(ctx context.Context, before time.Time, limit int) (int, error) {
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
 		DELETE FROM channel_notifications WHERE id IN (
-			SELECT id FROM channel_notifications WHERE status = $1 AND processed_at < $2 LIMIT $3)`,
-		domain.NotificationDone, before, limit)
+			SELECT id FROM channel_notifications WHERE status IN ($1, $2) AND coalesce(processed_at, received_at) < $3 LIMIT $4)`,
+		domain.NotificationDone, domain.NotificationUnclaimed, before, limit)
 	if err != nil {
 		return 0, fmt.Errorf("postgres: purge channel notifications: %w", err)
 	}

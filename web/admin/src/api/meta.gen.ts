@@ -61,14 +61,29 @@ export const billingListingStatusMeta = {
   labels: { draft: "草稿", active: "已上架", archived: "已下架" },
 } as const;
 
+export const billingSubscriptionStatusMeta = {
+  values: ["active", "grace", "on_hold", "expired", "revoked"],
+  labels: { active: "有效", grace: "宽限期", on_hold: "账单重试", expired: "已到期", revoked: "已撤销" },
+} as const;
+
+export const billingOwnershipMeta = {
+  values: ["purchased", "family_shared"],
+  labels: { purchased: "本人购买", family_shared: "家庭共享" },
+} as const;
+
 export const billingOrderStatusMeta = {
   values: ["pending", "paid", "closed"],
   labels: { pending: "待支付", paid: "已支付", closed: "已关闭" },
 } as const;
 
 export const billingOrderKindMeta = {
-  values: ["purchase", "upgrade"],
-  labels: { purchase: "购买", upgrade: "升级" },
+  values: ["purchase", "upgrade", "renewal"],
+  labels: { purchase: "购买", upgrade: "升级", renewal: "续费" },
+} as const;
+
+export const billingOrderOriginMeta = {
+  values: ["client", "channel"],
+  labels: { client: "客户端", channel: "渠道补录" },
 } as const;
 
 export const billingSourceTypeMeta = {
@@ -87,18 +102,18 @@ export const billingQuotaBucketKindMeta = {
 } as const;
 
 export const billingRefundStatusMeta = {
-  values: ["pending", "succeeded", "failed", "abnormal"],
-  labels: { pending: "处理中", succeeded: "已退款", failed: "已失败", abnormal: "异常" },
+  values: ["pending", "succeeded", "failed", "abnormal", "reversed"],
+  labels: { pending: "处理中", succeeded: "已退款", failed: "已失败", abnormal: "异常", reversed: "已反转" },
 } as const;
 
 export const billingRefundInitiatorMeta = {
-  values: ["staff", "system"],
-  labels: { staff: "员工", system: "系统" },
+  values: ["staff", "system", "channel"],
+  labels: { staff: "员工", system: "系统", channel: "渠道" },
 } as const;
 
 export const billingIssueKindMeta = {
-  values: ["notification_failed", "payment_mismatch", "duplicate_payment", "ineligible_payment", "upgrade_invalid", "refund_failed", "refund_blocked", "refund_abnormal", "refund_unavailable"],
-  labels: { notification_failed: "通知处理失败", payment_mismatch: "支付信息不符", duplicate_payment: "重复支付", ineligible_payment: "付款后不满足资格", upgrade_invalid: "升级依赖失效", refund_failed: "退款失败", refund_blocked: "退款暂时受阻", refund_abnormal: "退款异常", refund_unavailable: "渠道不能退款" },
+  values: ["notification_failed", "payment_mismatch", "duplicate_payment", "ineligible_payment", "upgrade_invalid", "refund_failed", "refund_blocked", "refund_abnormal", "refund_unavailable", "duplicate_subscription", "store_product_unmapped", "ownership_conflict", "subscription_sync_failed", "deleted_user_transaction"],
+  labels: { notification_failed: "通知处理失败", payment_mismatch: "支付信息不符", duplicate_payment: "重复支付", ineligible_payment: "付款后不满足资格", upgrade_invalid: "升级依赖失效", refund_failed: "退款失败", refund_blocked: "退款暂时受阻", refund_abnormal: "退款异常", refund_unavailable: "渠道不能退款", duplicate_subscription: "重复订阅", store_product_unmapped: "商店商品未映射", ownership_conflict: "交易归属冲突", subscription_sync_failed: "订阅同步失败", deleted_user_transaction: "已注销用户的新交易" },
 } as const;
 
 export const billingIssueStatusMeta = {
@@ -107,8 +122,8 @@ export const billingIssueStatusMeta = {
 } as const;
 
 export const billingNotificationStatusMeta = {
-  values: ["pending", "done", "failed"],
-  labels: { pending: "待处理", done: "已完成", failed: "已失败" },
+  values: ["pending", "done", "failed", "unclaimed"],
+  labels: { pending: "待处理", done: "已完成", failed: "已失败", unclaimed: "待认领" },
 } as const;
 
 export const billingChannelRefundStateMeta = {
@@ -781,6 +796,46 @@ export const billingMeterDetailMeta = {
   },
 } as const;
 
+export const billingSubscriptionMeta = {
+  fields: {
+    id: { title: "ID" },
+    user_id: { title: "用户 ID" },
+    product_id: { title: "商品 ID" },
+    product_code: { title: "商品编码" },
+    tier_group: { title: "档位组" },
+    channel: { title: "渠道" },
+    channel_app: { title: "渠道应用" },
+    channel_ref: { title: "原交易号" },
+    channel_group: { title: "渠道订阅组" },
+    status: { title: "状态", labels: billingSubscriptionStatusMeta.labels },
+    auto_renew: { title: "自动续费" },
+    ownership: { title: "归属方式", labels: billingOwnershipMeta.labels },
+    sandbox: { title: "Sandbox" },
+    current_transaction_id: { title: "当前交易号" },
+    current_period_start: { title: "当前周期开始" },
+    current_period_end: { title: "当前周期结束" },
+    grace_until: { title: "宽限期截止" },
+    pending_product_id: { title: "下期商品 ID" },
+    pending_product_code: { title: "下期商品编码" },
+    observed_at: { title: "渠道观察时间" },
+    channel_revoked_at: { title: "渠道撤销时间" },
+    next_sync_at: { title: "下次同步时间" },
+    synced_at: { title: "最近同步时间" },
+    sync_error: { title: "同步错误" },
+    ended_at: { title: "结束时间" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingSubscriptionPageMeta = {
+  fields: {
+    total: { title: "总数" },
+    total_capped: { title: "超过上限" },
+    items: { title: "订阅" },
+  },
+} as const;
+
 export const billingOrderMeta = {
   fields: {
     id: { title: "ID" },
@@ -803,6 +858,13 @@ export const billingOrderMeta = {
     status: { title: "状态", labels: billingOrderStatusMeta.labels },
     channel_txn_id: { title: "渠道交易号" },
     payment_scene: { title: "支付场景" },
+    origin: { title: "来源", labels: billingOrderOriginMeta.labels },
+    subscription_id: { title: "订阅 ID" },
+    period_start: { title: "计费周期开始" },
+    period_end: { title: "计费周期结束" },
+    ownership: { title: "归属方式", labels: billingOwnershipMeta.labels },
+    sandbox: { title: "Sandbox" },
+    amount_known: { title: "金额已知" },
     client_platform: { title: "客户端平台" },
     client_version: { title: "客户端版本" },
     expires_at: { title: "支付截止时间" },
@@ -875,6 +937,7 @@ export const billingBucketMeta = {
     revoked_at: { title: "收回时间" },
     revoked_by: { title: "回收员工 ID" },
     revoke_reason: { title: "回收原因" },
+    refund_id: { title: "关联退款 ID" },
     created_at: { title: "创建时间" },
   },
 } as const;
@@ -895,6 +958,10 @@ export const billingRefundMeta = {
     note: { title: "内部说明" },
     channel_refund_id: { title: "渠道退款单号" },
     failure: { title: "失败或异常原因" },
+    amount_known: { title: "金额已知" },
+    revokes_access: { title: "撤销访问" },
+    observed_at: { title: "渠道观察时间" },
+    reversed_at: { title: "退款反转时间" },
     succeeded_at: { title: "退款成功时间" },
     created_at: { title: "创建时间" },
     updated_at: { title: "更新时间" },
@@ -987,6 +1054,10 @@ export const billingNotificationMeta = {
     refund: { title: "退款结果" },
     status: { title: "状态", labels: billingNotificationStatusMeta.labels },
     error: { title: "错误" },
+    notification_type: { title: "通知类型" },
+    transaction_id: { title: "交易号" },
+    original_transaction_id: { title: "原交易号" },
+    store_event: { title: "商店事件" },
     received_at: { title: "接收时间" },
     processed_at: { title: "处理时间" },
   },
@@ -1062,6 +1133,34 @@ export const billingRefundDetailMeta = {
   fields: {
     refund: { title: "退款" },
     reclaim_logs: { title: "收回记录" },
+  },
+} as const;
+
+export const billingStoreRevocationMeta = {
+  fields: {
+    id: { title: "ID" },
+    order_id: { title: "订单 ID" },
+    user_id: { title: "用户 ID" },
+    channel: { title: "渠道" },
+    transaction_id: { title: "交易号" },
+    observed_at: { title: "渠道观察时间" },
+    revoked_at: { title: "撤销生效时间" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingSubscriptionDetailMeta = {
+  fields: {
+    subscription: { title: "订阅" },
+    orders: { title: "关联订单" },
+    revocations: { title: "家庭共享撤销" },
+    notifications: { title: "渠道通知" },
+    issues: { title: "待处理" },
+    segments: { title: "权益时段" },
+    allowances: { title: "发放计划" },
+    buckets: { title: "额度桶" },
+    reclaim_logs: { title: "收回与恢复记录" },
   },
 } as const;
 
@@ -1503,6 +1602,19 @@ export const listBillingRefundsMeta = {
     created_at_from: daySearch,
     created_at_to: daySearch,
     sort: enumSearch(["created_at", "-created_at", "amount_cents", "-amount_cents"]),
+    page: pageSearch(20),
+  }),
+  pageSize: 20,
+} as const;
+
+export const listBillingSubscriptionsMeta = {
+  search: z.object({
+    user_id: uuidSearch,
+    status: enumListSearch(billingSubscriptionStatusMeta.values),
+    channel: textSearch,
+    auto_renew: boolSearch,
+    expires_at_from: daySearch,
+    expires_at_to: daySearch,
     page: pageSearch(20),
   }),
   pageSize: 20,

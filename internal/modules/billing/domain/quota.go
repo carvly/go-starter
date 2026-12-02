@@ -27,6 +27,7 @@ type Bucket struct {
 	FrozenAt *time.Time
 	// RevokedAt 在退款收回或员工回收时置位。
 	RevokedAt    *time.Time
+	RefundID     string
 	RevokedBy    string
 	RevokeReason string
 	CreatedAt    time.Time

@@ -9,9 +9,9 @@
 
 已实现渠道无关的核心：商品目录、订单（下单、幂等、入账、查单与关单）、渠道通知收件箱、档位与功能开关、额度账本、
 计量计价、权益快照与事件、前台查询和下单接口、月卡升级补差价、退款与权益收回、待处理记录、不经支付的授予与免费试用、
-兑换码、我方算价的优惠与优惠码、注销前确认放弃充值余额。支付渠道已接微信支付、支付宝（见下文"支付渠道"）；订阅还没有。
-后台已覆盖商品与上架项、计量项与费率、订单、退款、待处理、渠道通知、用户权益与额度、授予、优惠和兑换码；
-接口和页面都归在同一个 `billing` tag / feature 下，按资源拆分权限码。订阅还没有。
+兑换码、我方算价的优惠与优惠码、注销前检查。支付渠道已接微信支付、支付宝和 Apple 自动续费订阅（见下文"支付渠道"）。
+后台已覆盖商品与上架项、计量项与费率、订单、订阅、退款、待处理、渠道通知、用户权益与额度、授予、优惠和兑换码；
+接口和页面都归在同一个 `billing` tag / feature 下，按资源拆分权限码。
 
 ## 术语
 
@@ -44,7 +44,7 @@
 |---|---|---|---|
 | 渠道 | `Channel` | 收钱的一方（微信支付、支付宝等），按能力实现接口 | 支付方式 |
 | 支付场景 | `payment_scene` | 同一渠道里不同的调起方式（扫码、H5、JSAPI、App） | 支付渠道 |
-| 订单 | `Order` | 一个用户在一个渠道买一个商品；`kind` 是购买或升级 | 交易 |
+| 订单 | `Order` | 一个用户在一个渠道买一个商品；`kind` 是首购 / 档位变化、月卡升级或订阅续费 | 交易 |
 | 订单号 | `OrderNumber` | 订单 ID 的对外写法，也是渠道的商户订单号 | 流水号 |
 | 渠道交易号 | `channel_txn_id` | 渠道给一笔支付的编号，只能入账到一笔订单 | 支付单号 |
 | 调起参数 | `Invocation` | 预下单后给客户端拉起支付的参数，有有效期 | 支付链接 |
@@ -101,10 +101,10 @@
 
 ## 模型
 
-- **发放的来源**（`domain.Source`）：时段、发放计划和一次性的额度桶都记来源（`SourceType`）：订单（`order`）或不经支付的授予
-  （`award`），走同一个发放函数（订阅接入后它的计费周期也是）。周期额度桶的来源是发放它的计划（`allowance`）。
+- **发放的来源**（`domain.Source`）：时段、发放计划和一次性的额度桶都记来源（`SourceType`）：订单（`order`）、不经支付的授予
+  （`award`）或商店订阅（`subscription`）。周期额度桶的来源是发放它的计划（`allowance`）。
 - **商品**（`products`）渠道无关，价格不在商品上；`grants` 声明买了得到什么，**权益只由商品决定**，与价格、优惠、
-  渠道无关。类型：`subscription`（自动续费，目前没有渠道能卖）、`non_renewing`（月卡）、`consumable`（消耗型商品）、
+  渠道无关。类型：`subscription`（自动续费，目前由 Apple 销售）、`non_renewing`（月卡）、`consumable`（消耗型商品）、
   `non_consumable`（买断）。发布后（不是 `draft`）编码、类型、计费周期和 `grants` 不能改，要改就新建商品。
 - **grant** 三种：
   - `tier`：`{group, level}`，订阅和月卡恰好一项，订阅组就是档位组；
@@ -392,26 +392,82 @@
   `internal/platform/payment/alipay/alipaytest` 的假网关；另有对照官方 SDK 固定样例的测试（取被签名原文、密钥格式；微信
   支付的通知解密），它们是和渠道两边都认的外部基准。
 
+## Apple 自动续费订阅
+
+Apple 是 billing 的一个渠道，只实现自动续费订阅，不另建模块。`channel/apple.go` 把
+`internal/platform/payment/appstore`（Server API JWT、Status、History、通知）和 `storejws`（x5c 证书链、ES256、签名时间）
+归一化为 `domain.Store` / `SubscriptionSource`；渠道不认识订单，domain 不出现 Apple 字段名。只支持 `ProductSubscription`，
+消耗型商品、充值、买断、促销签名、Retention Messaging、Advanced Commerce 和多席位不在当前能力内。
+
+### 购买与对齐
+
+1. iOS 下单只创建 pending 订单并返回 `app_account_token`（订单 UUID）和 `product_id`，不调我方 Checkout；客户端用 StoreKit
+   购买后把签名交易提交到 `POST /v1/billing/purchases/apple`。客户端 JWS 只用于定位和归属，服务端验签后仍查询 Apple 权威状态，
+   成功入账才返回 200；Apple 暂不可用返回 503，客户端保留未完成交易并重试。
+2. Status 决定当前访问状态，History 补齐首购、续费、档位变化和撤销事实，通知里的具体交易是退款 / 反转事件的事实来源。
+   三者都进入唯一的 `ApplyStoreState` 事务。Apple HTTP 全在事务外；订单、退款、权益、额度、收回记录和事件原子提交。
+   History 按 revision 整页推进，数据库游标已变化就丢弃旧页；游标失效时清空后全量重扫。
+3. 一个 `originalTransactionId` 对应一条 `subscriptions` 行，归属不可转移。`appAccountToken` 指向的订单、渠道交易和已有订阅
+   必须属于同一用户；冲突不发放并进入人工处理。通知先到时进入 `unclaimed`，客户端提交购买后按通知 signedDate 依次认领；
+   尚未开始应用的 `pending` 也参与同一加锁认领，关闭 worker 状态切换与客户端查询之间的竞态。180 天未认领的通知随每日清理删除，
+   仍可由 Status / History 重建事实。
+4. 商品映射按 `(channel, channel_app, productId)` 查包含归档状态的上架项。未映射交易不伪造空商品订单，完整归一化事实写进
+   待处理详情，不阻断同页其它可映射历史订单。金额按 ISO 4217 小数位精确换算，币种或小数位无法确认、 milliunit 不能整除时
+   `amount_known=false`，不是免费；Sandbox 单独标记，不计收入。
+
+### 权益、额度与退款
+
+- `active + auto_renew=false` 保留到已付周期结束；宽限期保留权益，账单重试期停发并冻结周期额度。状态以 Apple 当前快照为准，
+  取消续费不另写本地状态，管理入口固定到 Apple 订阅管理页。
+- 订阅权益和周期额度以 `subscription_id` 为来源，不接月卡链、不走 `order_upgrades`。年付仍按商品的 `per` 逐周期发放；
+  同商品连续续费延长当前计划，换档在新交易实际生效时结束旧计划并在新锚点创建计划；订单链按连续付费区间逐段投影，
+  每段使用当时的商品和起止边界，不补发空档额度，也不漏掉区间内的连续周期。同一来源、Key、卡和锚点只能有一条计划，同一计划、周期起点只能有一个桶。
+- 退款或家庭共享撤销记在具体交易上，只有它仍是当前访问周期时才收回当前权益。旧交易退款不影响新周期；已用额度不追扣。
+  `REFUND_REVERSED` 只恢复该次退款收回且仍未过期的剩余量，不重发已消耗额度或撤销期间的新周期；反转后的新退款按更新观察时间
+  重新生效，较旧撤销快照不能覆盖较新反转。家庭共享 `REVOKE` 没有资金退款，独立写入 `subscription_revocations`，不进退款列表。
+  `REFUND_REVERSED` 的重复处理只冲减一次。
+- Apple 不实现 `Refunder`，后台不提供商户主动退款。`CONSUMPTION_REQUEST` 验签留痕后直接完成，不自动发送消耗信息；
+  summary / TEST 等没有交易引用的通知也只留痕，未知类型有交易引用时仍走同一对齐。
+- 商品目录的当前商品带可选 `subscription` 摘要和管理入口。商店订阅允许渠道延期降级，不返回月卡的升级价或我方优惠价；
+  月卡降级规则不变。
+
+### 补漏、注销与配置
+
+`billing_subscription_sync` 每次查询一次 Status 和一页 History；`billing_subscription_sweep` 每 10 分钟只负责把到期订阅分别
+入队。成功后的下次同步：active 为 `min(now+24h, 当前权益截止+1分钟)`，grace / on_hold 为 1 小时后；expired / revoked 保留
+30 天每天一次，之后停止自动同步，只能由客户端、后台或新通知重新打开。临时同步错误先只记 `sync_error` 并交给 river 重试，
+距上次成功满 24 小时才创建 `subscription_sync_failed` 待处理。
+
+注销前复核本人付费订阅：仍在自动续费返回 `billing_active_subscription`，Apple 状态不可确认返回
+`billing_subscription_status_unknown`，本地已取消也要复核；家庭共享不阻塞。注销清理与入账用同一用户锁串行，保留订阅
+tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退款事实，绝不重建权益。
+
+`APPLE_IAP_*` 全部不配时渠道只登记不启用，后台仍可配置上架项；只配一部分、密钥或根证书格式不对时拒绝启动。变量、私钥和根
+证书格式见 `configs/.env.example`，发布顺序见 `docs/agents/deploy-ci.md`。对齐结果 / 耗时和当前同步失败数见
+`docs/agents/observability.md`；真实 App Store Connect / TestFlight 验收不能用自签 JWS 测试替代。
+
 ## 接口
 
 前台（tag `billing`，除渠道通知外都要登录）：`GET /v1/billing/catalog`（按端、地区、客户端声明的渠道过滤，订阅和月卡按档位组分组并
 给出与当前档位的关系、能补差价时的 `upgrade_prices`、自动适用的 `promotion_prices`、免费试用，附余额）、
-`POST /v1/billing/orders`（必须带 `Idempotency-Key`，可以带 `promotion_code`；订单的 `kind` 是 `purchase` 或 `upgrade`，
-`refunded_cents` 是已退款金额）、`POST /v1/billing/trials`（开通免费试用）、`POST /v1/billing/redeem`（兑换码，限流）、
-`GET /v1/billing/orders`、
-`GET /v1/billing/orders/{id}`、`GET /v1/billing/entitlements`、`GET /v1/billing/quota`、`GET /v1/billing/quota/usages`；
+`POST /v1/billing/orders`（必须带 `Idempotency-Key`，可以带 `promotion_code`；订单的 `kind` 是 `purchase`、`upgrade` 或 `renewal`，
+`refunded_cents` 是已退款金额）、`POST /v1/billing/purchases/{channel}`（提交商店签名交易）、
+`GET /v1/billing/subscriptions`、`GET /v1/billing/subscriptions/{id}`、`POST /v1/billing/trials`（开通免费试用）、
+`POST /v1/billing/redeem`（兑换码，限流）、`GET /v1/billing/orders`、`GET /v1/billing/orders/{id}`、
+`GET /v1/billing/entitlements`、`GET /v1/billing/quota`、`GET /v1/billing/quota/usages`；
 `POST /v1/billing/notify/{channel}` 给渠道服务器调用，不登录，由渠道验签，应答的状态码和内容由渠道决定。
 
 ## 后台
 
 后台接口以 `/admin/v1/billing/` 开头，全部使用 `billing` tag；页面在 `web/admin/src/features/billing/`，路由和 E2E 由
-`module.yaml` 的 `web_paths` 一并登记。侧边栏顺序是订单、退款、待处理、用户权益、商品、计量项、优惠、兑换码、渠道通知。
+`module.yaml` 的 `web_paths` 一并登记。侧边栏顺序是订单、订阅、退款、待处理、用户权益、商品、计量项、优惠、兑换码、渠道通知。
 
 | 区域 | 读取权限 | 写操作权限 | 页面与操作 |
 |---|---|---|---|
 | 商品、上架项 | `billing_catalog:read` | `billing_catalog:write` | 商品筛选、嵌套权益与试用、价格行、发布和乐观锁编辑；发布后不可改的字段只读 |
 | 计量项、费率 | `billing_meter:read` | `billing_meter:write` | 计量项乐观锁编辑；费率按生效时间只追加 |
-| 订单 | `billing_order:read` | `billing_order:operate` | 精确订单号 / 交易号筛选、发放与收回详情、同步入账；同步只入队，不在请求里调渠道 |
+| 订单 | `billing_order:read` | `billing_order:operate` | 精确订单号 / 交易号筛选、发放与收回详情、同步入账；同步只入队，不在请求里调渠道；Apple 不提供商户退款按钮 |
+| 订阅 | `billing_subscription:read` | `billing_order:operate` | 用户 / 渠道 / 状态 / 续费与到期筛选，订单、通知、待处理、权益和收回详情；手动同步只入队 |
 | 退款 | `billing_refund:read` | `billing_refund:write` | 发起、列表、详情、同步；表单区分用户可见原因与内部说明，每笔退款详情带自己的收回记录 |
 | 待处理 | `billing_issue:read` | `billing_issue:write` | 默认看未处理；处理后再次发生会重新打开，重复处理返回成功 |
 | 渠道通知 | `billing_notification:read` | `billing_order:operate` | 收件箱与卡住筛选；`failed` 和超过一小时的 `pending` 可以重新入队 |
@@ -450,6 +506,7 @@ compose 栈上准备种子用户、一个只有“订单只读 + 退款”的员
 |---|---|---|
 | `billing_order_sweep` | 1 分钟 | 过期的 pending 订单：查单入账或在渠道关单后关闭 |
 | `billing_refund_sweep` | 5 分钟 | 超过 5 分钟还没有结果（`pending`、`abnormal`）的退款再入队对齐 |
+| `billing_subscription_sweep` | 10 分钟 | 把 `next_sync_at` 到期且未注销的订阅分别入队 |
 | `billing_quota_allowance` | 10 分钟，启动时先跑 | 发放到期的周期额度 |
 | `billing_entitlement_sweep` | 1 分钟 | 重新计算 `valid_until` 已到的快照，级别变化时发事件 |
 | `billing_cleanup` | 每天，启动时先跑 | 清扫已注销用户的权益和额度数据（经 `internal/app/adapters_billing_user.go` 查用户状态），删除处理完 180 天的渠道通知 |
@@ -457,13 +514,16 @@ compose 栈上准备种子用户、一个只有“订单只读 + 退款”的员
 扫描到期记录的任务每次最多处理 500 条，单条失败记一条带记录标识的错误日志后跳过；有失败时任务返回只带失败条数的错误，
 由队列记录。一直失败的记录按到期时间一直排在最前面，积到 500 条以上会挡住正常记录，失败条数持续出现就要人工处理。
 
-另有四个随业务入队的任务：`billing_channel_notification`（处理一条通知）、`billing_order_sync`（查一次单）、
-`billing_refund`（向渠道发起或对齐一笔退款，同一退款 30 秒内只入队一次）、`billing_award_revoke`（批次作废后收回一个授予）。
+另有五个随业务入队的任务：`billing_channel_notification`（处理一条通知）、`billing_order_sync`（查一次单）、
+`billing_refund`（向渠道发起或对齐一笔退款，同一退款 30 秒内只入队一次）、`billing_award_revoke`（批次作废后收回一个授予）、
+`billing_subscription_sync`（对齐一个商店订阅，30 秒内只入队一次）。
 
 注销时 user 的 `user_deleted` worker 调 billing 的清理器，删除时段、快照、发放计划、额度桶、欠额和收回记录；订单、升级依赖、
-退款、待处理记录和用量是财务记录，保留；授予、兑换记录和优惠占用也保留（试用、每人一次的判断依赖它们）。
+退款、待处理记录和用量是财务记录，保留；授予、兑换记录和优惠占用也保留（试用、每人一次的判断依赖它们）。商店订阅保留
+tombstone 和财务映射，迟到交易不能重建已删除的权益。
 
 配置：`BILLING_TIMEZONE`（默认 `Asia/Shanghai`）、`BILLING_ORDER_TTL`（默认 30 分钟，5 分钟到 24 小时）、`BILLING_DEFAULT_CHANNELS`
 （各平台的默认支付渠道，只能写已实现的渠道）、`BILLING_REDEEM_PLATFORMS`（能用兑换码的端，默认 `web`）；微信支付的 `WECHATPAY_*`、支付宝的 `ALIPAY_*` 见
 `configs/.env.example`（各渠道一张环境变量表驱动读取和脱敏，见 `internal/modules/billing/channel/env.go`），全部不配时渠道不启用，
-只配了一部分或格式不对时启动失败。
+只配了一部分或格式不对时启动失败。Apple 的 `APPLE_IAP_*`、iOS 默认渠道 `ios=apple` 和 App Store Server Notifications V2
+入口 `/v1/billing/notify/apple` 见上文"Apple 自动续费订阅"。

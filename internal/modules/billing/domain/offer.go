@@ -19,8 +19,9 @@ const (
 type Offer struct {
 	Listing *Listing
 	Product *Product
-	// Checkout 是可以下单时的支付能力。
+	// Checkout 是我方发起支付的能力；Store 是商店托管购买的能力，一个上架项恰好使用其中一种。
 	Checkout Checkout
+	Store    Store
 	// Unavailable 不为空时这个上架项对这个客户端不可买（ErrListingUnavailable、ErrChannelUnavailable），不出现在商品列表里。
 	Unavailable error
 	// Ineligible 不为空时用户没有购买资格（ErrPlanChangeUnsupported、ErrNotEligible、ErrAlreadyOwned）：商品列表照常
@@ -92,20 +93,21 @@ func (s *Service) offer(ctx context.Context, userID string, l *Listing, p *Produ
 		return o, nil
 	}
 	ch, ok := s.channels.enabledChannel(l.Channel)
-	if ok {
+	if ok && p.Kind == ProductSubscription {
+		o.Store, ok = ch.(Store)
+	} else if ok {
 		o.Checkout, ok = checkoutFor(ch, p.Kind)
 	}
 	if !ok {
 		o.Unavailable = ErrChannelUnavailable
 		return o, nil
 	}
-	if slices.Contains(checkoutBlockedPlatforms, client.Platform) {
+	if o.Checkout != nil && slices.Contains(checkoutBlockedPlatforms, client.Platform) {
 		o.Unavailable = ErrListingUnavailable
 		return o, nil
 	}
-	// 不能降级：当前有效档位更高时，低档位那段会被盖住，等于白买，当前档位到期后再买。现在只有月卡能卖，所以对所有带档位
-	// 的商品生效；接入能卖自动续费订阅的渠道时，订阅的降级改为下个计费周期生效，这里要按商品类型区分。
-	if o.Relation == RelationDowngrade {
+	// 月卡不能降级：当前有效档位更高时，低档位那段会被盖住，等于白买；商店订阅的延期降级由渠道处理。
+	if o.Relation == RelationDowngrade && p.Kind != ProductSubscription {
 		o.Ineligible = ErrPlanChangeUnsupported
 		return o, nil
 	}
@@ -117,18 +119,20 @@ func (s *Service) offer(ctx context.Context, userID string, l *Listing, p *Produ
 		o.Ineligible = ErrAlreadyOwned
 		return o, nil
 	}
-	if o.Relation == RelationUpgrade {
+	if o.Relation == RelationUpgrade && o.Checkout != nil {
 		quotes, err := s.upgradeQuotes(ctx, userID, l, p, o.Checkout, h, now)
 		if err != nil {
 			return o, err
 		}
 		o.Upgrade = quotes
 	}
-	promos, err := s.autoPromotionQuotes(ctx, userID, l, p, client, h, o.Upgrade, now)
-	if err != nil {
-		return o, err
+	if o.Store == nil {
+		promos, err := s.autoPromotionQuotes(ctx, userID, l, p, client, h, o.Upgrade, now)
+		if err != nil {
+			return o, err
+		}
+		o.Promotion = promos
 	}
-	o.Promotion = promos
 	return o, nil
 }
 

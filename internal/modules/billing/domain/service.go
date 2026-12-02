@@ -21,6 +21,7 @@ type Service struct {
 	redeem        RedeemRepository
 	promotions    PromotionRepository
 	notifications ChannelNotificationRepository
+	subscriptions SubscriptionRepository
 	reclaims      ReclaimRepository
 	entitlements  EntitlementRepository
 	quota         QuotaRepository
@@ -30,6 +31,7 @@ type Service struct {
 	channels      Channels
 	uow           uow.UnitOfWork
 	logger        *slog.Logger
+	metrics       SubscriptionMetrics
 	cfg           Config
 	now           func() time.Time
 	// rules 是业务登记的资格规则，启动时登记完，之后只读。
@@ -47,6 +49,7 @@ func NewService(d Deps) *Service {
 		redeem:        d.Redeem,
 		promotions:    d.Promotions,
 		notifications: d.Notifications,
+		subscriptions: d.Subscriptions,
 		reclaims:      d.Reclaims,
 		entitlements:  d.Entitlements,
 		quota:         d.Quota,
@@ -56,6 +59,7 @@ func NewService(d Deps) *Service {
 		channels:      d.Channels,
 		uow:           d.UoW,
 		logger:        d.Logger,
+		metrics:       d.Metrics,
 		cfg:           d.Config,
 		rules:         map[string]EligibilityRule{},
 	}

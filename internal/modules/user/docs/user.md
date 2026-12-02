@@ -99,7 +99,9 @@
   见 `docs/agents/queue.md`）。注销前先跑其它模块登记的前置检查（`domain.DeletionGuard`，组合根用
   `userM.AddDeletionGuard(...)` 登记，如 billing 的未用完的充值余额）：`GET /v1/me/deletion-blockers` 列出事项，
   `acknowledgeable` 的由用户确认后放进 `DELETE /v1/me?acknowledged=<code>`，否则要先处理掉；有没确认或不能确认的事项时
-  返回 409 `deletion_blocked`，什么也不改。检查在注销事务之外，只是提醒。`users.last_login_at` 在每次登录时更新，`users.signup_client`
+  返回 409 `deletion_blocked`，什么也不改。检查在注销事务之外，只是提醒。billing 还会向 Apple 复核本人付费订阅：自动续费中
+  返回 `billing_active_subscription`，状态不可确认返回 `billing_subscription_status_unknown`，家庭共享不阻塞；清理时保留
+  订阅 tombstone 和财务事实，迟到交易不重建权益。`users.last_login_at` 在每次登录时更新，`users.signup_client`
   记录建号时的客户端；后台列表可以按最近登录时间排序和筛选。
 - **过期行清理**：`user_cleanup` 定时任务（user 的 `PeriodicJobs()`，每小时 +
   启动时一次）删除 `oauth_states` 过期行、`user_sessions` 过期行和吊销超过 7 天的行。

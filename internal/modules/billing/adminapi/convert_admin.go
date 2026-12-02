@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -15,7 +16,10 @@ func toOrder(v *domain.Order) oapi.BillingOrder {
 		Kind: oapi.BillingOrderKind(v.Kind), Channel: v.Channel, ChannelApp: v.ChannelApp, Quantity: v.Quantity,
 		ListAmountCents: v.ListAmountCents, AmountCents: v.AmountCents, PromotionId: nonEmpty(v.PromotionID), PromotionCode: nonEmpty(v.PromotionCode),
 		DiscountCents: v.DiscountCents, RefundedCents: v.RefundedCents, Currency: v.Currency, Status: oapi.BillingOrderStatus(v.Status),
-		ChannelTxnId: v.ChannelTxnID, PaymentScene: v.PaymentScene, ClientPlatform: v.ClientPlatform, ClientVersion: v.ClientVersion,
+		ChannelTxnId: v.ChannelTxnID, PaymentScene: v.PaymentScene, Origin: oapi.BillingOrderOrigin(v.Origin),
+		SubscriptionId: nonEmpty(v.SubscriptionID), PeriodStart: v.PeriodStart, PeriodEnd: v.PeriodEnd,
+		Ownership: oapi.BillingOwnership(v.Ownership), Sandbox: v.Sandbox, AmountKnown: v.AmountKnown,
+		ClientPlatform: v.ClientPlatform, ClientVersion: v.ClientVersion,
 		ExpiresAt: v.ExpiresAt, PaidAt: v.PaidAt, ClosedAt: v.ClosedAt, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
@@ -25,6 +29,7 @@ func toRefund(v *domain.Refund) oapi.BillingRefund {
 		Id: v.ID, Number: v.Number(), OrderId: v.OrderID, UserId: v.UserID, Channel: v.Channel, AmountCents: v.AmountCents,
 		Currency: v.Currency, Status: oapi.BillingRefundStatus(v.Status), Initiator: oapi.BillingRefundInitiator(v.Initiator),
 		StaffId: nonEmpty(v.StaffID), Reason: v.Reason, Note: v.Note, ChannelRefundId: v.ChannelRefundID, Failure: v.Failure,
+		AmountKnown: v.AmountKnown, RevokesAccess: v.RevokesAccess, ObservedAt: v.ObservedAt, ReversedAt: v.ReversedAt,
 		SucceededAt: v.SucceededAt, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
@@ -41,6 +46,8 @@ func toNotification(v *domain.ChannelNotification) oapi.BillingNotification {
 	out := oapi.BillingNotification{
 		Id: v.ID, Channel: v.Channel, NotificationId: v.Notification.NotificationID, OrderNumber: v.Notification.OrderNumber,
 		RefundNumber: v.Notification.RefundNumber, Status: oapi.BillingNotificationStatus(v.Status), Error: v.Error,
+		NotificationType: v.Notification.Type, TransactionId: v.Notification.TransactionID,
+		OriginalTransactionId: v.Notification.OriginalTransactionID, StoreEvent: storeEventForAdmin(v.Notification.StoreEvent),
 		ReceivedAt: v.ReceivedAt, ProcessedAt: v.ProcessedAt,
 	}
 	if p := v.Notification.Payment; p != nil {
@@ -53,6 +60,16 @@ func toNotification(v *domain.ChannelNotification) oapi.BillingNotification {
 		}
 	}
 	return out
+}
+
+func storeEventForAdmin(event *domain.StoreEvent) *map[string]interface{} {
+	if event == nil {
+		return nil
+	}
+	data, _ := json.Marshal(event)
+	var out map[string]interface{}
+	_ = json.Unmarshal(data, &out)
+	return &out
 }
 
 func toSegment(v *domain.Segment) oapi.BillingSegment {
@@ -75,7 +92,8 @@ func toBucket(v *domain.Bucket) oapi.BillingBucket {
 	return oapi.BillingBucket{
 		Id: v.ID, UserId: v.UserID, Key: v.Key, Kind: oapi.BillingQuotaBucketKind(v.Kind), SourceType: oapi.BillingSourceType(v.SourceType),
 		SourceId: v.SourceID, PeriodStart: v.PeriodStart, Granted: v.Granted, Remaining: v.Remaining, StartsAt: v.StartsAt,
-		ExpiresAt: v.ExpiresAt, FrozenAt: v.FrozenAt, RevokedAt: v.RevokedAt, RevokedBy: nonEmpty(v.RevokedBy), RevokeReason: nonEmpty(v.RevokeReason), CreatedAt: v.CreatedAt,
+		ExpiresAt: v.ExpiresAt, FrozenAt: v.FrozenAt, RevokedAt: v.RevokedAt, RevokedBy: nonEmpty(v.RevokedBy),
+		RevokeReason: nonEmpty(v.RevokeReason), RefundId: nonEmpty(v.RefundID), CreatedAt: v.CreatedAt,
 	}
 }
 

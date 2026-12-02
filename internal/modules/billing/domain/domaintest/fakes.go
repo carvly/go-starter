@@ -41,6 +41,8 @@ type Store struct {
 	allocations   []domain.Allocation
 	debts         map[string]*domain.Debt
 	notifications map[string]*domain.ChannelNotification
+	subscriptions map[string]*domain.Subscription
+	revocations   map[string]*domain.StoreRevocation
 	awards        map[string]*domain.Award
 	redeemBatches map[string]*domain.RedeemBatch
 	redeemCodes   map[string]*domain.RedeemCode
@@ -58,8 +60,8 @@ func NewStore() *Store {
 		meters: map[string]*domain.Meter{}, orders: map[string]*domain.Order{},
 		states: map[string]*domain.EntitlementState{}, allowances: map[string]*domain.Allowance{},
 		buckets: map[string]*domain.Bucket{}, usages: map[string]*domain.Usage{}, debts: map[string]*domain.Debt{},
-		notifications: map[string]*domain.ChannelNotification{},
-		refunds:       map[string]*domain.Refund{}, issues: map[string]*domain.Issue{},
+		notifications: map[string]*domain.ChannelNotification{}, subscriptions: map[string]*domain.Subscription{}, revocations: map[string]*domain.StoreRevocation{},
+		refunds: map[string]*domain.Refund{}, issues: map[string]*domain.Issue{},
 		awards:        map[string]*domain.Award{},
 		redeemBatches: map[string]*domain.RedeemBatch{}, redeemCodes: map[string]*domain.RedeemCode{}, redeemClaims: map[string]bool{},
 		promotions: map[string]*domain.Promotion{}, redemptions: map[string]*domain.Redemption{},
@@ -80,7 +82,7 @@ func clone[T any](v *T) *T { return new(*v) }
 func (f *Store) Deps() domain.Deps {
 	return domain.Deps{
 		Catalog: f, Meters: f, Orders: f, Refunds: f, Issues: f, Awards: f, Redeem: f, Promotions: f,
-		Notifications: f, Reclaims: f, Entitlements: f, Quota: f, UserData: f,
+		Notifications: f, Subscriptions: f, Reclaims: f, Entitlements: f, Quota: f, UserData: f,
 		Users: Users{}, UoW: immediate{}, Now: f.Now,
 	}
 }
@@ -610,6 +612,7 @@ func (f *Store) SaveRefund(_ context.Context, v *domain.Refund) error {
 		return domain.ErrRefundNotFound
 	}
 	cur.Status, cur.ChannelRefundID, cur.Failure, cur.UpdatedAt = v.Status, v.ChannelRefundID, v.Failure, f.now()
+	cur.AmountKnown, cur.RevokesAccess, cur.ObservedAt, cur.ReversedAt = v.AmountKnown, v.RevokesAccess, v.ObservedAt, v.ReversedAt
 	cur.SucceededAt = nil
 	if v.SucceededAt != nil {
 		cur.SucceededAt = clone(v.SucceededAt)
@@ -937,7 +940,7 @@ func (f *Store) SaveAllowance(_ context.Context, v *domain.Allowance) error {
 	if !ok {
 		return domain.ErrAllowanceNotFound
 	}
-	cur.Amount, cur.Issued, cur.NextAt, cur.EndsAt, cur.Suspended, cur.UpdatedAt = v.Amount, v.Issued, v.NextAt, v.EndsAt, v.Suspended, f.now()
+	cur.Amount, cur.Per, cur.AnchorAt, cur.Issued, cur.NextAt, cur.EndsAt, cur.Suspended, cur.UpdatedAt = v.Amount, v.Per, v.AnchorAt, v.Issued, v.NextAt, v.EndsAt, v.Suspended, f.now()
 	return nil
 }
 
@@ -1182,6 +1185,9 @@ func (f *Store) UserIDsAfter(_ context.Context, after string, limit int) ([]stri
 	for _, d := range f.debts {
 		set[d.UserID] = true
 	}
+	for _, sub := range f.subscriptions {
+		set[sub.UserID] = true
+	}
 	out := []string{}
 	for _, id := range slices.Sorted(maps.Keys(set)) {
 		if id > after && len(out) < limit {
@@ -1200,6 +1206,9 @@ func cloneNotification(v *domain.ChannelNotification) *domain.ChannelNotificatio
 	}
 	if v.Notification.Refund != nil {
 		c.Notification.Refund = clone(v.Notification.Refund)
+	}
+	if v.Notification.StoreEvent != nil {
+		c.Notification.StoreEvent = clone(v.Notification.StoreEvent)
 	}
 	return c
 }
@@ -1254,7 +1263,11 @@ func (f *Store) PurgeNotifications(_ context.Context, before time.Time, limit in
 	n := 0
 	for _, id := range slices.Sorted(maps.Keys(f.notifications)) {
 		v := f.notifications[id]
-		if n < limit && v.Status == domain.NotificationDone && v.ProcessedAt.Before(before) {
+		at := v.ProcessedAt
+		if at == nil {
+			at = &v.ReceivedAt
+		}
+		if n < limit && (v.Status == domain.NotificationDone || v.Status == domain.NotificationUnclaimed) && at.Before(before) {
 			delete(f.notifications, id)
 			n++
 		}
@@ -1273,6 +1286,7 @@ type Publisher struct {
 	OrderSyncs           []string
 	Refunds              []string
 	AwardRevokes         []AwardRevokeTask
+	SubscriptionSyncs    []string
 }
 
 type AwardRevokeTask struct {
@@ -1280,6 +1294,13 @@ type AwardRevokeTask struct {
 	BatchID string
 	StaffID string
 	Reason  string
+}
+
+func (p *Publisher) EnqueueSubscriptionSync(_ context.Context, id string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.SubscriptionSyncs = append(p.SubscriptionSyncs, id)
+	return nil
 }
 
 func (p *Publisher) EnqueueRefund(_ context.Context, id string) error {
@@ -1320,13 +1341,20 @@ func (p *Publisher) PublishEntitlementChanged(_ context.Context, e events.Entitl
 	return nil
 }
 
-// Users 是 UserDirectory 的替身：Live 里的用户仍然存在且没有注销。
-type Users struct{ Live map[string]bool }
+// Users 是 UserDirectory 的替身：Live 显式覆盖 DefaultLive；没覆盖时默认不存活。
+type Users struct {
+	Live        map[string]bool
+	DefaultLive bool
+}
 
 func (u Users) LiveUsers(_ context.Context, ids []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, id := range ids {
-		if u.Live[id] {
+		live, ok := u.Live[id]
+		if !ok {
+			live = u.DefaultLive
+		}
+		if live {
 			out[id] = true
 		}
 	}

@@ -188,7 +188,7 @@ http_server_request_duration_seconds{server, method, route, status}
 http_client_request_duration_seconds{peer, operation, status, error_type}
 ```
 
-- `peer` 是外部服务名（`httpclient.Config.Service`，如 `wechat`、`wechatpay`、`alipay`），不叫 `server`、`service`：这两个
+- `peer` 是外部服务名（`httpclient.Config.Service`，如 `wechat`、`wechatpay`、`alipay`、`appstore`），不叫 `server`、`service`：这两个
   名字已经表示我方的端口和进程；`operation` 与 span 名里的操作名相同（如 `query`、`alipay.trade.close`、
   `GET /sns/jscode2session`），同一个服务的不同接口能分开告警；`status` 是 HTTP 状态码，没有应答时为空；`error_type` 与 span
   的 `error.type` 同值（状态码、`timeout`、`canceled`、`transport`、`response_too_large`、`handle` 等），成功时为空。
@@ -199,6 +199,21 @@ http_client_request_duration_seconds{peer, operation, status, error_type}
 - 进程里只有一份（`Infra.HTTPClientMetrics`，注册进 `Infra.Metrics`），经各模块的依赖（user 模块和 billing 渠道
   的 `Deps.HTTPClientMetrics`）传给它们的外部服务客户端；新接外部服务时同样从依赖拿它，不要自己注册；
 - 观测值带 `trace_id` exemplar，规则同 HTTP 指标（`metrics.ObserveWithTrace`）。
+
+### 订阅对齐指标
+
+billing 在 `ApplyStoreState` 的统一出口记录：
+
+```
+billing_subscription_sync_duration_seconds{channel, status, error_type, sandbox}
+billing_subscription_sync_failures
+```
+
+- 直方图测的是**订阅状态入库事务**，不含事务外 Apple HTTP；外部 API 延迟和错误仍看出站 HTTP 指标。`status` 只有
+  `success` / `error`，`error_type` 是成功的空串或 `invalid`、`ownership_conflict`、`product_unmapped`、`unavailable`、
+  `timeout`、`canceled`、`internal`，`sandbox` 区分 Sandbox 与生产；标签不含用户、订阅或交易号。
+- `billing_subscription_sync_failures` 是当前 `sync_error` 非空且未注销的订阅数，抓取时查数据库，不是进程重启会清零的
+  累计计数。多实例都报告同一个数据库的全局值，聚合用 `max`，不要用 `sum`；抓取时数据库不可用会使本次样本无效。
 
 ### 路径一律用路由模板
 

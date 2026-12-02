@@ -97,6 +97,14 @@
   要用的入口在 compose 文件同级的 `.env` 里配上凭据），新增必需配置时同样要在 compose 里补默认值。compose 里
   后台监听 8081（页面和接口都在这个端口，
   只发布到宿主机的 127.0.0.1），`HTTP_ADMIN_ORIGIN` 默认 `http://localhost:8081`；
+- **Apple 自动续费订阅**：`APPLE_IAP_*` 的凭据、应用标识、私钥 / 根证书格式见 `configs/.env.example`，业务规则见
+  `internal/modules/billing/docs/billing.md`。iOS 可设 `BILLING_DEFAULT_CHANNELS=ios=apple`。App Store Connect 的生产和
+  Sandbox Server Notifications V2 都指向 `https://<API 域名>/v1/billing/notify/apple`；通知保留验签后的归一化事实，
+  不存原始 JWS。首次启用按这个顺序：先执行 expand migration → 全量部署 worker 和 api 但保持 Apple 未启用 → 确认旧 worker
+  已退出 → 配置 `APPLE_IAP_*` 并发布 → 配置 App Store 通知，最后再用 TestFlight 做首购、续费、取消、退款与反转验收。
+  这样旧代码可以跑在新表结构上，新任务也不会在凭据就绪前访问 Apple；自签 JWS 测试不能替代真实渠道验收。
+  执行 down migration 前必须停掉新 worker 并排空订阅任务：down 会删除订阅来源的时段、计划和桶，把受影响快照置为立即重算，
+  并关闭待支付 Apple 订单；订单等财务事实保留，但旧结构无法表达的“金额未知”退款会删除，不能拿 0 或虚构金额冒充。
 - 用 Podman 跑 compose 时（`podman compose` 调用 podman-compose）有两处和 Docker 不同：
   `up -d --build` 会重建镜像，但**不替换正在运行的容器**，要加 `--force-recreate`
   （`podman compose -f deploy/docker-compose.yml up -d --build --force-recreate --no-deps api`），否则跑的

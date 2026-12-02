@@ -157,3 +157,14 @@ func Register(g *echo.Group, h *Handler, mw Middlewares) {
   返回 500 而不是 401，拒绝不变，只是不让客户端误以为登录失效；
 - 登录失败对客户端不暴露原因（账号是否存在、第三方的具体错误），细节只进日志；
 - 前台和后台各自模块的具体规则见上面两篇模块文档。
+
+## 注销前的外部订阅复核
+
+本地会话和账号状态不能证明外部订阅已经停止。模块实现的 `user.DeletionGuard` 在注销事务外运行，可以复核外部状态，但不能把
+网络调用放进注销事务。billing 在 `internal/app/adapters_user_billing.go` 登记这项检查：本人付费且仍在自动续费的 Apple
+订阅返回 `billing_active_subscription`，Apple 状态不可确认返回 `billing_subscription_status_unknown`，都阻止注销；本地已取消
+也要向 Apple 复核，家庭共享不阻塞。用户先取消续费并等已付期结束，或处理完阻塞项后再注销。
+
+实际删除由 `DataCleaner` 与订阅入账共用用户锁串行：保留订阅 tombstone 和财务事实，删除权益；迟到通知只补财务记录，不能
+重建权益。通用注销流程见 `internal/modules/user/docs/user.md`，订阅状态与保留窗口见
+`internal/modules/billing/docs/billing.md`。

@@ -18,14 +18,17 @@ type Middlewares struct {
 func Register(g *echo.Group, h *Handler, mw Middlewares) {
 	oapi.RegisterHandlersWithOptions(g, h, oapi.RegisterHandlersOptions{
 		OperationMiddlewares: map[string][]echo.MiddlewareFunc{
-			"getBillingCatalog":       {mw.Auth},
-			"createBillingOrder":      {mw.Auth},
-			"listBillingOrders":       {mw.Auth},
-			"getBillingOrder":         {mw.Auth},
-			"listBillingEntitlements": {mw.Auth},
-			"getBillingQuota":         {mw.Auth},
-			"listBillingUsages":       {mw.Auth},
-			"startBillingTrial":       {mw.Auth},
+			"getBillingCatalog":        {mw.Auth},
+			"createBillingOrder":       {mw.Auth},
+			"listBillingOrders":        {mw.Auth},
+			"getBillingOrder":          {mw.Auth},
+			"submitBillingPurchase":    {mw.Auth},
+			"listBillingSubscriptions": {mw.Auth},
+			"getBillingSubscription":   {mw.Auth},
+			"listBillingEntitlements":  {mw.Auth},
+			"getBillingQuota":          {mw.Auth},
+			"listBillingUsages":        {mw.Auth},
+			"startBillingTrial":        {mw.Auth},
 			// 先按 IP 限流（未登录的爆破也挡住），登录后再按用户限流。
 			"redeemBillingCode": {mw.RedeemByIP, mw.Auth, mw.RedeemByUser},
 		},

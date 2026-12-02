@@ -22,14 +22,16 @@ func NewOrderRepository(handle *dbtx.Handle) *OrderRepository {
 	return &OrderRepository{handle: handle}
 }
 
-const orderColumns = `id, user_id, product_id, product_code, listing_id, kind, channel, channel_app, quantity, list_amount_cents, amount_cents,
+const orderColumns = `id, user_id, product_id, product_code, listing_id, kind, origin, coalesce(subscription_id::text, ''), period_start, period_end,
+	ownership, sandbox, amount_known, channel, channel_app, quantity, list_amount_cents, amount_cents,
 	refunded_cents, currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key, client_platform,
 	client_version, expires_at, paid_at, closed_at, coalesce(promotion_id::text, ''), promotion_code, discount_cents, created_at, updated_at`
 
 func scanOrder(row pgx.CollectableRow) (*domain.Order, error) {
 	var v domain.Order
 	var payload []byte
-	if err := row.Scan(&v.ID, &v.UserID, &v.ProductID, &v.ProductCode, &v.ListingID, &v.Kind, &v.Channel, &v.ChannelApp, &v.Quantity,
+	if err := row.Scan(&v.ID, &v.UserID, &v.ProductID, &v.ProductCode, &v.ListingID, &v.Kind, &v.Origin, &v.SubscriptionID,
+		&v.PeriodStart, &v.PeriodEnd, &v.Ownership, &v.Sandbox, &v.AmountKnown, &v.Channel, &v.ChannelApp, &v.Quantity,
 		&v.ListAmountCents, &v.AmountCents, &v.RefundedCents, &v.Currency, &v.Status, &v.ChannelTxnID, &v.PaymentScene, &payload, &v.ClientPayloadExpiresAt, &v.IdempotencyKey,
 		&v.ClientPlatform, &v.ClientVersion, &v.ExpiresAt, &v.PaidAt, &v.ClosedAt, &v.PromotionID, &v.PromotionCode, &v.DiscountCents,
 		&v.CreatedAt, &v.UpdatedAt); err != nil {
@@ -55,14 +57,15 @@ func (r *OrderRepository) Create(ctx context.Context, v *domain.Order) error {
 		INSERT INTO orders (id, user_id, product_id, product_code, listing_id, channel, channel_app, quantity, list_amount_cents,
 			amount_cents, currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key,
 			client_platform, client_version, expires_at, paid_at, closed_at, kind, refunded_cents, promotion_id, promotion_code, discount_cents,
-			created_at, updated_at)
+			origin, subscription_id, period_start, period_end, ownership, sandbox, amount_known, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
-			NULLIF($25, '')::uuid, $26, $27, now(), now())
+			NULLIF($25, '')::uuid, $26, $27, $28, NULLIF($29, '')::uuid, $30, $31, $32, $33, $34, now(), now())
 		RETURNING created_at, updated_at`,
 		v.ID, v.UserID, v.ProductID, v.ProductCode, v.ListingID, v.Channel, v.ChannelApp, v.Quantity, v.ListAmountCents,
 		v.AmountCents, v.Currency, v.Status, v.ChannelTxnID, v.PaymentScene, payload, v.ClientPayloadExpiresAt, v.IdempotencyKey,
 		v.ClientPlatform, v.ClientVersion,
 		v.ExpiresAt, v.PaidAt, v.ClosedAt, v.Kind, v.RefundedCents, v.PromotionID, v.PromotionCode, v.DiscountCents,
+		v.Origin, v.SubscriptionID, v.PeriodStart, v.PeriodEnd, v.Ownership, v.Sandbox, v.AmountKnown,
 	).Scan(&v.CreatedAt, &v.UpdatedAt)
 	switch platformpg.UniqueViolation(err) {
 	case "uk_orders_user_id_idempotency_key":
@@ -100,6 +103,49 @@ func (r *OrderRepository) Lock(ctx context.Context, id string) (*domain.Order, e
 		return nil, err
 	}
 	return r.one(ctx, `SELECT `+orderColumns+` FROM orders WHERE id = $1 FOR UPDATE`, id)
+}
+
+func (r *OrderRepository) OrderByChannelTxn(ctx context.Context, channel, txnID string) (*domain.Order, error) {
+	return r.one(ctx, `SELECT `+orderColumns+` FROM orders WHERE channel = $1 AND channel_txn_id = $2`, channel, txnID)
+}
+
+func (r *OrderRepository) LockByChannelTxn(ctx context.Context, channel, txnID string) (*domain.Order, error) {
+	if err := requireTx(ctx, r.handle); err != nil {
+		return nil, err
+	}
+	return r.one(ctx, `SELECT `+orderColumns+` FROM orders WHERE channel = $1 AND channel_txn_id = $2 FOR UPDATE`, channel, txnID)
+}
+
+func (r *OrderRepository) SaveStoreOrder(ctx context.Context, v *domain.Order) error {
+	_, err := r.handle.Resolve(ctx).Exec(ctx, `
+		UPDATE orders SET product_id = $2, product_code = $3, listing_id = $4, kind = $5, channel_app = $6,
+			list_amount_cents = $7, amount_cents = $8, currency = $9, status = $10, channel_txn_id = $11,
+			paid_at = $12, subscription_id = NULLIF($13, '')::uuid, period_start = $14, period_end = $15,
+			origin = $16, ownership = $17, sandbox = $18, amount_known = $19,
+			created_at = CASE WHEN $16 = 'channel' THEN $20 ELSE created_at END, updated_at = now()
+		WHERE id = $1`, v.ID, v.ProductID, v.ProductCode, v.ListingID, v.Kind, v.ChannelApp, v.ListAmountCents,
+		v.AmountCents, v.Currency, v.Status, v.ChannelTxnID, v.PaidAt, v.SubscriptionID, v.PeriodStart, v.PeriodEnd,
+		v.Origin, v.Ownership, v.Sandbox, v.AmountKnown, v.CreatedAt)
+	if platformpg.UniqueViolation(err) == "uk_orders_channel_txn_id" {
+		return domain.ErrChannelTxnTaken
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: save store order: %w", err)
+	}
+	return nil
+}
+
+func (r *OrderRepository) OrdersBySubscription(ctx context.Context, subscriptionID string) ([]*domain.Order, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+orderColumns+` FROM orders
+		WHERE subscription_id = $1 ORDER BY coalesce(period_start, paid_at, created_at), id`, subscriptionID)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list subscription orders: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, scanOrder)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list subscription orders: %w", err)
+	}
+	return items, nil
 }
 
 func (r *OrderRepository) GetByIdempotencyKey(ctx context.Context, userID, key string) (*domain.Order, error) {

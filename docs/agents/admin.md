@@ -259,7 +259,8 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | `/audit-logs` | superadmin | 操作日志，按员工和日期筛选 |
 | `/users`、`/users/$id` | user:read | 前台用户（生成器生成，见 [generator.md](generator.md) 的"后台页面"）：按昵称搜索、按状态和注册日期筛选；详情里停用（user:disable，同时吊销对方的全部会话）、启用（user:enable）；详情里还有生成后手写加的登录方式列表、登录会话列表（user:read）和踢下线（user:kick，吊销指定会话） |
 | `/settings` | 登录 | 个人设置：修改密码、登录设备，从用户菜单进入。登录设备是最近 50 次登录的历史，含已退出、已过期的（不认识的登录即使已失效也值得看到）；状态用接口返回的 `status`（空闲超时只有服务端知道），设备名由 `src/lib/user-agent.ts` 从 User-Agent 换算，只用于展示 |
-| `/billing/orders`、`/billing/orders/$id` | billing_order:read | 订单筛选、发放 / 退款 / 升级 / 通知 / 待处理 / 收回详情；`billing_order:operate` 同步，`billing_refund:write` 退款 |
+| `/billing/orders`、`/billing/orders/$id` | billing_order:read | 订单筛选、发放 / 退款 / 升级 / 通知 / 待处理 / 收回详情；`billing_order:operate` 同步，`billing_refund:write` 退款（Apple 不提供商户退款按钮） |
+| `/billing/subscriptions`、`/billing/subscriptions/$id` | billing_subscription:read | 订阅筛选、订单 / 家庭共享撤销 / 通知 / 相关待处理 / 权益与收回详情；`billing_order:operate` 入队同步 |
 | `/billing/refunds`、`/billing/refunds/$id` | billing_refund:read | 退款列表、渠道结果同步和逐笔收回记录 |
 | `/billing/issues` | billing_issue:read | 待处理筛选、卡住通知入口；`billing_issue:write` 处理 |
 | `/billing/users`、`/billing/users/$id` | billing_quota:read | 按用户 ID 查看全部权益、额度、用量、授予和收回；`billing_grant:write` 发放 / 收回，`billing_quota:write` 回收桶 |

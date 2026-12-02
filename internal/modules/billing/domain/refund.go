@@ -15,20 +15,23 @@ const (
 	// RefundAbnormal 是渠道退款异常（如微信支付退到已注销的银行卡），要在渠道的商户平台人工处理；仍占用金额，处理后渠道
 	// 可能把它改为成功，所以定时对齐照常查询。
 	RefundAbnormal RefundStatus = "abnormal"
+	// RefundReversed 是渠道退款已反转，不再占用可退余额。
+	RefundReversed RefundStatus = "reversed"
 )
 
 // open 报告退款还会不会变化：pending、abnormal 由定时任务继续向渠道对齐。
 func (s RefundStatus) open() bool { return s == RefundPending || s == RefundAbnormal }
 
 // reserves 报告退款是否占用订单的可退余额。
-func (s RefundStatus) reserves() bool { return s != RefundFailed }
+func (s RefundStatus) reserves() bool { return s != RefundFailed && s != RefundReversed }
 
 // RefundInitiator 是谁发起的退款。
 type RefundInitiator string
 
 const (
-	RefundByStaff  RefundInitiator = "staff"
-	RefundBySystem RefundInitiator = "system"
+	RefundByStaff   RefundInitiator = "staff"
+	RefundBySystem  RefundInitiator = "system"
+	RefundByChannel RefundInitiator = "channel"
 )
 
 // Refund 是一笔退款。防重复退款靠三层：发起时锁订单、按 (订单, Idempotency-Key) 去重并预留金额（未失败的退款合计不超过
@@ -53,10 +56,14 @@ type Refund struct {
 	// ChannelRefundID 是渠道的退款单号，受理后写入。
 	ChannelRefundID string
 	// Failure 是 failed、abnormal 的原因，给人看。
-	Failure     string
-	SucceededAt *time.Time
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	Failure       string
+	AmountKnown   bool
+	RevokesAccess bool
+	ObservedAt    *time.Time
+	ReversedAt    *time.Time
+	SucceededAt   *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // Number 是发给渠道的商户退款单号。
@@ -81,7 +88,12 @@ const (
 	IssueRefundBlocked  IssueKind = "refund_blocked"
 	IssueRefundAbnormal IssueKind = "refund_abnormal"
 	// IssueRefundUnavailable 是要自动退款，但订单的渠道不能退款或已停用。
-	IssueRefundUnavailable IssueKind = "refund_unavailable"
+	IssueRefundUnavailable      IssueKind = "refund_unavailable"
+	IssueDuplicateSubscription  IssueKind = "duplicate_subscription"
+	IssueStoreProductUnmapped   IssueKind = "store_product_unmapped"
+	IssueOwnershipConflict      IssueKind = "ownership_conflict"
+	IssueSubscriptionSyncFailed IssueKind = "subscription_sync_failed"
+	IssueDeletedUserTransaction IssueKind = "deleted_user_transaction"
 )
 
 // IssueStatus 是待处理记录的状态。

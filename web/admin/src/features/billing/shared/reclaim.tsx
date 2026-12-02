@@ -13,6 +13,9 @@ const kindLabels: Record<string, string> = {
   allowance_deleted: "计划删除",
   bucket_reduced: "桶剩余扣减",
   bucket_revoked: "桶剩余作废",
+  bucket_restored: "桶剩余恢复",
+  allowance_restored: "计划恢复",
+  segment_restored: "时段恢复",
 };
 
 export function ReclaimLogs({ logs, title = "收回记录" }: { logs: ReclaimLog[]; title?: string }) {

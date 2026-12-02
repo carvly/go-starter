@@ -22,10 +22,18 @@ type Order struct {
 	ProductID   string
 	ProductCode string
 	ListingID   string
-	// Kind 是购买或升级补差价。
+	// Kind 是购买、月卡升级补差价或订阅续费。
 	Kind       OrderKind
 	Channel    string
 	ChannelApp string
+	Origin     OrderOrigin
+	// SubscriptionID、PeriodStart、PeriodEnd 只对商店订阅交易有值。
+	SubscriptionID string
+	PeriodStart    *time.Time
+	PeriodEnd      *time.Time
+	Ownership      Ownership
+	Sandbox        bool
+	AmountKnown    bool
 	// Quantity 是件数：加油包、充值可以多件；月卡是几个计费周期。
 	Quantity int64
 	// ListAmountCents 是原价 × 件数；AmountCents 是下单金额（我方定价时由服务端算出）= 原价 × 件数 − DiscountCents。

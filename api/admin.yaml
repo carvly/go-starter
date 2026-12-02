@@ -1204,6 +1204,64 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /billing/subscriptions:
+    get:
+      operationId: listBillingSubscriptions
+      tags: [billing]
+      summary: 订阅：列表
+      x-permission: billing_subscription:read
+      parameters:
+        - { name: user_id, in: query, schema: { type: string, format: uuid } }
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/BillingSubscriptionStatus" } }
+        - { name: channel, in: query, schema: { type: string } }
+        - { name: auto_renew, in: query, schema: { type: boolean } }
+        - { name: expires_at_from, in: query, schema: { type: string, format: date-time } }
+        - { name: expires_at_to, in: query, schema: { type: string, format: date-time } }
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Size"
+      responses:
+        "200":
+          description: 订阅页
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingSubscriptionPage" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /billing/subscriptions/{id}:
+    get:
+      operationId: getBillingSubscription
+      tags: [billing]
+      summary: 订阅：详情
+      x-permission: billing_subscription:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 订阅及关联订单、通知、待处理、权益和收回记录
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingSubscriptionDetail" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /billing/subscriptions/{id}/sync:
+    post:
+      operationId: syncBillingSubscription
+      tags: [billing]
+      summary: 订阅：入队同步
+      description: 只入队，不在后台请求里调用 Apple。
+      x-permission: billing_order:operate
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "202": { description: 已入队 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /billing/issues:
     get:
       operationId: listBillingIssues
@@ -2799,6 +2857,56 @@ components:
               items: { $ref: "#/components/schemas/BillingRate" }
 
 
+    BillingSubscriptionStatus:
+      type: string
+      enum: [active, grace, on_hold, expired, revoked]
+      x-enum-labels: { active: 有效, grace: 宽限期, on_hold: 账单重试, expired: 已到期, revoked: 已撤销 }
+
+    BillingOwnership:
+      type: string
+      enum: [purchased, family_shared]
+      x-enum-labels: { purchased: 本人购买, family_shared: 家庭共享 }
+
+    BillingSubscription:
+      type: object
+      required: [id, user_id, product_id, product_code, tier_group, channel, channel_app, channel_ref, channel_group, status, auto_renew, ownership, sandbox, current_transaction_id, current_period_start, current_period_end, observed_at, sync_error, created_at, updated_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        product_id: { title: 商品 ID, type: string, format: uuid, x-go-type: string }
+        product_code: { title: 商品编码, type: string }
+        tier_group: { title: 档位组, type: string }
+        channel: { title: 渠道, type: string }
+        channel_app: { title: 渠道应用, type: string }
+        channel_ref: { title: 原交易号, type: string }
+        channel_group: { title: 渠道订阅组, type: string }
+        status: { title: 状态, $ref: "#/components/schemas/BillingSubscriptionStatus" }
+        auto_renew: { title: 自动续费, type: boolean }
+        ownership: { title: 归属方式, $ref: "#/components/schemas/BillingOwnership" }
+        sandbox: { title: Sandbox, type: boolean }
+        current_transaction_id: { title: 当前交易号, type: string }
+        current_period_start: { title: 当前周期开始, type: string, format: date-time }
+        current_period_end: { title: 当前周期结束, type: string, format: date-time }
+        grace_until: { title: 宽限期截止, type: string, format: date-time }
+        pending_product_id: { title: 下期商品 ID, type: string, format: uuid, x-go-type: string }
+        pending_product_code: { title: 下期商品编码, type: string }
+        observed_at: { title: 渠道观察时间, type: string, format: date-time }
+        channel_revoked_at: { title: 渠道撤销时间, type: string, format: date-time }
+        next_sync_at: { title: 下次同步时间, type: string, format: date-time }
+        synced_at: { title: 最近同步时间, type: string, format: date-time }
+        sync_error: { title: 同步错误, type: string, x-field: text }
+        ended_at: { title: 结束时间, type: string, format: date-time }
+        created_at: { title: 创建时间, type: string, format: date-time }
+        updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingSubscriptionPage:
+      allOf:
+        - $ref: "#/components/schemas/PageTotal"
+        - type: object
+          required: [items]
+          properties:
+            items: { title: 订阅, type: array, items: { $ref: "#/components/schemas/BillingSubscription" } }
+
     BillingOrderStatus:
       type: string
       enum: [pending, paid, closed]
@@ -2806,12 +2914,17 @@ components:
 
     BillingOrderKind:
       type: string
-      enum: [purchase, upgrade]
-      x-enum-labels: { purchase: 购买, upgrade: 升级 }
+      enum: [purchase, upgrade, renewal]
+      x-enum-labels: { purchase: 购买, upgrade: 升级, renewal: 续费 }
+
+    BillingOrderOrigin:
+      type: string
+      enum: [client, channel]
+      x-enum-labels: { client: 客户端, channel: 渠道补录 }
 
     BillingOrder:
       type: object
-      required: [id, number, user_id, product_id, product_code, listing_id, kind, channel, channel_app, quantity, list_amount_cents, amount_cents, discount_cents, refunded_cents, currency, status, channel_txn_id, payment_scene, client_platform, client_version, expires_at, created_at, updated_at]
+      required: [id, number, user_id, product_id, product_code, listing_id, kind, channel, channel_app, quantity, list_amount_cents, amount_cents, discount_cents, refunded_cents, currency, status, channel_txn_id, payment_scene, origin, ownership, sandbox, amount_known, client_platform, client_version, expires_at, created_at, updated_at]
       properties:
         id: { title: ID, type: string, format: uuid, x-go-type: string }
         number: { title: 订单号, type: string }
@@ -2833,6 +2946,13 @@ components:
         status: { title: 状态, $ref: "#/components/schemas/BillingOrderStatus" }
         channel_txn_id: { title: 渠道交易号, type: string }
         payment_scene: { title: 支付场景, type: string }
+        origin: { title: 来源, $ref: "#/components/schemas/BillingOrderOrigin" }
+        subscription_id: { title: 订阅 ID, type: string, format: uuid, x-go-type: string }
+        period_start: { title: 计费周期开始, type: string, format: date-time }
+        period_end: { title: 计费周期结束, type: string, format: date-time }
+        ownership: { title: 归属方式, $ref: "#/components/schemas/BillingOwnership" }
+        sandbox: { title: Sandbox, type: boolean }
+        amount_known: { title: 金额已知, type: boolean }
         client_platform: { title: 客户端平台, type: string }
         client_version: { title: 客户端版本, type: string }
         expires_at: { title: 支付截止时间, type: string, format: date-time }
@@ -2920,21 +3040,22 @@ components:
         revoked_at: { title: 收回时间, type: string, format: date-time }
         revoked_by: { title: 回收员工 ID, type: string, format: uuid, x-go-type: string }
         revoke_reason: { title: 回收原因, type: string }
+        refund_id: { title: 关联退款 ID, type: string, format: uuid, x-go-type: string }
         created_at: { title: 创建时间, type: string, format: date-time }
 
     BillingRefundStatus:
       type: string
-      enum: [pending, succeeded, failed, abnormal]
-      x-enum-labels: { pending: 处理中, succeeded: 已退款, failed: 已失败, abnormal: 异常 }
+      enum: [pending, succeeded, failed, abnormal, reversed]
+      x-enum-labels: { pending: 处理中, succeeded: 已退款, failed: 已失败, abnormal: 异常, reversed: 已反转 }
 
     BillingRefundInitiator:
       type: string
-      enum: [staff, system]
-      x-enum-labels: { staff: 员工, system: 系统 }
+      enum: [staff, system, channel]
+      x-enum-labels: { staff: 员工, system: 系统, channel: 渠道 }
 
     BillingRefund:
       type: object
-      required: [id, number, order_id, user_id, channel, amount_cents, currency, status, initiator, reason, note, channel_refund_id, failure, created_at, updated_at]
+      required: [id, number, order_id, user_id, channel, amount_cents, currency, status, initiator, reason, note, channel_refund_id, failure, amount_known, revokes_access, created_at, updated_at]
       properties:
         id: { title: ID, type: string, format: uuid, x-go-type: string }
         number: { title: 退款单号, type: string }
@@ -2950,6 +3071,10 @@ components:
         note: { title: 内部说明, type: string, x-field: text }
         channel_refund_id: { title: 渠道退款单号, type: string }
         failure: { title: 失败或异常原因, type: string }
+        amount_known: { title: 金额已知, type: boolean }
+        revokes_access: { title: 撤销访问, type: boolean }
+        observed_at: { title: 渠道观察时间, type: string, format: date-time }
+        reversed_at: { title: 退款反转时间, type: string, format: date-time }
         succeeded_at: { title: 退款成功时间, type: string, format: date-time }
         created_at: { title: 创建时间, type: string, format: date-time }
         updated_at: { title: 更新时间, type: string, format: date-time }
@@ -2987,7 +3112,7 @@ components:
 
     BillingIssueKind:
       type: string
-      enum: [notification_failed, payment_mismatch, duplicate_payment, ineligible_payment, upgrade_invalid, refund_failed, refund_blocked, refund_abnormal, refund_unavailable]
+      enum: [notification_failed, payment_mismatch, duplicate_payment, ineligible_payment, upgrade_invalid, refund_failed, refund_blocked, refund_abnormal, refund_unavailable, duplicate_subscription, store_product_unmapped, ownership_conflict, subscription_sync_failed, deleted_user_transaction]
       x-enum-labels:
         notification_failed: 通知处理失败
         payment_mismatch: 支付信息不符
@@ -2998,6 +3123,11 @@ components:
         refund_blocked: 退款暂时受阻
         refund_abnormal: 退款异常
         refund_unavailable: 渠道不能退款
+        duplicate_subscription: 重复订阅
+        store_product_unmapped: 商店商品未映射
+        ownership_conflict: 交易归属冲突
+        subscription_sync_failed: 订阅同步失败
+        deleted_user_transaction: 已注销用户的新交易
 
     BillingIssueStatus:
       type: string
@@ -3043,8 +3173,8 @@ components:
 
     BillingNotificationStatus:
       type: string
-      enum: [pending, done, failed]
-      x-enum-labels: { pending: 待处理, done: 已完成, failed: 已失败 }
+      enum: [pending, done, failed, unclaimed]
+      x-enum-labels: { pending: 待处理, done: 已完成, failed: 已失败, unclaimed: 待认领 }
 
     BillingPaymentResult:
       type: object
@@ -3072,7 +3202,7 @@ components:
 
     BillingNotification:
       type: object
-      required: [id, channel, notification_id, order_number, refund_number, status, error, received_at]
+      required: [id, channel, notification_id, order_number, refund_number, status, error, notification_type, transaction_id, original_transaction_id, received_at]
       properties:
         id: { title: ID, type: string, format: uuid, x-go-type: string }
         channel: { title: 渠道, type: string }
@@ -3083,6 +3213,10 @@ components:
         refund: { title: 退款结果, $ref: "#/components/schemas/BillingChannelRefund" }
         status: { title: 状态, $ref: "#/components/schemas/BillingNotificationStatus" }
         error: { title: 错误, type: string, x-field: text }
+        notification_type: { title: 通知类型, type: string }
+        transaction_id: { title: 交易号, type: string }
+        original_transaction_id: { title: 原交易号, type: string }
+        store_event: { title: 商店事件, type: object, additionalProperties: true }
         received_at: { title: 接收时间, type: string, format: date-time }
         processed_at: { title: 处理时间, type: string, format: date-time }
 
@@ -3158,6 +3292,33 @@ components:
       properties:
         refund: { title: 退款, $ref: "#/components/schemas/BillingRefund" }
         reclaim_logs: { title: 收回记录, type: array, items: { $ref: "#/components/schemas/BillingReclaimLog" } }
+    BillingStoreRevocation:
+      type: object
+      required: [id, order_id, user_id, channel, transaction_id, observed_at, revoked_at, created_at, updated_at]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        order_id: { title: 订单 ID, type: string, format: uuid, x-go-type: string }
+        user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
+        channel: { title: 渠道, type: string }
+        transaction_id: { title: 交易号, type: string }
+        observed_at: { title: 渠道观察时间, type: string, format: date-time }
+        revoked_at: { title: 撤销生效时间, type: string, format: date-time }
+        created_at: { title: 创建时间, type: string, format: date-time }
+        updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingSubscriptionDetail:
+      type: object
+      required: [subscription, orders, revocations, notifications, issues, segments, allowances, buckets, reclaim_logs]
+      properties:
+        subscription: { title: 订阅, $ref: "#/components/schemas/BillingSubscription" }
+        orders: { title: 关联订单, type: array, items: { $ref: "#/components/schemas/BillingOrder" } }
+        revocations: { title: 家庭共享撤销, type: array, items: { $ref: "#/components/schemas/BillingStoreRevocation" } }
+        notifications: { title: 渠道通知, type: array, items: { $ref: "#/components/schemas/BillingNotification" } }
+        issues: { title: 待处理, type: array, items: { $ref: "#/components/schemas/BillingIssue" } }
+        segments: { title: 权益时段, type: array, items: { $ref: "#/components/schemas/BillingSegment" } }
+        allowances: { title: 发放计划, type: array, items: { $ref: "#/components/schemas/BillingAllowance" } }
+        buckets: { title: 额度桶, type: array, items: { $ref: "#/components/schemas/BillingBucket" } }
+        reclaim_logs: { title: 收回与恢复记录, type: array, items: { $ref: "#/components/schemas/BillingReclaimLog" } }
 
 
     BillingUserEntitlements:

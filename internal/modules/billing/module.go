@@ -8,6 +8,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 	echoMiddleware "github.com/labstack/echo/v5/middleware"
+	"github.com/prometheus/client_golang/prometheus"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/riverqueue/river"
 
@@ -29,6 +30,8 @@ type Deps struct {
 	Config Config
 	Queue  *queue.Inserter
 	Logger *slog.Logger
+	// Metrics 是进程的 Registry，订阅对齐指标注册进去；为 nil 时不输出。
+	Metrics *prometheus.Registry
 	// Auth 是前台的登录检查。
 	Auth echo.MiddlewareFunc
 	// Users 判断用户是否仍然存在且没有注销，每日清扫用；由组合根用 user 模块适配。
@@ -56,6 +59,13 @@ func New(d Deps) *Module {
 		panic("billing: BILLING_TIMEZONE passed LoadConfig but does not load: " + err.Error())
 	}
 	deps := postgres.Deps(d.DB)
+	subscriptions := postgres.NewSubscriptionRepository(d.DB)
+	deps.Subscriptions = subscriptions
+	metrics, err := newSubscriptionMetrics(d.Metrics, subscriptions.SyncFailureCount)
+	if err != nil {
+		panic("billing: register metrics: " + err.Error())
+	}
+	deps.Metrics = metrics
 	deps.Users, deps.Publisher, deps.Logger = d.Users, publisher{q: d.Queue}, d.Logger
 	deps.Channels = channel.Registry(d.Config.channels, d.Channels)
 	deps.Config = domain.Config{
@@ -111,6 +121,8 @@ func (m *Module) RegisterJobs(workers *queue.Workers) {
 	queue.AddWorker(workers, jobs.NewRefundWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewAwardRevokeWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewRefundSweepWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewSubscriptionSyncWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewSubscriptionSweepWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewAllowanceWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewEntitlementSweepWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewCleanupWorker(m.Service))
@@ -123,6 +135,7 @@ func (m *Module) PeriodicJobs() []queue.Periodic {
 	return []queue.Periodic{
 		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.OrderSweepArgs{}},
 		{Schedule: river.PeriodicInterval(5 * time.Minute), Args: jobs.RefundSweepArgs{}},
+		{Schedule: river.PeriodicInterval(10 * time.Minute), Args: jobs.SubscriptionSweepArgs{}},
 		{Schedule: river.PeriodicInterval(10 * time.Minute), Args: jobs.AllowanceArgs{}, Opts: &river.PeriodicJobOpts{RunOnStart: true}},
 		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.EntitlementSweepArgs{}},
 		{Schedule: river.PeriodicInterval(24 * time.Hour), Args: jobs.CleanupArgs{}, Opts: &river.PeriodicJobOpts{RunOnStart: true}},

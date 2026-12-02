@@ -75,6 +75,9 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 	if offer.Ineligible != nil {
 		return nil, offer.Ineligible
 	}
+	if offer.Store != nil {
+		return s.createStoreOrder(ctx, userID, offer.Store, listing, product, in, now)
+	}
 	price, ok := listing.Price(in.Currency)
 	if !ok {
 		return nil, ErrCurrencyUnavailable
@@ -115,6 +118,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 		Channel: listing.Channel, ChannelApp: cmp.Or(app, listing.ChannelApp), Quantity: in.Quantity,
 		ListAmountCents: listAmount, AmountCents: amount, DiscountCents: discount, PromotionCode: code, Currency: price.Currency,
 		Status: OrderPending, PaymentScene: scene, IdempotencyKey: in.IdempotencyKey,
+		Origin: OrderOriginClient, Ownership: OwnershipPurchased, AmountKnown: true,
 		ClientPlatform: in.Client.Platform, ClientVersion: in.Client.Version,
 		ExpiresAt: now.Add(s.cfg.OrderTTL),
 	}
@@ -160,6 +164,11 @@ func (s *Service) replay(ctx context.Context, o *Order, in CreateOrderInput) (*O
 	if o.ListingID != in.ListingID || o.Quantity != in.Quantity || in.Currency != "" && o.Currency != in.Currency ||
 		normalizePromotionCode(in.PromotionCode) != o.PromotionCode {
 		return nil, ErrIdempotencyKeyReused
+	}
+	if ch, ok := s.channels.enabledChannel(o.Channel); ok {
+		if store, isStore := ch.(Store); isStore {
+			return s.replayStoreOrder(ctx, o, store, in)
+		}
 	}
 	checkout, err := s.orderCheckout(o)
 	if err != nil {
@@ -345,8 +354,14 @@ func (s *Service) Order(ctx context.Context, userID, id string) (*Order, error) 
 		return nil, ErrOrderNotFound
 	}
 	if o.Status == OrderPending && o.ClientPayload != nil && s.now().Sub(o.CreatedAt) >= orderSyncAfter {
-		if err := s.uow.Run(ctx, func(ctx context.Context) error { return s.publisher.EnqueueOrderSync(ctx, o.ID) }); err != nil {
-			s.log().WarnContext(ctx, "billing: enqueue order sync failed", slog.String("order_id", o.ID), slog.Any("error", err))
+		checkout, err := s.orderCheckout(o)
+		if err != nil {
+			return nil, err
+		}
+		if checkout != nil {
+			if err := s.uow.Run(ctx, func(ctx context.Context) error { return s.publisher.EnqueueOrderSync(ctx, o.ID) }); err != nil {
+				s.log().WarnContext(ctx, "billing: enqueue order sync failed", slog.String("order_id", o.ID), slog.Any("error", err))
+			}
 		}
 	}
 	return s.forClient(o), nil

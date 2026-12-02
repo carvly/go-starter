@@ -100,7 +100,18 @@ func (s *Service) prepareListing(l *Listing, p *Product) error {
 	if !ok {
 		return ErrUnknownChannel
 	}
-	// 能卖这类商品的只有我方发起支付的渠道（checkoutFor），它们只能我方定价，价格只能用渠道能收的币种。
+	if _, ok := ch.(Store); ok {
+		if p.Kind != ProductSubscription {
+			return ErrUnknownChannel
+		}
+		if l.PriceSource != PriceChannel {
+			return invalidListing("商店订阅必须使用渠道定价（channel）")
+		}
+		if l.ExternalRef["productId"] == "" || l.ChannelApp == "" {
+			return invalidListing("商店订阅必须填写渠道应用和 productId")
+		}
+		return l.validate()
+	}
 	checkout, ok := checkoutFor(ch, p.Kind)
 	if !ok {
 		return ErrUnknownChannel
@@ -211,6 +222,8 @@ type CatalogItem struct {
 	Promotions map[string]map[string]PromotionPrice
 	// TrialAvailable 是用户现在能开通这个商品的免费试用（Service.StartTrial）。
 	TrialAvailable bool
+	// Subscription 是这个商品对应的当前商店订阅，供客户端展示管理入口。
+	Subscription *Subscription
 }
 
 // PromotionPrice 是一个币种下优惠后的单价。
@@ -235,6 +248,22 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 	if err != nil {
 		return nil, err
 	}
+	currentSubscriptions := map[string]*Subscription{}
+	if slices.ContainsFunc(products, func(p *Product) bool { return p.Kind == ProductSubscription }) {
+		subscriptions, err := s.subscriptions.SubscriptionsByUser(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		for _, sub := range subscriptions {
+			if sub.DeletedAt != nil || sub.Status == SubscriptionExpired || sub.Status == SubscriptionRevoked {
+				continue
+			}
+			current := currentSubscriptions[sub.ProductID]
+			if current == nil || sub.ObservedAt.After(current.ObservedAt) {
+				currentSubscriptions[sub.ProductID] = sub
+			}
+		}
+	}
 	held, err := s.holdings(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -257,7 +286,7 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 				continue
 			}
 			if item == nil {
-				item = &CatalogItem{Product: p, Level: o.Level, Relation: o.Relation, Eligible: o.Ineligible == nil}
+				item = &CatalogItem{Product: p, Level: o.Level, Relation: o.Relation, Eligible: o.Ineligible == nil, Subscription: currentSubscriptions[p.ID]}
 			}
 			item.Listings = append(item.Listings, l)
 			for cur, q := range o.Upgrade {

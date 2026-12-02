@@ -23,24 +23,28 @@ func NewRefundRepository(handle *dbtx.Handle) *RefundRepository {
 }
 
 const refundColumns = `id, order_id, user_id, channel, amount_cents, currency, status, initiator, coalesce(staff_id::text, ''), reason, note,
-	idempotency_key, channel_refund_id, failure, succeeded_at, created_at, updated_at`
+	idempotency_key, channel_refund_id, failure, amount_known, revokes_access, observed_at, reversed_at, succeeded_at, created_at, updated_at`
 
 func scanRefund(row pgx.CollectableRow) (*domain.Refund, error) {
 	var v domain.Refund
 	err := row.Scan(&v.ID, &v.OrderID, &v.UserID, &v.Channel, &v.AmountCents, &v.Currency, &v.Status, &v.Initiator, &v.StaffID, &v.Reason,
-		&v.Note, &v.IdempotencyKey, &v.ChannelRefundID, &v.Failure, &v.SucceededAt, &v.CreatedAt, &v.UpdatedAt)
+		&v.Note, &v.IdempotencyKey, &v.ChannelRefundID, &v.Failure, &v.AmountKnown, &v.RevokesAccess, &v.ObservedAt, &v.ReversedAt,
+		&v.SucceededAt, &v.CreatedAt, &v.UpdatedAt)
 	return &v, err
 }
 
 func (r *RefundRepository) CreateRefund(ctx context.Context, v *domain.Refund) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
 		INSERT INTO refunds (id, order_id, user_id, channel, amount_cents, currency, status, initiator, staff_id, reason, note, idempotency_key,
-			channel_refund_id, failure, succeeded_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11, $12, $13, $14, $15, now(), now())
+			channel_refund_id, failure, amount_known, revokes_access, observed_at, reversed_at, succeeded_at, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, now(), now())
 		RETURNING created_at, updated_at`,
 		v.ID, v.OrderID, v.UserID, v.Channel, v.AmountCents, v.Currency, v.Status, v.Initiator, v.StaffID, v.Reason, v.Note, v.IdempotencyKey,
-		v.ChannelRefundID, v.Failure, v.SucceededAt).Scan(&v.CreatedAt, &v.UpdatedAt)
+		v.ChannelRefundID, v.Failure, v.AmountKnown, v.RevokesAccess, v.ObservedAt, v.ReversedAt, v.SucceededAt).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if platformpg.UniqueViolation(err) == "uk_refunds_order_id_idempotency_key" {
+		return domain.ErrRefundKeyTaken
+	}
+	if platformpg.UniqueViolation(err) == "uk_refunds_channel_refund_id" {
 		return domain.ErrRefundKeyTaken
 	}
 	if err != nil {
@@ -93,8 +97,10 @@ func (r *RefundRepository) RefundsByOrder(ctx context.Context, orderID string) (
 
 func (r *RefundRepository) SaveRefund(ctx context.Context, v *domain.Refund) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		UPDATE refunds SET status = $2, channel_refund_id = $3, failure = $4, succeeded_at = $5, updated_at = now()
-		WHERE id = $1 RETURNING updated_at`, v.ID, v.Status, v.ChannelRefundID, v.Failure, v.SucceededAt).Scan(&v.UpdatedAt)
+		UPDATE refunds SET status = $2, channel_refund_id = $3, failure = $4, amount_known = $5, revokes_access = $6,
+			observed_at = $7, reversed_at = $8, succeeded_at = $9, updated_at = now()
+		WHERE id = $1 RETURNING updated_at`, v.ID, v.Status, v.ChannelRefundID, v.Failure, v.AmountKnown, v.RevokesAccess,
+		v.ObservedAt, v.ReversedAt, v.SucceededAt).Scan(&v.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ErrRefundNotFound
 	}
@@ -102,6 +108,15 @@ func (r *RefundRepository) SaveRefund(ctx context.Context, v *domain.Refund) err
 		return fmt.Errorf("postgres: save refund: %w", err)
 	}
 	return nil
+}
+
+func (r *RefundRepository) ReverseRefund(ctx context.Context, v *domain.Refund) (bool, error) {
+	tag, err := r.handle.Resolve(ctx).Exec(ctx, `UPDATE refunds SET status = $2, reversed_at = $3, observed_at = $4, updated_at = now()
+		WHERE id = $1 AND status = $5`, v.ID, domain.RefundReversed, v.ReversedAt, v.ObservedAt, domain.RefundSucceeded)
+	if err != nil {
+		return false, fmt.Errorf("postgres: reverse refund: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func (r *RefundRepository) DueRefunds(ctx context.Context, before time.Time, limit int) ([]string, error) {

@@ -27,7 +27,7 @@ type Modules struct {
 func buildModules(in *Infra, configs moduleConfigs) *Modules {
 	staffM := staff.New(staff.Deps{DB: in.DBTx, Config: configs.Staff, Argon2: in.Config.Argon2, Operations: adminOperations(), Logger: in.Logger})
 	userM := user.New(user.Deps{DB: in.DBTx, Config: configs.User, Queue: in.Queue, Redis: in.Redis, Logger: in.Logger, AssertionVerifier: in.AssertionVerifier, Metrics: in.Metrics, HTTPClientMetrics: in.HTTPClientMetrics})
-	billingM := billing.New(billing.Deps{DB: in.DBTx, Config: configs.Billing, Queue: in.Queue, Logger: in.Logger, Auth: userM.Middleware(), Users: billingUsers{userM.Service}, Channels: billing.ChannelDeps{WeChatOpenIDs: billingUsers{userM.Service}, HTTPClientMetrics: in.HTTPClientMetrics}, Redis: in.Redis})
+	billingM := billing.New(billing.Deps{DB: in.DBTx, Config: configs.Billing, Queue: in.Queue, Logger: in.Logger, Metrics: in.Metrics, Auth: userM.Middleware(), Users: billingUsers{userM.Service}, Channels: billing.ChannelDeps{WeChatOpenIDs: billingUsers{userM.Service}, HTTPClientMetrics: in.HTTPClientMetrics}, Redis: in.Redis})
 	userM.AddDataCleaner(billingM.UserDataCleaner())
 	userM.AddDeletionGuard(userBilling{billingM.Service})
 	return &Modules{

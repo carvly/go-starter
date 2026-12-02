@@ -26,6 +26,9 @@ func (s *Service) orderCheckout(o *Order) (Checkout, error) {
 	if !ok {
 		return nil, nil
 	}
+	if _, ok := ch.(Store); ok {
+		return nil, nil
+	}
 	c, ok := ch.(Checkout)
 	if !ok {
 		return nil, fmt.Errorf("billing: order %s is on channel %s, which cannot query payments", o.ID, o.Channel)
@@ -191,6 +194,16 @@ func (s *Service) ReceiveNotification(ctx context.Context, channel string, raw R
 // 同一个事务里提交。渠道、金额不符或重复支付记为 failed 人工处理；找不到订单时返回错误交给队列重试，超过
 // NotificationOrphanTimeout 记为 failed。收件箱里没有这条通知（已清理）时什么也不做。
 func (s *Service) HandleChannelNotification(ctx context.Context, id string) error {
+	n, err := s.notifications.GetNotification(ctx, id)
+	if errors.Is(err, ErrChannelNotificationNotFound) {
+		return nil
+	}
+	if err != nil || n.Status != NotificationPending {
+		return err
+	}
+	if n.Notification.Type != "" || n.Notification.StoreEvent != nil {
+		return s.handleStoreNotification(ctx, n)
+	}
 	return s.uow.Run(ctx, func(ctx context.Context) error {
 		n, err := s.notifications.LockNotification(ctx, id)
 		if errors.Is(err, ErrChannelNotificationNotFound) {

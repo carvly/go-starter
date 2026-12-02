@@ -175,6 +175,11 @@ type Notification struct {
 	// Refund 是通知里（验过签的）退款状态；渠道的通知里没有完整的退款状态时为 nil，处理时向渠道查询。
 	RefundNumber string
 	Refund       *ChannelRefund
+	// StoreEvent 是验签后的商店交易事件；普通支付通知为 nil。
+	StoreEvent            *StoreEvent
+	Type                  string
+	TransactionID         string
+	OriginalTransactionID string
 }
 
 // NotificationAck 是按渠道要求写回的 HTTP 应答。
