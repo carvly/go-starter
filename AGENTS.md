@@ -17,7 +17,7 @@
 | 前台用户与登录（微信等第三方登录、会话、注销、业务怎么扩展用户） | [`internal/modules/user/docs/user.md`](internal/modules/user/docs/user.md) |
 | 后台员工、角色权限、操作日志、应急恢复 | [`internal/modules/staff/docs/staff.md`](internal/modules/staff/docs/staff.md) |
 | 商品、订单、档位与额度，业务模块查额度、上报用量、监听权益变化 | [`internal/modules/billing/docs/billing.md`](internal/modules/billing/docs/billing.md) |
-| 后台前端（`web/admin/`）、改 `api/admin.yaml` 后生成客户端 | [`docs/agents/admin.md`](docs/agents/admin.md) |
+| 后台前端（`web/admin/`）、改 `api/admin.yaml` 后生成客户端、后台页面的文案与交互规范 | [`docs/agents/admin.md`](docs/agents/admin.md) |
 | 改架构图（`docs/diagrams/`），或改了图里画的模块、依赖、进程拓扑 | [`docs/agents/diagrams.md`](docs/agents/diagrams.md) |
 | 日志、指标、tracing、健康检查 | [`docs/agents/observability.md`](docs/agents/observability.md) |
 | 配置、Dockerfile/compose、CI、依赖版本 | [`docs/agents/deploy-ci.md`](docs/agents/deploy-ci.md) |

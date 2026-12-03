@@ -2079,7 +2079,7 @@ type ServerInterface interface {
 	// RevokeBillingBucket 额度桶：回收剩余
 	// (POST /billing/buckets/{id}/revoke)
 	RevokeBillingBucket(ctx *echo.Context, id ID) error
-	// ListBillingChannels 上架项：可选的支付渠道
+	// ListBillingChannels 支付渠道和各自的能力
 	// (GET /billing/channels)
 	ListBillingChannels(ctx *echo.Context) error
 	// GetBillingGrantKeys 计量项：可选的额度 Key 和档位组

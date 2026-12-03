@@ -468,7 +468,8 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 `module.yaml` 的 `web_paths` 一并登记。侧边栏分两组：“订单与售后”是订单、订阅、退款、待处理、用户权益与授予、渠道通知（日常处理与
 排查）；“商品与价格”是商品、优惠、兑换码、用量计费（计量项与费率）（售卖配置）。菜单名“用量计费”指计量项和费率这一块，对象仍叫计量项。
 各列表页标题旁的 ⓘ 和一句话说明写在 `web/admin/src/features/billing/shared/guides.tsx`，商品与上架项的字段说明写在
-`web/admin/src/features/billing/products/help.tsx`；概念与本文一致，但写给运营看，不用开发用语，业务规则变了一并改它们；
+`web/admin/src/features/billing/products/help.tsx`；订单与售后各页共用的显示换算（渠道显示名、权益与额度的来源、收回原因、
+每种待处理的含义和处理办法）在 `shared/display.tsx`，订单、订阅、用户页共用的“档位与功能”“额度”两张表在 `shared/grants.tsx`；概念与本文一致，但写给运营看，不用开发用语，业务规则变了一并改它们；
 商品与价格下的页面和用户权益页的 ⓘ 还带"计费怎么运作"（`BillingFlowGuide`）：商品决定权益，购买、兑换码、授予三种途径发放，
 优惠只在购买时减价，计量项决定用量扣多少额度。
 
@@ -476,7 +477,7 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 |---|---|---|---|
 | 商品、上架项 | `billing_catalog:read` | `billing_catalog:write` | 商品筛选、嵌套权益与试用、价格行、发布和乐观锁编辑；发布后不可改的字段只读；列表带每个商品的上架项数和在售数，已发布却没有在售上架项的标为“用户买不到” |
 | 计量项、费率 | `billing_meter:read` | `billing_meter:write` | 计量项乐观锁编辑；扣哪种额度、档位组从 `GET /admin/v1/billing/grant-keys` 下拉选择；费率按生效时间只追加 |
-| 订单 | `billing_order:read` | `billing_order:operate` | 精确订单号 / 交易号筛选、发放与收回详情、同步入账；同步只入队，不在请求里调渠道；Apple 不提供商户退款按钮 |
+| 订单 | `billing_order:read` | `billing_order:operate` | 精确订单号 / 交易号筛选、发放与收回详情、同步入账；同步只入队，不在请求里调渠道；Apple 不提供商户退款按钮；退款表单显示最多可退金额（实付减去处理中、已退款、异常的退款） |
 | 订阅 | `billing_subscription:read` | `billing_order:operate` | 用户 / 渠道 / 状态 / 续费与到期筛选，订单、通知、待处理、权益和收回详情；手动同步只入队 |
 | 退款 | `billing_refund:read` | `billing_refund:write` | 发起、列表、详情、同步；表单区分用户可见原因与内部说明，每笔退款详情带自己的收回记录 |
 | 待处理 | `billing_issue:read` | `billing_issue:write` | 默认看未处理；处理后再次发生会重新打开，重复处理返回成功 |
@@ -489,7 +490,8 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 商品与上架项页面按商品类型只显示用得上的字段（如消耗型没有计费周期、不能给档位），时长填数字选单位，存成 `P1M` 这样的写法。
 上架项的渠道从 `GET /admin/v1/billing/channels` 选：它按渠道能力（`domain.Channels.Options`，与 `prepareListing` 的校验同源）
 给出每个渠道能卖的商品类型、价格来源、可用币种、是否要填渠道应用和渠道商品标识（商店是 `domain.StoreProductRefKey`）、
-是否已启用，页面据此只列能卖这类商品的渠道并带出要填的字段。商品列表的在售数（`Service.ListingSummaries`）只数已上架、
+是否已启用，页面据此只列能卖这类商品的渠道并带出要填的字段；订单、订阅、退款、通知页也用它显示渠道名、做渠道筛选，
+所以这个接口登录即可读取（`x-permission: authenticated`），不要求商品权限。商品列表的在售数（`Service.ListingSummaries`）只数已上架、
 在上下架时间内、渠道已启用的上架项，可见范围因端而异不计入。渠道的显示名是 `domain.Channel.Title`。
 
 退款、授予和新建批次由前端在每次打开对话框时生成 `Idempotency-Key`，同一对话框里的重试复用它。CSV 由浏览器 Blob

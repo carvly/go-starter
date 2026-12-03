@@ -41,7 +41,8 @@ export const billingProductQuery = (id: string) =>
     queryFn: () => call(api.GET("/billing/products/{id}", { params: { path: { id } } })),
   });
 
-// billingChannelsQuery 是已实现的支付渠道和各自的能力，配置上架项时据此选择渠道、带出要填的字段。
+// billingChannelsQuery 是已实现的支付渠道、显示名和各自的能力：配置上架项时据此选择渠道、带出要填的字段，
+// 其它页面据此显示渠道名。登录即可读取。
 export const billingChannelsQuery = () =>
   queryOptions({
     queryKey: ["billing", "channels"],

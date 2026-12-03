@@ -1071,9 +1071,9 @@ paths:
     get:
       operationId: listBillingChannels
       tags: [billing]
-      summary: 上架项：可选的支付渠道
-      description: 已实现的全部渠道和各自的能力（能卖的商品类型、价格来源、币种、要填的渠道商品标识），配置上架项时据此选择和填写。
-      x-permission: billing_catalog:read
+      summary: 支付渠道和各自的能力
+      description: 已实现的全部渠道、显示名和各自的能力（能卖的商品类型、价格来源、币种、要填的渠道商品标识）。配置上架项时据此选择和填写，订单、订阅、退款、通知页据此显示渠道名，所以登录即可读取。
+      x-permission: authenticated
       responses:
         "200":
           description: 渠道

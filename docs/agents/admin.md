@@ -208,25 +208,78 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 `FormError` 显示在表单顶部。不要用裸的 `Alert` 显示表单错误：只有边框和红字时，看起来像一个
 输入框。
 
-## 说明与引导
+## 页面规范：写给管理人员
 
-补充说明和操作指引放进标题、表头旁的 ⓘ（`src/components/info-tip.tsx` 的 `InfoTip`、
-`TitleWithTip`），页面上只直接显示必须一直看到的提示（如"N 个员工还没有分配角色"）。`InfoTip`
-用 Popover：悬停、点按、键盘聚焦都能打开，里面可以放链接；不用 Tooltip：触屏上打不开。
+后台的读者是运营和管理人员，不是开发者。新写或改一个页面，按下面几条检查；末尾的自查清单
+用于 review。
 
-一个功能区的多个页面共用的说明集中写在一个文件里，页面只引用：员工与角色的关系在
-`src/features/roles/role-guide.tsx`，billing 各列表页的标题、一句话说明和 ⓘ 在
-`src/features/billing/shared/guides.tsx`（`BillingPageHeader`），商品与上架项各字段的说明在
-`src/features/billing/products/help.tsx`。
+### 文案
 
-表单字段的说明用字段组件的 `tip`（标签旁的 ⓘ，不放进 `<label>`，点它不会聚焦输入框）；`description` 只放填写时必须一直
-看到的提示。值是编码的字段（档位组、额度名等）在说明里给出白话解释和例子。
+- 说清楚三件事：现在是什么状态、对用户有什么影响、管理员该怎么做（带上能直接点的入口）。不写
+  "没有用"这类只有结论的话；不规定没有必要的先后顺序（权限每次请求实时检查，分配角色和给角色
+  勾选权限谁先谁后都立即生效）。
+- 不用开发者的词："并集""权限码""x-permission"说成"功能"；"验签、入队、幂等、事务、回调、桶、
+  key、ISO 8601"这类实现用语换成用户能看到的结果（"已提交同步，稍后刷新查看结果"，而不是
+  "已入队"；"额度"而不是"桶"）。需要技术人员处理的，直接写"需要技术人员在服务端配置……"。
+- 接口返回的编码值不直接显示：枚举用 `meta.gen.ts` 的 `labels`（`EnumCell`）；时长用
+  `formatPeriod`（"1 个月"，不显示 `P1M`）；渠道等由接口给出显示名的用显示名（如渠道能力接口的
+  `title`）；授予、可见范围这类结构化的值拼成一句话（`products/help.tsx` 的 `grantText`、
+  `audienceText`）。必须让管理员输入编码的字段（档位组、额度名等），在说明里给出白话解释和例子。
+- 结论要具体：不说"用户买不到，去添加或上架"这种可能与实际情况不符的泛泛提示，按条件算出真实
+  原因（`listingAvailability`）逐条列出；条件都满足时明确说"用户可以购买"。
+- 提交后的提示说结果和下一步：异步生效的写"已提交……，稍后刷新查看结果"；新建后还要继续配置的，
+  进入详情页并提示下一步（新建商品后提示添加上架项）。
 
-提示文字说清楚三件事：现在是什么状态、会有什么影响、怎么处理（带上能直接点的入口）。不写
-"没有用"这类只有结论的话；不规定没有必要的先后顺序（权限每次请求实时检查，分配角色和给角色
-勾选权限谁先谁后都立即生效）；不用"并集""权限码""x-permission"这类开发者的词，说"功能"。
-读者是运营和管理人员：同样不写"验签、入队、幂等、事务、桶、key、ISO 8601"这类实现用语，说用户能看到的结果和管理员
-该做什么（"已提交同步，稍后刷新查看结果"，而不是"已入队"）。
+### 说明放在哪里
+
+- 补充说明和操作指引放进标题、表头、字段旁的 ⓘ（`src/components/info-tip.tsx` 的 `InfoTip`、
+  `TitleWithTip`；表单字段用字段组件的 `tip`，ⓘ 不放进 `<label>`，点它不会聚焦输入框）。`InfoTip`
+  用 Popover：悬停、点按、键盘聚焦都能打开，里面可以放链接；不用 Tooltip：触屏上打不开。
+- 页面上直接显示的只有必须一直看到的提示：影响用户的异常状态用页面顶部的提示条（如"N 个员工还没有
+  分配角色""用户现在还买不到这个商品，原因：……"），草稿等普通状态用中性提示条，异常用琥珀色；
+  字段的 `description` 只放填写时必须一直看到的提示。
+- 一个功能区的多个页面共用的说明集中写在一个文件里，页面只引用：员工与角色的关系在
+  `src/features/roles/role-guide.tsx`，billing 各列表页的标题、一句话说明和 ⓘ 在
+  `src/features/billing/shared/guides.tsx`（`BillingPageHeader`），商品与上架项各字段的说明和
+  显示用的换算在 `src/features/billing/products/help.tsx`，订单与售后各页的换算（渠道名、来源、收回原因、待处理的处理办法）在
+  `src/features/billing/shared/display.tsx`。
+
+### 表单
+
+- 只显示当前情况下有意义的字段：随类型变化的字段按类型显隐（一次性商品不显示计费周期和试用），
+  换类型时清掉不再适用的值；选项按能力过滤（上架项的渠道只列能卖这种商品的，退款处理只列适用于
+  这种授予的）。暂时不能用的选项标出原因（"（未开通）"）而不是直接隐藏，让管理员知道它存在。
+- 能从别处推出来的不让管理员填：由渠道决定的价格来源、币种、需要的渠道标识，选了渠道就带出来，
+  只读显示并配 ⓘ；只有一个可选值时自动选上。
+- 输入方式贴近管理员的说法：时长用"数字 + 单位"（`PeriodField`），多个短值用标签（`TagsField`，
+  带常用值），金额按元（`MoneyField`），时间用 `DateTimeField`，空值说明含义（placeholder 写
+  "不限"）。
+- 一次改几个联动字段用 `setFieldValue` 逐个改，不用 `form.reset(values)`：`reset` 会换掉表单的
+  默认值，下一次渲染又被改回来。
+
+### 列表、详情与空状态
+
+- 列表的主名称列链接到详情；编码作为次要信息灰色显示。需要管理员关注的状态在列表里就标出来（如商品
+  列表的"上架项"列"在售 N / 共 M""用户买不到：查看原因"），点进去能看到原因。
+- 表格里的状态说明用短句并 `whitespace-nowrap`，不折行挤进相邻列；完整原因放到详情的提示条或 ⓘ。
+- 空状态说明这意味着什么、下一步做什么（"还没有上架项，用户买不到这个商品"，旁边就是添加按钮）。
+- 没有值时显示有含义的词（"不限""所有用户""不提供"），只有确实是空的才显示"—"。
+- 详情页按状态在顶部说明现在的处境和下一步（订单待支付、已关闭，退款失败、异常，订阅宽限期、核对失败），和这个状态无关的字段
+  不显示（已关闭的订单不显示支付时间）。
+- 指向别的页面的链接按权限显示：没有目标页权限时只显示文字（`src/features/billing/shared/display.tsx` 的 `UserRef`、
+  `ProductRef`），不把人带到无权限页。多个页面都要用的显示数据（如渠道名）不挂在某个业务权限后面，接口用 `authenticated`。
+- 取值有限的筛选用下拉（渠道用 `ChannelFilter`），不让管理员手输编码；内部 ID 不当作链接文字，写"查看订单"。
+- 只有技术人员才看得懂的原始内容（如渠道原始消息）收进折叠的"原始内容"，配 ⓘ 说明用途。
+
+### 自查清单
+
+1. 页面上有没有直接出现原始编码、英文枚举值、ISO 时长、技术词？内部 ID 只在需要复制时显示。
+2. 每个不能一眼看懂的标题、表头、字段，旁边有没有 ⓘ，说明里有没有影响和例子？
+3. 异常状态是否给出了具体原因和处理入口，结论是否与实际数据一致？
+4. 表单是否只显示适用的字段和选项，能推出来的值是否自动带出？
+5. 提交、同步、重试之后，管理员是否知道结果和下一步？
+6. 链接和按钮在没有对应权限时是否隐藏或降级为文字？
+7. 窄屏和长文本下，表格单元格有没有折行串列（happy-dom 不做布局，用 e2e 或截图检查）？
 
 ## 表格与危险操作
 
@@ -272,11 +325,11 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | `/audit-logs` | superadmin | 操作日志，按员工和日期筛选 |
 | `/users`、`/users/$id` | user:read | 前台用户（生成器生成，见 [generator.md](generator.md) 的"后台页面"）：按昵称搜索、按状态和注册日期筛选；详情里停用（user:disable，同时吊销对方的全部会话）、启用（user:enable）；详情里还有生成后手写加的登录方式列表、登录会话列表（user:read）和踢下线（user:kick，吊销指定会话） |
 | `/settings` | 登录 | 个人设置：修改密码、登录设备，从用户菜单进入。登录设备是最近 50 次登录的历史，含已退出、已过期的（不认识的登录即使已失效也值得看到）；状态用接口返回的 `status`（空闲超时只有服务端知道），设备名由 `src/lib/user-agent.ts` 从 User-Agent 换算，只用于展示 |
-| `/billing/orders`、`/billing/orders/$id` | billing_order:read | 订单筛选、发放 / 退款 / 升级 / 通知 / 待处理 / 收回详情；`billing_order:operate` 同步，`billing_refund:write` 退款（Apple 不提供商户退款按钮） |
+| `/billing/orders`、`/billing/orders/$id` | billing_order:read | 订单筛选（渠道下拉）、待支付 / 已关闭 / 测试环境提示、发放 / 退款 / 升级 / 通知 / 待处理 / 收回详情；`billing_order:operate` 同步，`billing_refund:write` 退款（显示最多可退金额；Apple 订单说明只能由用户向 Apple 申请） |
 | `/billing/subscriptions`、`/billing/subscriptions/$id` | billing_subscription:read | 订阅筛选、订单 / 家庭共享撤销 / 通知 / 相关待处理 / 权益与收回详情；`billing_order:operate` 入队同步 |
 | `/billing/refunds`、`/billing/refunds/$id` | billing_refund:read | 退款列表、渠道结果同步和逐笔收回记录 |
-| `/billing/issues` | billing_issue:read | 待处理筛选、卡住通知入口；`billing_issue:write` 处理 |
-| `/billing/users`、`/billing/users/$id` | billing_quota:read | 按用户 ID 查看全部权益、额度、用量、授予和收回；`billing_grant:write` 发放 / 收回，`billing_quota:write` 回收桶 |
+| `/billing/issues` | billing_issue:read | 待处理筛选、卡住通知入口，每种类型的 ⓘ 说明含义和处理办法，链接到相关订单、退款、通知和用户；`billing_issue:write` 处理 |
+| `/billing/users`、`/billing/users/$id` | billing_quota:read | 按用户 ID 查看全部权益、额度、用量、授予和收回；`billing_grant:write` 发放 / 收回（有商品查看权限时从已发布商品里选，否则填商品 ID），`billing_quota:write` 作废剩余额度 |
 | `/billing/products`、`/billing/products/$id` | billing_catalog:read | 商品与上架项；列表标出用户还买不到的商品，详情说明每个上架项现在能不能买；上架项的渠道从渠道能力接口选；`billing_catalog:write` 新建（保存后进入详情添加上架项）、编辑、发布 |
 | `/billing/meters`、`/billing/meters/$code` | billing_meter:read | 计量项和只追加的费率；`billing_meter:write` 新建、编辑 |
 | `/billing/promotions`、`/billing/promotions/$id` | billing_promotion:read | 优惠筛选、嵌套减价 / 赠送 / 条件；`billing_promotion:write` 新建、编辑、停用 |

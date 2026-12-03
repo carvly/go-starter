@@ -109,17 +109,17 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByRole("button", { name: "查看", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/billing/users/${userID}$`));
     await page.getByRole("button", { name: "发放权益" }).click();
-    await page.getByLabel("商品 ID", { exact: true }).fill(productID);
+    await page.getByLabel("搜索商品").fill(productCode);
+    await choose(page, "product_id", `E2E 月卡（${productCode}）`);
     await page.getByLabel("发放原因", { exact: true }).fill("E2E 补偿");
     await page.getByRole("button", { name: "发放", exact: true }).click();
-    await expect(page.getByRole("cell", { name: "plan" }).first()).toBeVisible();
-    await expect(page.getByRole("cell", { name: "2", exact: true }).first()).toBeVisible();
+    await expect(page.getByRole("cell", { name: "档位组 plan，第 2 级" }).first()).toBeVisible();
 
     await page.getByRole("button", { name: "收回授予" }).click();
     await page.getByLabel("原因", { exact: true }).fill("E2E 收回");
-    await page.getByRole("button", { name: "确认", exact: true }).click();
-    await expect(page.getByText(/award_revoke/)).toBeVisible();
-    await expect(page.getByRole("cell", { name: "时段截断" }).first()).toBeVisible();
+    await page.getByRole("dialog").getByRole("button", { name: "收回授予" }).click();
+    await expect(page.getByText(/原因：收回授予/)).toBeVisible();
+    await expect(page.getByRole("cell", { name: "有效期提前结束" }).first()).toBeVisible();
   });
 
   await test.step("新建五个兑换码并下载一次 CSV", async () => {
