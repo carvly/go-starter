@@ -74,7 +74,9 @@
   api / worker，长期运行的 service 都声明了资源上限。api/worker 不会自己建表；
 - 本地完整环境用 `make run-local`（`scripts/run-local.sh`）：构建并启动 compose 栈、保留 Postgres 数据卷、
   等待后台就绪，然后创建默认超级管理员 `root`。只有首次创建时输出临时密码；账号已存在时不修改密码。
-  忘记密码需显式执行 `staff reset-password`；`ADMIN_URL`、`ADMIN_USERNAME` 可覆盖默认值，`COMPOSE` 可指定 compose 命令；
+  忘记密码需显式执行 `staff reset-password`；`ADMIN_URL`、`ADMIN_USERNAME` 可覆盖默认值，`COMPOSE` 可指定 compose 命令。
+  socktainer 并发构建两个镜像时会报 `archive/tar: invalid tar header`，脚本检测到 socktainer 且没设置
+  `COMPOSE_PARALLEL_LIMIT` 时设为 1，串行构建；
 - api 进程可以同时跑后台 server：配置 `HTTP_ADMIN_ADDR`（为空不启动）和
   `HTTP_ADMIN_ORIGIN`（后台前端的 origin，配置了地址时必填）。前台和后台端口都只绑
   localhost 或内网，由网关对外；它和前台共用数据库连接池，连接数上限按两者合计规划。后台必须用独立域名
