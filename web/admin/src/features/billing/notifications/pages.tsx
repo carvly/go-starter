@@ -14,6 +14,7 @@ import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import {
   billingNotificationQuery,
   billingNotificationsQuery,
@@ -76,7 +77,7 @@ export function NotificationListPage({
   const filter = (next: Omit<NotificationFilters, "page">) => onChange({ ...filters, ...next, page: undefined });
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-medium">渠道通知</h1>
+      <BillingPageHeader page="notifications" />
       <FilterBar>
         <SearchInput value={filters.channel} placeholder="渠道" onSearch={(channel) => filter({ channel })} />
         <SearchInput value={filters.order_number} placeholder="完整订单号" onSearch={(order_number) => filter({ order_number })} />
@@ -148,7 +149,7 @@ export function NotificationDetailPage({ id }: { id: string }) {
               <>
                 <DescriptionItem label="渠道交易号">{n.payment.channel_txn_id}</DescriptionItem>
                 <DescriptionItem label="支付金额">
-                  {n.payment.currency} <MoneyCell cents={n.payment.amount_cents} />
+                  <MoneyCell cents={n.payment.amount_cents} currency={n.payment.currency} />
                 </DescriptionItem>
                 <DescriptionItem label="支付时间">
                   <DateTimeCell value={n.payment.paid_at} />

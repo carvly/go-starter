@@ -155,7 +155,7 @@ web/admin/src/
   接口的员工列表带 `role_ids`）和没勾选权限的角色；新建普通员工后，临时密码对话框引导去分配
   角色（还没有角色时去新建）；员工详情、角色页标出"未分配角色""未设置权限"；首页列出当前员工
   能进入的页面（和侧边栏同一份数据，`useVisibleNav`），一个都没有时说明原因、让他联系超级
-  管理员。流程说明只写在 `src/features/staff/role-guide.tsx`，各处共用。
+  管理员。流程说明只写在 `src/features/roles/role-guide.tsx`，各处共用。
 - 页面里的按钮按权限显隐用 `useCan(权限码)`（`src/lib/session.ts`），规则同路由守卫。
 - 前端的权限判断只决定显示什么，真正的拦截在后端。
 
@@ -212,6 +212,10 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 `TitleWithTip`），页面上只直接显示必须一直看到的提示（如"N 个员工还没有分配角色"）。`InfoTip`
 用 Popover：悬停、点按、键盘聚焦都能打开，里面可以放链接；不用 Tooltip：触屏上打不开。
 
+一个功能区的多个页面共用的说明集中写在一个文件里，页面只引用：员工与角色的关系在
+`src/features/roles/role-guide.tsx`，billing 各列表页的标题、一句话说明和 ⓘ 在
+`src/features/billing/shared/guides.tsx`（`BillingPageHeader`）。
+
 提示文字说清楚三件事：现在是什么状态、会有什么影响、怎么处理（带上能直接点的入口）。不写
 "没有用"这类只有结论的话；不规定没有必要的先后顺序（权限每次请求实时检查，分配角色和给角色
 勾选权限谁先谁后都立即生效）；不用"并集""权限码""x-permission"这类开发者的词，说"功能"。
@@ -239,7 +243,8 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
   的 `pageSearch`（不超过能翻到的最后一页）、`daySearch`（真实存在的日期）、`enumListSearch`
   （枚举多选，去掉不认识的取值）、`textSearch`、`uuidSearch` 组成，不合法的值丢掉：URL 可能被
   手改。
-- 金额在接口里是整数"分"：显示用 `MoneyCell`（`src/lib/money.ts` 的 `formatCents`），表单里用
+- 金额在接口里是整数的最小货币单位（人民币是"分"，JPY 没有小数）：显示用 `MoneyCell`，有币种时传 `currency`
+  （`src/lib/money.ts` 的 `formatMoney` 按币种的小数位换算，不传按人民币），表单里用
   `MoneyField` 按"元"输入，`moneyInput` 用 `parseYuan` 换成分（只做字符串处理，不经过浮点数）。
 - 停用、重设密码、删除这类不可撤销或影响他人的操作用 `ConfirmButton`，先弹确认框。shadcn 的
   `AlertDialogAction` 不会自己关闭对话框，`ConfirmButton` 已经处理。

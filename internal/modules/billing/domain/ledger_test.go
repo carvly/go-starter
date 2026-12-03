@@ -189,7 +189,8 @@ func TestAllowance_CatchesUpAfterDowntime(t *testing.T) {
 func ledgerEnv(t *testing.T) (*env, string) {
 	e := newEnv(t)
 	ctx := t.Context()
-	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "千 token", QuotaKey: "credits", TierGroup: "plan"}); err != nil {
+	e.grantKeys()
+	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits", TierGroup: "plan"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.CreateRate(ctx, &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1}); err != nil {
@@ -288,6 +289,7 @@ func TestRecordUsage_UsesBucketsAvailableWhenUsageOccurred(t *testing.T) {
 func TestRecordUsage_RateByTierAtOccurredAt(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
+	e.grantKeys()
 	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits", TierGroup: "plan"}); err != nil {
 		t.Fatal(err)
 	}
@@ -411,5 +413,21 @@ func TestIssueDueAllowances_SkipsFailingAllowance(t *testing.T) {
 	}
 	if b := e.balance(user, "credits"); b.Total != 7 {
 		t.Fatalf("排在出错计划后面的计划照常发放：%+v", b)
+	}
+}
+
+func TestMeter_TierRateRequiresTierGroup(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	e.grantKeys()
+	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "images", Name: "图片", Unit: "张", QuotaKey: "credits"}); err != nil {
+		t.Fatal(err)
+	}
+	two := 2
+	if err := e.svc.CreateRate(ctx, &domain.Rate{MeterCode: "images", TierLevel: &two, Credits: 1, PerUnits: 1}); err == nil {
+		t.Fatal("没有档位组的计量项不能加专属费率：这条费率永远不会被选中")
+	}
+	if err := e.svc.CreateRate(ctx, &domain.Rate{MeterCode: "images", Credits: 1, PerUnits: 1}); err != nil {
+		t.Fatalf("通用费率照常添加：%v", err)
 	}
 }

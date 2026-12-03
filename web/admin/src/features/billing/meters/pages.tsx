@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import { MeterFormDialog, RateFormDialog } from "./form";
 import { billingMeterQuery, billingMetersQuery, type Meter } from "../queries";
 
@@ -33,10 +34,7 @@ export function MeterListPage() {
   const canWrite = useCan("billing_meter:write");
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-medium">计量项</h1>
-        {canWrite && <MeterFormDialog />}
-      </div>
+      <BillingPageHeader page="meters">{canWrite && <MeterFormDialog />}</BillingPageHeader>
       <DataTable columns={columns} data={data?.items} loading={isLoading} getRowId={(v) => v.code} empty="还没有计量项" />
     </div>
   );
@@ -49,7 +47,7 @@ export function MeterDetailPage({ code }: { code: string }) {
     <div className="flex flex-col gap-4">
       <Link to="/billing/meters" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
-        计量项
+        用量计费
       </Link>
       <Card>
         <CardHeader>

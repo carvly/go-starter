@@ -237,13 +237,20 @@ func (s *Service) ApplyStoreState(ctx context.Context, in ApplyStoreStateInput) 
 		if sub.DeletedAt != nil {
 			sub.AutoRenew, sub.Status, sub.NextSyncAt = false, SubscriptionExpired, nil
 		}
-		if isNew || historyApplied && historyComplete {
+		projected := isNew || historyApplied && historyComplete
+		if projected {
 			if err := s.projectSubscription(ctx, &before, sub, projectionEvent); err != nil {
 				return err
 			}
 		}
 		if err := s.recordDuplicateSubscription(ctx, sub); err != nil {
 			return err
+		}
+		if !projected {
+			// 投影以订阅行为 before 计算换档和恢复，所以没投影时行停在上次投影的状态，只推进历史游标。
+			revision := sub.HistoryRevision
+			*sub = before
+			sub.HistoryRevision = revision
 		}
 		now := s.now()
 		sub.SyncedAt, sub.SyncError = &now, ""
@@ -346,7 +353,7 @@ func (s *Service) applyCurrentSubscription(ctx context.Context, store Store, sub
 		return s.recordIssue(ctx, &Issue{Kind: IssueOwnershipConflict, DedupeKey: "contradictory_store_snapshot:" + sub.ID + ":" + current.ObservedAt.String(),
 			UserID: sub.UserID, Detail: "same signedDate returned contradictory subscription snapshots"})
 	}
-	previousTxn := sub.CurrentTransactionID
+	previousTxn, previousStatus, previousEnded := sub.CurrentTransactionID, sub.Status, sub.EndedAt
 	sub.ProductID, sub.ProductCode, sub.TierGroup = product.ID, product.Code, currentTierGroup(product)
 	sub.ChannelGroup, sub.Status, sub.AutoRenew = current.ChannelGroup, current.Status, current.Renewal.AutoRenew
 	sub.Ownership, sub.Sandbox = current.Transaction.Ownership, current.Transaction.Sandbox
@@ -369,7 +376,13 @@ func (s *Service) applyCurrentSubscription(ctx context.Context, store Store, sub
 		at := sub.CurrentPeriodEnd
 		sub.EndedAt = &at
 	case SubscriptionRevoked:
-		at := s.now()
+		at := current.ObservedAt
+		switch {
+		case sub.ChannelRevokedAt != nil:
+			at = *sub.ChannelRevokedAt
+		case previousStatus == SubscriptionRevoked && previousTxn == current.Transaction.TransactionID && previousEnded != nil:
+			at = *previousEnded
+		}
 		sub.EndedAt = &at
 	}
 	sub.PendingProductID, sub.PendingProductCode = "", ""
@@ -455,16 +468,23 @@ func (s *Service) applyStoreTransaction(ctx context.Context, store Store, sub *S
 	if err == nil && o.UserID != sub.UserID {
 		return ErrPurchaseOwnedByOther
 	}
+	bound := err == nil && o.Origin == OrderOriginClient
 	if errors.Is(err, ErrOrderNotFound) && tx.AppAccountToken != "" {
 		if id, ok := normalizeUUID(tx.AppAccountToken); ok {
-			o, err = s.orders.Lock(ctx, id)
-			if err == nil {
-				if err := validateStoreOrderBinding(o, sub, listing, tx); err != nil {
+			prepared, lockErr := s.orders.Lock(ctx, id)
+			switch {
+			case errors.Is(lockErr, ErrOrderNotFound):
+			case lockErr != nil:
+				return lockErr
+			case prepared.UserID != sub.UserID:
+				return ErrPurchaseOwnedByOther
+			case prepared.Status == OrderPaid && prepared.ChannelTxnID != tx.TransactionID:
+				// 续费交易沿用首购的 appAccountToken：预建订单已经属于首购交易，这里只用它证明归属，续费另建渠道订单。
+			default:
+				if err := validateStoreOrderBinding(prepared, sub, listing, tx); err != nil {
 					return err
 				}
-			}
-			if errors.Is(err, ErrOrderNotFound) {
-				o = nil
+				o, err, bound = prepared, nil, true
 			}
 		}
 	}
@@ -472,7 +492,7 @@ func (s *Service) applyStoreTransaction(ctx context.Context, store Store, sub *S
 		return err
 	}
 	origin := OrderOriginChannel
-	if tx.AppAccountToken != "" {
+	if bound {
 		origin = OrderOriginClient
 	}
 	var kind OrderKind
@@ -573,9 +593,7 @@ func (s *Service) applyStoreEvent(ctx context.Context, sub *Subscription, event 
 			return err
 		}
 		if applied && sub.CurrentTransactionID == tx.TransactionID {
-			sub.Status, sub.ChannelRevokedAt = SubscriptionRevoked, &at
-			now := s.now()
-			sub.EndedAt = &now
+			sub.Status, sub.ChannelRevokedAt, sub.EndedAt = SubscriptionRevoked, &at, &at
 		}
 		return nil
 	}
@@ -612,9 +630,7 @@ func (s *Service) applyStoreEvent(ctx context.Context, sub *Subscription, event 
 		r.SucceededAt = &at
 		if sub.CurrentTransactionID == tx.TransactionID {
 			sub.Status = SubscriptionRevoked
-			sub.ChannelRevokedAt = &at
-			now := s.now()
-			sub.EndedAt = &now
+			sub.ChannelRevokedAt, sub.EndedAt = &at, &at
 		}
 	case "REFUND_REVERSED":
 		if r.Status == RefundReversed && !isNew {

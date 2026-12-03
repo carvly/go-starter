@@ -6,7 +6,7 @@ import { OrderListPage } from "@/features/billing/orders/pages";
 import { page } from "@/lib/guard";
 
 export const Route = createFileRoute("/_authed/billing/orders/")({
-  ...page({ permission: "billing_order:read", nav: { title: "订单", icon: NavIcon, group: "业务", section: "计费管理", order: 1 } }),
+  ...page({ permission: "billing_order:read", nav: { title: "订单", icon: NavIcon, group: "业务", section: "订单与售后", order: 1 } }),
   validateSearch: listBillingOrdersMeta.search,
   component: function Orders() {
     const filters = Route.useSearch();

@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import { PromotionFormDialog } from "./form";
 import { billingPromotionQuery, billingPromotionsQuery, type Promotion, type PromotionFilters } from "../queries";
 
@@ -21,7 +22,7 @@ function Discount({ promotion }: { promotion: Promotion }) {
     <span>
       {promotion.discount.amounts?.map((v) => (
         <span key={v.currency} className="mr-2">
-          {v.currency} <MoneyCell cents={v.amount_cents} />
+          <MoneyCell cents={v.amount_cents} currency={v.currency} />
         </span>
       )) ?? "—"}
     </span>
@@ -61,10 +62,7 @@ export function PromotionListPage({ filters, onChange }: { filters: PromotionFil
   const { data, isLoading } = useQuery(billingPromotionsQuery(filters));
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-medium">优惠</h1>
-        {useCan("billing_promotion:write") && <PromotionFormDialog />}
-      </div>
+      <BillingPageHeader page="promotions">{useCan("billing_promotion:write") && <PromotionFormDialog />}</BillingPageHeader>
       <FilterBar>
         <EnumFilter
           label="状态"

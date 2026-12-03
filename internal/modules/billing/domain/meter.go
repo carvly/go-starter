@@ -13,7 +13,7 @@ type Meter struct {
 	// Code 发布后不能改，业务模块的用量事件按它上报，如 chat_tokens。
 	Code string
 	Name string
-	// Unit 是展示用的单位，如"千 token""张"。
+	// Unit 是业务上报数量（UsageRecorded.Quantity）的单位，只用于展示，如"次""张"；"每千个"由 Rate.PerUnits 表达。
 	Unit string
 	// QuotaKey 是扣哪种额度，如 credits。
 	QuotaKey string
@@ -126,4 +126,10 @@ func multiply(a, b int64) (int64, bool) {
 		return 0, false
 	}
 	return int64(lo), true
+}
+
+// GrantKeys 是商品权益声明里出现过的额度 key 和档位组。计量项只能引用它们：写错的 key 不会报错，只会让用量永远扣不到额度。
+type GrantKeys struct {
+	QuotaKeys  []string
+	TierGroups []string
 }

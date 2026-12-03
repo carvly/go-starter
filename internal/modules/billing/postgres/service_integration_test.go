@@ -122,6 +122,14 @@ func TestService_ConcurrentConfirmFulfillsOnce(t *testing.T) {
 
 func setupMeter(t *testing.T, e *pgEnv) {
 	t.Helper()
+	keys := domain.Product{Code: "meter_keys", Kind: domain.ProductNonRenewing, Title: "计量项引用的额度与档位组", Period: "P1M",
+		Status: domain.ProductDraft, Grants: []domain.Grant{
+			{Type: domain.GrantTier, Group: "plan", Level: 1},
+			{Type: domain.GrantQuota, Key: "credits", Amount: 1, Per: "P1M"},
+		}}
+	if err := e.svc.CreateProduct(t.Context(), &keys); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.svc.CreateMeter(t.Context(), &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits", TierGroup: "plan"}); err != nil {
 		t.Fatal(err)
 	}

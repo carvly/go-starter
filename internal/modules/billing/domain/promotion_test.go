@@ -270,3 +270,28 @@ func TestPromotion_BonusSnapshotAtOrder(t *testing.T) {
 		t.Fatalf("按下单时的赠送：%+v", b)
 	}
 }
+
+// 客户端的地区一律是大写代码，后台填成小写或带空白的地区也要匹配上。
+func TestPromotion_RegionsMatchClientRegionRegardlessOfCase(t *testing.T) {
+	e := newEnv(t)
+	addon := addon2000()
+	addon.PurchaseRequires = nil
+	p := e.product(addon)
+	l := &domain.Listing{ProductID: p.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
+		Audience: domain.Audience{Regions: []string{" cn"}}, Prices: []domain.Price{{Currency: "CNY", AmountCents: 2500}}}
+	if err := e.svc.CreateListing(t.Context(), l); err != nil {
+		t.Fatal(err)
+	}
+	promo := e.promotion(domain.Promotion{Name: "国内八折", ProductIDs: []string{p.ID},
+		Discount: domain.Discount{Type: domain.DiscountPercent, Percent: 20}, Conditions: domain.PromotionConditions{Regions: []string{"cn"}}})
+	cat, err := e.svc.Catalog(t.Context(), newUser(), domain.ClientContext{Platform: "web", Version: "abc1234", Region: "CN"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Addons) != 1 || len(cat.Addons[0].Listings) != 1 || cat.Addons[0].Listings[0].ID != l.ID {
+		t.Fatalf("地区 cn 的上架项对 CN 的客户端可见：%+v", cat.Addons)
+	}
+	if got := cat.Addons[0].Promotions[l.ID]["CNY"]; got.PromotionID != promo.ID {
+		t.Fatalf("地区 cn 的优惠对 CN 的客户端适用：%+v", cat.Addons[0].Promotions)
+	}
+}

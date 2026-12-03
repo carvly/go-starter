@@ -14,6 +14,7 @@ import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import { ReclaimLogs } from "../shared/reclaim";
 import {
   billingSubscriptionQuery,
@@ -52,7 +53,7 @@ export function SubscriptionListPage({
   const filter = (next: Omit<SubscriptionFilters, "page">) => onChange({ ...filters, ...next, page: undefined });
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-medium">订阅</h1>
+      <BillingPageHeader page="subscriptions" />
       <FilterBar>
         <SearchInput value={filters.user_id} placeholder="用户 ID" onSearch={(user_id) => filter({ user_id })} />
         <SearchInput value={filters.channel} placeholder="渠道" onSearch={(channel) => filter({ channel })} />
@@ -171,7 +172,7 @@ export function SubscriptionDetailPage({ id }: { id: string }) {
                   <TableCell>
                     {o.amount_known ? (
                       <>
-                        {o.currency} <MoneyCell cents={o.amount_cents} />
+                        <MoneyCell cents={o.amount_cents} currency={o.currency} />
                       </>
                     ) : (
                       "渠道未提供"

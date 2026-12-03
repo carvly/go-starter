@@ -63,14 +63,14 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
   const productCode = `e2e_month_${suffix}`;
   await test.step("新建月卡、添加上架项并发布", async () => {
     await expect(menu(page, "商品")).toHaveCount(0);
-    await menuButton(page, "计费管理").click();
+    await menuButton(page, "商品与价格").click();
     await expect(menu(page, "商品")).toBeVisible();
-    await menuButton(page, "计费管理").click();
+    await menuButton(page, "商品与价格").click();
     await expect(menu(page, "商品")).toHaveCount(0);
-    await menuButton(page, "计费管理").click();
+    await menuButton(page, "商品与价格").click();
     await page.locator("[data-slot=sidebar-trigger]").click();
     await expect(menu(page, "商品")).not.toBeVisible();
-    await menuButton(page, "计费管理").click();
+    await menuButton(page, "商品与价格").click();
     await expect(menu(page, "商品")).toBeVisible();
     await menu(page, "商品").click();
     await page.getByRole("button", { name: "新建商品" }).click();
@@ -102,7 +102,8 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
 
   const productID = page.url().split("/").at(-1)!;
   await test.step("给种子用户授予、查看权益并收回", async () => {
-    await menu(page, "用户权益").click();
+    await menuButton(page, "订单与售后").click();
+    await menu(page, "用户权益与授予").click();
     await page.getByLabel("用户 ID").fill(userID);
     await page.getByRole("button", { name: "查看", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/billing/users/${userID}$`));
@@ -151,7 +152,8 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     const context = await browser.newContext({ baseURL });
     const other = await context.newPage();
     await firstLogin(other, staff, temp, "billing-staff-password");
-    await expect(menuButton(other, "计费管理")).toHaveCount(0);
+    await expect(menuButton(other, "订单与售后")).toHaveCount(0);
+    await expect(menuButton(other, "商品与价格")).toHaveCount(0);
     await expect(menu(other, "订单")).toHaveCount(0);
     await expect(menu(other, "商品")).toHaveCount(0);
     await expect(menu(other, "优惠")).toHaveCount(0);

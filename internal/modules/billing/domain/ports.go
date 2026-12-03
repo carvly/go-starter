@@ -45,6 +45,8 @@ type CatalogRepository interface {
 	ListingsByProduct(ctx context.Context, productID string) ([]*Listing, error)
 	// ActiveListings 是全部 active 的上架项（商品列表据此按端过滤），按 sort、创建时间排序。
 	ActiveListings(ctx context.Context) ([]*Listing, error)
+	// GrantKeys 是全部商品（含草稿、归档）权益声明里出现过的额度 key 和档位组，各自去重、按字典序排列。
+	GrantKeys(ctx context.Context) (GrantKeys, error)
 }
 
 // MeterRepository 管 meters、meter_rates。

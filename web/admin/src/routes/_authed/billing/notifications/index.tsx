@@ -8,7 +8,7 @@ import { page } from "@/lib/guard";
 export const Route = createFileRoute("/_authed/billing/notifications/")({
   ...page({
     permission: "billing_notification:read",
-    nav: { title: "渠道通知", icon: NavIcon, group: "业务", section: "计费管理", order: 9 },
+    nav: { title: "渠道通知", icon: NavIcon, group: "业务", section: "订单与售后", order: 6 },
   }),
   validateSearch: listBillingNotificationsMeta.search,
   component: function Notifications() {

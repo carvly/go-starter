@@ -180,3 +180,24 @@ func TestRedeem_BatchIdempotencyAndHashOperations(t *testing.T) {
 		t.Fatalf("按哈希作废并记人：%+v %v", lookup, err)
 	}
 }
+
+func TestRedeem_BatchReplayWithTimesInAnotherZone(t *testing.T) {
+	e := newEnv(t)
+	p := e.product(topup100())
+	starts := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	expires := starts.AddDate(0, 1, 0)
+	// 库里读出的时间是本地时区、精确到微秒；请求里的是 UTC，可能带纳秒。同一时刻的重放仍然是同一个请求。
+	storedStarts, storedExpires := starts.In(time.Local), expires.In(time.Local)
+	in := domain.RedeemBatchInput{Name: "活动码", Purpose: domain.RedeemCampaign, ProductID: p.ID, CodeCount: 1, StaffID: newUser(),
+		IdempotencyKey: "batch-1", StartsAt: &storedStarts, ExpiresAt: &storedExpires}
+	first, _, err := e.svc.CreateRedeemBatch(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestExpires := expires.Add(500 * time.Nanosecond)
+	in.StartsAt, in.ExpiresAt = &starts, &requestExpires
+	again, _, err := e.svc.CreateRedeemBatch(t.Context(), in)
+	if err != nil || again.ID != first.ID {
+		t.Fatalf("同一时刻的重放返回原批次：%+v %v", again, err)
+	}
+}

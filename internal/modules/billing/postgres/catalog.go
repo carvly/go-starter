@@ -297,6 +297,31 @@ func (r *CatalogRepository) ActiveListings(ctx context.Context) ([]*domain.Listi
 	return r.listings(ctx, `SELECT `+listingColumns+` FROM product_listings WHERE status = $1 ORDER BY sort, created_at, id`, domain.ListingActive)
 }
 
+func (r *CatalogRepository) GrantKeys(ctx context.Context) (domain.GrantKeys, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `
+		SELECT DISTINCT g->>'type', COALESCE(CASE g->>'type' WHEN 'quota' THEN g->>'key' ELSE g->>'group' END, '')
+		FROM products, jsonb_array_elements(grants) AS g
+		WHERE g->>'type' IN ('quota', 'tier')
+		ORDER BY 1, 2`)
+	if err != nil {
+		return domain.GrantKeys{}, fmt.Errorf("postgres: grant keys: %w", err)
+	}
+	var keys domain.GrantKeys
+	var kind, key string
+	_, err = pgx.ForEachRow(rows, []any{&kind, &key}, func() error {
+		if kind == string(domain.GrantQuota) {
+			keys.QuotaKeys = append(keys.QuotaKeys, key)
+		} else {
+			keys.TierGroups = append(keys.TierGroups, key)
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.GrantKeys{}, fmt.Errorf("postgres: grant keys: %w", err)
+	}
+	return keys, nil
+}
+
 // listings 查上架项并一次读出它们的价格。
 func (r *CatalogRepository) listings(ctx context.Context, query string, args ...any) ([]*domain.Listing, error) {
 	q := r.handle.Resolve(ctx)

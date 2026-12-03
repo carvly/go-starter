@@ -102,6 +102,7 @@ func wantErr(t *testing.T, err, target error) {
 func RunContract(t *testing.T, newStores func(t *testing.T) Stores) {
 	t.Run("商品", func(t *testing.T) { productContract(t, newStores(t)) })
 	t.Run("商品搜索", func(t *testing.T) { productSearchContract(t, newStores(t)) })
+	t.Run("权益里的额度与档位组", func(t *testing.T) { grantKeysContract(t, newStores(t)) })
 	t.Run("上架项", func(t *testing.T) { listingContract(t, newStores(t)) })
 	t.Run("计量项与费率", func(t *testing.T) { meterContract(t, newStores(t)) })
 	t.Run("订单", func(t *testing.T) { orderContract(t, newStores(t)) })
@@ -132,6 +133,32 @@ func validProduct() *domain.Product {
 		PurchaseRequires: &domain.Requirement{Group: "plan", MinTierLevel: 1},
 		Trial:            &domain.Trial{Duration: "P7D", Rules: []string{"new_user"}},
 		Status:           domain.ProductActive, Version: 1,
+	}
+}
+
+// grantKeysContract 锁住计量项可引用的范围：全部商品（含草稿、归档）里的额度 key 和档位组，去重、按字典序，空库返回空。
+func grantKeysContract(t *testing.T, s Stores) {
+	ctx := t.Context()
+	empty, err := s.Catalog.GrantKeys(ctx)
+	check(t, err)
+	if len(empty.QuotaKeys)+len(empty.TierGroups) != 0 {
+		t.Fatalf("空库 = %+v", empty)
+	}
+	pro := validProduct()
+	check(t, s.Catalog.CreateProduct(ctx, pro))
+	draft := validProduct()
+	draft.Status = domain.ProductDraft
+	draft.Grants = []domain.Grant{
+		{Type: domain.GrantTier, Group: "addon_plan", Level: 1, OnRefund: domain.RefundRevoke},
+		{Type: domain.GrantQuota, Key: "images", Amount: 10, Kind: domain.BucketPeriod, Per: "P1M", OnRefund: domain.RefundRevokeRemaining},
+		{Type: domain.GrantFeature, Key: "export", OnRefund: domain.RefundRevoke},
+		{Type: domain.GrantQuota, Key: "credits", Amount: 1, Kind: domain.BucketPeriod, Per: "P1M", OnRefund: domain.RefundRevokeRemaining},
+	}
+	check(t, s.Catalog.CreateProduct(ctx, draft))
+	got, err := s.Catalog.GrantKeys(ctx)
+	check(t, err)
+	if !slices.Equal(got.QuotaKeys, []string{"credits", "images"}) || !slices.Equal(got.TierGroups, []string{"addon_plan", "plan"}) {
+		t.Fatalf("GrantKeys = %+v", got)
 	}
 }
 
@@ -312,7 +339,7 @@ func listingContract(t *testing.T, s Stores) {
 
 func meterContract(t *testing.T, s Stores) {
 	ctx := t.Context()
-	m := &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "千 token", QuotaKey: "credits", TierGroup: "plan"}
+	m := &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "tokens", QuotaKey: "credits", TierGroup: "plan"}
 	check(t, s.Meters.CreateMeter(ctx, m))
 	got, err := s.Meters.GetMeter(ctx, "chat_tokens")
 	check(t, err)

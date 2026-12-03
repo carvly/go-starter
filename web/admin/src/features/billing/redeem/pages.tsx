@@ -19,6 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import { CreateRedeemBatchDialog, VoidRedeemDialog } from "./forms";
 import {
   billingRedeemBatchQuery,
@@ -120,10 +121,7 @@ export function RedeemBatchListPage({
   const { data, isLoading } = useQuery(billingRedeemBatchesQuery(filters));
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-medium">兑换码</h1>
-        {useCan("billing_redeem:write") && <CreateRedeemBatchDialog />}
-      </div>
+      <BillingPageHeader page="redeem">{useCan("billing_redeem:write") && <CreateRedeemBatchDialog />}</BillingPageHeader>
       <FilterBar>
         <EnumFilter
           label="状态"
@@ -179,7 +177,7 @@ export function RedeemBatchDetailPage({ id }: { id: string }) {
               <DateTimeCell value={b.starts_at} /> — <DateTimeCell value={b.expires_at} />
             </DescriptionItem>
             <DescriptionItem label="结算价">
-              {b.settle_currency} <MoneyCell cents={b.settle_price_cents} />
+              <MoneyCell cents={b.settle_price_cents} currency={b.settle_currency} />
             </DescriptionItem>
             <DescriptionItem label="创建时间">
               <DateTimeCell value={b.created_at} />

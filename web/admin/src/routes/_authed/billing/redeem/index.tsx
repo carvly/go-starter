@@ -6,7 +6,7 @@ import { RedeemBatchListPage } from "@/features/billing/redeem/pages";
 import { page } from "@/lib/guard";
 
 export const Route = createFileRoute("/_authed/billing/redeem/")({
-  ...page({ permission: "billing_redeem:read", nav: { title: "兑换码", icon: NavIcon, group: "业务", section: "计费管理", order: 8 } }),
+  ...page({ permission: "billing_redeem:read", nav: { title: "兑换码", icon: NavIcon, group: "业务", section: "商品与价格", order: 3 } }),
   validateSearch: listBillingRedeemBatchesMeta.search,
   component: function RedeemBatches() {
     const filters = Route.useSearch();

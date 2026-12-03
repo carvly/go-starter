@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { centsToYuan, formatCents, parseYuan } from "./money";
+import { centsToYuan, formatCents, formatMoney, parseYuan } from "./money";
 
 describe("formatCents", () => {
   it("分 → ¥元，带千分位和两位小数", () => {
@@ -8,6 +8,16 @@ describe("formatCents", () => {
     expect(formatCents(123456789)).toBe("¥1,234,567.89");
     expect(formatCents(5)).toBe("¥0.05");
     expect(formatCents(0)).toBe("¥0.00");
+  });
+});
+
+describe("formatMoney", () => {
+  it("按币种的最小单位格式化：JPY 没有小数，人民币和没有币种时显示 ¥", () => {
+    expect(formatMoney(1000, "JPY")).toBe("JPY 1,000");
+    expect(formatMoney(999, "USD")).toBe("USD 9.99");
+    expect(formatMoney(19900, "CNY")).toBe("¥199.00");
+    expect(formatMoney(19900)).toBe("¥199.00");
+    expect(formatMoney(1234, "BHD")).toBe("BHD 1.234");
   });
 });
 

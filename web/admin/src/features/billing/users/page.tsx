@@ -15,6 +15,7 @@ import { DataTable, Pager, PagePager, useCursorPager, type DataTableColumn } fro
 import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
 import { BoolFilter, FilterBar } from "@/components/filters";
 import { useAppForm } from "@/components/form";
+import { TitleWithTip } from "@/components/info-tip";
 import { FormDialog, useDialog } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -23,6 +24,7 @@ import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { billingGuides, billingTip } from "../shared/guides";
 import { ReclaimLogs } from "../shared/reclaim";
 import {
   billingUserAwardsQuery,
@@ -46,8 +48,10 @@ export function UserLookupPage() {
   return (
     <Card className="mx-auto max-w-xl">
       <CardHeader>
-        <CardTitle>用户权益</CardTitle>
-        <CardDescription>输入用户 ID，查看档位、功能、额度、用量和授予记录。</CardDescription>
+        <CardTitle>
+          <TitleWithTip tip={billingTip("users")}>{billingGuides.users.title}</TitleWithTip>
+        </CardTitle>
+        <CardDescription>{billingGuides.users.summary}</CardDescription>
       </CardHeader>
       <CardContent>
         <form
@@ -240,7 +244,7 @@ export function UserEntitlementPage({
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-medium">用户权益</h1>
+          <h1 className="text-lg font-medium">用户权益与授予</h1>
           <p className="font-mono text-xs text-muted-foreground">{id}</p>
         </div>
         {canGrant && <GrantDialog userId={id} />}

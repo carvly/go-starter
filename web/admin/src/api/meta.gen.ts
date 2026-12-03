@@ -743,6 +743,13 @@ export const billingMeterMeta = {
   },
 } as const;
 
+export const billingGrantKeysMeta = {
+  fields: {
+    quota_keys: { title: "额度 Key" },
+    tier_groups: { title: "档位组" },
+  },
+} as const;
+
 export const billingMeterListMeta = {
   fields: {
     items: { title: "计量项" },

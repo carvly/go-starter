@@ -21,6 +21,14 @@ func (h *Handler) ListBillingMeters(c *echo.Context) error {
 	return c.JSON(http.StatusOK, resp)
 }
 
+func (h *Handler) GetBillingGrantKeys(c *echo.Context) error {
+	keys, err := h.service.GrantKeys(c.Request().Context())
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, oapi.BillingGrantKeys{QuotaKeys: nonNil(keys.QuotaKeys), TierGroups: nonNil(keys.TierGroups)})
+}
+
 func (h *Handler) CreateBillingMeter(c *echo.Context) error {
 	var req oapi.BillingMeterCreateRequest
 	if err := c.Bind(&req); err != nil {
@@ -95,4 +103,12 @@ func (h *Handler) CreateBillingMeterRate(c *echo.Context, code string) error {
 		return err
 	}
 	return c.JSON(http.StatusOK, toRate(v))
+}
+
+// nonNil 让空列表编码成 []，不是 null。
+func nonNil(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }

@@ -154,6 +154,7 @@ func invalidPromotion(msg string) error {
 func (p *Promotion) normalize() {
 	p.Name = strings.TrimSpace(p.Name)
 	p.Code = normalizePromotionCode(p.Code)
+	p.Conditions.Regions = normalizeRegions(p.Conditions.Regions)
 	slices.Sort(p.ProductIDs)
 	p.ProductIDs = slices.Compact(p.ProductIDs)
 	if len(p.Discount.Amounts) > 0 {

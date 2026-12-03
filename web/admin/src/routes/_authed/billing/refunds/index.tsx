@@ -6,7 +6,7 @@ import { RefundListPage } from "@/features/billing/refunds/pages";
 import { page } from "@/lib/guard";
 
 export const Route = createFileRoute("/_authed/billing/refunds/")({
-  ...page({ permission: "billing_refund:read", nav: { title: "退款", icon: NavIcon, group: "业务", section: "计费管理", order: 2 } }),
+  ...page({ permission: "billing_refund:read", nav: { title: "退款", icon: NavIcon, group: "业务", section: "订单与售后", order: 3 } }),
   validateSearch: listBillingRefundsMeta.search,
   component: function Refunds() {
     const filters = Route.useSearch();

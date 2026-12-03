@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -52,7 +51,7 @@ func (s *Service) CreateRedeemBatch(ctx context.Context, in RedeemBatchInput) (*
 	}
 	b := &RedeemBatch{
 		ID: newID(), Name: strings.TrimSpace(in.Name), Purpose: in.Purpose, ProductID: in.ProductID, Quantity: in.Quantity,
-		CodeCount: in.CodeCount, OncePerUser: in.OncePerUser, StartsAt: in.StartsAt, ExpiresAt: in.ExpiresAt,
+		CodeCount: in.CodeCount, OncePerUser: in.OncePerUser, StartsAt: storedTime(in.StartsAt), ExpiresAt: storedTime(in.ExpiresAt),
 		SettlePriceCents: in.SettlePriceCents, SettleCurrency: strings.ToUpper(strings.TrimSpace(in.SettleCurrency)),
 		Status: RedeemBatchActive, CreatedBy: in.StaffID, IdempotencyKey: in.IdempotencyKey,
 	}
@@ -102,11 +101,20 @@ func (s *Service) replayRedeemBatch(ctx context.Context, b *RedeemBatch) (*Redee
 		return nil, false, err
 	}
 	if existing.Name != b.Name || existing.Purpose != b.Purpose || existing.ProductID != b.ProductID || existing.Quantity != b.Quantity ||
-		existing.CodeCount != b.CodeCount || existing.OncePerUser != b.OncePerUser || !reflect.DeepEqual(existing.StartsAt, b.StartsAt) ||
-		!reflect.DeepEqual(existing.ExpiresAt, b.ExpiresAt) || existing.SettlePriceCents != b.SettlePriceCents || existing.SettleCurrency != b.SettleCurrency {
+		existing.CodeCount != b.CodeCount || existing.OncePerUser != b.OncePerUser || !equalTime(existing.StartsAt, b.StartsAt) ||
+		!equalTime(existing.ExpiresAt, b.ExpiresAt) || existing.SettlePriceCents != b.SettlePriceCents || existing.SettleCurrency != b.SettleCurrency {
 		return nil, false, ErrIdempotencyKeyReused
 	}
 	return existing, true, nil
+}
+
+// storedTime 把请求里的时间截到库能存的微秒，重放时才能和库里读出的值比较。
+func storedTime(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := t.Truncate(time.Microsecond)
+	return &v
 }
 
 func (s *Service) GetRedeemBatch(ctx context.Context, id string) (*RedeemBatch, error) {

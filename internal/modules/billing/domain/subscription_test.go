@@ -987,3 +987,100 @@ func TestSubscription_FinalResetPlanIsSuspendedWithoutAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestSubscription_RevokedEndedAtStaysAtRevocationAcrossSyncs(t *testing.T) {
+	e := newSubscriptionEnv(t)
+	user := newUser()
+	tx := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
+	e.apply(user, e.snapshot(tx, domain.SubscriptionActive), nil, nil)
+	e.advance(5 * day)
+	revokedAt := e.clock
+	refundTx := tx
+	refundTx.RevocationDate = &revokedAt
+	refundTx.SignedDate = revokedAt
+	e.apply(user, e.snapshot(refundTx, domain.SubscriptionRevoked), nil, &domain.StoreEvent{Kind: "REFUND", Transaction: refundTx, ObservedAt: revokedAt})
+	for range 3 {
+		e.advance(15 * day)
+		resync := refundTx
+		resync.SignedDate = e.clock
+		e.apply(user, e.snapshot(resync, domain.SubscriptionRevoked), nil, nil)
+	}
+	sub := e.subscription(user)
+	if sub.EndedAt == nil || !sub.EndedAt.Equal(revokedAt) {
+		t.Fatalf("撤销的结束时间是撤销时刻，不随每次同步漂移：%v", sub.EndedAt)
+	}
+	if sub.NextSyncAt != nil {
+		t.Fatalf("撤销超过 30 天后停止自动同步：%v", sub.NextSyncAt)
+	}
+}
+
+func TestSubscription_RenewalCarryingPurchaseTokenCreatesRenewalOrder(t *testing.T) {
+	e := newSubscriptionEnv(t)
+	user := newUser()
+	o, err := e.svc.CreateOrder(t.Context(), user, domain.CreateOrderInput{ListingID: e.listing.ID, Quantity: 1,
+		IdempotencyKey: newUser(), Client: domain.ClientContext{Platform: "ios", Version: "1.0.0", Channels: []string{"apple"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
+	first.AppAccountToken = o.ID
+	e.apply(user, e.snapshot(first, domain.SubscriptionActive), &domain.StoreHistoryPage{Revision: "revision-1", Transactions: []domain.StoreTransaction{first}}, nil)
+	// Apple 的续费交易沿用首购时的 appAccountToken。
+	e.at(first.PurchaseDate.AddDate(0, 1, 0))
+	second := e.transaction("txn-2", e.clock, e.clock.AddDate(0, 1, 0))
+	second.AppAccountToken = o.ID
+	e.apply(user, e.snapshot(second, domain.SubscriptionActive),
+		&domain.StoreHistoryPage{ExpectedRevision: "revision-1", Revision: "revision-2", Transactions: []domain.StoreTransaction{second}}, nil)
+	orders := e.orders(user)
+	if len(orders) != 2 {
+		t.Fatalf("续费另建一笔订单：%+v", orders)
+	}
+	for _, got := range orders {
+		switch got.ChannelTxnID {
+		case "txn-1":
+			if got.ID != o.ID || got.Origin != domain.OrderOriginClient {
+				t.Fatalf("首购回填预建订单：%+v", got)
+			}
+		case "txn-2":
+			if got.ID == o.ID || got.Kind != domain.OrderKindRenewal || got.Origin != domain.OrderOriginChannel {
+				t.Fatalf("续费是渠道产生的 renewal 订单：%+v", got)
+			}
+		default:
+			t.Fatalf("多余的订单：%+v", got)
+		}
+	}
+	if e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 {
+		t.Fatalf("续费周期照常发放：tier=%d quota=%d", e.tier(user, "plan"), e.balance(user, "credits").Total)
+	}
+}
+
+func TestSubscription_ProductChangeDuringPagedHistoryProjectsAtEnd(t *testing.T) {
+	e := newSubscriptionEnv(t)
+	user := newUser()
+	first := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
+	e.apply(user, e.snapshot(first, domain.SubscriptionActive), &domain.StoreHistoryPage{Revision: "revision-1", Transactions: []domain.StoreTransaction{first}}, nil)
+	max := proMonthCard()
+	max.Code, max.Kind, max.Title = "plan_max_subscription", domain.ProductSubscription, "Max 订阅"
+	for i := range max.Grants {
+		if max.Grants[i].Type == domain.GrantTier {
+			max.Grants[i].Level = 3
+		}
+		if max.Grants[i].Type == domain.GrantQuota {
+			max.Grants[i].Amount = 10000
+		}
+	}
+	maxProduct := e.product(max)
+	if err := e.svc.CreateListing(t.Context(), &domain.Listing{ProductID: maxProduct.ID, Channel: "apple", ChannelApp: "com.example.app",
+		ExternalRef: map[string]string{"productId": "max.monthly"}, PriceSource: domain.PriceChannel, Status: domain.ListingActive}); err != nil {
+		t.Fatal(err)
+	}
+	e.advance(10 * day)
+	second := e.transaction("txn-2", e.clock, e.clock.AddDate(0, 1, 0))
+	second.ProductRef = "max.monthly"
+	current := e.snapshot(second, domain.SubscriptionActive)
+	e.apply(user, current, &domain.StoreHistoryPage{ExpectedRevision: "revision-1", Revision: "revision-2", HasMore: true}, nil)
+	e.apply(user, current, &domain.StoreHistoryPage{ExpectedRevision: "revision-2", Revision: "revision-3", Transactions: []domain.StoreTransaction{second}}, nil)
+	if e.tier(user, "plan") != 3 || e.balance(user, "credits").Total != 10000 {
+		t.Fatalf("分页同步途中换档，最后一页按换档投影：tier=%d quota=%d", e.tier(user, "plan"), e.balance(user, "credits").Total)
+	}
+}

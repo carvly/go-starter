@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 
 import { billingMeterCreateRequestMeta, billingRateCreateRequestMeta } from "@/api/meta.gen";
@@ -7,7 +7,7 @@ import { FormDialog, useDialog } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 
-import { billingMeterQuery, type Meter, useCreateRate, useSaveMeter } from "../queries";
+import { billingGrantKeysQuery, billingMeterQuery, type Meter, useCreateRate, useSaveMeter } from "../queries";
 
 const meterSchema = billingMeterCreateRequestMeta.form.extend({ version: z.number().int() });
 type MeterValue = z.input<typeof meterSchema>;
@@ -23,8 +23,18 @@ function meterDefaults(meter?: Meter): MeterValue {
   };
 }
 
+// keyOptions 把可选值转成下拉选项；编辑时字段只读，当前值不在列表里也照样显示。
+function keyOptions(values: readonly string[] | undefined, current?: string) {
+  const all = new Set(values ?? []);
+  if (current) all.add(current);
+  return [...all].map((v) => ({ value: v, label: v }));
+}
+
 export function MeterFormDialog({ meter }: { meter?: Meter }) {
   const dialog = useDialog();
+  const { data: keys } = useQuery({ ...billingGrantKeysQuery(), enabled: dialog.open });
+  const quotaKeys = keyOptions(keys?.quota_keys, meter?.quota_key);
+  const tierGroups = keyOptions(keys?.tier_groups, meter?.tier_group);
   const save = useSaveMeter();
   const queryClient = useQueryClient();
   const form = useAppForm({
@@ -58,9 +68,29 @@ export function MeterFormDialog({ meter }: { meter?: Meter }) {
       <div className="grid gap-4 sm:grid-cols-2">
         <form.AppField name="code">{(f) => <f.TextField label="编码" disabled={meter !== undefined} />}</form.AppField>
         <form.AppField name="name">{(f) => <f.TextField label="名称" />}</form.AppField>
-        <form.AppField name="unit">{(f) => <f.TextField label="单位" placeholder="千 token" />}</form.AppField>
-        <form.AppField name="quota_key">{(f) => <f.TextField label="额度 Key" disabled={meter !== undefined} />}</form.AppField>
-        <form.AppField name="tier_group">{(f) => <f.TextField label="档位组" disabled={meter !== undefined} />}</form.AppField>
+        <form.AppField name="unit">{(f) => <f.TextField label="单位" placeholder="如 次、张、token" />}</form.AppField>
+        <form.AppField name="quota_key">
+          {(f) => (
+            <f.SelectField
+              label="额度 Key"
+              description={quotaKeys.length === 0 ? "还没有商品声明额度：先在商品的权益里添加额度，再来新建计量项。" : "用量扣的是哪种额度"}
+              options={quotaKeys}
+              disabled={meter !== undefined}
+            />
+          )}
+        </form.AppField>
+        <form.AppField name="tier_group">
+          {(f) => (
+            <f.SelectField
+              label="档位组"
+              description="选了之后可以给不同档位定不同费率；不选只有通用费率"
+              options={tierGroups}
+              placeholder="不按档位区分"
+              clearable
+              disabled={meter !== undefined}
+            />
+          )}
+        </form.AppField>
       </div>
     </FormDialog>
   );

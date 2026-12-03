@@ -295,6 +295,26 @@ func (f *Store) ActiveListings(context.Context) ([]*domain.Listing, error) {
 	return f.sortedListings(func(l *domain.Listing) bool { return l.Status == domain.ListingActive }), nil
 }
 
+func (f *Store) GrantKeys(context.Context) (domain.GrantKeys, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var keys domain.GrantKeys
+	for _, p := range f.products {
+		for _, g := range p.Grants {
+			switch g.Type {
+			case domain.GrantQuota:
+				keys.QuotaKeys = append(keys.QuotaKeys, g.Key)
+			case domain.GrantTier:
+				keys.TierGroups = append(keys.TierGroups, g.Group)
+			}
+		}
+	}
+	slices.Sort(keys.QuotaKeys)
+	slices.Sort(keys.TierGroups)
+	keys.QuotaKeys, keys.TierGroups = slices.Compact(keys.QuotaKeys), slices.Compact(keys.TierGroups)
+	return keys, nil
+}
+
 // ---- MeterRepository ----
 
 func (f *Store) CreateMeter(_ context.Context, v *domain.Meter) error {

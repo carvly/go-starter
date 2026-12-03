@@ -145,7 +145,22 @@ func (s *Service) CreateMeter(ctx context.Context, m *Meter) error {
 	if err := m.validate(); err != nil {
 		return err
 	}
+	keys, err := s.catalog.GrantKeys(ctx)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(keys.QuotaKeys, m.QuotaKey) {
+		return invalidMeter("额度 Key 要是某个商品权益里的额度（如 credits），请先在商品里声明这种额度")
+	}
+	if m.TierGroup != "" && !slices.Contains(keys.TierGroups, m.TierGroup) {
+		return invalidMeter("档位组要是某个商品权益里的档位组（如 plan）")
+	}
 	return s.meters.CreateMeter(ctx, m)
+}
+
+// GrantKeys 是新建计量项时可选的额度 key 和档位组（后台）。
+func (s *Service) GrantKeys(ctx context.Context) (GrantKeys, error) {
+	return s.catalog.GrantKeys(ctx)
 }
 
 // UpdateMeter 修改计量项的名称和单位（后台）；编码、额度 key、档位组决定了已扣用量的含义，不能改。
@@ -172,11 +187,15 @@ func (s *Service) ListMeters(ctx context.Context) ([]*Meter, error) {
 
 // CreateRate 新增一个费率版本（后台）。EffectiveFrom 为零值时从现在生效。
 func (s *Service) CreateRate(ctx context.Context, r *Rate) error {
-	if _, err := s.meters.GetMeter(ctx, r.MeterCode); err != nil {
+	m, err := s.meters.GetMeter(ctx, r.MeterCode)
+	if err != nil {
 		return err
 	}
 	if err := r.validate(); err != nil {
 		return err
+	}
+	if r.TierLevel != nil && m.TierGroup == "" {
+		return invalidMeter("计量项没有设置档位组，只能添加通用费率")
 	}
 	if r.EffectiveFrom.IsZero() {
 		r.EffectiveFrom = s.now()

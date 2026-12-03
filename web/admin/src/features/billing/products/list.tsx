@@ -8,6 +8,7 @@ import { EnumFilter, FilterBar, SearchInput, SortSelect } from "@/components/fil
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import { ProductFormDialog } from "./form";
 import { billingProductsQuery, type Product, type ProductFilters } from "../queries";
 
@@ -31,10 +32,7 @@ export function ProductListPage({ filters, onChange }: { filters: ProductFilters
   const filter = (next: Omit<ProductFilters, "page">) => onChange({ ...filters, ...next, page: undefined });
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-lg font-medium">商品</h1>
-        {useCan("billing_catalog:write") && <ProductFormDialog />}
-      </div>
+      <BillingPageHeader page="products">{useCan("billing_catalog:write") && <ProductFormDialog />}</BillingPageHeader>
       <FilterBar>
         <SearchInput value={filters.q} placeholder="按编码或名称搜索" onSearch={(q) => filter({ q })} />
         <EnumFilter label="类型" options={enumOptions(billingProductKindMeta)} value={filters.kind} onChange={(kind) => filter({ kind })} />

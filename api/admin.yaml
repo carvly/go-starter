@@ -930,6 +930,21 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /billing/grant-keys:
+    get:
+      operationId: getBillingGrantKeys
+      tags: [billing]
+      summary: 计量项：可选的额度 Key 和档位组
+      description: 全部商品（含草稿、归档）权益声明里出现过的额度 Key 和档位组，新建计量项时只能从中选择。
+      x-permission: billing_meter:read
+      responses:
+        "200":
+          description: 额度 Key 和档位组
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingGrantKeys" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /billing/meters:
     get:
       operationId: listBillingMeters
@@ -2788,6 +2803,19 @@ components:
         version: { title: 版本号, type: integer, format: int64 }
         created_at: { title: 创建时间, type: string, format: date-time }
         updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingGrantKeys:
+      type: object
+      required: [quota_keys, tier_groups]
+      properties:
+        quota_keys:
+          title: 额度 Key
+          type: array
+          items: { type: string }
+        tier_groups:
+          title: 档位组
+          type: array
+          items: { type: string }
 
     BillingMeterList:
       type: object

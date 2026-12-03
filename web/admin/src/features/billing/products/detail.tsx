@@ -126,7 +126,7 @@ export function ProductDetailPage({ id }: { id: string }) {
                   <TableCell>
                     {l.prices?.map((p) => (
                       <span key={p.currency}>
-                        {p.currency} <MoneyCell cents={p.amount_cents} />
+                        <MoneyCell cents={p.amount_cents} currency={p.currency} />
                       </span>
                     )) ?? "—"}
                   </TableCell>

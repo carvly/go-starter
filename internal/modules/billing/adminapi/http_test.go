@@ -109,12 +109,24 @@ func TestProductAndListingHTTP(t *testing.T) {
 
 func TestMeterHTTPOptimisticLock(t *testing.T) {
 	h := newServer(t)
+	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/grant-keys", ""); code != http.StatusOK || len(got["quota_keys"].([]any)) != 0 {
+		t.Fatalf("没有商品时没有可选的额度 Key = %d %v", code, got)
+	}
+	if code, got := h.do(t, http.MethodPost, "/admin/v1/billing/meters", `{"code":"tokens","name":"对话","unit":"token","quota_key":"credits"}`); code != http.StatusBadRequest || got["code"] != "billing_meter_invalid" {
+		t.Fatalf("额度 Key 不在任何商品里 = %d %v", code, got)
+	}
+	if code, got := h.do(t, http.MethodPost, "/admin/v1/billing/products", `{"code":"addon","kind":"consumable","title":"加油包","status":"draft","grants":[{"type":"quota","key":"credits","amount":100,"kind":"addon"}]}`); code != http.StatusOK {
+		t.Fatalf("新建商品 = %d %v", code, got)
+	}
+	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/grant-keys", ""); code != http.StatusOK || len(got["quota_keys"].([]any)) != 1 {
+		t.Fatalf("商品里的额度 Key 可选 = %d %v", code, got)
+	}
 	code, meter := h.do(t, http.MethodPost, "/admin/v1/billing/meters", `{"code":"tokens","name":"对话","unit":"token","quota_key":"credits"}`)
 	if code != http.StatusOK || meter["version"] != float64(1) {
 		t.Fatalf("新建计量项 = %d %v", code, meter)
 	}
 	path := "/admin/v1/billing/meters/tokens"
-	if code, got := h.do(t, http.MethodPatch, path, `{"name":"聊天","unit":"千 token","version":1}`); code != http.StatusOK || got["version"] != float64(2) {
+	if code, got := h.do(t, http.MethodPatch, path, `{"name":"聊天","unit":"token","version":1}`); code != http.StatusOK || got["version"] != float64(2) {
 		t.Fatalf("编辑计量项 = %d %v", code, got)
 	}
 	if code, got := h.do(t, http.MethodPatch, path, `{"name":"再次","unit":"token","version":1}`); code != http.StatusConflict || got["code"] != "meter_conflict" {

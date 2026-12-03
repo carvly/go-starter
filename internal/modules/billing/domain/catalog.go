@@ -421,9 +421,10 @@ func invalidListing(msg string) error {
 }
 
 // validate 检查上架项本身；渠道是否存在、能不能卖这类商品由 Service 结合渠道能力检查。
-// normalize 规范化后台输入：渠道应用去空白，币种转大写并排序。
+// normalize 规范化后台输入：渠道应用去空白，币种转大写并排序，地区转成客户端上报的大写代码。
 func (l *Listing) normalize() {
 	l.ChannelApp = strings.TrimSpace(l.ChannelApp)
+	l.Audience.Regions = normalizeRegions(l.Audience.Regions)
 	for i := range l.Prices {
 		l.Prices[i].Currency = strings.ToUpper(strings.TrimSpace(l.Prices[i].Currency))
 	}
@@ -575,4 +576,19 @@ func (l *Listing) ExternalKey() string {
 		parts[i] = k + "=" + l.ExternalRef[k]
 	}
 	return strings.Join(parts, "&")
+}
+
+// normalizeRegions 把地区转成大写代码、去掉空项和重复，与客户端上报的地区（ClientContext.Region）同一种写法。
+func normalizeRegions(regions []string) []string {
+	if len(regions) == 0 {
+		return regions
+	}
+	out := make([]string, 0, len(regions))
+	for _, r := range regions {
+		if r = strings.ToUpper(strings.TrimSpace(r)); r != "" {
+			out = append(out, r)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }

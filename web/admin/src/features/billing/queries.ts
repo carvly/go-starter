@@ -45,6 +45,13 @@ export const billingMetersQuery = () =>
     queryFn: () => call(api.GET("/billing/meters")),
   });
 
+// billingGrantKeysQuery 是新建计量项时可选的额度 Key 和档位组：只能引用商品权益里出现过的。
+export const billingGrantKeysQuery = () =>
+  queryOptions({
+    queryKey: ["billing", "grant-keys"],
+    queryFn: () => call(api.GET("/billing/grant-keys")),
+  });
+
 export const billingMeterQuery = (code: string) =>
   queryOptions({
     queryKey: ["billing", "meters", "detail", code],

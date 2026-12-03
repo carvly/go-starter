@@ -13,6 +13,7 @@ import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import { ReclaimLogs } from "../shared/reclaim";
 import { billingRefundQuery, billingRefundsQuery, type Refund, type RefundFilters, useSyncRefund } from "../queries";
 
@@ -39,7 +40,7 @@ const columns: DataTableColumn<Refund>[] = [
     cell: ({ row }) =>
       row.original.amount_known ? (
         <span>
-          {row.original.currency} <MoneyCell cents={row.original.amount_cents} />
+          <MoneyCell cents={row.original.amount_cents} currency={row.original.currency} />
         </span>
       ) : (
         "渠道未提供"
@@ -55,7 +56,7 @@ export function RefundListPage({ filters, onChange }: { filters: RefundFilters; 
   const filter = (next: Omit<RefundFilters, "page">) => onChange({ ...filters, ...next, page: undefined });
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-medium">退款</h1>
+      <BillingPageHeader page="refunds" />
       <FilterBar>
         <SearchInput value={filters.user_id} placeholder="用户 ID" onSearch={(user_id) => filter({ user_id })} />
         <SearchInput value={filters.order_id} placeholder="订单 ID" onSearch={(order_id) => filter({ order_id })} />
@@ -135,7 +136,7 @@ export function RefundDetailPage({ id }: { id: string }) {
             <DescriptionItem label="金额">
               {r.amount_known ? (
                 <>
-                  {r.currency} <MoneyCell cents={r.amount_cents} />
+                  <MoneyCell cents={r.amount_cents} currency={r.currency} />
                 </>
               ) : (
                 "渠道未提供"

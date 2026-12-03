@@ -13,6 +13,7 @@ import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import { billingIssuesQuery, type Issue, type IssueFilters, useResolveIssue } from "../queries";
 
 function ResolveDialog({ id }: { id: string }) {
@@ -73,7 +74,7 @@ export function IssueListPage({ filters, onChange }: { filters: IssueFilters; on
   const filter = (next: Omit<IssueFilters, "page">) => onChange({ ...filters, ...next, page: undefined });
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-medium">待处理</h1>
+      <BillingPageHeader page="issues" />
       {(data?.stuck_notifications ?? 0) > 0 && (
         <Alert>
           <AlertDescription>

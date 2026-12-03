@@ -66,6 +66,16 @@ func (e *env) product(p domain.Product) *domain.Product {
 	return &p
 }
 
+// grantKeys 建一个草稿商品，让计量项能引用额度 credits 和档位组 plan（计量项只能引用商品声明过的额度和档位组）。
+func (e *env) grantKeys() {
+	e.t.Helper()
+	p := proMonthCard()
+	p.Code, p.Status = "meter_keys", domain.ProductDraft
+	if err := e.svc.CreateProduct(e.t.Context(), &p); err != nil {
+		e.t.Fatalf("CreateProduct(meter_keys): %v", err)
+	}
+}
+
 // listing 把商品以 amount 分上架到微信支付。
 func (e *env) listing(p *domain.Product, amount int64) *domain.Listing {
 	e.t.Helper()

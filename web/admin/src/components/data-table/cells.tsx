@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { formatDateTime } from "@/lib/format";
-import { formatCents } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 
 import type { DataTableColumn } from ".";
 
@@ -29,9 +29,10 @@ export function NumberCell({ value }: { value: number | null | undefined }) {
   return <span className="tabular-nums">{value.toLocaleString("zh-CN")}</span>;
 }
 
-export function MoneyCell({ cents }: { cents: number | null | undefined }) {
+// currency 不传时按人民币分显示；传了按该币种的最小单位显示（见 formatMoney）。
+export function MoneyCell({ cents, currency }: { cents: number | null | undefined; currency?: string }) {
   if (cents === null || cents === undefined) return <Empty />;
-  return <span className="tabular-nums">{formatCents(cents)}</span>;
+  return <span className="tabular-nums">{formatMoney(cents, currency)}</span>;
 }
 
 export function BoolCell({ value, labels = ["是", "否"] }: { value: boolean | null | undefined; labels?: readonly [string, string] }) {

@@ -16,6 +16,7 @@ import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { BillingPageHeader } from "../shared/guides";
 import { ReclaimLogs } from "../shared/reclaim";
 import { billingOrderQuery, billingOrdersQuery, type Order, type OrderFilters, useCreateRefund, useSyncOrder } from "../queries";
 
@@ -44,7 +45,7 @@ const columns: DataTableColumn<Order>[] = [
     cell: ({ row }) =>
       row.original.amount_known ? (
         <span>
-          {row.original.currency} <MoneyCell cents={row.original.amount_cents} />
+          <MoneyCell cents={row.original.amount_cents} currency={row.original.currency} />
         </span>
       ) : (
         "渠道未提供"
@@ -59,7 +60,7 @@ export function OrderListPage({ filters, onChange }: { filters: OrderFilters; on
   const filter = (next: Omit<OrderFilters, "page">) => onChange({ ...filters, ...next, page: undefined });
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-medium">订单</h1>
+      <BillingPageHeader page="orders" />
       <FilterBar>
         <SearchInput value={filters.order_number} placeholder="完整订单号" onSearch={(order_number) => filter({ order_number })} />
         <SearchInput value={filters.user_id} placeholder="用户 ID" onSearch={(user_id) => filter({ user_id })} />
@@ -188,15 +189,17 @@ export function OrderDetailPage({ id }: { id: string }) {
             <DescriptionItem label="金额">
               {o.amount_known ? (
                 <>
-                  {o.currency} <MoneyCell cents={o.amount_cents} />
-                  （原价 <MoneyCell cents={o.list_amount_cents} />
-                  ，优惠 <MoneyCell cents={o.discount_cents} />）
+                  <MoneyCell cents={o.amount_cents} currency={o.currency} />
+                  （原价 <MoneyCell cents={o.list_amount_cents} currency={o.currency} />
+                  ，优惠 <MoneyCell cents={o.discount_cents} currency={o.currency} />）
                 </>
               ) : (
                 "渠道未提供"
               )}
             </DescriptionItem>
-            <DescriptionItem label="已退款">{o.amount_known ? <MoneyCell cents={o.refunded_cents} /> : "渠道未提供"}</DescriptionItem>
+            <DescriptionItem label="已退款">
+              {o.amount_known ? <MoneyCell cents={o.refunded_cents} currency={o.currency} /> : "渠道未提供"}
+            </DescriptionItem>
             <DescriptionItem label="渠道交易号">{o.channel_txn_id || "—"}</DescriptionItem>
             <DescriptionItem label="支付场景">{o.payment_scene || "—"}</DescriptionItem>
             <DescriptionItem label="支付截止">
@@ -234,7 +237,7 @@ export function OrderDetailPage({ id }: { id: string }) {
                   <TableCell>
                     {r.amount_known ? (
                       <>
-                        {r.currency} <MoneyCell cents={r.amount_cents} />
+                        <MoneyCell cents={r.amount_cents} currency={r.currency} />
                       </>
                     ) : (
                       "渠道未提供"

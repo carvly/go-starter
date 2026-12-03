@@ -99,7 +99,8 @@ func TestAward_MovesForwardWhenCardRefunded(t *testing.T) {
 func TestAward_OneTimeQuotaAndRevokedEvent(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "千 token", QuotaKey: "credits"}); err != nil {
+	e.grantKeys()
+	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.CreateRate(ctx, &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1}); err != nil {

@@ -585,6 +585,26 @@ export interface paths {
         patch: operations["updateBillingListing"];
         trace?: never;
     };
+    "/billing/grant-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 计量项：可选的额度 Key 和档位组
+         * @description 全部商品（含草稿、归档）权益声明里出现过的额度 Key 和档位组，新建计量项时只能从中选择。
+         */
+        get: operations["getBillingGrantKeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/billing/meters": {
         parameters: {
             query?: never;
@@ -1957,6 +1977,12 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        BillingGrantKeys: {
+            /** 额度 Key */
+            quota_keys: string[];
+            /** 档位组 */
+            tier_groups: string[];
         };
         BillingMeterList: {
             /** 计量项 */
@@ -4458,6 +4484,28 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    getBillingGrantKeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 额度 Key 和档位组 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingGrantKeys"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     listBillingMeters: {

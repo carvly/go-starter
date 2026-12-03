@@ -80,7 +80,12 @@ func TestBilling_CrossModuleChains(t *testing.T) {
 	mods.Billing.AddEntitlementListener(listener)
 
 	svc := mods.Billing.Service
-	if err := svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "千 token", QuotaKey: "credits"}); err != nil {
+	keys := &domain.Product{Code: "meter_keys", Kind: domain.ProductConsumable, Title: "计量项引用的额度", Status: domain.ProductDraft,
+		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 1, Kind: domain.BucketAddon}}}
+	if err := svc.CreateProduct(ctx, keys); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.CreateRate(ctx, &domain.Rate{MeterCode: "chat_tokens", Credits: 3, PerUnits: 1000, EffectiveFrom: time.Now().Add(-time.Hour)}); err != nil {

@@ -897,6 +897,12 @@ type BillingGrant struct {
 	ValidFor *string `json:"valid_for,omitempty"`
 }
 
+// BillingGrantKeys defines model for BillingGrantKeys.
+type BillingGrantKeys struct {
+	QuotaKeys  []string `json:"quota_keys"`
+	TierGroups []string `json:"tier_groups"`
+}
+
 // BillingGrantType defines model for BillingGrantType.
 type BillingGrantType string
 
@@ -2028,6 +2034,9 @@ type ServerInterface interface {
 	// RevokeBillingBucket 额度桶：回收剩余
 	// (POST /billing/buckets/{id}/revoke)
 	RevokeBillingBucket(ctx *echo.Context, id ID) error
+	// GetBillingGrantKeys 计量项：可选的额度 Key 和档位组
+	// (GET /billing/grant-keys)
+	GetBillingGrantKeys(ctx *echo.Context) error
 	// ListBillingIssues 待处理：列表
 	// (GET /billing/issues)
 	ListBillingIssues(ctx *echo.Context, params ListBillingIssuesParams) error
@@ -2221,6 +2230,15 @@ func (w *ServerInterfaceWrapper) RevokeBillingBucket(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.RevokeBillingBucket(ctx, id)
+	return err
+}
+
+// GetBillingGrantKeys converts echo context to params.
+func (w *ServerInterfaceWrapper) GetBillingGrantKeys(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetBillingGrantKeys(ctx)
 	return err
 }
 
@@ -3330,6 +3348,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.PATCH(options.BaseURL+"/billing/products/:id", wrapper.UpdateBillingProduct, options.OperationMiddlewares["updateBillingProduct"]...)
 	router.POST(options.BaseURL+"/billing/products/:id/listings", wrapper.CreateBillingListing, options.OperationMiddlewares["createBillingListing"]...)
 	router.PATCH(options.BaseURL+"/billing/listings/:id", wrapper.UpdateBillingListing, options.OperationMiddlewares["updateBillingListing"]...)
+	router.GET(options.BaseURL+"/billing/grant-keys", wrapper.GetBillingGrantKeys, options.OperationMiddlewares["getBillingGrantKeys"]...)
 	router.GET(options.BaseURL+"/billing/meters", wrapper.ListBillingMeters, options.OperationMiddlewares["listBillingMeters"]...)
 	router.POST(options.BaseURL+"/billing/meters", wrapper.CreateBillingMeter, options.OperationMiddlewares["createBillingMeter"]...)
 	router.GET(options.BaseURL+"/billing/meters/:code", wrapper.GetBillingMeter, options.OperationMiddlewares["getBillingMeter"]...)

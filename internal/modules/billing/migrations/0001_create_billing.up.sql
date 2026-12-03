@@ -107,7 +107,7 @@ CREATE TABLE meters (
 COMMENT ON TABLE meters IS '计量项：业务模块按它上报用量，billing 按费率计价后扣减额度';
 COMMENT ON COLUMN meters.code IS '计量项编码，如 chat_tokens，发布后不能改';
 COMMENT ON COLUMN meters.name IS '名称，展示用';
-COMMENT ON COLUMN meters.unit IS '单位，展示用，如"千 token"';
+COMMENT ON COLUMN meters.unit IS '业务上报数量的单位，展示用，如"次""张"；"每千个"由费率的 per_units 表达';
 COMMENT ON COLUMN meters.quota_key IS '扣哪种额度，如 credits';
 COMMENT ON COLUMN meters.tier_group IS '按哪个档位组选专属费率；空串表示只有通用费率';
 COMMENT ON COLUMN meters.version IS '后台编辑的乐观锁版本';
