@@ -290,7 +290,7 @@ func driftMessage(files, spec []string) string {
 			"升级完成后重新应用：\n"+strings.Join(files, "\n"))
 	}
 	if len(spec) > 0 {
-		parts = append(parts, "项目改过共享 spec 里以下 starter 操作或 schema。spec 保留三方合并结果，不会恢复为目标版本；"+
+		parts = append(parts, "项目改过共享 spec 里以下 starter 操作、schema 或 tag 定义（含描述里的场景）。spec 保留三方合并结果，不会恢复为目标版本；"+
 			"合并后与目标版本对齐，仍需要的改动登记在 project/starter-patches.md：\n"+strings.Join(spec, "\n"))
 	}
 	return strings.Join(parts, "\n")

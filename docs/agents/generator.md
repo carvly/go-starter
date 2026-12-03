@@ -144,7 +144,7 @@ go run ./tools/gen meta <admin.yaml> <meta.gen.ts>   # 从后台 spec 生成前�
 | `resource` | 是 | 资源名，单数 snake_case |
 | `plural` | 否 | 复数。默认规则：辅音 + `y` 结尾改 `ies`，`s`/`x`/`z`/`ch`/`sh` 结尾加 `es`，其余加 `s` |
 | `title` | 是 | 中文名：页面标题、tag 的 summary（权限页的分组名）、操作 summary 的前缀 |
-| `description` | 否 | 一句话说明：tag 的说明、表注释 |
+| `description` | 否 | 一句话说明：tag 的说明（只有这一行，场景指南由开发者按需补写，见 [http.md](http.md) 的"场景指南"）、表注释 |
 | `display` | 有 `admin` 时必填 | 代表一条记录给人看的字段，必须是 required 的 string |
 | `fields` | 是 | 字段，按书写顺序 |
 | `rules` | 否 | 新建、修改、删除时的业务规则 |

@@ -44,6 +44,29 @@ components:
 	}
 }
 
+// tag 描述以 Markdown 标题结尾时，标题是描述的内容：新 tag 插在它之后，不能插进描述中间。
+func TestSpecSections_InsertAfterDescriptionEndingWithHeading(t *testing.T) {
+	spec := `openapi: 3.2.0
+tags:
+  - name: a
+    description: |
+      模块 a
+
+      ## 场景
+paths: {}
+components:
+  schemas: {}
+`
+	at, err := specSections([]byte(spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := insertLines(spec, []Insert{{After: at["tags"], Text: "  - name: b\n"}})
+	if !strings.Contains(out, "      ## 场景\n  - name: b\npaths:") {
+		t.Fatalf("新 tag 应插在描述末行之后：\n%s", out)
+	}
+}
+
 // testdata/modules.go.txt 是 internal/app/modules.go 的一份副本：真实文件会在删除演练里被删掉几行。
 // 真实文件上的插入由夹具 CI 覆盖。
 func TestInsertModules_FollowsConvention(t *testing.T) {

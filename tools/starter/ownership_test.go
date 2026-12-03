@@ -91,3 +91,150 @@ func TestStarterOwnedPathsIncludesModuleWebPaths(t *testing.T) {
 		t.Fatalf("starterOwnedPaths = %v, want %v（模块的 web_paths 计入，派生文件和项目自己的页面不计入）", got, want)
 	}
 }
+
+func TestOwnershipDriftComparesStarterTagDefinitions(t *testing.T) {
+	root := t.TempDir()
+	base := `openapi: 3.2.0
+tags:
+  - name: user
+    description: |
+      ## 微信小程序登录
+  - name: billing
+    description: |
+      ## 下单
+
+      前置：已登录，见 [微信小程序登录](#/user/微信小程序登录)。
+paths: {}
+`
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("starter-owned.txt", "internal/modules/user/\ninternal/modules/billing/\n")
+	write("internal/modules/user/httpapi/oapi/config.yaml", "include-tags: [user]\n")
+	write("internal/modules/billing/httpapi/oapi/config.yaml", "include-tags: [billing]\n")
+	write("api/openapi.yaml", base)
+	write("api/admin.yaml", "openapi: 3.2.0\npaths: {}\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-qm", "base"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// 项目删掉 user 模块：tag 定义没了，billing 场景里指向它的链接退化为纯文字。
+	if err := os.RemoveAll(filepath.Join(root, "internal/modules/user")); err != nil {
+		t.Fatal(err)
+	}
+	write("starter-removed.yaml", "removed_modules: [user]\n")
+	removed, err := removeFromSpec(base, "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("api/openapi.yaml", removed)
+	problems, err := ownershipDrift(root, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("删除模块造成的链接退化不算改动，实际报了 %v", problems)
+	}
+
+	write("api/openapi.yaml", strings.Replace(removed, "## 下单", "## 下单与支付", 1))
+	problems, err = ownershipDrift(root, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(problems, "\n") != "api/openapi.yaml: starter tag changed: billing" {
+		t.Fatalf("项目改了 starter tag 的描述应报出，实际 %v", problems)
+	}
+
+	// 操作和 schema 的描述里指向被删模块的链接同样会退化，不算改动。
+	write("api/openapi.yaml", strings.Replace(removed, "#/user/微信小程序登录", "#/user/改过", 1))
+	if problems, err = ownershipDrift(root, "HEAD"); err != nil || len(problems) != 0 {
+		t.Fatalf("退化后的链接目标不参与比较，实际 problems=%v err=%v", problems, err)
+	}
+}
+
+func TestOwnershipDriftUnlinksOperationsAndSchemasPerSpec(t *testing.T) {
+	root := t.TempDir()
+	// 被删的 audit 模块只有后台 tag user；前台的 user 属于保留的 user 模块，前台链接不能跟着退化。
+	base := `openapi: 3.2.0
+tags:
+  - name: user
+  - name: billing
+paths:
+  /orders:
+    post:
+      operationId: createOrder
+      tags: [billing]
+      description: 先 [登录](#/user/nativelogin)，再看 [日志](#/audit/listlogs)。
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+components:
+  schemas:
+    Order:
+      type: object
+      description: 见 [日志](#/audit)。
+`
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("starter-owned.txt", "internal/modules/user/\ninternal/modules/billing/\ninternal/modules/audit/\n")
+	write("internal/modules/user/httpapi/oapi/config.yaml", "include-tags: [user]\n")
+	write("internal/modules/billing/httpapi/oapi/config.yaml", "include-tags: [billing]\n")
+	write("internal/modules/audit/httpapi/oapi/config.yaml", "include-tags: [audit]\n")
+	write("internal/modules/audit/adminapi/oapi/config.yaml", "include-tags: [user]\n")
+	write("api/openapi.yaml", base)
+	write("api/admin.yaml", "openapi: 3.2.0\npaths: {}\n")
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-qm", "base"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(root, "internal/modules/audit")); err != nil {
+		t.Fatal(err)
+	}
+	write("starter-removed.yaml", "removed_modules: [audit]\n")
+	removed, err := removeFromSpec(base, "audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("api/openapi.yaml", removed)
+	problems, err := ownershipDrift(root, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) != 0 {
+		t.Fatalf("操作和 schema 描述里的链接退化不算改动，实际报了 %v", problems)
+	}
+
+	write("api/openapi.yaml", strings.Replace(removed, "#/user/nativelogin", "#/user/logout", 1))
+	problems, err = ownershipDrift(root, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(problems, "\n") != "api/openapi.yaml: starter operation changed: POST /orders" {
+		t.Fatalf("后台被删的 tag 不能让前台同名 tag 的链接退化，实际 %v", problems)
+	}
+}

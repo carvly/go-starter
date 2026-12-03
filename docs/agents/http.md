@@ -279,14 +279,71 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
   `internal/platform/httpserver/api_docs.go` 的 `redocBundleURL`，升级要显式改那里，
   不跟浮动 tag；页面必须带 `disable-telemetry="true"`（v3 默认向 Redocly 上报匿名
   使用数据；必须显式写 `="true"`，裸写属性的空字符串值不会被当作 true）；
-- `/docs` 的 CSP 只放这一条路由：script-src 只放行 CDN 域，不需要 `unsafe-inline`
-  （v3 是外联 ESM 脚本），connect-src 'self' 只够它 fetch 同源的 spec；
-- Redoc 走 CDN 意味着 CDN 不可用时 `/docs` 白屏，但 `/openapi.yaml` 原文仍可取。
+- 场景指南里的 Mermaid 时序图由 `internal/platform/httpserver/assets/api-docs.js` 渲染（见下一节）。它内联进 `/docs`，
+  不挂成静态文件：新增根路径要同步网关的精确匹配规则和 `TestAdmin_RoutesOutsideAPIPrefix`，后台文档关闭时还会落到前端
+  的 `GET /*`。Mermaid 的版本只写在脚本的 import URL 里，锁定精确版本，升级改那里；
+- `/docs` 的 CSP 只放这一条路由：script-src 是 Redoc 和 Mermaid 锁定版本的目录（从 `redocBundleURL` 和脚本的 import
+  URL 推导，以 `/` 结尾按路径前缀匹配，两者的分块都在目录下）加内联脚本的 sha256，不放行整个 CDN 域名（jsDelivr 托管任意
+  npm 包），不加 `'unsafe-inline'`、`'unsafe-eval'`；style-src 仍要 `'unsafe-inline'`（Redoc 运行时注入样式）；
+  connect-src 'self' 只够它 fetch 同源的 spec。Redoc 自带的 logo 图片被 `img-src` 拦截，是已知现象；
+- 页面标题（浏览器标签页上的名字）由 server 传给 `registerAPIDocs`：前台 `API 文档`，后台 `Admin API 文档`，两边同时打开时
+  能区分。Redoc 不改写页面标题；页面里显示的 API 名称和版本取自 spec 的 `info.title`、`info.version`；
+- 页面模板自带一小段内联样式：去掉 `body` 的默认外边距，暗色时给 `html` 涂和 Redoc 相同的底色。Redoc 只给根节点
+  `div.redoc` 涂背景（颜色变量也定义在它上面），否则暗色下四周和滚动回弹区域会露出白色；
+- Redoc 走 CDN 意味着 CDN 不可用时 `/docs` 白屏，但 `/openapi.yaml` 原文仍可取；Mermaid 加载失败时时序图显示为代码块，
+  文字步骤照常可读。
+
+## 场景指南
+
+`/docs` 按模块展示场景指南：完成一项业务按什么顺序调用接口、客户端保存什么状态、失败后走哪个分支。单个操作的参数和响应
+仍由操作本身描述。
+
+- **位置**：写在两份 spec 的 `tags[].description`（`description: |`）里，一个 tag 一份；开头一句话说明模块范围，之后是各
+  场景。不新增 tag 表达场景（tag 决定 oapi-codegen 的生成范围和模块归属）；不声明 `x-tagGroups`：Redoc v3 会隐藏没有列进
+  分组的 tag，生成器和删除模块都不维护分组；
+- **入口**：进入 tag 后，`##` 场景标题出现在左侧导航，与操作并列；tag 描述在标签页里排在操作列表之后。`info.description`
+  末尾的"接入场景"一节只写一句固定说明，不维护场景索引（删除模块时还要清理，也会增加项目与 starter 的合并冲突）；
+- **首页**：`info.description` 只写面向调用方的全局约定（前台：通用请求头、登录与令牌、错误与排查、列表分页；后台：会话、
+  权限、错误与排查），用 `##` 分节（首页的左侧导航会列出这些标题），条目多的用列表或表格，不写成连续的段落；开发说明
+  （spec-first、生成代码、校验方式）写在本文，不写进 spec；
+- **标题**：每个场景用 `##` 开头，场景内不用 `###`（会进导航，且每个场景都有的小节会生成同名锚点），小节用加粗段落
+  （`**调用步骤**`）。场景标题的锚点是 `#/<tag>/<标题原文>`，操作页是 `#/<tag>/<operationId 小写>`，所以 `##` 标题在同一
+  tag 内唯一，只含中文、字母、数字和连字符，不能等于同一 tag 内任何 operationId 的小写形式；
+- **内容**按顺序、只写涉及的部分：目标与适用范围、`**前置条件**`、`**调用时序**`（Mermaid `sequenceDiagram`）、
+  `**调用步骤**`（编号列表，每步链接到操作页；图和步骤表达同一件事，Mermaid 加载失败时步骤仍可独立使用）、
+  `**客户端状态**`、`**异常与恢复**`、`**并发与幂等**`。不复制请求、响应 schema，不写表、Go 包和内部任务；行为事实以
+  spec 和模块文档为准，场景只提炼调用方视角；
+- **写法**：链接写成 `[文字](#/...)`，不带 title；不写 `{%`（Markdoc 的标签语法），不写原始 HTML（Mermaid 图源里的
+  `<br/>` 除外）。Mermaid 消息里不写 `;` 和 `#`（Mermaid 的语句分隔符和实体前缀）；路径不带 `/v1`、`/admin/v1`
+  前缀（与 Redoc 操作页的写法一致），消息尽量短：Redoc v3 的正文栏只有 450px 左右，消息会自动折行，图只缩到原始宽度的
+  75%，再窄就横向滚动；
+- **跨模块**：时序图只画本模块的接口，依赖其他模块的步骤写进前置条件并链接到对方的场景（billing 的购买链接到 user 的登录
+  场景）。删除模块时 `tools/starter` 把同一份 spec 里指向它的链接改写为纯文字（`unlinkTags`，代码块里的内容不动），所以链接文字写场景名，
+  不写"点这里"，退化后句子仍要通顺。operation 的 `description` 只写局部语义、前置条件和特殊错误，需要时用一行链接回所属
+  场景，不复制时序图；
+- **所有权**：starter tag 的描述归 starter，业务场景写在业务模块自己的 tag 里，见 [project.md](project.md) 的"所有权"；
+  生成器建的 tag 只有一行描述，场景按真实调用方的需要补写，不为凑页面虚构流程。
+
+检查：`api/scenarios_test.go` 的 `TestScenarios` 解析两份 spec 的 `info.description`、tag 描述和操作描述：`#/` 链接
+（URL 解码后）必须指向本 spec 的 tag、属于该 tag 的操作（大小写不敏感）或该 tag 的 `##` 标题，且不带 title；`##` 标题按不区分
+大小写唯一、字符合法、不与操作锚点相同（同样不区分大小写，Redoc 解析操作锚点时不区分）；代码块（```` ``` ```` 或 `~~~`）里的
+内容不算链接和标题，规则与 `unlinkTags` 相同；tag 描述里没有 `###`；每个 mermaid 代码块之后、下一个 `##` 之前有编号列表。Mermaid 语法不在
+Go 里检查：改了图要在浏览器里打开 `/docs` 看一遍，渲染失败的图只显示源码、在控制台记错误，不影响页面其余部分。
+
+渲染：Redoc v3 把 mermaid 代码块输出为 `<pre data-language="mermaid">`，只做高亮；正文是虚拟化的，切换 tag 或滚动时节点会
+卸载、重新挂载，甚至复用同一节点换内容。`api-docs.js` 注册 `MutationObserver` 后立即扫描一次（脚本加载完时 Redoc 往往已
+渲染完），变化防抖合并、渲染串行；不替换 Redoc 管理的 `<pre>`，在 `<pre>` 上记图源的哈希并隐藏，图插在它后面；每次扫描先
+清掉前一个兄弟不是对应 `<pre>` 的旧图；每次挂载都重新渲染、不缓存 SVG。图跟随 Redoc 的明暗：v3 在根节点 `div.redoc`
+上用 `light` / `dark` 类表示（初始跟随系统，切换按钮只改这个类），脚本监听它的 class，`<pre>` 上的标记同时记录图源和主题，
+切换后按 Mermaid 的 `default` / `dark` 主题重新渲染。依赖的 v3 行为（`pre[data-language]` 的输出结构、
+hash 路由、标题锚点规则和根节点的明暗类）在升级 Redoc 时要重新在浏览器里验收：打开 `#/<tag>` 首屏是图、来回切换 tag 和滚动不重复插图、
+场景标题和操作链接能跳转和刷新定位、切换明暗后图跟着换主题、控制台没有新的 CSP 报错。
 
 ## 测试
 
 - 通用行为（错误渲染、校验错误格式、panic 恢复、健康检查、API 文档）：
-  `internal/platform/httpserver/server_test.go`；后台 server（Origin 校验、分组中间件、
+  `internal/platform/httpserver/server_test.go`，文档页和 CSP 的共用断言在 `internal/platform/httpserver/api_docs_test.go`；
+  场景指南的链接与结构：`api/scenarios_test.go`；后台 server（Origin 校验、分组中间件、
   文档页、前端托管）：`internal/platform/httpserver/admin_test.go`；
 - 通用请求校验、业务错误渲染、请求体过大：`internal/app/http_test.go`，用真实中间件链，
   只把 Repository 换成 `domaintest` 的 fake；

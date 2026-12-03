@@ -27,3 +27,8 @@
   review 才发现。影响：读者看不懂这些编号，changelog 还会被升级工具原样打印给业务项目。建议的反哺去向：
   `scripts/check-docs.sh` 对代码注释、spec 和 Markdown 加一条检查，拦"P1a/P2…""§数字""修订 数字"，并在
   `tools/internal/scripttest/check_docs_test.go` 补用例；改检查脚本属于规则变更，按 workflow.md 的"规则变更的标记"处理。
+- **`specmap` 不处理块标量的显式缩进指示符**（2026-12-03，信号：读代码时发现的潜在缺陷）。`tools/internal/specmap` 按第一个
+  非空行的缩进判断块标量（`|`、`>`）的内容范围；写成 `|2` 这类显式缩进、且第一行比指示的缩进更深时，后面缩进较浅的内容行
+  会被当作块标量之外，其中以 `#` 开头的行又会被当成注释，生成器插入位置和删除模块的范围随之错位。两份 spec 目前没有这种
+  写法。影响：将来有人写 `|2` 时，生成器或删除模块的结果错位，到 diff 里才发现。建议的反哺去向：`specmap` 解析块标量头部
+  的缩进指示符，`tools/internal/specmap/specmap_test.go` 补用例；或在 `http.md` 写明 spec 里不用显式缩进指示符。

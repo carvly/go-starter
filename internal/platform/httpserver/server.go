@@ -102,7 +102,7 @@ func New(deps Deps) (*echo.Echo, error) {
 	}
 	RegisterHealthz(e)
 	RegisterReadyz(e, deps.Pingers)
-	if err := registerAPIDocs(e, deps.HTTP.APIDocsEnabled, "/openapi.yaml", api.OpenAPISpec); err != nil {
+	if err := registerAPIDocs(e, deps.HTTP.APIDocsEnabled, "/openapi.yaml", "API 文档", api.OpenAPISpec); err != nil {
 		return nil, fmt.Errorf("configure server: API docs: %w", err)
 	}
 	e.GET("/metrics", echo.WrapHandler(metrics.Handler(registry)))

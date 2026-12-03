@@ -92,7 +92,7 @@ func NewAdmin(deps AdminDeps) (*echo.Echo, error) {
 	}
 	RegisterHealthz(e)
 	RegisterReadyz(e, deps.Pingers)
-	if err := registerAPIDocs(e, deps.HTTP.APIDocsEnabled, "/admin.yaml", api.AdminSpec); err != nil {
+	if err := registerAPIDocs(e, deps.HTTP.APIDocsEnabled, "/admin.yaml", "Admin API 文档", api.AdminSpec); err != nil {
 		return nil, fmt.Errorf("configure admin server: API docs: %w", err)
 	}
 	e.GET("/metrics", echo.WrapHandler(metrics.Handler(registry)))

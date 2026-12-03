@@ -10,7 +10,8 @@
 2. 按需执行 `make remove-modules M="user"` 或 `make remove-modules M="staff"`。工具自动带上
    依赖闭包、删除 spec/前端/迁移并写 `starter-removed.yaml`；已上线项目的表不会自动删除。
 3. 项目身份只改 `README.md`（改写成项目自己的说明；starter 的使用说明在 starter 所有的 `docs/STARTER.md`）、
-   `AGENTS.project.md`、`docs/PROJECT.md` 和 `docs/diagrams/`；项目自己的变更记录写在根目录
+   `AGENTS.project.md`、`docs/PROJECT.md`、`docs/diagrams/`，以及两份 spec 的 `info.title`（`/docs` 页面顶部和导航显示的
+   名字，starter 写的是 `go-starter API`、`go-starter Admin API`；spec 是共享文件，改这一行升级时照常三方合并）；项目自己的变更记录写在根目录
    `CHANGELOG.md`（项目所有，starter 不提供也不覆盖；starter 的发版说明是 `starter-changelog.md`）。
    项目规则不要写进 starter 的 `AGENTS.md` 或 `docs/ARCHITECTURE.md`。
 4. 照 `configs/.env.example` 写 `.env`，只填保留模块的必需配置。执行 `make setup`、
@@ -37,6 +38,9 @@ starter 所有的文件由两处推出，不再另列：`starter-owned.txt` 的�
 `module.yaml` 里。以下文件即使匹配也不算 starter 所有，升级时不按 starter 版本覆盖：派生文件（`*.gen.*`、
 `schema.d.ts`）、锁文件（`go.sum`、`pnpm-lock.yaml`），以及项目自己的 CI 工作流——业务项目新增的工作流
 命名为 `.github/workflows/project-*.yml`。
+
+两份 spec 是共享文件，其中 starter 模块的 tag 下的操作、它们引用的 schema 和 tag 定义（含描述里的场景指南）归 starter
+所有。业务场景写在业务模块自己的 tag 描述里，需要时链接到 starter 的场景，不改 starter tag 的描述。
 
 ## 需要改 starter 时
 

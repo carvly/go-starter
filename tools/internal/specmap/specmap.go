@@ -27,7 +27,9 @@ func (o Operation) Key() string { return o.Method + " " + o.Path }
 
 // Doc 是解析后的 spec。
 type Doc struct {
-	lines      []string
+	lines []string
+	// scalar 标记块标量（| 和 >）的内容行：其中以 # 开头的行（如 Markdown 标题）是内容，不是注释。
+	scalar     map[int]bool
 	Paths      map[string]Range // 整个 path item
 	Operations []Operation
 	TagDefs    map[string]Range // 顶层 tags 列表里的定义
@@ -50,11 +52,13 @@ func Parse(spec []byte) (*Doc, error) {
 		TagDefs:    map[string]Range{},
 		Schemas:    map[string]Range{},
 		SectionEnd: map[string]int{},
+		scalar:     map[int]bool{},
 	}
 	if len(root.Content) == 0 || root.Content[0].Kind != yaml.MappingNode {
 		return nil, fmt.Errorf("spec 顶层应该是映射")
 	}
 	doc := root.Content[0]
+	d.markBlockScalars(doc, -1)
 	docEnd := d.trimEnd(len(d.lines))
 	for i, r := range d.entryRanges(doc, docEnd) {
 		key, val := doc.Content[2*i], doc.Content[2*i+1]
@@ -157,7 +161,7 @@ func (d *Doc) entryRanges(m *yaml.Node, end int) []Range {
 
 // headStart 把起始行向上扩到紧挨着的注释行。
 func (d *Doc) headStart(line int) int {
-	for line > 1 && strings.HasPrefix(strings.TrimSpace(d.lines[line-2]), "#") {
+	for line > 1 && d.comment(line-1) {
 		line--
 	}
 	return line
@@ -165,14 +169,53 @@ func (d *Doc) headStart(line int) int {
 
 // trimEnd 跳过末尾的空行和注释。
 func (d *Doc) trimEnd(line int) int {
-	for line > 0 {
-		t := strings.TrimSpace(d.lines[line-1])
-		if t != "" && !strings.HasPrefix(t, "#") {
-			break
-		}
+	for line > 0 && (d.comment(line) || strings.TrimSpace(d.lines[line-1]) == "") {
 		line--
 	}
 	return line
+}
+
+// comment 判断第 line 行是不是 YAML 注释：以 # 开头且不属于块标量的内容。
+func (d *Doc) comment(line int) bool {
+	return !d.scalar[line] && strings.HasPrefix(strings.TrimSpace(d.lines[line-1]), "#")
+}
+
+// markBlockScalars 标记 n 之下所有块标量的内容行。parent 是容纳该标量的键或序列项的缩进，内容必须比它深。
+func (d *Doc) markBlockScalars(n *yaml.Node, parent int) {
+	switch n.Kind {
+	case yaml.MappingNode:
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			d.markBlockScalars(n.Content[i+1], n.Content[i].Column-1)
+		}
+	case yaml.SequenceNode:
+		for _, item := range n.Content {
+			d.markBlockScalars(item, n.Column-1)
+		}
+	case yaml.ScalarNode:
+		if n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) == 0 {
+			return
+		}
+		// 内容的缩进由第一个非空行决定；之后遇到更浅的非空行（下一个键，或块标量结尾的浅缩进注释）即结束。
+		content := -1
+		for line := n.Line + 1; line <= len(d.lines); line++ {
+			text := d.lines[line-1]
+			trimmed := strings.TrimLeft(text, " ")
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			indent := len(text) - len(trimmed)
+			if content < 0 {
+				if indent <= parent {
+					return
+				}
+				content = indent
+			}
+			if indent < content {
+				return
+			}
+			d.scalar[line] = true
+		}
+	}
 }
 
 func mapNode(m *yaml.Node, key string) *yaml.Node {

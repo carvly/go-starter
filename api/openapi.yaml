@@ -6,27 +6,47 @@ info:
     name: MIT
     identifier: MIT
   description: |
-    这份 spec 是唯一真相源（spec-first）。每个 operation 用 tag 归属到一个
-    业务模块，各模块用 oapi-codegen 的 include-tags 只生成自己的那部分
-    （internal/modules/<m>/httpapi/oapi/）。改接口的固定流程是先改这份
-    文件，再跑 `go generate ./...`，编译器会报出所有需要跟进的 handler。
-    新增 operation 必须带 tag，否则没有任何模块会注册它（路由与 spec 的
-    一致性由 internal/app 的测试检查）。
-    请求体字段的 `required`/`minLength`/`format` 等约束靠
-    `x-oapi-codegen-extra-tags` 注入的 `validate` struct tag 在 handler
-    里用 go-playground/validator 校验，不是靠某个独立的请求校验中间件
-    （`oapi-codegen/echo-middleware` 目前只支持 Echo v4，这个项目全程用
-    Echo v5）。
-    /healthz、/readyz 是运维探针，不写进这份 spec。
+    前台客户端（Android、iOS、鸿蒙 App，Web，微信小程序、小游戏）调用的接口，路径前缀 `/v1`。
 
-    客户端请求头（全局约定）：所有请求都带 `X-Client-Platform`（端，如 android、ios、harmonyos、
-    web、wechat-miniprogram）、`X-Client-Version`（版本）；小程序、小游戏另带 `X-Client-OS`（宿主所在
-    系统）；App 和小程序另带 `X-Installation-Id`（安装级随机 UUID，带连字符的 36 位形式，卸载即重置）。它们是
-    客户端自报的，只用于日志和会话展示，取值不合法时被忽略；每个头只发一次（声明了它们的接口遇到重复的头
-    返回 400）；只有原生登录对 App 入口要求 `X-Client-Platform`。每个响应带 `X-Trace-Id`，出错时客户端记下它，反馈问题时提供。
+    ## 通用请求头
 
-    网关鉴权部署（服务端配置，客户端无感）下，带 Authorization 的请求在登录状态暂时无法校验时返回
-    503 `auth_unavailable`，与具体操作无关，不逐个声明：客户端保留令牌，按网络错误稍后重试。
+    所有请求都带下表中适用于本端的请求头。它们是客户端自报的，只用于日志和会话展示：取值不合法时被忽略，不会因此拒绝请求；
+    每个头只发一次，声明了它们的接口遇到重复的头返回 400。
+
+    | 请求头 | 谁发 | 取值 |
+    |---|---|---|
+    | `X-Client-Platform` | 所有端 | `android`、`ios`、`harmonyos`、`web`，或 `<生态>-<形态>`（如 `wechat-miniprogram`） |
+    | `X-Client-Version` | 所有端 | App、小程序用 semver（可带 `+构建号`），Web 用构建的 commit 短 hash |
+    | `X-Client-OS` | 小程序、小游戏 | 宿主所在的系统，如 `ios`、`android` |
+    | `X-Installation-Id` | App、小程序 | 安装级随机 UUID（带连字符的 36 位），卸载即重置；Web 不发 |
+
+    只有原生登录的 App 入口要求 `X-Client-Platform`，取 `android`、`ios` 或 `harmonyos`。
+
+    ## 登录与令牌
+
+    需要登录的接口带 `Authorization: Bearer <access_token>`。
+
+    - 业务接口返回 401 `invalid_token`：刷新一次令牌后重试原请求；
+    - 任何接口返回 401 `session_replaced`：账号已在其它设备登录，清掉令牌，由用户确认后再登录；
+    - 503 `auth_unavailable`：网关鉴权部署下登录状态暂时无法校验，与具体操作无关，不逐个声明；保留令牌，稍后重试；
+    - 其它 5xx 和网络错误：保留令牌，稍后重试。
+
+    登录、刷新和登出的完整流程见 [用户：登录与会话](#/user)。
+
+    ## 错误与排查
+
+    - 出错时响应体是 `{"code": "...", "message": "..."}`：程序按 `code` 判断，`message` 是说明文字；
+    - 429 表示触发限流，响应体的 `retry_after` 是多少秒后可以再试（跨域时读不到 `Retry-After` 响应头）；
+    - 每个响应带 `X-Trace-Id`，出错时记进客户端日志，反馈问题时提供。
+
+    ## 列表分页
+
+    列表接口用 cursor 分页：第一页不传 `cursor`，之后传上一页响应的 `next_cursor`，`next_cursor` 为空表示没有下一页；
+    `limit` 默认 20，不在 1–100 内时按 20 处理。
+
+    ## 接入场景
+
+    各模块的接入场景（调用顺序与时序图）在左侧对应模块下。
 
 servers:
   - url: /v1
@@ -34,10 +54,274 @@ servers:
 tags:
   - name: user
     summary: 用户：登录与会话
-    description: 前台用户的登录（微信各入口）、会话和账号（internal/modules/user）
+    description: |
+      前台用户的登录（微信各入口）、会话和账号。没有独立的注册接口：同一个微信身份第一次登录成功时自动建号，之后登录同一账号。
+
+      ## 微信小程序登录
+
+      小程序首次登录，以及本地没有可用 refresh token 时重新登录。只需要 `wx.login` 返回的 code，不调用 nonce 接口，
+      也不要求用户先填昵称头像。
+
+      **前置条件**
+
+      请求头按通用约定带 `X-Client-Platform: wechat-miniprogram`、`X-Client-OS`、`X-Client-Version` 和 `X-Installation-Id`。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant MP as 小程序
+          participant WX as 微信
+          participant API as API
+          MP->>WX: wx.login()
+          WX-->>MP: code
+          MP->>API: POST /auth/native/wechat-miniprogram/login
+          API->>WX: code2session
+          WX-->>API: openid / unionid
+          API-->>MP: 200 access_token + refresh_token
+      ```
+
+      **调用步骤**
+
+      1. 调用 `wx.login()` 取一次性 code；
+      2. 调用 [原生 SDK 登录](#/user/nativelogin)，provider 为 `wechat-miniprogram`，请求体只需 `{"code":"<code>"}`；
+      3. 响应的 `refresh_delivery` 为 `body`：access token 放运行时变量，refresh token 用 `wx.setStorageSync` 存入本地缓存；
+      4. 之后的请求带 `Authorization: Bearer <access_token>`；access token 失效时按 [冷启动与刷新会话](#/user/冷启动与刷新会话)
+         刷新，不直接重新登录。
+
+      **客户端状态**
+
+      - access token 只放运行时变量，不持久化；
+      - refresh token 放当前小程序隔离的本地缓存，不写代码包、页面参数、日志、埋点或 WebView 的 Web 存储；每次刷新后用返回值替换。
+
+      **异常与恢复**
+
+      - 400：请求头或请求体不合法，此时 code 还没有被使用，修正后可以直接重试；
+      - 401 `login_failed`：code 无效、已被使用或微信拒绝登录，提示登录失败，用户重试时重新 `wx.login()` 取新 code；
+      - 429：按响应体的 `retry_after` 等待后重试；
+      - 网络错误和 5xx：重新 `wx.login()` 取新 code 后重试。
+
+      ## 微信App登录
+
+      Android、iOS、鸿蒙 App 用微信移动应用 SDK 授权登录，不在 App 内改用网页授权。
+
+      **前置条件**
+
+      `X-Client-Platform` 必填，取 `android`、`ios` 或 `harmonyos`；另按通用约定带 `X-Client-Version` 和 `X-Installation-Id`。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant App as App
+          participant WX as 微信
+          participant API as API
+          App->>WX: 微信 SDK 授权
+          WX-->>App: code
+          App->>API: POST /auth/native/wechat-app/login
+          API->>WX: 用 code 换取用户身份
+          WX-->>API: unionid
+          API-->>App: 200 access_token + refresh_token
+      ```
+
+      **调用步骤**
+
+      1. 用微信移动应用 SDK 完成授权，取得 code；
+      2. 调用 [原生 SDK 登录](#/user/nativelogin)，provider 为 `wechat-app`，请求体带 `code`、`device_class`（`phone` 或
+         `tablet`），可选 `device_name`；
+      3. 响应的 `refresh_delivery` 为 `body`：access token 只留内存，refresh token 立即写入系统安全存储；
+      4. 冷启动按 [冷启动与刷新会话](#/user/冷启动与刷新会话) 恢复，没有本地 refresh token 时才重新登录。
+
+      **客户端状态**
+
+      - refresh token：iOS 用 Keychain，Android 用 Keystore 保护的应用私有存储，鸿蒙用关键资产存储（Asset Store），排除云备份和
+        换机恢复；不明文放进 UserDefaults、SharedPreferences、DataStore 或普通文件；
+      - 令牌不写进崩溃报告、事件埋点和调试日志。
+
+      **异常与恢复**
+
+      - 400：`X-Client-Platform` 或 `device_class` 缺失、不合法，此时 code 还没有被使用，修正后可以直接重试；
+      - 401 `login_failed`：提示登录失败，用户重试时重新授权取新 code；
+      - 429：按响应体的 `retry_after` 等待后重试；
+      - 网络错误和 5xx：重新授权取新 code 后重试。
+
+      ## 浏览器微信登录
+
+      普通浏览器扫码用 `wechat-web`，微信内打开的网页用服务号网页授权 `wechat-mp`。整个流程必须在同一个浏览器中完成。
+
+      **前置条件**
+
+      前端的 Origin 已配进服务端的 cookie 交付名单（部署配置），生产环境使用 HTTPS。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant B as 浏览器
+          participant API as API
+          participant WX as 微信
+          B->>API: 整页跳转 GET /auth/oauth/wechat-web/authorize
+          API-->>B: 302 微信授权页
+          B->>WX: 用户授权
+          WX-->>B: 302 回调地址
+          B->>API: GET /auth/oauth/wechat-web/callback
+          API->>WX: 用 code 换取用户身份
+          API-->>B: 302 /auth/complete?intent=login&code=兑换码
+          B->>API: POST /auth/oauth/exchange
+          API-->>B: 200 access_token，refresh token 写入 HttpOnly Cookie
+      ```
+
+      **调用步骤**
+
+      1. 整页跳转到 [发起浏览器授权](#/user/authorizeoauth)，可带 `return_to`（单个 `/` 开头的站内路径），不用 XHR/fetch 代替跳转；
+      2. 用户授权后，微信回调 [第三方授权回调](#/user/oauthcallback)，服务端校验后 302 到前端
+         `/auth/complete?intent=login&code=<兑换码>`；
+      3. 该页面立即调用 [兑换浏览器登录结果](#/user/exchangeoauth)，请求体为 `{"code":"<兑换码>"}`，带浏览器凭据（fetch 用
+         `credentials: "include"`）；成功后从 URL 移除兑换码，再按 `return_to` 跳转；
+      4. 响应的 `refresh_delivery` 为 `cookie`：只在内存保存 access token，refresh token 由浏览器管理。
+
+      **客户端状态**
+
+      - access token 只放页面运行时内存，刷新页面后按 [冷启动与刷新会话](#/user/冷启动与刷新会话) 重新获取；
+      - 兑换码 60 秒有效、只能用一次，不保存、不重复使用；
+      - 收到 `refresh_delivery=body` 说明 Origin 配置或请求方式不符合预期：修正配置，不要把 refresh token 写进 Web 存储。
+
+      **异常与恢复**
+
+      - 兑换返回 401：兑换码过期、已被使用，或不是在同一个浏览器里完成的流程，从第 1 步重新开始；
+      - 429：按响应体的 `retry_after` 等待后重试。
+
+      ## 冷启动与刷新会话
+
+      access token 15 分钟有效且不持久化。App、小程序冷启动，Web 页面刷新，以及业务接口返回 401 `invalid_token` 时，用
+      refresh token 换新的 access token。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          C->>API: 业务请求（Bearer access_token）
+          API-->>C: 401 invalid_token
+          C->>API: POST /auth/session/refresh
+          alt 刷新成功
+              API-->>C: 200 新 access_token + 新 refresh_token
+              C->>API: 重试原请求
+          else 刷新返回 401 invalid_token
+              API-->>C: 401 invalid_token
+              C->>C: 清除令牌，重新登录
+          end
+      ```
+
+      **调用步骤**
+
+      1. 冷启动或页面刷新时读取本地 refresh token，没有时走登录（[微信小程序登录](#/user/微信小程序登录)、
+         [微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)）；
+      2. 调用 [轮换 refresh token](#/user/refreshsession)：App、小程序的请求体为 `{"refresh_token":"<当前值>"}`；Web 的请求体为
+         `{}`，带 `credentials: "include"`，refresh token 随 Cookie 发送；
+      3. 成功后立即替换 access token；App、小程序同时持久化新的 refresh token，旧值作废；
+      4. 业务接口返回 401 `invalid_token` 时刷新一次，成功后重试原请求。
+
+      **客户端状态**
+
+      refresh token 每次刷新都轮换，必须用返回值替换旧值；Web 的 refresh token 只在 HttpOnly Cookie 里，前端不读取。
+
+      **异常与恢复**
+
+      - 刷新接口返回 401 `invalid_token`：清除本地令牌，重新登录（可以静默登录）；
+      - 任何接口返回 401 `session_replaced`：会话被新登录按登录策略顶掉。清除令牌，提示"账号已在其它设备登录"，由用户确认后再登录；
+        不刷新，也不自动静默登录，否则同一类设备会互相顶掉；
+      - 503 `auth_unavailable`、其它 5xx 和网络错误：保留令牌，稍后重试，服务端故障不会把用户登出；
+      - 429：按响应体的 `retry_after` 等待后重试。
+
+      **并发与幂等**
+
+      - 必须串行刷新：多个请求同时遇到 401 时只发一次刷新，其余等待同一个结果。App、小程序在进程内 single-flight；Web 的多个
+        标签页用 Web Locks API 串行，并共享刷新后的 access token；
+      - 出示的 refresh token 既不是当前值、也不是宽限期内的上一代时，服务端判定为泄露并吊销整个会话；宽限期不是允许并发刷新的理由。
+
+      ## 登出
+
+      **调用步骤**
+
+      1. 调用 [登出](#/user/logout)：App、小程序的请求体带当前 refresh token；Web 用 `{}` 并带浏览器凭据；
+      2. 收到 204 后清除本地 access token 和 refresh token。
+
+      登出只认 refresh token，access token 已过期也能登出。
   - name: billing
     summary: 计费：商品、订单与额度
-    description: 商品列表、下单、订单、支付渠道的通知、当前权益（档位、功能开关）、额度余额与扣减记录（internal/modules/billing）
+    description: |
+      商品列表、下单、订单、支付渠道的通知、当前权益（档位、功能开关）、额度余额与扣减记录。
+
+      ## 购买商品
+
+      用微信支付、支付宝购买商品：从商品列表选上架项，下单拿到调起支付的参数，支付后轮询订单，入账后刷新权益与额度。
+      iOS App 内不能用这类支付卖数字商品，iOS 的购买走商店订阅（[提交商店购买](#/billing/submitbillingpurchase)），不走本场景。
+
+      **前置条件**
+
+      已登录，见 [微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          participant P as 支付渠道
+          C->>API: GET /billing/catalog
+          API-->>C: 商品与上架项
+          C->>API: POST /billing/orders
+          API->>P: 预下单
+          API-->>C: 201 订单 + client_payload
+          C->>P: 调起支付
+          P-->>API: 支付通知，入账
+          loop 直到 status 不是 pending
+              C->>API: GET /billing/orders/{id}
+              API-->>C: 订单
+          end
+          C->>API: GET /billing/entitlements
+          C->>API: GET /billing/quota
+      ```
+
+      **调用步骤**
+
+      1. 调用 [商品列表](#/billing/getbillingcatalog)，`channels` 传客户端内置的支付渠道；列表只决定展示，下单时服务端再校验一次；
+      2. 为这次购买生成 `Idempotency-Key`（建议 UUID），调用 [下单](#/billing/createbillingorder)，带 `listing_id`，按需带
+         `payment_scene`、`promotion_code`；
+      3. 用响应的 `client_payload` 调起支付，格式因渠道和支付场景而异（见下单响应）；
+      4. 支付结果以服务端收到的渠道通知为准：调起支付后轮询 [订单详情](#/billing/getbillingorder)，`status` 变为 `paid` 表示已入账，
+         `closed` 表示订单已关闭；
+      5. 入账后调用 [当前权益](#/billing/listbillingentitlements) 和 [额度余额](#/billing/getbillingquota) 刷新展示。
+
+      **客户端状态**
+
+      - 一次购买内 `Idempotency-Key` 不变，包括网络重试和参数过期后重新获取调起参数；换商品、改参数或订单过期后才换新的；
+      - `client_payload` 只在待支付、参数没过期时返回；参数过期（如微信 `h5_url` 5 分钟有效）而订单还能支付时，用同一个 Key
+        再调一次下单获取新的参数；
+      - 支付渠道的前端回调（支付宝返回页、SDK 回调等）只表示用户完成了操作，不代表已入账，以订单状态为准。
+
+      **异常与恢复**
+
+      - 400 `payment_scene_unavailable`：渠道不支持或没有配置这个支付场景，换场景或渠道；
+      - 403 `not_eligible`：不满足购买资格；
+      - 409 `listing_unavailable`、`channel_unavailable`：上架项或渠道当前不可用，重新拉取商品列表；
+      - 409 `idempotency_key_reused`：同一个 Key 带了不同的参数，确认是新的购买后换 Key；
+      - 409 `order_expired`：订单已过期或渠道不再接受这个订单，换一个 Key 重新下单；
+      - 409 `promotion_invalid`、`promotion_exhausted`、`promotion_used`：优惠码不可用，去掉或更换后重新下单；
+      - 409 `payer_identity_required`：微信内网页支付（`jsapi`）要求用户用服务号登录过，先完成服务号授权登录；
+      - 503 `payment_unavailable` 和网络错误：用同一个 Key 重试；
+      - 入账时已不满足购买资格的订单不发放权益，自动全额退款（订单的 `refunded_cents`）。
+
+      **并发与幂等**
+
+      同一个 Key、同样的参数（包括解析后的支付场景）重复下单返回已建的订单，不会重复预下单。
 
 security:
   - bearerAuth: []
@@ -223,6 +507,7 @@ paths:
         会话的客户端由登录入口决定：小程序入口固定为 wechat-miniprogram；App 入口（wechat-app）按
         `X-Client-Platform` 区分 android、ios、harmonyos，并且请求体必须带 `device_class`。两者缺失或不合法时
         返回 400，此时授权码还没有被使用，客户端修正后可以直接重试。
+        接入步骤见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)。
       security: []
       parameters:
         - name: provider
@@ -262,7 +547,7 @@ paths:
       description: |
         出示的 refresh token 既不是当前值、也不是宽限期内的上一代时，判定为
         泄露并吊销整个会话。客户端必须串行刷新（web 用 Web Locks，App/小程序
-        进程内 single-flight）。
+        进程内 single-flight）。接入步骤见 [冷启动与刷新会话](#/user/冷启动与刷新会话)。
       security: []
       requestBody:
         required: true
@@ -601,7 +886,7 @@ paths:
         返回已建的订单，参数不同返回 409 `idempotency_key_reused`。返回的 client_payload 是调起支付的参数（因渠道而异）；
         参数过期而订单还能支付时，用同一个 Key 再调一次会重新预下单。预下单失败时返回 503 `payment_unavailable`，用同一个
         Key 重试；订单已过期或渠道不再接受这个订单时返回 409 `order_expired`，换一个 Key 重新下单。支付结果以服务端收到的
-        渠道通知为准，客户端调起支付后轮询订单。
+        渠道通知为准，客户端调起支付后轮询订单。接入步骤见 [购买商品](#/billing/购买商品)。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/XClientPlatform"

@@ -168,9 +168,7 @@ func TestAdmin_DocsServeAdminSpecOnly(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/admin/v1") {
 		t.Errorf("/admin.yaml = %d, body 不是 admin.yaml: %.80s", rec.Code, rec.Body.String())
 	}
-	if body := get(e, "/docs").Body.String(); !strings.Contains(body, `spec-url="/admin.yaml"`) {
-		t.Errorf("/docs 应指向 /admin.yaml: %s", body)
-	}
+	assertDocsPage(t, get(e, "/docs"), "/admin.yaml", "Admin API 文档")
 	if rec := get(e, "/openapi.yaml"); rec.Code != http.StatusNotFound {
 		t.Errorf("后台 server 不应暴露前台 spec，/openapi.yaml = %d", rec.Code)
 	}

@@ -209,28 +209,10 @@ func TestServer_APIDocs(t *testing.T) {
 	})
 
 	t.Run("docs 页面挂载 Redoc 并指向本项目的 openapi.yaml", func(t *testing.T) {
-		rec := get(e, "/docs")
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status = %d, want 200", rec.Code)
-		}
-		body := rec.Body.String()
-		if !strings.Contains(body, `spec-url="/openapi.yaml"`) {
-			t.Errorf("/docs 没有指向 /openapi.yaml，实际内容: %s", body)
-		}
-		if !strings.Contains(body, "cdn.redoc.ly/redoc/v3.2.0/") {
-			t.Errorf("/docs 没有引用锁定版本的 redoc bundle，实际内容: %s", body)
-		}
-		if !strings.Contains(body, `disable-telemetry="true"`) {
-			t.Error(`/docs 缺少 disable-telemetry="true"：redoc v3 默认向 Redocly 上报匿名使用数据，且裸写属性（空字符串值）不会被当作 true，必须显式 ="true"`)
-		}
+		assertDocsPage(t, get(e, "/docs"), "/openapi.yaml", "API 文档")
 	})
 
-	t.Run("docs 路由带 CSP，业务 API 路由不受影响", func(t *testing.T) {
-		csp := get(e, "/docs").Header().Get(echo.HeaderContentSecurityPolicy)
-		// CDN 域后面紧跟分号，说明 script-src 里没有别的来源（包括 unsafe-inline）。
-		if !strings.Contains(csp, "script-src https://cdn.redoc.ly;") {
-			t.Errorf("CSP = %q，script-src 应只放行 cdn.redoc.ly（redoc v3 是外联 ESM 脚本，不需要 unsafe-inline）", csp)
-		}
+	t.Run("业务 API 路由不带文档的 CSP", func(t *testing.T) {
 		if csp := get(e, "/v1/widgets/missing").Header().Get(echo.HeaderContentSecurityPolicy); csp != "" {
 			t.Errorf("业务 API 路由不应该带 CSP，实际 = %q", csp)
 		}

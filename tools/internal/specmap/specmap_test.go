@@ -79,3 +79,82 @@ func TestDelete(t *testing.T) {
 		t.Fatalf("删除后不是合法 YAML：%v\n%s", err, got)
 	}
 }
+
+// 块标量的末行是 Markdown 标题（以 # 开头）时，它属于描述内容，不是注释：不能被算进下一个键的范围。
+const headingSample = `openapi: 3.2.0
+info:
+  title: t
+  description: |
+    说明
+
+    ## 场景
+servers:
+  - url: /v1
+tags:
+  - name: users
+    description: |
+      用户
+
+      ## 登录
+  # 商品的说明
+  - name: products
+    description: >
+      商品
+        # 缩进更深的行也是内容
+      ## 下单
+paths:
+  /users:
+    get:
+      operationId: listUsers
+      tags: [users]
+      description: |
+        列表
+        # 标题
+  /products:
+    get:
+      operationId: listProducts
+      tags: [products]
+components:
+  schemas:
+    User:
+      type: object
+      description: |
+        用户
+        ## 字段
+    Product:
+      type: object
+      description: |
+        商品
+        ## 字段
+`
+
+func TestParse_BlockScalarEndingWithHeading(t *testing.T) {
+	d, err := Parse([]byte(headingSample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.Text(d.TagDefs["users"]); !strings.HasSuffix(got, "      ## 登录") {
+		t.Errorf("users 的 tag 定义应包含描述末行的标题：\n%s", got)
+	}
+	if got := d.Text(d.TagDefs["products"]); !strings.HasPrefix(got, "  # 商品的说明\n  - name: products") || !strings.HasSuffix(got, "      ## 下单") {
+		t.Errorf("products 的 tag 定义应从真正的注释开始、到描述末行的标题结束：\n%s", got)
+	}
+	if got := d.Text(d.Operations[0].Range); !strings.HasSuffix(got, "        # 标题") {
+		t.Errorf("listUsers 的范围应包含描述末行：\n%s", got)
+	}
+	if got := d.Text(d.Paths["/products"]); !strings.HasPrefix(got, "  /products:") {
+		t.Errorf("/products 的范围不应包含上一个操作描述的末行：\n%s", got)
+	}
+	if got := d.Text(d.Schemas["Product"]); !strings.HasPrefix(got, "    Product:") || !strings.HasSuffix(got, "        ## 字段") {
+		t.Errorf("Product 的范围不对：\n%s", got)
+	}
+	if got := d.Text(d.Schemas["User"]); !strings.HasSuffix(got, "        ## 字段") || strings.Contains(got, "Product") {
+		t.Errorf("User 的范围不对：\n%s", got)
+	}
+	if d.SectionEnd["tags"] != 21 || d.SectionEnd["paths"] != 33 || d.SectionEnd["schemas"] != 45 {
+		t.Errorf("SectionEnd = %v，各段末行是描述里的标题时应包含它", d.SectionEnd)
+	}
+	if got := d.Delete([]Range{d.TagDefs["products"]}); !strings.Contains(got, "      ## 登录\npaths:") {
+		t.Errorf("删掉 products 后 users 描述的末行和 paths 之间不应残留或丢行：\n%s", got)
+	}
+}

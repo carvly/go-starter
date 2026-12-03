@@ -8,20 +8,26 @@ import (
 	"app.local/tools/internal/specmap"
 )
 
-// ownershipDrift 列出项目相对基线改过的 starter 操作和它们引用的 schema。
+// ownershipDrift 列出项目相对基线改过的 starter 操作、它们引用的 schema 和 starter tag 的定义（含描述里的场景）。
 func ownershipDrift(root, base string) ([]string, error) {
 	current := repository{root: root}
 	tags, err := starterTags(current)
 	if err != nil {
 		return nil, err
 	}
+	unlinked, err := removedTags(root, base)
+	if err != nil {
+		return nil, err
+	}
 	var problems []string
 	for _, name := range []string{"api/openapi.yaml", "api/admin.yaml"} {
-		before, err := parseAt(repository{root: root, target: base}, name)
+		// 删除模块会把同一份 spec 里指向它的链接退化为纯文字，这是项目与基线之间唯一合理的差异：两边全文都退化后再比，
+		// 操作、schema 和 tag 定义的描述因此一并覆盖。
+		before, err := parseAt(repository{root: root, target: base}, name, unlinked[name])
 		if err != nil {
 			return nil, err
 		}
-		after, err := parseAt(current, name)
+		after, err := parseAt(current, name, unlinked[name])
 		if err != nil {
 			return nil, err
 		}
@@ -52,15 +58,49 @@ func ownershipDrift(root, base string) ([]string, error) {
 				problems = append(problems, fmt.Sprintf("%s: starter schema changed: %s", name, schemaName))
 			}
 		}
+		for _, tag := range slices.Sorted(maps.Keys(tags)) {
+			beforeDef, inBefore := before.TagDefs[tag]
+			afterDef, inAfter := after.TagDefs[tag]
+			if !inBefore && !inAfter {
+				continue
+			}
+			if inBefore != inAfter || before.Text(beforeDef) != after.Text(afterDef) {
+				problems = append(problems, fmt.Sprintf("%s: starter tag changed: %s", name, tag))
+			}
+		}
 	}
 	return problems, nil
 }
 
-func parseAt(repo repository, name string) (*specmap.Doc, error) {
+// removedTags 是 starter-removed.yaml 里的模块在基线版本中的 tag，按所在的 spec 分开：链接只在同一份 spec 内解析。
+func removedTags(root, base string) (map[string][]string, error) {
+	modules, err := removedModules(root)
+	if err != nil {
+		return nil, err
+	}
+	repo := repository{root: root, target: base}
+	out := map[string][]string{}
+	for _, module := range modules {
+		for api, spec := range map[string]string{"httpapi": "api/openapi.yaml", "adminapi": "api/admin.yaml"} {
+			content, err := repo.Read("internal/modules/" + module + "/" + api + "/oapi/config.yaml")
+			if err != nil {
+				continue
+			}
+			if tag := includeTag(content); tag != "" {
+				out[spec] = append(out[spec], tag)
+			}
+		}
+	}
+	return out, nil
+}
+
+// parseAt 解析某个版本的 spec，解析前把指向 unlinked 的链接退化为纯文字。
+func parseAt(repo repository, name string, unlinked []string) (*specmap.Doc, error) {
 	content, err := repo.Read(name)
 	if err != nil {
 		return nil, err
 	}
+	content = unlinkTags(content, unlinked)
 	doc, err := specmap.Parse([]byte(content))
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
