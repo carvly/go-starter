@@ -289,6 +289,12 @@ func (f *Store) ListingsByProduct(_ context.Context, productID string) ([]*domai
 	return f.sortedListings(func(l *domain.Listing) bool { return l.ProductID == productID }), nil
 }
 
+func (f *Store) ListingsByProducts(_ context.Context, productIDs []string) ([]*domain.Listing, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sortedListings(func(l *domain.Listing) bool { return slices.Contains(productIDs, l.ProductID) }), nil
+}
+
 func (f *Store) ActiveListings(context.Context) ([]*domain.Listing, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1477,7 +1483,8 @@ func (c *Checkout) SetRefund(refundNumber string, r domain.ChannelRefund) {
 	c.refunds[refundNumber] = r
 }
 
-func (c *Checkout) Name() string { return c.ChannelName }
+func (c *Checkout) Name() string  { return c.ChannelName }
+func (c *Checkout) Title() string { return c.ChannelName }
 
 func (c *Checkout) ResolveScene(_ domain.ClientContext, scene string) (string, string, error) {
 	if scene == "" {

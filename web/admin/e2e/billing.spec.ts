@@ -76,19 +76,20 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByRole("button", { name: "新建商品" }).click();
     await page.getByLabel("编码", { exact: true }).fill(productCode);
     await page.getByLabel("名称", { exact: true }).fill("E2E 月卡");
-    await page.getByLabel("计费周期", { exact: true }).fill("P1M");
+    await page.getByLabel("计费周期", { exact: true }).fill("1");
     await page.getByLabel("档位组", { exact: true }).fill("plan");
-    await page.getByLabel("档位级别", { exact: true }).fill("2");
+    await page.getByLabel("级别", { exact: true }).fill("2");
     await page.getByRole("button", { name: "添加权益" }).click();
     await choose(page, "grants[1].type", "额度");
     await page.locator('[id="grants[1].key"]').fill("credits");
     await page.locator('[id="grants[1].amount"]').fill("5000");
-    await choose(page, "grants[1].kind", "周期额度");
-    await page.locator('[id="grants[1].per"]').fill("P1M");
+    await page.locator('[id="grants[1].per"]').fill("1");
     await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByRole("link", { name: productCode }).click();
+    await expect(page.getByText("这个商品还是草稿")).toBeVisible();
 
     await page.getByRole("button", { name: "添加上架项" }).click();
+    await page.locator('[id="channel"]').click();
+    await page.getByRole("option", { name: /^微信支付/ }).click();
     await page.getByLabel("金额", { exact: true }).fill("58");
     await choose(page, "status", "已上架");
     await page.getByRole("button", { name: "保存", exact: true }).click();

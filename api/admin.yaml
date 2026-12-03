@@ -1067,6 +1067,21 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
 
+  /billing/channels:
+    get:
+      operationId: listBillingChannels
+      tags: [billing]
+      summary: 上架项：可选的支付渠道
+      description: 已实现的全部渠道和各自的能力（能卖的商品类型、价格来源、币种、要填的渠道商品标识），配置上架项时据此选择和填写。
+      x-permission: billing_catalog:read
+      responses:
+        "200":
+          description: 渠道
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingChannelList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /billing/grant-keys:
     get:
       operationId: getBillingGrantKeys
@@ -2881,7 +2896,19 @@ components:
             items:
               title: 商品
               type: array
-              items: { $ref: "#/components/schemas/BillingProduct" }
+              items: { $ref: "#/components/schemas/BillingProductSummary" }
+
+    BillingProductSummary:
+      allOf:
+        - $ref: "#/components/schemas/BillingProduct"
+        - type: object
+          required: [listing_count, on_sale_count]
+          properties:
+            listing_count: { title: 上架项, type: integer }
+            on_sale_count:
+              title: 在售上架项
+              description: 已上架、在上下架时间内、渠道已启用的上架项个数。
+              type: integer
 
     BillingMeterCreateRequest:
       type: object
@@ -2940,6 +2967,39 @@ components:
         version: { title: 版本号, type: integer, format: int64 }
         created_at: { title: 创建时间, type: string, format: date-time }
         updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingChannel:
+      type: object
+      required: [name, title, enabled, price_source, product_kinds, currencies, requires_app, ref_keys]
+      properties:
+        name: { title: 渠道编码, type: string }
+        title: { title: 渠道, type: string }
+        enabled: { title: 已启用, type: boolean, description: 配了凭证。没启用的渠道可以配置上架项，但用户看不到、不能下单。 }
+        price_source: { title: 价格来源, $ref: "#/components/schemas/BillingPriceSource" }
+        product_kinds:
+          title: 能卖的商品类型
+          type: array
+          items: { $ref: "#/components/schemas/BillingProductKind" }
+        currencies:
+          title: 币种
+          description: 我方定价时价格能用的币种；渠道定价时为空。
+          type: array
+          items: { type: string }
+        requires_app: { title: 需要渠道应用, type: boolean }
+        ref_keys:
+          title: 渠道商品标识
+          description: 上架项必须填写的渠道商品标识的名字，如 Apple 的 productId。
+          type: array
+          items: { type: string }
+
+    BillingChannelList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          title: 渠道
+          type: array
+          items: { $ref: "#/components/schemas/BillingChannel" }
 
     BillingGrantKeys:
       type: object

@@ -53,7 +53,7 @@ export function CreateRedeemBatchDialog() {
       <FormDialog
         trigger={<Button>新建批次</Button>}
         title="新建兑换码批次"
-        description="明文只在创建成功时返回一次。同一个对话框里重试使用同一个幂等键，不会重复建批次。"
+        description="兑换码只在创建成功时显示一次，请当场下载保存。提交出错时可以放心重试，不会重复创建。"
         submitText="生成兑换码"
         form={form}
         open={dialog.open}
@@ -140,7 +140,7 @@ export function VoidRedeemDialog({
       else if (hash) await voidCode.mutateAsync({ hash, body });
       dialog.close();
       onVoided?.();
-      toast.add({ title: body.revoke && batchID ? "批次已作废，收回任务已入队" : "已作废" });
+      toast.add({ title: body.revoke && batchID ? "批次已作废，正在逐个收回已兑换的权益" : "已作废" });
     },
   });
   return (

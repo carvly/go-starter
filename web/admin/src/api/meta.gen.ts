@@ -700,6 +700,26 @@ export const billingProductPageMeta = {
   },
 } as const;
 
+export const billingProductSummaryMeta = {
+  fields: {
+    code: { title: "编码", max: 64 },
+    kind: { title: "类型", labels: billingProductKindMeta.labels },
+    title: { title: "名称", max: 100 },
+    description: { title: "说明", max: 1000 },
+    period: { title: "计费周期" },
+    grants: { title: "权益声明", min: 1, max: 50 },
+    purchase_requires: { title: "购买资格" },
+    trial: { title: "免费试用" },
+    status: { title: "状态", labels: billingProductStatusMeta.labels },
+    id: { title: "ID" },
+    version: { title: "版本号" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+    listing_count: { title: "上架项" },
+    on_sale_count: { title: "在售上架项" },
+  },
+} as const;
+
 export const billingMeterCreateRequestMeta = {
   fields: {
     code: { title: "编码", max: 64 },
@@ -740,6 +760,25 @@ export const billingMeterMeta = {
     version: { title: "版本号" },
     created_at: { title: "创建时间" },
     updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingChannelMeta = {
+  fields: {
+    name: { title: "渠道编码" },
+    title: { title: "渠道" },
+    enabled: { title: "已启用" },
+    price_source: { title: "价格来源", labels: billingPriceSourceMeta.labels },
+    product_kinds: { title: "能卖的商品类型" },
+    currencies: { title: "币种" },
+    requires_app: { title: "需要渠道应用" },
+    ref_keys: { title: "渠道商品标识" },
+  },
+} as const;
+
+export const billingChannelListMeta = {
+  fields: {
+    items: { title: "渠道" },
   },
 } as const;
 

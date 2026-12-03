@@ -30,7 +30,7 @@ function RetryButton({ id }: { id: string }) {
       variant="outline"
       size="sm"
       disabled={retry.isPending}
-      onClick={() => retry.mutate(id, { onSuccess: () => toast.add({ title: "已重新入队" }) })}
+      onClick={() => retry.mutate(id, { onSuccess: () => toast.add({ title: "已提交重试，稍后刷新查看结果" }) })}
     >
       重试
     </Button>

@@ -115,6 +115,7 @@ func (d Apple) Settings(cfg AppleConfig) (Settings, error) {
 type appleChannel struct{ client *appstore.Client }
 
 func (*appleChannel) Name() string                        { return AppleName }
+func (*appleChannel) Title() string                       { return "Apple 应用内购买" }
 func (*appleChannel) ManageURL() string                   { return "https://apps.apple.com/account/subscriptions" }
 func (*appleChannel) ProductKey(productRef string) string { return "productId=" + productRef }
 

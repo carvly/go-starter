@@ -107,6 +107,55 @@ func TestProductAndListingHTTP(t *testing.T) {
 	}
 }
 
+func TestProductListListingSummaryHTTP(t *testing.T) {
+	h := newServer(t)
+	_, product := h.do(t, http.MethodPost, "/admin/v1/billing/products",
+		`{"code":"pack","kind":"consumable","title":"加油包","status":"active","grants":[{"type":"quota","key":"credits","amount":100}]}`)
+	id := product["id"].(string)
+	counts := func() (any, any) {
+		t.Helper()
+		code, list := h.do(t, http.MethodGet, "/admin/v1/billing/products", "")
+		if code != http.StatusOK {
+			t.Fatalf("商品列表 = %d %v", code, list)
+		}
+		item := list["items"].([]any)[0].(map[string]any)
+		return item["listing_count"], item["on_sale_count"]
+	}
+	if total, onSale := counts(); total != float64(0) || onSale != float64(0) {
+		t.Fatalf("没有上架项 = %v %v", total, onSale)
+	}
+	add := func(body string) {
+		t.Helper()
+		if code, got := h.do(t, http.MethodPost, "/admin/v1/billing/products/"+id+"/listings", body); code != http.StatusOK {
+			t.Fatalf("新建上架项 = %d %v", code, got)
+		}
+	}
+	price := `"price_source":"merchant","audience":{"platforms":[]},"sort":0,"prices":[{"currency":"CNY","amount_cents":600}]`
+	add(`{"channel":"wechatpay",` + price + `,"status":"draft"}`)
+	add(`{"channel":"wechatpay",` + price + `,"status":"active","ends_at":"2020-01-01T00:00:00Z"}`)
+	if total, onSale := counts(); total != float64(2) || onSale != float64(0) {
+		t.Fatalf("草稿和已过下架时间的不算在售 = %v %v", total, onSale)
+	}
+	add(`{"channel":"wechatpay",` + price + `,"status":"active"}`)
+	if total, onSale := counts(); total != float64(3) || onSale != float64(1) {
+		t.Fatalf("已上架的算在售 = %v %v", total, onSale)
+	}
+}
+
+func TestListBillingChannelsHTTP(t *testing.T) {
+	h := newServer(t)
+	code, got := h.do(t, http.MethodGet, "/admin/v1/billing/channels", "")
+	items, _ := got["items"].([]any)
+	if code != http.StatusOK || len(items) != 1 {
+		t.Fatalf("渠道列表 = %d %v", code, got)
+	}
+	ch := items[0].(map[string]any)
+	if ch["name"] != "wechatpay" || ch["enabled"] != true || ch["price_source"] != "merchant" || len(ch["currencies"].([]any)) != 2 ||
+		len(ch["ref_keys"].([]any)) != 0 || len(ch["product_kinds"].([]any)) != 3 {
+		t.Errorf("渠道 = %v", ch)
+	}
+}
+
 func TestMeterHTTPOptimisticLock(t *testing.T) {
 	h := newServer(t)
 	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/grant-keys", ""); code != http.StatusOK || len(got["quota_keys"].([]any)) != 0 {

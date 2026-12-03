@@ -1,66 +1,98 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, CircleAlert } from "lucide-react";
 
-import {
-  billingGrantTypeMeta,
-  billingListingStatusMeta,
-  billingPriceSourceMeta,
-  billingProductKindMeta,
-  billingProductStatusMeta,
-} from "@/api/meta.gen";
+import { billingGrantTypeMeta, billingListingStatusMeta, billingProductKindMeta, billingProductStatusMeta } from "@/api/meta.gen";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
+import { TitleWithTip } from "@/components/info-tip";
 import { DescriptionItem, DescriptionList } from "@/components/overlay";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatPeriod } from "@/lib/period";
 import { useCan } from "@/lib/session";
 
-import { ListingFormDialog } from "./listing-form";
+import { billingChannelsQuery, billingProductQuery } from "../queries";
 import { ProductFormDialog } from "./form";
-import { billingProductQuery, type Grant } from "../queries";
-
-function grantText(g: Grant) {
-  if (g.type === "tier") return `${g.group} / ${g.level}`;
-  if (g.type === "feature") return `${g.key}${g.duration ? ` / ${g.duration}` : " / 永久"}`;
-  return `${g.key} / ${g.amount} / ${g.kind}${g.per ? ` / ${g.per}` : ""}${g.valid_for ? ` / ${g.valid_for}` : ""}`;
-}
+import { audienceText, grantText, listingAvailability, listingTips, productTips, refundText, timed } from "./help";
+import { ListingFormDialog } from "./listing-form";
 
 export function ProductDetailPage({ id }: { id: string }) {
   const { data: v } = useSuspenseQuery(billingProductQuery(id));
+  const { data: channels } = useQuery(billingChannelsQuery());
   const canWrite = useCan("billing_catalog:write");
+  const channelOf = (name: string) => channels?.items.find((c) => c.name === name);
+  const availability = v.listings.map((l) => listingAvailability(l, channelOf(l.channel)));
+  const onSale = availability.filter((a) => a.ok).length;
+  const reasons = [...new Set(availability.flatMap((a) => (a.ok ? [] : [a.detail])))];
   return (
     <div className="flex flex-col gap-4">
       <Link to="/billing/products" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         商品
       </Link>
+      {v.status === "draft" && (
+        <Alert>
+          <CircleAlert />
+          <AlertDescription>这个商品还是草稿，用户看不到。配置好后点“编辑商品”，把状态改为“已发布”。</AlertDescription>
+        </Alert>
+      )}
+      {v.status === "active" && channels && onSale === 0 && (
+        <Alert className="border-amber-300 bg-amber-50 text-amber-900">
+          <CircleAlert />
+          <AlertDescription className="text-amber-900">
+            {v.listings.length === 0 ? (
+              "用户现在还买不到这个商品：还没有上架项，请在下方添加。"
+            ) : (
+              <>
+                用户现在还买不到这个商品，原因：
+                <ul className="mt-1 list-disc pl-5">
+                  {reasons.map((r) => (
+                    <li key={r}>{r}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-4">
             <div>
               <CardTitle>{v.title}</CardTitle>
-              <CardDescription>{v.code}</CardDescription>
+              <CardDescription>编码 {v.code}</CardDescription>
             </div>
             {canWrite && <ProductFormDialog product={v} trigger={<Button variant="outline">编辑商品</Button>} />}
           </div>
         </CardHeader>
         <CardContent>
           <DescriptionList>
-            <DescriptionItem label="类型">
+            <DescriptionItem label={<TitleWithTip tip={productTips.kind}>类型</TitleWithTip>}>
               <EnumCell value={v.kind} labels={billingProductKindMeta.labels} />
             </DescriptionItem>
-            <DescriptionItem label="状态">
+            <DescriptionItem label={<TitleWithTip tip={productTips.status}>状态</TitleWithTip>}>
               <EnumCell value={v.status} labels={billingProductStatusMeta.labels} />
             </DescriptionItem>
             <DescriptionItem label="说明">{v.description || "—"}</DescriptionItem>
-            <DescriptionItem label="计费周期">{v.period || "—"}</DescriptionItem>
-            <DescriptionItem label="购买资格">
-              {v.purchase_requires ? `${v.purchase_requires.group} ≥ ${v.purchase_requires.min_tier_level}` : "不限"}
+            {timed(v.kind) && (
+              <DescriptionItem label={<TitleWithTip tip={productTips.period}>计费周期</TitleWithTip>}>
+                {formatPeriod(v.period) || "—"}
+              </DescriptionItem>
+            )}
+            <DescriptionItem label={<TitleWithTip tip={productTips.purchaseRequires}>购买资格</TitleWithTip>}>
+              {v.purchase_requires
+                ? `档位组 ${v.purchase_requires.group} 达到第 ${v.purchase_requires.min_tier_level} 级及以上`
+                : "所有用户"}
             </DescriptionItem>
-            <DescriptionItem label="免费试用">
-              {v.trial ? `${v.trial.duration} / ${v.trial.rules?.join("、") || "无额外规则"}` : "无"}
-            </DescriptionItem>
+            {timed(v.kind) && (
+              <DescriptionItem label={<TitleWithTip tip={productTips.trial}>免费试用</TitleWithTip>}>
+                {v.trial
+                  ? `${formatPeriod(v.trial.duration)}${v.trial.rules?.length ? `，需满足 ${v.trial.rules.join("、")}` : ""}`
+                  : "不提供"}
+              </DescriptionItem>
+            )}
             <DescriptionItem label="更新时间">
               <DateTimeCell value={v.updated_at} />
             </DescriptionItem>
@@ -69,15 +101,19 @@ export function ProductDetailPage({ id }: { id: string }) {
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>权益声明</CardTitle>
+          <CardTitle>
+            <TitleWithTip tip={productTips.grants}>用户买了得到什么</TitleWithTip>
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>类型</TableHead>
-                <TableHead>配置</TableHead>
-                <TableHead>退款策略</TableHead>
+                <TableHead>内容</TableHead>
+                <TableHead>
+                  <TitleWithTip tip={productTips.onRefund}>退款后</TitleWithTip>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -87,7 +123,7 @@ export function ProductDetailPage({ id }: { id: string }) {
                     <EnumCell value={g.type} labels={billingGrantTypeMeta.labels} />
                   </TableCell>
                   <TableCell>{grantText(g)}</TableCell>
-                  <TableCell>{g.on_refund || "默认"}</TableCell>
+                  <TableCell>{refundText(g)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -97,8 +133,13 @@ export function ProductDetailPage({ id }: { id: string }) {
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle>上架项</CardTitle>
-            {canWrite && <ListingFormDialog productId={id} />}
+            <div>
+              <CardTitle>
+                <TitleWithTip tip={listingTips.what}>上架项</TitleWithTip>
+              </CardTitle>
+              <CardDescription>在哪里卖、卖多少钱、给哪些用户看。</CardDescription>
+            </div>
+            {canWrite && <ListingFormDialog productId={id} productKind={v.kind} />}
           </div>
         </CardHeader>
         <CardContent>
@@ -106,43 +147,72 @@ export function ProductDetailPage({ id }: { id: string }) {
             <TableHeader>
               <TableRow>
                 <TableHead>渠道</TableHead>
-                <TableHead>定价</TableHead>
                 <TableHead>价格</TableHead>
-                <TableHead>状态</TableHead>
-                <TableHead>时间</TableHead>
+                <TableHead>
+                  <TitleWithTip tip={listingTips.audience}>给哪些用户看</TitleWithTip>
+                </TableHead>
+                <TableHead>
+                  <TitleWithTip tip={listingTips.status}>状态</TitleWithTip>
+                </TableHead>
+                <TableHead>售卖时间</TableHead>
                 <TableHead />
               </TableRow>
             </TableHeader>
             <TableBody>
-              {v.listings.map((l) => (
-                <TableRow key={l.id}>
-                  <TableCell>
-                    {l.channel}
-                    {l.channel_app ? ` / ${l.channel_app}` : ""}
-                  </TableCell>
-                  <TableCell>
-                    <EnumCell value={l.price_source} labels={billingPriceSourceMeta.labels} />
-                  </TableCell>
-                  <TableCell>
-                    {l.prices?.map((p) => (
-                      <span key={p.currency}>
-                        <MoneyCell cents={p.amount_cents} currency={p.currency} />
-                      </span>
-                    )) ?? "—"}
-                  </TableCell>
-                  <TableCell>
-                    <EnumCell value={l.status} labels={billingListingStatusMeta.labels} />
-                  </TableCell>
-                  <TableCell>
-                    <DateTimeCell value={l.starts_at} /> — <DateTimeCell value={l.ends_at} />
-                  </TableCell>
-                  <TableCell className="text-right">{canWrite && <ListingFormDialog productId={id} listing={l} />}</TableCell>
-                </TableRow>
-              ))}
+              {v.listings.map((l) => {
+                const ch = channelOf(l.channel);
+                const state = listingAvailability(l, ch);
+                return (
+                  <TableRow key={l.id}>
+                    <TableCell>{ch?.title ?? l.channel}</TableCell>
+                    <TableCell>
+                      {l.price_source === "channel" ? (
+                        <span className="text-muted-foreground">在渠道后台设置</span>
+                      ) : (
+                        <div className="flex flex-col">
+                          {l.prices?.map((p) => (
+                            <MoneyCell key={p.currency} cents={p.amount_cents} currency={p.currency} />
+                          ))}
+                        </div>
+                      )}
+                    </TableCell>
+                    <TableCell className="max-w-64 whitespace-normal">{audienceText(l.audience)}</TableCell>
+                    <TableCell>
+                      <div className="flex flex-col gap-1">
+                        <EnumCell value={l.status} labels={billingListingStatusMeta.labels} />
+                        <span
+                          className={
+                            state.ok
+                              ? "text-xs whitespace-nowrap text-emerald-700"
+                              : l.status === "active"
+                                ? "text-xs whitespace-nowrap text-amber-700"
+                                : "text-xs whitespace-nowrap text-muted-foreground"
+                          }
+                        >
+                          {state.ok ? "用户可以购买" : state.short}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      {l.starts_at || l.ends_at ? (
+                        <>
+                          {l.starts_at ? <DateTimeCell value={l.starts_at} /> : "立即"} 至{" "}
+                          {l.ends_at ? <DateTimeCell value={l.ends_at} /> : "一直"}
+                        </>
+                      ) : (
+                        "不限"
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {canWrite && <ListingFormDialog productId={id} productKind={v.kind} listing={l} />}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
               {v.listings.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} className="text-muted-foreground">
-                    还没有上架项
+                    还没有上架项，用户买不到这个商品。
                   </TableCell>
                 </TableRow>
               )}

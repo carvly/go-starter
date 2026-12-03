@@ -102,7 +102,7 @@ export function DescriptionList({ children }: { children: ReactNode }) {
   return <dl className="divide-y">{children}</dl>;
 }
 
-export function DescriptionItem({ label, children }: { label: string; children: ReactNode }) {
+export function DescriptionItem({ label, children }: { label: ReactNode; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[8rem_1fr] gap-2 py-1.5 text-sm">
       <dt className="text-muted-foreground">{label}</dt>

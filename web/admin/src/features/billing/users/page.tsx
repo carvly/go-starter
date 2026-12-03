@@ -195,7 +195,7 @@ export function UserEntitlementPage({
   const { data: usages } = useQuery(billingUserUsagesQuery(id, usagesPager.cursor));
   const bucketColumns: DataTableColumn<Bucket>[] = [
     {
-      header: "Key / 种类",
+      header: "额度 / 种类",
       cell: ({ row }) => (
         <span>
           {row.original.key} / <EnumCell value={row.original.kind} labels={billingQuotaBucketKindMeta.labels} />
@@ -214,8 +214,8 @@ export function UserEntitlementPage({
       cell: ({ row }) =>
         row.original.remaining > 0 && !row.original.revoked_at ? (
           <ReasonDialog
-            title="回收桶"
-            description="只作废这个桶的剩余；如果是周期额度，下个周期照常发放。"
+            title="作废剩余额度"
+            description="只作废这一笔额度里还没用的部分；如果是每个周期发放的额度，下个周期照常发放。"
             submit={(reason) => revokeBucket.mutateAsync({ id: row.original.id, reason })}
           />
         ) : null,

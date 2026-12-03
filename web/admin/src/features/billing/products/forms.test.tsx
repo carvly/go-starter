@@ -43,34 +43,72 @@ afterEach(() => {
 });
 
 describe("billing 嵌套表单", () => {
-  it("grant 按类型显示对应字段", async () => {
+  it("权益按商品类型和权益类型显示对应字段", async () => {
     mount(<ProductFormDialog />);
     await act(async () => button("新建商品").click());
+    expect(document.getElementById("period")).not.toBeNull();
     expect(document.getElementById("grants[0].group")).not.toBeNull();
     expect(document.getElementById("grants[0].amount")).toBeNull();
 
     await choose("grants[0].type", "功能开关");
     expect(document.getElementById("grants[0].key")).not.toBeNull();
-    expect(document.getElementById("grants[0].duration")).not.toBeNull();
-    expect(document.getElementById("grants[0].amount")).toBeNull();
+    expect(document.getElementById("grants[0].duration")).toBeNull();
 
     await choose("grants[0].type", "额度");
-    expect(document.getElementById("grants[0].key")).not.toBeNull();
     expect(document.getElementById("grants[0].amount")).not.toBeNull();
+    expect(document.getElementById("grants[0].per")).not.toBeNull();
+    expect(document.getElementById("grants[0].kind")).toBeNull();
+
+    await choose("kind", "消耗型");
+    expect(document.getElementById("period")).toBeNull();
+    expect(document.getElementById("grants[0].per")).toBeNull();
     expect(document.getElementById("grants[0].kind")).not.toBeNull();
-    expect(document.getElementById("grants[0].duration")).toBeNull();
+    expect(document.getElementById("grants[0].valid_for")).not.toBeNull();
+    await act(async () => document.getElementById("grants[0].type")?.click());
+    const types = [...document.querySelectorAll<HTMLElement>("[role=option]")].map((v) => v.textContent);
+    expect(types).not.toContain("档位");
   });
 
-  it("渠道定价时币种和金额行只读", async () => {
-    mount(<ListingFormDialog productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" />);
+  it("上架项按渠道能力带出要填的字段", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["billing", "channels"], {
+      items: [
+        {
+          name: "wechatpay",
+          title: "微信支付",
+          enabled: true,
+          price_source: "merchant",
+          product_kinds: ["consumable"],
+          currencies: ["CNY"],
+          requires_app: false,
+          ref_keys: [],
+        },
+        {
+          name: "apple",
+          title: "Apple 应用内购买",
+          enabled: false,
+          price_source: "channel",
+          product_kinds: ["subscription"],
+          currencies: [],
+          requires_app: true,
+          ref_keys: ["productId"],
+        },
+      ],
+    });
+    mount(<ListingFormDialog productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" productKind="consumable" />, client);
     await act(async () => button("添加上架项").click());
-    const amount = document.getElementById("prices[0].amount_cents") as HTMLInputElement;
-    expect((document.getElementById("sort") as HTMLInputElement).value).toBe("0");
-    expect(amount.disabled).toBe(false);
-    await choose("price_source", "渠道定价");
-    expect((document.getElementById("prices[0].currency") as HTMLInputElement).disabled).toBe(true);
-    expect((document.getElementById("prices[0].amount_cents") as HTMLInputElement).disabled).toBe(true);
-    expect(button("添加价格").disabled).toBe(true);
+    expect(document.getElementById("prices[0].amount_cents")).not.toBeNull();
+    expect(document.getElementById("channel_app")).toBeNull();
+    expect(document.body.textContent).toContain("我方定价");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+
+    mount(<ListingFormDialog productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" productKind="subscription" />, client);
+    await act(async () => button("添加上架项").click());
+    expect(document.getElementById("prices[0].amount_cents")).toBeNull();
+    expect(document.getElementById("channel_app")).not.toBeNull();
+    expect(document.getElementById("external_ref[0].value")).not.toBeNull();
+    expect(document.body.textContent).toContain("渠道定价");
   });
 
   it("乐观锁冲突后刷新到最新版本", async () => {

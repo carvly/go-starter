@@ -293,6 +293,10 @@ func (r *CatalogRepository) ListingsByProduct(ctx context.Context, productID str
 	return r.listings(ctx, `SELECT `+listingColumns+` FROM product_listings WHERE product_id = $1 ORDER BY sort, created_at, id`, productID)
 }
 
+func (r *CatalogRepository) ListingsByProducts(ctx context.Context, productIDs []string) ([]*domain.Listing, error) {
+	return r.listings(ctx, `SELECT `+listingColumns+` FROM product_listings WHERE product_id = ANY($1) ORDER BY sort, created_at, id`, productIDs)
+}
+
 func (r *CatalogRepository) ActiveListings(ctx context.Context) ([]*domain.Listing, error) {
 	return r.listings(ctx, `SELECT `+listingColumns+` FROM product_listings WHERE status = $1 ORDER BY sort, created_at, id`, domain.ListingActive)
 }

@@ -5,6 +5,9 @@ import (
 	"time"
 )
 
+// StoreProductRefKey 是商店上架项的 external_ref 里渠道商品 ID 的 key（Apple 的 productId）。
+const StoreProductRefKey = "productId"
+
 // Store 是客户端购买所需的商店能力。PreparePurchase 不做网络 IO；VerifyTransaction 只做本地验签和基本字段校验。
 type Store interface {
 	Channel

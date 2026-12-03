@@ -24,7 +24,7 @@ const columns: DataTableColumn<Meter>[] = [
   },
   { header: "名称", cell: ({ row }) => row.original.name },
   { header: "单位", cell: ({ row }) => row.original.unit },
-  { header: "额度 Key", cell: ({ row }) => row.original.quota_key },
+  { header: "扣哪种额度", cell: ({ row }) => row.original.quota_key },
   { header: "档位组", cell: ({ row }) => row.original.tier_group || "—" },
   { header: "更新时间", cell: ({ row }) => <DateTimeCell value={row.original.updated_at} /> },
 ];
@@ -62,7 +62,7 @@ export function MeterDetailPage({ code }: { code: string }) {
         <CardContent>
           <DescriptionList>
             <DescriptionItem label="单位">{v.unit}</DescriptionItem>
-            <DescriptionItem label="额度 Key">{v.quota_key}</DescriptionItem>
+            <DescriptionItem label="扣哪种额度">{v.quota_key}</DescriptionItem>
             <DescriptionItem label="档位组">{v.tier_group || "—"}</DescriptionItem>
             <DescriptionItem label="更新时间">
               <DateTimeCell value={v.updated_at} />

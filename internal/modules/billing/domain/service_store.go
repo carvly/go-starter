@@ -28,7 +28,7 @@ func (s *Service) createStoreOrder(ctx context.Context, userID string, store Sto
 		AmountKnown: false, ClientPlatform: in.Client.Platform, ClientVersion: in.Client.Version, ExpiresAt: now.Add(s.cfg.OrderTTL),
 	}
 	// PreparePurchase 以订单 UUID 为 appAccountToken，必须用最终订单 ID 再生成一次，不能另发一个 token。
-	inv, err := store.PreparePurchase(o.ID, listing.ExternalRef["productId"])
+	inv, err := store.PreparePurchase(o.ID, listing.ExternalRef[StoreProductRefKey])
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +64,7 @@ func (s *Service) replayStoreOrder(ctx context.Context, o *Order, store Store, i
 	if err != nil {
 		return nil, err
 	}
-	inv, err := store.PreparePurchase(o.ID, listing.ExternalRef["productId"])
+	inv, err := store.PreparePurchase(o.ID, listing.ExternalRef[StoreProductRefKey])
 	if err != nil {
 		return nil, err
 	}

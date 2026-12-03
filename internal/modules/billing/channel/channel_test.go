@@ -11,7 +11,8 @@ import (
 
 type stubChannel struct{ name string }
 
-func (c stubChannel) Name() string { return c.name }
+func (c stubChannel) Name() string  { return c.name }
+func (c stubChannel) Title() string { return c.name }
 
 func (c stubChannel) CreatePayment(context.Context, domain.PaymentRequest) (map[string]any, error) {
 	return nil, nil

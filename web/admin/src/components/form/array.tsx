@@ -2,13 +2,14 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldError } from "@/components/ui/field";
 
-import { useFieldContext } from "./fields";
+import { FieldTitle, useFieldContext } from "./fields";
 
 type ArrayFieldProps = {
   label: string;
-  description?: string;
+  description?: ReactNode;
+  tip?: ReactNode;
   itemLabel: string;
   createItem: () => unknown;
   min?: number;
@@ -17,14 +18,14 @@ type ArrayFieldProps = {
   children: (index: number) => ReactNode;
 };
 
-export function ArrayField({ label, description, itemLabel, createItem, min = 0, max, disabled, children }: ArrayFieldProps) {
+export function ArrayField({ label, description, tip, itemLabel, createItem, min = 0, max, disabled, children }: ArrayFieldProps) {
   const field = useFieldContext<unknown[]>();
   const values = field.state.value;
   const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
   return (
     <Field data-invalid={invalid || undefined}>
       <div className="flex items-center justify-between gap-2">
-        <FieldLabel>{label}</FieldLabel>
+        <FieldTitle label={label} tip={tip} />
         <Button
           type="button"
           variant="outline"

@@ -169,7 +169,8 @@ const (
 	minPayWindow = time.Minute
 )
 
-func (*weChatPay) Name() string { return WeChatPayName }
+func (*weChatPay) Name() string  { return WeChatPayName }
+func (*weChatPay) Title() string { return "微信支付" }
 
 // maxDescriptionBytes 是商品描述的上限（显示在用户账单里）。
 const maxDescriptionBytes = 127

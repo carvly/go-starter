@@ -12,6 +12,8 @@ import (
 type Channel interface {
 	// Name 是渠道编码，如 wechatpay、alipay，写进上架项和订单。
 	Name() string
+	// Title 是给人看的渠道名，如“微信支付”，后台显示用。
+	Title() string
 }
 
 // Checkout 是由我方发起支付的渠道（微信支付、支付宝等）：服务端预下单，客户端用返回的参数调起支付。
@@ -212,6 +214,7 @@ type PaymentRequest struct {
 // Channels 是全部已实现的渠道和其中已启用的那些：能力和启用分开，所有渠道都实现，配了凭证才启用。
 type Channels struct {
 	all     map[string]Channel
+	order   []string
 	enabled []string
 }
 
@@ -220,6 +223,7 @@ func NewChannels(all []Channel, enabled []string) Channels {
 	c := Channels{all: map[string]Channel{}}
 	for _, ch := range all {
 		c.all[ch.Name()] = ch
+		c.order = append(c.order, ch.Name())
 	}
 	for _, name := range enabled {
 		if _, ok := c.all[name]; !ok {
@@ -234,6 +238,46 @@ func NewChannels(all []Channel, enabled []string) Channels {
 func (c Channels) get(name string) (Channel, bool) {
 	ch, ok := c.all[name]
 	return ch, ok
+}
+
+// ChannelOption 是后台配置上架项时一个渠道的能力：上架项的哪些字段怎么填由它决定，与 prepareListing 的校验同源。
+type ChannelOption struct {
+	Name    string
+	Title   string
+	Enabled bool
+	// PriceSource 是这个渠道的上架项只能用的价格来源。
+	PriceSource PriceSource
+	// ProductKinds 是这个渠道能卖的商品类型，为空表示目前什么都不能卖。
+	ProductKinds []ProductKind
+	// Currencies 是我方定价时价格能用的币种；渠道定价时为空。
+	Currencies []string
+	// RequiresApp 表示上架项必须写渠道应用（如 Apple 的 bundle ID）。
+	RequiresApp bool
+	// RefKeys 是上架项必须写的渠道商品标识的名字（external_ref 的 key）。
+	RefKeys []string
+}
+
+// Options 按登记顺序返回全部已实现渠道的能力。
+func (c Channels) Options() []ChannelOption {
+	out := make([]ChannelOption, 0, len(c.order))
+	for _, name := range c.order {
+		ch := c.all[name]
+		o := ChannelOption{Name: name, Title: ch.Title(), Enabled: slices.Contains(c.enabled, name)}
+		if _, ok := ch.(Store); ok {
+			o.PriceSource, o.RequiresApp, o.RefKeys = PriceChannel, true, []string{StoreProductRefKey}
+			o.ProductKinds = []ProductKind{ProductSubscription}
+		} else {
+			o.PriceSource = PriceMerchant
+			for _, k := range []ProductKind{ProductSubscription, ProductNonRenewing, ProductConsumable, ProductNonConsumable} {
+				if co, ok := checkoutFor(ch, k); ok {
+					o.ProductKinds = append(o.ProductKinds, k)
+					o.Currencies = co.Currencies()
+				}
+			}
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 func (c Channels) enabledChannel(name string) (Channel, bool) {

@@ -11,9 +11,9 @@ const kindLabels: Record<string, string> = {
   segment_moved: "时段前移",
   allowance_ended: "计划结束",
   allowance_deleted: "计划删除",
-  bucket_reduced: "桶剩余扣减",
-  bucket_revoked: "桶剩余作废",
-  bucket_restored: "桶剩余恢复",
+  bucket_reduced: "额度剩余扣减",
+  bucket_revoked: "额度剩余作废",
+  bucket_restored: "额度剩余恢复",
   allowance_restored: "计划恢复",
   segment_restored: "时段恢复",
 };

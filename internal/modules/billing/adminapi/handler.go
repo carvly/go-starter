@@ -45,9 +45,17 @@ func (h *Handler) ListBillingProducts(c *echo.Context, params oapi.ListBillingPr
 	if err != nil {
 		return err
 	}
-	resp := oapi.BillingProductPage{Items: make([]oapi.BillingProduct, 0, len(r.Items)), Total: r.Total, TotalCapped: r.TotalCapped}
+	ids := make([]string, len(r.Items))
+	for i, v := range r.Items {
+		ids[i] = v.ID
+	}
+	summaries, err := h.service.ListingSummaries(c.Request().Context(), ids)
+	if err != nil {
+		return err
+	}
+	resp := oapi.BillingProductPage{Items: make([]oapi.BillingProductSummary, 0, len(r.Items)), Total: r.Total, TotalCapped: r.TotalCapped}
 	for _, v := range r.Items {
-		resp.Items = append(resp.Items, toProduct(v))
+		resp.Items = append(resp.Items, toProductSummary(v, summaries[v.ID]))
 	}
 	return c.JSON(http.StatusOK, resp)
 }
@@ -153,3 +161,20 @@ func (h *Handler) UpdateBillingListing(c *echo.Context, id oapi.ID) error {
 }
 
 var _ oapi.ServerInterface = (*Handler)(nil)
+
+func (h *Handler) ListBillingChannels(c *echo.Context) error {
+	opts := h.service.ChannelOptions()
+	resp := oapi.BillingChannelList{Items: make([]oapi.BillingChannel, 0, len(opts))}
+	for _, o := range opts {
+		ch := oapi.BillingChannel{
+			Name: o.Name, Title: o.Title, Enabled: o.Enabled, PriceSource: oapi.BillingPriceSource(o.PriceSource),
+			ProductKinds: make([]oapi.BillingProductKind, 0, len(o.ProductKinds)), Currencies: nonNil(o.Currencies),
+			RequiresApp: o.RequiresApp, RefKeys: nonNil(o.RefKeys),
+		}
+		for _, k := range o.ProductKinds {
+			ch.ProductKinds = append(ch.ProductKinds, oapi.BillingProductKind(k))
+		}
+		resp.Items = append(resp.Items, ch)
+	}
+	return c.JSON(http.StatusOK, resp)
+}

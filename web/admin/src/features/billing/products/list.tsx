@@ -8,22 +8,46 @@ import { EnumFilter, FilterBar, SearchInput, SortSelect } from "@/components/fil
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { TitleWithTip } from "@/components/info-tip";
+
 import { BillingPageHeader } from "../shared/guides";
 import { ProductFormDialog } from "./form";
-import { billingProductsQuery, type Product, type ProductFilters } from "../queries";
+import { listingTips } from "./help";
+import { billingProductsQuery, type ProductFilters, type ProductSummary } from "../queries";
 
-const columns: DataTableColumn<Product>[] = [
+function ListingsCell({ v }: { v: ProductSummary }) {
+  if (v.status === "active" && v.on_sale_count === 0) {
+    return (
+      <Link to="/billing/products/$id" params={{ id: v.id }} className="text-amber-700 underline underline-offset-4">
+        {v.listing_count === 0 ? "用户买不到：还没有上架项" : "用户买不到：查看原因"}
+      </Link>
+    );
+  }
+  if (v.listing_count === 0) return <span className="text-muted-foreground">未添加</span>;
+  return (
+    <span>
+      在售 {v.on_sale_count} / 共 {v.listing_count}
+    </span>
+  );
+}
+
+const columns: DataTableColumn<ProductSummary>[] = [
   {
-    header: "编码",
+    header: "名称",
     cell: ({ row }) => (
-      <Link to="/billing/products/$id" params={{ id: row.original.id }} className="font-medium underline-offset-4 hover:underline">
-        {row.original.code}
+      <Link to="/billing/products/$id" params={{ id: row.original.id }} className="font-medium underline underline-offset-4">
+        {row.original.title}
       </Link>
     ),
   },
-  { header: "名称", cell: ({ row }) => row.original.title },
+  { header: "编码", cell: ({ row }) => <span className="text-muted-foreground">{row.original.code}</span> },
   { header: "类型", cell: ({ row }) => <EnumCell value={row.original.kind} labels={billingProductKindMeta.labels} /> },
   { header: "状态", cell: ({ row }) => <EnumCell value={row.original.status} labels={billingProductStatusMeta.labels} /> },
+  {
+    id: "listings",
+    header: () => <TitleWithTip tip={listingTips.what}>上架项</TitleWithTip>,
+    cell: ({ row }) => <ListingsCell v={row.original} />,
+  },
   { header: "创建时间", cell: ({ row }) => <DateTimeCell value={row.original.created_at} /> },
 ];
 

@@ -20,6 +20,8 @@ import { dayRange } from "@/lib/format";
 
 export type Grant = components["schemas"]["BillingGrant"];
 export type Product = components["schemas"]["BillingProduct"];
+export type ProductSummary = components["schemas"]["BillingProductSummary"];
+export type Channel = components["schemas"]["BillingChannel"];
 export type Listing = components["schemas"]["BillingListing"];
 export type Meter = components["schemas"]["BillingMeter"];
 export type ProductFilters = z.output<typeof listBillingProductsMeta.search>;
@@ -37,6 +39,14 @@ export const billingProductQuery = (id: string) =>
   queryOptions({
     queryKey: ["billing", "products", "detail", id],
     queryFn: () => call(api.GET("/billing/products/{id}", { params: { path: { id } } })),
+  });
+
+// billingChannelsQuery 是已实现的支付渠道和各自的能力，配置上架项时据此选择渠道、带出要填的字段。
+export const billingChannelsQuery = () =>
+  queryOptions({
+    queryKey: ["billing", "channels"],
+    queryFn: () => call(api.GET("/billing/channels")),
+    staleTime: 5 * 60 * 1000,
   });
 
 export const billingMetersQuery = () =>

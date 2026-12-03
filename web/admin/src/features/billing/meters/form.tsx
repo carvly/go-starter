@@ -50,7 +50,7 @@ export function MeterFormDialog({ meter }: { meter?: Meter }) {
     <FormDialog
       trigger={<Button variant={meter ? "outline" : "default"}>{meter ? "编辑" : "新建计量项"}</Button>}
       title={meter ? "编辑计量项" : "新建计量项"}
-      description="编码、额度 Key 和档位组决定已扣用量的含义，创建后不能修改。"
+      description="编码、扣哪种额度和档位组创建后不能修改，否则以前的扣费记录会对不上。"
       submitText="保存"
       form={form}
       open={dialog.open}
@@ -72,7 +72,7 @@ export function MeterFormDialog({ meter }: { meter?: Meter }) {
         <form.AppField name="quota_key">
           {(f) => (
             <f.SelectField
-              label="额度 Key"
+              label="扣哪种额度"
               description={quotaKeys.length === 0 ? "还没有商品声明额度：先在商品的权益里添加额度，再来新建计量项。" : "用量扣的是哪种额度"}
               options={quotaKeys}
               disabled={meter !== undefined}

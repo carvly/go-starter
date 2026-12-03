@@ -182,6 +182,8 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | 开关 | `SwitchField` | 布尔 | `z.boolean()` |
 | 枚举 | `SelectField`（`options`，用 `src/lib/enum-options.ts` 的 `enumOptions(<枚举>Meta)`；非必填的加 `clearable`，可以清回未选择） | 字符串，空表示没选 | `enumInput(values, { title, required })` |
 | 日期 | `DateField` | `yyyy-mm-dd` | `dateInput({ title, required })` |
+| 时长 | `PeriodField`（填数字、选天 / 周 / 个月 / 年；已存的组合写法如 `P1Y6M` 原样显示为文本框） | `P1M` 这样的 ISO 8601 时长，清空为空串 | `textInput`，格式由服务端校验；显示用 `src/lib/period.ts` 的 `formatPeriod` |
+| 多个短文本 | `TagsField`（`suggestions` 给常用值，回车加入自定义值，`normalize` 规范化） | 字符串数组，空表示不限；`<form.AppField mode="array">` | 标量数组 |
 | 时间点 | `DateTimeField`（浏览器时区选日期和时分） | RFC 3339 | `dateTimeInput({ title, required })` |
 
 这些 zod 规则在 `src/lib/field-schemas.ts`（`required: true` 时输出类型不含 `undefined`）：输入框里的内容原样存成字符串，
@@ -214,11 +216,17 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 
 一个功能区的多个页面共用的说明集中写在一个文件里，页面只引用：员工与角色的关系在
 `src/features/roles/role-guide.tsx`，billing 各列表页的标题、一句话说明和 ⓘ 在
-`src/features/billing/shared/guides.tsx`（`BillingPageHeader`）。
+`src/features/billing/shared/guides.tsx`（`BillingPageHeader`），商品与上架项各字段的说明在
+`src/features/billing/products/help.tsx`。
+
+表单字段的说明用字段组件的 `tip`（标签旁的 ⓘ，不放进 `<label>`，点它不会聚焦输入框）；`description` 只放填写时必须一直
+看到的提示。值是编码的字段（档位组、额度名等）在说明里给出白话解释和例子。
 
 提示文字说清楚三件事：现在是什么状态、会有什么影响、怎么处理（带上能直接点的入口）。不写
 "没有用"这类只有结论的话；不规定没有必要的先后顺序（权限每次请求实时检查，分配角色和给角色
 勾选权限谁先谁后都立即生效）；不用"并集""权限码""x-permission"这类开发者的词，说"功能"。
+读者是运营和管理人员：同样不写"验签、入队、幂等、事务、桶、key、ISO 8601"这类实现用语，说用户能看到的结果和管理员
+该做什么（"已提交同步，稍后刷新查看结果"，而不是"已入队"）。
 
 ## 表格与危险操作
 
@@ -269,7 +277,7 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | `/billing/refunds`、`/billing/refunds/$id` | billing_refund:read | 退款列表、渠道结果同步和逐笔收回记录 |
 | `/billing/issues` | billing_issue:read | 待处理筛选、卡住通知入口；`billing_issue:write` 处理 |
 | `/billing/users`、`/billing/users/$id` | billing_quota:read | 按用户 ID 查看全部权益、额度、用量、授予和收回；`billing_grant:write` 发放 / 收回，`billing_quota:write` 回收桶 |
-| `/billing/products`、`/billing/products/$id` | billing_catalog:read | 商品与上架项；`billing_catalog:write` 新建、编辑、发布 |
+| `/billing/products`、`/billing/products/$id` | billing_catalog:read | 商品与上架项；列表标出用户还买不到的商品，详情说明每个上架项现在能不能买；上架项的渠道从渠道能力接口选；`billing_catalog:write` 新建（保存后进入详情添加上架项）、编辑、发布 |
 | `/billing/meters`、`/billing/meters/$code` | billing_meter:read | 计量项和只追加的费率；`billing_meter:write` 新建、编辑 |
 | `/billing/promotions`、`/billing/promotions/$id` | billing_promotion:read | 优惠筛选、嵌套减价 / 赠送 / 条件；`billing_promotion:write` 新建、编辑、停用 |
 | `/billing/redeem`、`/billing/redeem/$id` | billing_redeem:read | 兑换码批次、一次性 CSV、查码、作废与收回进度；`billing_redeem:write` 新建、作废 |

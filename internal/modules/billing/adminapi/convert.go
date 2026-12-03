@@ -77,6 +77,15 @@ func toProduct(v *domain.Product) oapi.BillingProduct {
 	return out
 }
 
+func toProductSummary(v *domain.Product, l domain.ListingSummary) oapi.BillingProductSummary {
+	p := toProduct(v)
+	return oapi.BillingProductSummary{
+		Id: p.Id, Code: p.Code, Kind: p.Kind, Title: p.Title, Description: p.Description, Period: p.Period, Status: p.Status,
+		Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Grants: p.Grants,
+		PurchaseRequires: p.PurchaseRequires, Trial: p.Trial, ListingCount: l.Total, OnSaleCount: l.OnSale,
+	}
+}
+
 func fromListingInput(in oapi.BillingListingInput) *domain.Listing {
 	l := &domain.Listing{
 		Channel: in.Channel, ChannelApp: value(in.ChannelApp), PriceSource: domain.PriceSource(in.PriceSource),

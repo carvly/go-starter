@@ -20,7 +20,7 @@ export interface paths {
          *     invalid_credentials，不暴露账号是否存在；临时密码过期（密码正确时才会返回）是 401
          *     temporary_password_expired。同一用户名（不管账号是否存在）在同一 IP 连续失败 5 次后
          *     进入等待，从 30 秒起逐次翻倍，最长 15 分钟；等待期内返回 429 login_throttled，
-         *     retry_after 是剩余秒数。
+         *     retry_after 是剩余秒数。接入步骤见 [员工登录](#/staff/员工登录)。
          */
         post: operations["staffLogin"];
         delete?: never;
@@ -583,6 +583,26 @@ export interface paths {
         head?: never;
         /** 上架项：编辑 */
         patch: operations["updateBillingListing"];
+        trace?: never;
+    };
+    "/billing/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 上架项：可选的支付渠道
+         * @description 已实现的全部渠道和各自的能力（能卖的商品类型、价格来源、币种、要填的渠道商品标识），配置上架项时据此选择和填写。
+         */
+        get: operations["listBillingChannels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/billing/grant-keys": {
@@ -1926,7 +1946,16 @@ export interface components {
         };
         BillingProductPage: components["schemas"]["PageTotal"] & {
             /** 商品 */
-            items: components["schemas"]["BillingProduct"][];
+            items: components["schemas"]["BillingProductSummary"][];
+        };
+        BillingProductSummary: components["schemas"]["BillingProduct"] & {
+            /** 上架项 */
+            listing_count: number;
+            /**
+             * 在售上架项
+             * @description 已上架、在上下架时间内、渠道已启用的上架项个数。
+             */
+            on_sale_count: number;
         };
         BillingMeterCreateRequest: {
             /** 编码 */
@@ -1977,6 +2006,37 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        BillingChannel: {
+            /** 渠道编码 */
+            name: string;
+            /** 渠道 */
+            title: string;
+            /**
+             * 已启用
+             * @description 配了凭证。没启用的渠道可以配置上架项，但用户看不到、不能下单。
+             */
+            enabled: boolean;
+            /** 价格来源 */
+            price_source: components["schemas"]["BillingPriceSource"];
+            /** 能卖的商品类型 */
+            product_kinds: components["schemas"]["BillingProductKind"][];
+            /**
+             * 币种
+             * @description 我方定价时价格能用的币种；渠道定价时为空。
+             */
+            currencies: string[];
+            /** 需要渠道应用 */
+            requires_app: boolean;
+            /**
+             * 渠道商品标识
+             * @description 上架项必须填写的渠道商品标识的名字，如 Apple 的 productId。
+             */
+            ref_keys: string[];
+        };
+        BillingChannelList: {
+            /** 渠道 */
+            items: components["schemas"]["BillingChannel"][];
         };
         BillingGrantKeys: {
             /** 额度 Key */
@@ -4484,6 +4544,28 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
+        };
+    };
+    listBillingChannels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 渠道 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingChannelList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getBillingGrantKeys: {

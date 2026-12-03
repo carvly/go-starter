@@ -485,12 +485,14 @@ type ClientContext struct {
 	Channels []string
 }
 
+// liveAt 报告上架项在 now 是否已上架并且在上下架时间内。
+func (l *Listing) liveAt(now time.Time) bool {
+	return l.Status == ListingActive && (l.StartsAt == nil || !now.Before(*l.StartsAt)) && (l.EndsAt == nil || now.Before(*l.EndsAt))
+}
+
 // visibleTo 报告上架项在 now 对这个客户端是否可见（不含渠道是否启用、购买资格）。
 func (l *Listing) visibleTo(c ClientContext, now time.Time) bool {
-	if l.Status != ListingActive {
-		return false
-	}
-	if l.StartsAt != nil && now.Before(*l.StartsAt) || l.EndsAt != nil && !now.Before(*l.EndsAt) {
+	if !l.liveAt(now) {
 		return false
 	}
 	a := l.Audience

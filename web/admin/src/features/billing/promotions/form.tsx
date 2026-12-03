@@ -155,7 +155,7 @@ export function PromotionFormDialog({ promotion, trigger }: { promotion?: Promot
             </div>
             {enabled && (
               <div className="grid gap-4 sm:grid-cols-3">
-                <form.AppField name="bonus.key">{(f) => <f.TextField label="额度 Key" />}</form.AppField>
+                <form.AppField name="bonus.key">{(f) => <f.TextField label="额度名" />}</form.AppField>
                 <form.AppField name="bonus.amount">{(f) => <f.NumberField label="数量" />}</form.AppField>
                 <form.AppField name="bonus.valid_for">{(f) => <f.TextField label="有效期" placeholder="P30D" />}</form.AppField>
               </div>

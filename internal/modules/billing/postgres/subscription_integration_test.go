@@ -18,6 +18,7 @@ import (
 type pgStore struct{}
 
 func (*pgStore) Name() string                 { return "apple" }
+func (*pgStore) Title() string                { return "Apple" }
 func (*pgStore) ManageURL() string            { return "https://apps.apple.com/account/subscriptions" }
 func (*pgStore) ProductKey(ref string) string { return "productId=" + ref }
 func (*pgStore) PreparePurchase(string, string) (*domain.Invocation, error) {

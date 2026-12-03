@@ -321,6 +321,16 @@ func listingContract(t *testing.T, s Stores) {
 	if len(active) != 2 {
 		t.Fatalf("只返回 active 的上架项：%d", len(active))
 	}
+	many, err := s.Catalog.ListingsByProducts(ctx, []string{productID, dup.ProductID, id()})
+	check(t, err)
+	if len(many) != 4 || len(many[0].Prices) == 0 {
+		t.Fatalf("按多个商品取上架项：%+v", many)
+	}
+	none, err := s.Catalog.ListingsByProducts(ctx, nil)
+	check(t, err)
+	if len(none) != 0 {
+		t.Fatalf("没有商品时为空：%+v", none)
+	}
 
 	got.Prices = []domain.Price{{Currency: "EUR", AmountCents: 899}}
 	got.Status, got.StartsAt = domain.ListingArchived, nil

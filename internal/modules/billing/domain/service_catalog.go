@@ -63,6 +63,36 @@ func (s *Service) ListProducts(ctx context.Context, f ProductFilter, sort page.S
 	return s.catalog.ListProducts(ctx, f, sort, p)
 }
 
+// ListingSummary 是一个商品的上架项概况（后台商品列表）：OnSale 是此刻能卖的个数——已上架、在上下架时间内、渠道已启用；
+// 可见范围因端而异，不计入。
+type ListingSummary struct {
+	Total, OnSale int
+}
+
+// ListingSummaries 返回这些商品的上架项概况，没有上架项的商品不在结果里。
+func (s *Service) ListingSummaries(ctx context.Context, productIDs []string) (map[string]ListingSummary, error) {
+	ls, err := s.catalog.ListingsByProducts(ctx, productIDs)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	out := map[string]ListingSummary{}
+	for _, l := range ls {
+		v := out[l.ProductID]
+		v.Total++
+		if _, ok := s.channels.enabledChannel(l.Channel); ok && l.liveAt(now) {
+			v.OnSale++
+		}
+		out[l.ProductID] = v
+	}
+	return out, nil
+}
+
+// ChannelOptions 是全部已实现渠道的能力（后台配置上架项用）。
+func (s *Service) ChannelOptions() []ChannelOption {
+	return s.channels.Options()
+}
+
 // CreateListing 新建上架项（后台）：渠道必须已实现并且能卖这类商品；我方发起支付的渠道只能我方定价。
 func (s *Service) CreateListing(ctx context.Context, l *Listing) error {
 	product, err := s.catalog.GetProduct(ctx, l.ProductID)
@@ -107,7 +137,7 @@ func (s *Service) prepareListing(l *Listing, p *Product) error {
 		if l.PriceSource != PriceChannel {
 			return invalidListing("商店订阅必须使用渠道定价（channel）")
 		}
-		if l.ExternalRef["productId"] == "" || l.ChannelApp == "" {
+		if l.ExternalRef[StoreProductRefKey] == "" || l.ChannelApp == "" {
 			return invalidListing("商店订阅必须填写渠道应用和 productId")
 		}
 		return l.validate()

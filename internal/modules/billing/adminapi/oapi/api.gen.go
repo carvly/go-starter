@@ -830,6 +830,28 @@ type BillingBucketPage struct {
 	TotalCapped bool `json:"total_capped"`
 }
 
+// BillingChannel defines model for BillingChannel.
+type BillingChannel struct {
+	// Currencies 我方定价时价格能用的币种；渠道定价时为空。
+	Currencies []string `json:"currencies"`
+
+	// Enabled 配了凭证。没启用的渠道可以配置上架项，但用户看不到、不能下单。
+	Enabled      bool                 `json:"enabled"`
+	Name         string               `json:"name"`
+	PriceSource  BillingPriceSource   `json:"price_source"`
+	ProductKinds []BillingProductKind `json:"product_kinds"`
+
+	// RefKeys 上架项必须填写的渠道商品标识的名字，如 Apple 的 productId。
+	RefKeys     []string `json:"ref_keys"`
+	RequiresApp bool     `json:"requires_app"`
+	Title       string   `json:"title"`
+}
+
+// BillingChannelList defines model for BillingChannelList.
+type BillingChannelList struct {
+	Items []BillingChannel `json:"items"`
+}
+
 // BillingChannelRefund defines model for BillingChannelRefund.
 type BillingChannelRefund struct {
 	AmountCents     int64                     `json:"amount_cents"`
@@ -1257,7 +1279,7 @@ type BillingProductKind string
 
 // BillingProductPage defines model for BillingProductPage.
 type BillingProductPage struct {
-	Items []BillingProduct `json:"items"`
+	Items []BillingProductSummary `json:"items"`
 
 	// Total 符合条件的条数，超过 10000 时为 10000
 	//
@@ -1270,6 +1292,29 @@ type BillingProductPage struct {
 
 // BillingProductStatus defines model for BillingProductStatus.
 type BillingProductStatus string
+
+// BillingProductSummary defines model for BillingProductSummary.
+type BillingProductSummary struct {
+	Code         string             `json:"code" validate:"required,max=64"`
+	CreatedAt    time.Time          `json:"created_at"`
+	Description  *string            `json:"description,omitempty"`
+	Grants       []BillingGrant     `json:"grants" validate:"required,min=1,max=50,dive"`
+	Id           string             `json:"id"`
+	Kind         BillingProductKind `json:"kind" validate:"required"`
+	ListingCount int                `json:"listing_count"`
+
+	// OnSaleCount 已上架、在上下架时间内、渠道已启用的上架项个数。
+	OnSaleCount int `json:"on_sale_count"`
+
+	// Period Examples: P1M
+	Period           *string              `json:"period,omitempty"`
+	PurchaseRequires *BillingRequirement  `json:"purchase_requires,omitempty"`
+	Status           BillingProductStatus `json:"status" validate:"required"`
+	Title            string               `json:"title" validate:"required,max=100"`
+	Trial            *BillingTrial        `json:"trial,omitempty"`
+	UpdatedAt        time.Time            `json:"updated_at"`
+	Version          int64                `json:"version"`
+}
 
 // BillingProductUpdateRequest defines model for BillingProductUpdateRequest.
 type BillingProductUpdateRequest struct {
@@ -2034,6 +2079,9 @@ type ServerInterface interface {
 	// RevokeBillingBucket 额度桶：回收剩余
 	// (POST /billing/buckets/{id}/revoke)
 	RevokeBillingBucket(ctx *echo.Context, id ID) error
+	// ListBillingChannels 上架项：可选的支付渠道
+	// (GET /billing/channels)
+	ListBillingChannels(ctx *echo.Context) error
 	// GetBillingGrantKeys 计量项：可选的额度 Key 和档位组
 	// (GET /billing/grant-keys)
 	GetBillingGrantKeys(ctx *echo.Context) error
@@ -2230,6 +2278,15 @@ func (w *ServerInterfaceWrapper) RevokeBillingBucket(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.RevokeBillingBucket(ctx, id)
+	return err
+}
+
+// ListBillingChannels converts echo context to params.
+func (w *ServerInterfaceWrapper) ListBillingChannels(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListBillingChannels(ctx)
 	return err
 }
 
@@ -3348,6 +3405,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.PATCH(options.BaseURL+"/billing/products/:id", wrapper.UpdateBillingProduct, options.OperationMiddlewares["updateBillingProduct"]...)
 	router.POST(options.BaseURL+"/billing/products/:id/listings", wrapper.CreateBillingListing, options.OperationMiddlewares["createBillingListing"]...)
 	router.PATCH(options.BaseURL+"/billing/listings/:id", wrapper.UpdateBillingListing, options.OperationMiddlewares["updateBillingListing"]...)
+	router.GET(options.BaseURL+"/billing/channels", wrapper.ListBillingChannels, options.OperationMiddlewares["listBillingChannels"]...)
 	router.GET(options.BaseURL+"/billing/grant-keys", wrapper.GetBillingGrantKeys, options.OperationMiddlewares["getBillingGrantKeys"]...)
 	router.GET(options.BaseURL+"/billing/meters", wrapper.ListBillingMeters, options.OperationMiddlewares["listBillingMeters"]...)
 	router.POST(options.BaseURL+"/billing/meters", wrapper.CreateBillingMeter, options.OperationMiddlewares["createBillingMeter"]...)

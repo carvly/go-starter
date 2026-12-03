@@ -118,7 +118,7 @@ export function RefundDetailPage({ id }: { id: string }) {
               <Button
                 variant="outline"
                 disabled={sync.isPending}
-                onClick={() => sync.mutate(id, { onSuccess: () => toast.add({ title: "已入队同步" }) })}
+                onClick={() => sync.mutate(id, { onSuccess: () => toast.add({ title: "已提交同步，稍后刷新查看结果" }) })}
               >
                 同步退款
               </Button>

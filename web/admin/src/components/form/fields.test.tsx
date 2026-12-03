@@ -119,4 +119,67 @@ describe("字段组件", () => {
     expect(onSubmit).toHaveBeenCalledWith({ color: undefined });
     act(() => root.unmount());
   });
+
+  it("时长填数字、选单位，提交 ISO 写法；组合写法原样保留", async () => {
+    const onSubmit = vi.fn();
+    function Period({ initial }: { initial: string }) {
+      const form = useAppForm({ defaultValues: { period: initial }, onSubmit: ({ value }) => onSubmit(value) });
+      return (
+        <form onSubmit={onFormSubmit(form)}>
+          <form.AppField name="period">{(f) => <f.PeriodField label="周期" />}</form.AppField>
+        </form>
+      );
+    }
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root.render(<Period initial="" />));
+    const input = document.getElementById("period") as HTMLInputElement;
+    act(() => type(input, "3"));
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(onSubmit).toHaveBeenLastCalledWith({ period: "P3M" });
+
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="周期的单位"]')!.click());
+    const day = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((v) => v.textContent === "天")!;
+    await act(async () => day.click());
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(onSubmit).toHaveBeenLastCalledWith({ period: "P3D" });
+
+    act(() => type(document.getElementById("period") as HTMLInputElement, ""));
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(onSubmit).toHaveBeenLastCalledWith({ period: "" });
+    act(() => root.unmount());
+
+    const again = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => again.render(<Period initial="P1Y6M" />));
+    expect((document.getElementById("period") as HTMLInputElement).value).toBe("P1Y6M");
+    act(() => again.unmount());
+  });
+
+  it("多值字段点常用值或回车加入，可以移除", async () => {
+    const onSubmit = vi.fn();
+    function Tags() {
+      const form = useAppForm({ defaultValues: { regions: [] as string[] }, onSubmit: ({ value }) => onSubmit(value) });
+      return (
+        <form onSubmit={onFormSubmit(form)}>
+          <form.AppField name="regions" mode="array">
+            {(f) => (
+              <f.TagsField label="地区" suggestions={[{ value: "CN", label: "中国大陆" }]} normalize={(v) => v.trim().toUpperCase()} />
+            )}
+          </form.AppField>
+        </form>
+      );
+    }
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root.render(<Tags />));
+    const add = [...document.querySelectorAll("button")].find((b) => b.textContent === "+ 中国大陆")!;
+    await act(async () => add.click());
+    const input = document.getElementById("regions") as HTMLInputElement;
+    act(() => type(input, " hk "));
+    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(onSubmit).toHaveBeenLastCalledWith({ regions: ["CN", "HK"] });
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="移除 CN"]')!.click());
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(onSubmit).toHaveBeenLastCalledWith({ regions: ["HK"] });
+    act(() => root.unmount());
+  });
 });

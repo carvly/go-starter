@@ -159,7 +159,8 @@ var (
 	_ domain.NotificationParser = (*alipayChannel)(nil)
 )
 
-func (*alipayChannel) Name() string { return AlipayName }
+func (*alipayChannel) Name() string  { return AlipayName }
+func (*alipayChannel) Title() string { return "支付宝" }
 
 func (c *alipayChannel) clock() time.Time {
 	if c.now != nil {

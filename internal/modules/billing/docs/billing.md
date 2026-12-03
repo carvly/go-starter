@@ -337,7 +337,7 @@
 
 - **接入方式**：`channel.Defs`（`internal/modules/billing/channel/channel.go`）是已实现渠道的唯一清单，配置校验和运行时的
   注册表都从它推导。每个渠道两步：`Load` 在启动时读并校验自己的配置（环境变量按外部系统命名），`Settings.New` 在
-  `billing.New` 里用运行期依赖（`channel.Deps`）构造。渠道按能力实现 `domain.Checkout`（解析支付场景、预下单、查单）、
+  `billing.New` 里用运行期依赖（`channel.Deps`）构造。每个渠道都有编码 `Name` 和后台显示名 `Title`，再按能力实现 `domain.Checkout`（解析支付场景、预下单、查单）、
   `domain.Closer`（关单）、`domain.NotificationParser`（验签、归一化通知、按渠道要求应答）、`domain.Refunder`（按我方的退款单号
   发起和查询退款）、`domain.FlexibleAmount`（能按任意金额收款，补差价用）（`internal/modules/billing/domain/channel.go`），
   外部协议放在 `internal/platform/payment/<渠道>`，只做协议、不认识订单。
@@ -467,14 +467,15 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 后台接口以 `/admin/v1/billing/` 开头，全部使用 `billing` tag；页面在 `web/admin/src/features/billing/`，路由和 E2E 由
 `module.yaml` 的 `web_paths` 一并登记。侧边栏分两组：“订单与售后”是订单、订阅、退款、待处理、用户权益与授予、渠道通知（日常处理与
 排查）；“商品与价格”是商品、优惠、兑换码、用量计费（计量项与费率）（售卖配置）。菜单名“用量计费”指计量项和费率这一块，对象仍叫计量项。
-各列表页标题旁的 ⓘ 和一句话说明写在 `web/admin/src/features/billing/shared/guides.tsx`，用本文的术语，业务规则变了一并改它；
+各列表页标题旁的 ⓘ 和一句话说明写在 `web/admin/src/features/billing/shared/guides.tsx`，商品与上架项的字段说明写在
+`web/admin/src/features/billing/products/help.tsx`；概念与本文一致，但写给运营看，不用开发用语，业务规则变了一并改它们；
 商品与价格下的页面和用户权益页的 ⓘ 还带"计费怎么运作"（`BillingFlowGuide`）：商品决定权益，购买、兑换码、授予三种途径发放，
 优惠只在购买时减价，计量项决定用量扣多少额度。
 
 | 区域 | 读取权限 | 写操作权限 | 页面与操作 |
 |---|---|---|---|
-| 商品、上架项 | `billing_catalog:read` | `billing_catalog:write` | 商品筛选、嵌套权益与试用、价格行、发布和乐观锁编辑；发布后不可改的字段只读 |
-| 计量项、费率 | `billing_meter:read` | `billing_meter:write` | 计量项乐观锁编辑；额度 Key、档位组从 `GET /admin/v1/billing/grant-keys` 下拉选择；费率按生效时间只追加 |
+| 商品、上架项 | `billing_catalog:read` | `billing_catalog:write` | 商品筛选、嵌套权益与试用、价格行、发布和乐观锁编辑；发布后不可改的字段只读；列表带每个商品的上架项数和在售数，已发布却没有在售上架项的标为“用户买不到” |
+| 计量项、费率 | `billing_meter:read` | `billing_meter:write` | 计量项乐观锁编辑；扣哪种额度、档位组从 `GET /admin/v1/billing/grant-keys` 下拉选择；费率按生效时间只追加 |
 | 订单 | `billing_order:read` | `billing_order:operate` | 精确订单号 / 交易号筛选、发放与收回详情、同步入账；同步只入队，不在请求里调渠道；Apple 不提供商户退款按钮 |
 | 订阅 | `billing_subscription:read` | `billing_order:operate` | 用户 / 渠道 / 状态 / 续费与到期筛选，订单、通知、待处理、权益和收回详情；手动同步只入队 |
 | 退款 | `billing_refund:read` | `billing_refund:write` | 发起、列表、详情、同步；表单区分用户可见原因与内部说明，每笔退款详情带自己的收回记录 |
@@ -484,6 +485,12 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 | 授予 | 经用户权益读取 | `billing_grant:write` | 按商品发放、收回，授予分页；授予与收回都有原因，收回写记录 |
 | 优惠 | `billing_promotion:read` | `billing_promotion:write` | 状态 / 有无码筛选，减价、币种金额、赠送和条件；新建默认停用，编辑带乐观锁 |
 | 兑换码 | `billing_redeem:read` | `billing_redeem:write` | 批次、一次性 CSV、作废进度、按码查询、按哈希作废；重放不返回明文 |
+
+商品与上架项页面按商品类型只显示用得上的字段（如消耗型没有计费周期、不能给档位），时长填数字选单位，存成 `P1M` 这样的写法。
+上架项的渠道从 `GET /admin/v1/billing/channels` 选：它按渠道能力（`domain.Channels.Options`，与 `prepareListing` 的校验同源）
+给出每个渠道能卖的商品类型、价格来源、可用币种、是否要填渠道应用和渠道商品标识（商店是 `domain.StoreProductRefKey`）、
+是否已启用，页面据此只列能卖这类商品的渠道并带出要填的字段。商品列表的在售数（`Service.ListingSummaries`）只数已上架、
+在上下架时间内、渠道已启用的上架项，可见范围因端而异不计入。渠道的显示名是 `domain.Channel.Title`。
 
 退款、授予和新建批次由前端在每次打开对话框时生成 `Idempotency-Key`，同一对话框里的重试复用它。CSV 由浏览器 Blob
 生成，带 BOM；只有首次创建响应带明文和 `Cache-Control: no-store`，下载前关闭结果对话框要再次确认。作废批次收回是异步的，

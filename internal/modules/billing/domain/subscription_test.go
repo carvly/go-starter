@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"app.local/internal/modules/billing/domain"
+	"app.local/internal/modules/billing/domain/domaintest"
 )
 
 type fakeStore struct {
@@ -24,6 +25,7 @@ type fakeStore struct {
 }
 
 func (*fakeStore) Name() string                 { return "apple" }
+func (*fakeStore) Title() string                { return "Apple" }
 func (*fakeStore) ManageURL() string            { return "https://apps.apple.com/account/subscriptions" }
 func (*fakeStore) ProductKey(ref string) string { return "productId=" + ref }
 func (*fakeStore) PreparePurchase(orderID, productRef string) (*domain.Invocation, error) {
@@ -1082,5 +1084,25 @@ func TestSubscription_ProductChangeDuringPagedHistoryProjectsAtEnd(t *testing.T)
 	e.apply(user, current, &domain.StoreHistoryPage{ExpectedRevision: "revision-2", Revision: "revision-3", Transactions: []domain.StoreTransaction{second}}, nil)
 	if e.tier(user, "plan") != 3 || e.balance(user, "credits").Total != 10000 {
 		t.Fatalf("分页同步途中换档，最后一页按换档投影：tier=%d quota=%d", e.tier(user, "plan"), e.balance(user, "credits").Total)
+	}
+}
+
+func TestChannelOptions_FollowListingRules(t *testing.T) {
+	pay := &domaintest.Checkout{ChannelName: "wechatpay"}
+	chs := domain.NewChannels([]domain.Channel{pay, &fakeStore{}}, []string{"wechatpay"})
+	got := chs.Options()
+	if len(got) != 2 || got[0].Name != "wechatpay" || got[1].Name != "apple" {
+		t.Fatalf("Options 按登记顺序 = %+v", got)
+	}
+	w, a := got[0], got[1]
+	if !w.Enabled || w.PriceSource != domain.PriceMerchant || w.RequiresApp || len(w.RefKeys) != 0 ||
+		!slices.Equal(w.Currencies, pay.Currencies()) ||
+		!slices.Equal(w.ProductKinds, []domain.ProductKind{domain.ProductNonRenewing, domain.ProductConsumable, domain.ProductNonConsumable}) {
+		t.Errorf("我方发起支付的渠道 = %+v", w)
+	}
+	if a.Enabled || a.PriceSource != domain.PriceChannel || !a.RequiresApp || len(a.Currencies) != 0 ||
+		!slices.Equal(a.RefKeys, []string{domain.StoreProductRefKey}) ||
+		!slices.Equal(a.ProductKinds, []domain.ProductKind{domain.ProductSubscription}) {
+		t.Errorf("商店渠道 = %+v", a)
 	}
 }
