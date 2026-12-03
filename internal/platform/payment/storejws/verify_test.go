@@ -120,7 +120,7 @@ func TestVerifyRejectsInvalidInputs(t *testing.T) {
 	expired := newFixture(t, "1.2.840.113635.100.6.11.1", time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC))
 	payload := map[string]any{"signedDate": signedAt.UnixMilli()}
 	data := valid.sign(t, "ES256", payload)
-	tampered := data[:len(data)-2] + "AA"
+	tampered := tamperSignature(t, data)
 	for name, test := range map[string]struct {
 		data string
 		root *x509.Certificate
@@ -138,4 +138,16 @@ func TestVerifyRejectsInvalidInputs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// tamperSignature 翻转 JWS 签名的一个位：只改 base64 末尾字符时，被改的位可能恰好不变（约 1/256），签名仍然有效。
+func tamperSignature(t *testing.T, jws string) string {
+	t.Helper()
+	i := strings.LastIndex(jws, ".")
+	sig, err := base64.RawURLEncoding.DecodeString(jws[i+1:])
+	if err != nil || len(sig) == 0 {
+		t.Fatalf("签名不是 base64url：%v", err)
+	}
+	sig[0] ^= 1
+	return jws[:i+1] + base64.RawURLEncoding.EncodeToString(sig)
 }

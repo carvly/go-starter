@@ -91,7 +91,7 @@ func TestNotificationVerifiesInnerTransactionsIndependently(t *testing.T) {
 		t.Fatalf("ParseNotification = %+v, %v", n, err)
 	}
 
-	invalidInner := transaction[:len(transaction)-2] + "AA"
+	invalidInner := tamperSignature(t, transaction)
 	badPayload := f.sign(t, map[string]any{"notificationType": "DID_RENEW", "notificationUUID": "notification-2", "signedDate": 1700000001000,
 		"data": map[string]any{"bundleId": "com.example.app", "environment": "Sandbox", "signedTransaction": invalidInner}})
 	badBody, _ := json.Marshal(map[string]string{"signedPayload": badPayload})
@@ -147,4 +147,16 @@ func TestServerAPIClaimsHistoryQueryAndErrors(t *testing.T) {
 	if _, err := client.History(t.Context(), "bad-revision", "group", "bad"); !errors.Is(err, appstore.ErrInvalidRevision) {
 		t.Fatalf("InvalidRequestRevision 分类：%v", err)
 	}
+}
+
+// tamperSignature 翻转 JWS 签名的一个位：只改 base64 末尾字符时，被改的位可能恰好不变（约 1/256），签名仍然有效。
+func tamperSignature(t *testing.T, jws string) string {
+	t.Helper()
+	i := strings.LastIndex(jws, ".")
+	sig, err := base64.RawURLEncoding.DecodeString(jws[i+1:])
+	if err != nil || len(sig) == 0 {
+		t.Fatalf("签名不是 base64url：%v", err)
+	}
+	sig[0] ^= 1
+	return jws[:i+1] + base64.RawURLEncoding.EncodeToString(sig)
 }
