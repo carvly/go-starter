@@ -33,7 +33,7 @@ func (s *Service) fulfill(ctx context.Context, src Source, p *Product) error {
 				return err
 			}
 		case g.Type == GrantFeature && !p.Kind.timed():
-			if err := s.insertSegment(ctx, src, p, "", EntitlementFeature, g.Key, 1, now, nil); err != nil {
+			if err := s.insertSegment(ctx, src, p, EntitlementFeature, g.Key, 1, now, nil); err != nil {
 				return err
 			}
 		case g.Type == GrantQuota && g.Per == "":
@@ -69,12 +69,12 @@ func (s *Service) placeCard(ctx context.Context, src Source, p *Product, keep *c
 	for _, g := range p.Grants {
 		switch {
 		case g.Type == GrantTier && keep.has(EntitlementTier, g.Group):
-			err = s.insertSegment(ctx, src, p, "", EntitlementTier, g.Group, g.Level, start, end)
+			err = s.insertSegment(ctx, src, p, EntitlementTier, g.Group, g.Level, start, end)
 		case g.Type == GrantFeature && keep.has(EntitlementFeature, g.Key):
 			var fs time.Time
 			var fe *time.Time
 			if fs, fe, err = s.chainedWindow(ctx, src.UserID, EntitlementFeature, g.Key, 1, period, count, now); err == nil {
-				err = s.insertSegment(ctx, src, p, "", EntitlementFeature, g.Key, 1, fs, fe)
+				err = s.insertSegment(ctx, src, p, EntitlementFeature, g.Key, 1, fs, fe)
 			}
 		case g.Type == GrantQuota && g.Per != "" && keep.hasQuota(g.Key):
 			err = s.startAllowance(ctx, src, g, start, *end, now)
@@ -104,7 +104,7 @@ func (s *Service) placeFeature(ctx context.Context, src Source, p *Product, g Gr
 	if err != nil {
 		return fmt.Errorf("billing: product %s feature %s: %w", p.Code, g.Key, err)
 	}
-	return s.insertSegment(ctx, src, p, "", EntitlementFeature, g.Key, 1, start, end)
+	return s.insertSegment(ctx, src, p, EntitlementFeature, g.Key, 1, start, end)
 }
 
 // refreshEntitlements 按顺序重新计算一组权益的快照。
@@ -155,11 +155,11 @@ func sortKeys(keys []entitlementKey) []entitlementKey {
 
 type entitlementKey struct{ typ, name string }
 
-// insertSegment 写一段时段；cardID 只对升级叠加的时段非空（它依附的卡）。
-func (s *Service) insertSegment(ctx context.Context, src Source, p *Product, cardID, typ, name string, level int, start time.Time, end *time.Time) error {
+// insertSegment 写一段时段。
+func (s *Service) insertSegment(ctx context.Context, src Source, p *Product, typ, name string, level int, start time.Time, end *time.Time) error {
 	return s.entitlements.InsertSegment(ctx, &Segment{
 		ID: newID(), UserID: src.UserID, Type: typ, Name: name, Level: level,
-		SourceType: src.Type, SourceID: src.ID, ProductID: p.ID, CardID: cardID, StartsAt: start, EndsAt: end,
+		SourceType: src.Type, SourceID: src.ID, ProductID: p.ID, StartsAt: start, EndsAt: end,
 	})
 }
 
@@ -306,6 +306,9 @@ func (s *Service) Entitlements(ctx context.Context, userID string) ([]Entitlemen
 
 // TierLevel 是用户当前在档位组里的级别，没有时为 0。
 func (s *Service) TierLevel(ctx context.Context, userID, group string) (int, error) {
+	if _, err := s.requireTierGroup(group); err != nil {
+		return 0, mustRegistered("tier group", group, false)
+	}
 	es, err := s.Entitlements(ctx, userID)
 	if err != nil {
 		return 0, err

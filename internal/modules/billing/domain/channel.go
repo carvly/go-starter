@@ -67,14 +67,6 @@ type Closer interface {
 	ClosePayment(ctx context.Context, q PaymentQuery) error
 }
 
-// FlexibleAmount 是能按任意金额收款的 Checkout 渠道：补差价这种由我方算出的金额只在这类渠道上收（微信支付、支付宝成立；
-// 金额受限的渠道不实现它，商品列表里就没有升级的选项）。
-type FlexibleAmount interface {
-	Checkout
-	// MinAmountCents 是这个币种一笔最少收多少，算出的差价低于它时不给升级选项；返回 0 表示这个币种不能按任意金额收款。
-	MinAmountCents(currency string) int64
-}
-
 // Refunder 是能由商户发起退款的渠道。退款单号由我方给出（RefundRequest.RefundNumber），渠道按它去重：同一个单号重复
 // 发起只退一次，所以结果不确定（超时、网络错误）时用同一个单号重试或查询即可，不会重复退款。
 type Refunder interface {

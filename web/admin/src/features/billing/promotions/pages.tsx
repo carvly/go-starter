@@ -12,6 +12,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
+import { conditionsText } from "../shared/conditions";
+import { useDefinitions } from "../shared/definitions";
+import { ProductName, useProductTitles } from "../shared/products";
 import { BillingPageHeader } from "../shared/guides";
 import { PromotionFormDialog } from "./form";
 import { billingPromotionQuery, billingPromotionsQuery, type Promotion, type PromotionFilters } from "../queries";
@@ -29,7 +32,7 @@ function Discount({ promotion }: { promotion: Promotion }) {
   );
 }
 
-const columns: DataTableColumn<Promotion>[] = [
+const columns = (productTitle: (id: string) => string): DataTableColumn<Promotion>[] => [
   {
     header: "名称",
     cell: ({ row }) => (
@@ -39,6 +42,14 @@ const columns: DataTableColumn<Promotion>[] = [
     ),
   },
   { header: "优惠码", cell: ({ row }) => row.original.code || "自动适用" },
+  {
+    header: "适用商品",
+    cell: ({ row }) => (
+      <span className="block max-w-64 truncate" title={row.original.product_ids.map(productTitle).join("、")}>
+        {row.original.product_ids.map(productTitle).join("、")}
+      </span>
+    ),
+  },
   {
     header: "减价方式",
     cell: ({ row }) => <EnumCell value={row.original.discount.type} labels={billingDiscountTypeMeta.labels} />,
@@ -60,6 +71,10 @@ const columns: DataTableColumn<Promotion>[] = [
 
 export function PromotionListPage({ filters, onChange }: { filters: PromotionFilters; onChange: (filters: PromotionFilters) => void }) {
   const { data, isLoading } = useQuery(billingPromotionsQuery(filters));
+  const productTitle = useProductTitles([
+    ...(data?.items.flatMap((v) => v.product_ids) ?? []),
+    ...(filters.product_id ? [filters.product_id] : []),
+  ]);
   return (
     <div className="flex flex-col gap-4">
       <BillingPageHeader page="promotions">{useCan("billing_promotion:write") && <PromotionFormDialog />}</BillingPageHeader>
@@ -77,7 +92,15 @@ export function PromotionListPage({ filters, onChange }: { filters: PromotionFil
           onChange={(has_code) => onChange({ ...filters, has_code, page: undefined })}
         />
       </FilterBar>
-      <DataTable columns={columns} data={data?.items} loading={isLoading} getRowId={(v) => v.id} empty="还没有优惠" />
+      {filters.product_id && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          只看适用于 {productTitle(filters.product_id)} 的优惠
+          <Button variant="link" size="sm" onClick={() => onChange({ ...filters, product_id: undefined, page: undefined })}>
+            看全部
+          </Button>
+        </p>
+      )}
+      <DataTable columns={columns(productTitle)} data={data?.items} loading={isLoading} getRowId={(v) => v.id} empty="还没有优惠" />
       <PagePager
         page={filters.page ?? 1}
         size={listBillingPromotionsMeta.pageSize}
@@ -91,13 +114,8 @@ export function PromotionListPage({ filters, onChange }: { filters: PromotionFil
 
 export function PromotionDetailPage({ id }: { id: string }) {
   const { data: v } = useSuspenseQuery(billingPromotionQuery(id));
-  const conditions = [
-    v.conditions.min_tier ? `最低档位 ${v.conditions.min_tier.group} ≥ ${v.conditions.min_tier.min_tier_level}` : "",
-    v.conditions.platforms?.length ? `平台 ${v.conditions.platforms.join("、")}` : "",
-    v.conditions.regions?.length ? `地区 ${v.conditions.regions.join("、")}` : "",
-    v.conditions.user_ids?.length ? `指定 ${v.conditions.user_ids.length} 个用户` : "",
-    v.conditions.rules?.length ? `规则 ${v.conditions.rules.join("、")}` : "",
-  ].filter(Boolean);
+  const defs = useDefinitions();
+  const productTitle = useProductTitles(v.product_ids);
   return (
     <div className="flex flex-col gap-4">
       <Link to="/billing/promotions" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -125,12 +143,14 @@ export function PromotionDetailPage({ id }: { id: string }) {
               <Discount promotion={v} />
             </DescriptionItem>
             <DescriptionItem label="适用商品">
-              <span className="font-mono text-xs">{v.product_ids.join("、")}</span>
+              {v.product_ids.map((pid, i) => (
+                <span key={pid}>
+                  {i > 0 && "、"}
+                  <ProductName id={pid} title={productTitle} />
+                </span>
+              ))}
             </DescriptionItem>
-            <DescriptionItem label="赠送">
-              {v.bonus ? `${v.bonus.key} ${v.bonus.amount}${v.bonus.valid_for ? ` / ${v.bonus.valid_for}` : ""}` : "无"}
-            </DescriptionItem>
-            <DescriptionItem label="适用条件">{conditions.length ? conditions.join("；") : "无额外条件"}</DescriptionItem>
+            <DescriptionItem label="谁能用">{conditionsText(v.conditions, defs)}</DescriptionItem>
             <DescriptionItem label="名额">
               已用 {v.used} / {v.total_limit || "不限"}；{v.once_per_user ? "每人一次" : "不限每人次数"}
             </DescriptionItem>

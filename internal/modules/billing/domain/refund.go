@@ -81,9 +81,7 @@ const (
 	IssueDuplicatePayment IssueKind = "duplicate_payment"
 	// IssueIneligiblePayment 是入账时已不满足购买资格（如付款前买了更高档位），不发放，已自动发起全额退款。
 	IssueIneligiblePayment IssueKind = "ineligible_payment"
-	// IssueUpgradeInvalid 是升级订单入账时依赖的卡已经失效，不发放，已自动发起全额退款。
-	IssueUpgradeInvalid IssueKind = "upgrade_invalid"
-	IssueRefundFailed   IssueKind = "refund_failed"
+	IssueRefundFailed      IssueKind = "refund_failed"
 	// IssueRefundBlocked 是退款暂时发不出去（商户在渠道的余额不足）：退款单保持 pending，补足余额后定时对齐用原单号重试。
 	IssueRefundBlocked  IssueKind = "refund_blocked"
 	IssueRefundAbnormal IssueKind = "refund_abnormal"

@@ -2,8 +2,8 @@
 //
 // 两个方向：
 //   - EntitlementChanged 由 billing 发布，业务模块消费（发布方定义契约）；
-//   - UsageRecorded 是入站事件：多个业务模块上报用量，唯一的消费方 billing 定义契约。业务模块不 import 本包，
-//     只依赖自己 domain 里的端口，由组合根适配器在业务事务里入队。
+//   - UsageRecorded、GrantRequested 是入站事件：多个业务模块上报用量、请求发放，唯一的消费方 billing 定义契约。
+//     业务模块不 import 本包，只依赖自己 domain 里的端口，由组合根适配器在业务事务里入队。
 //
 // Kind 和 JSON 字段名发布后不能改：队列里的存量任务按它们找 worker、反序列化，只能新增可选字段。
 package events
@@ -28,6 +28,25 @@ type UsageRecorded struct {
 
 func (UsageRecorded) Kind() string { return UsageRecordedKind }
 
+// GrantRequestedKind 由 billing/jobs 的 TestGrantRequestedKind_IsFrozen 锁死。
+const GrantRequestedKind = "billing_grant_requested"
+
+// GrantRequested 是业务模块请求把一个商品的权益发给用户（邀请奖励、签到奖励、活动赠送等业务自己的玩法）：不经支付，
+// 派生的权益与买了这件商品相同，后台“授予记录”里来源是“业务发放”，可以收回。按 GrantID 幂等。
+type GrantRequested struct {
+	// GrantID 由业务方生成（建议用业务记录的 UUID），重复投递只发一次。
+	GrantID string `json:"grant_id"`
+	UserID  string `json:"user_id"`
+	// ProductCode 是已发布商品的编码，如 invite_reward_7d。
+	ProductCode string `json:"product_code"`
+	// Quantity 是份数：时长型商品是几个计费周期，消耗型是几件；0 按 1。
+	Quantity int64 `json:"quantity,omitempty"`
+	// Reason 是给运营看的发放原因，如“邀请 3 位好友奖励”。
+	Reason string `json:"reason"`
+}
+
+func (GrantRequested) Kind() string { return GrantRequestedKind }
+
 // EntitlementChangedKind 由 billing/jobs 的 TestEntitlementChangedKind_IsFrozen 锁死。
 const EntitlementChangedKind = "billing_entitlement_changed"
 
@@ -43,7 +62,7 @@ const (
 	ReasonRefund   = "refund"
 	ReasonExpired  = "expired"
 	ReasonStarted  = "started"
-	// ReasonAward 是不经支付的授予（免费试用、兑换码、运营发放、补偿）；ReasonRevoked 是授予被收回。
+	// ReasonAward 是不经支付的授予（免费试用、兑换码、运营发放、补偿、业务发放）；ReasonRevoked 是授予被收回。
 	ReasonAward   = "award"
 	ReasonRevoked = "revoked"
 )

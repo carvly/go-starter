@@ -10,7 +10,6 @@ import {
   billingRefundCreateRequestMeta,
   billingRefundStatusMeta,
   listBillingOrdersMeta,
-  userSessionClientMeta,
 } from "@/api/meta.gen";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
@@ -27,13 +26,15 @@ import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
 import { billingOrderQuery, billingOrdersQuery, type Order, type OrderFilters, useCreateRefund, useSyncOrder } from "../queries";
+import { useDefinitions } from "../shared/definitions";
+import { ProductName } from "../shared/products";
 import { ChannelFilter, paymentSceneText, ProductRef, RelatedIssues, UserRef, useChannelTitle } from "../shared/display";
 import { QuotaCard, SegmentsCard } from "../shared/grants";
 import { BillingPageHeader } from "../shared/guides";
 import { ReclaimLogs } from "../shared/reclaim";
 
 const orderTips = {
-  kind: "购买：用户下单购买；升级：月卡补差价换到更高档位；续费：订阅到期后渠道自动扣款产生的订单。",
+  kind: "购买：用户下单购买；续费：订阅到期后渠道自动扣款产生的订单。",
   amount: "用户实际付的钱。Apple 等渠道有时不告诉我们实付金额，这时显示“渠道未提供”，不代表免费。",
   origin: "客户端：用户在 App 或网页里下的单；渠道补录：用户直接在渠道（如 App Store）完成的交易，系统收到渠道消息后自动补的订单。",
   txn: "支付渠道那边这笔付款的编号，到渠道商户后台查账、退款时用它搜索。",
@@ -89,7 +90,6 @@ export function OrderListPage({ filters, onChange }: { filters: OrderFilters; on
           placeholder="完整渠道交易号"
           onSearch={(channel_txn_id) => filter({ channel_txn_id })}
         />
-        <SearchInput value={filters.product_id} placeholder="商品 ID" onSearch={(product_id) => filter({ product_id })} />
         <ChannelFilter value={filters.channel} onChange={(channel) => filter({ channel })} />
         <EnumFilter
           label="状态"
@@ -116,6 +116,14 @@ export function OrderListPage({ filters, onChange }: { filters: OrderFilters; on
           onChange={(sort) => filter({ sort })}
         />
       </FilterBar>
+      {filters.product_id && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          只看商品 <ProductName id={filters.product_id} /> 的订单
+          <Button variant="link" size="sm" onClick={() => filter({ product_id: undefined })}>
+            看全部
+          </Button>
+        </p>
+      )}
       <DataTable columns={columns} data={data?.items} loading={isLoading} getRowId={(v) => v.id} empty="没有符合条件的订单" />
       <PagePager
         page={filters.page ?? 1}
@@ -205,9 +213,8 @@ function OrderBanner({ o }: { o: Order }) {
   return null;
 }
 
-const platformLabels: Record<string, string> = userSessionClientMeta.labels;
-
 export function OrderDetailPage({ id }: { id: string }) {
+  const defs = useDefinitions();
   const { data: d } = useSuspenseQuery(billingOrderQuery(id));
   const o = d.order;
   const sync = useSyncOrder();
@@ -300,7 +307,7 @@ export function OrderDetailPage({ id }: { id: string }) {
             </DescriptionItem>
             {o.client_platform && (
               <DescriptionItem label="下单的端">
-                {platformLabels[o.client_platform] ?? o.client_platform}
+                {defs.platformTitle(o.client_platform)}
                 {o.client_version ? ` ${o.client_version}` : ""}
               </DescriptionItem>
             )}
@@ -385,52 +392,6 @@ export function OrderDetailPage({ id }: { id: string }) {
           <QuotaCard allowances={d.allowances} buckets={d.buckets} />
         </>
       )}
-      {d.upgrades.length + d.dependents.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>
-              <TitleWithTip tip={upgradeTip}>升级关系</TitleWithTip>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>关系</TableHead>
-                  <TableHead>订单</TableHead>
-                  <TableHead>升级的时间段</TableHead>
-                  <TableHead>分到的差价</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {[
-                  ...d.upgrades.map((u) => ({ u, rel: "本订单升级的月卡" })),
-                  ...d.dependents.map((u) => ({ u, rel: "在本订单上升级的订单" })),
-                ].map(({ u, rel }) => (
-                  <TableRow key={`${rel}-${u.order_id}-${u.card_id}`}>
-                    <TableCell>{rel}</TableCell>
-                    <TableCell>
-                      <Link
-                        to="/billing/orders/$id"
-                        params={{ id: rel === "本订单升级的月卡" ? u.card_id : u.order_id }}
-                        className="hover:underline"
-                      >
-                        查看订单
-                      </Link>
-                    </TableCell>
-                    <TableCell>
-                      <DateTimeCell value={u.window_start} /> 至 <DateTimeCell value={u.window_end} />
-                    </TableCell>
-                    <TableCell>
-                      <MoneyCell cents={u.amount_cents} currency={o.currency} />
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
       <Card>
         <CardHeader>
           <CardTitle>待处理与渠道通知</CardTitle>
@@ -443,6 +404,3 @@ export function OrderDetailPage({ id }: { id: string }) {
     </div>
   );
 }
-
-const upgradeTip =
-  "月卡可以补差价升级到更高档位。升级只在被升级的那张月卡的剩余时间里生效：原月卡被退款收回时，依附它的升级会一起收回，系统按剩余时长自动退还差价。";

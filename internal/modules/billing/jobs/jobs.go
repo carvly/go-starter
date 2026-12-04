@@ -18,6 +18,7 @@ import (
 // Ledger 由 domain.Service 实现。
 type Ledger interface {
 	RecordUsage(ctx context.Context, e events.UsageRecorded) error
+	HandleGrantRequested(ctx context.Context, e events.GrantRequested) error
 	IssueDueAllowances(ctx context.Context) (int, error)
 	RefreshDueEntitlements(ctx context.Context) (int, error)
 	SweepDeletedUsers(ctx context.Context) (int, error)
@@ -43,6 +44,18 @@ func NewUsageRecordedWorker(l Ledger) *UsageRecordedWorker { return &UsageRecord
 
 func (w *UsageRecordedWorker) Work(ctx context.Context, job *river.Job[events.UsageRecorded]) error {
 	return w.ledger.RecordUsage(logctx.WithUserID(ctx, job.Args.UserID), job.Args)
+}
+
+// GrantRequestedWorker 消费业务模块请求的发放（入站事件），按 grant_id 幂等。
+type GrantRequestedWorker struct {
+	river.WorkerDefaults[events.GrantRequested]
+	ledger Ledger
+}
+
+func NewGrantRequestedWorker(l Ledger) *GrantRequestedWorker { return &GrantRequestedWorker{ledger: l} }
+
+func (w *GrantRequestedWorker) Work(ctx context.Context, job *river.Job[events.GrantRequested]) error {
+	return w.ledger.HandleGrantRequested(logctx.WithUserID(ctx, job.Args.UserID), job.Args)
 }
 
 // EntitlementListener 由需要在权益变化时做事的模块实现，组合根用 billing.Module.AddEntitlementListener 登记。

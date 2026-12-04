@@ -15,6 +15,15 @@ const (
 	OrderClosed  OrderStatus = "closed"
 )
 
+// OrderKind 是订单的类型。
+type OrderKind string
+
+const (
+	OrderKindPurchase OrderKind = "purchase"
+	// OrderKindRenewal 是同商品的商店订阅续费；首购和档位变化仍是 purchase。
+	OrderKindRenewal OrderKind = "renewal"
+)
+
 // Order 是一笔订单：一单一渠道，一单一个商品。权益在订单变为 paid 的同一事务里发放，不另设发放状态。
 type Order struct {
 	ID          string

@@ -12,32 +12,10 @@ import (
 	"app.local/internal/modules/billing/events"
 )
 
-// AddEligibilityRule 登记一条业务的资格规则，必须在服务开始处理请求前登记完。商品的免费试用、优惠按名字引用它；同名
-// 重复登记是组合根的错误，直接 panic。
-func (s *Service) AddEligibilityRule(name string, rule EligibilityRule) {
-	if !codePattern.MatchString(name) || rule == nil {
-		panic("billing: eligibility rule needs a lowercase code name and a function: " + name)
-	}
-	if _, ok := s.rules[name]; ok {
-		panic("billing: eligibility rule registered twice: " + name)
-	}
-	s.rules[name] = rule
-}
-
-// requireRules 检查引用的资格规则都已登记：引用了没登记的规则，资格永远判断不了。
-func (s *Service) requireRules(rules []string) error {
-	for _, r := range rules {
-		if _, ok := s.rules[r]; !ok {
-			return fmt.Errorf("资格规则 %s 没有登记（billing.Module.AddEligibilityRule）", r)
-		}
-	}
-	return nil
-}
-
 // eligible 依次判断资格规则，全部通过才算有资格。规则已不再登记时（组合根删掉了）按没有资格处理并记日志。
 func (s *Service) eligible(ctx context.Context, rules []string, q EligibilityQuery) (bool, error) {
 	for _, name := range rules {
-		rule, ok := s.rules[name]
+		rule, ok := s.defs.rules[name]
 		if !ok {
 			s.log().WarnContext(ctx, "billing: eligibility rule is referenced but not registered", slog.String("rule", name))
 			return false, nil
@@ -87,6 +65,11 @@ func (s *Service) GrantAward(ctx context.Context, in AwardInput) (*Award, error)
 	if err != nil {
 		return nil, err
 	}
+	return s.grant(ctx, in, p)
+}
+
+// grant 按 in 发放商品 p：草稿不能发（权益声明还会改），用户必须存在且没有注销；幂等键冲突时返回已有的授予。
+func (s *Service) grant(ctx context.Context, in AwardInput, p *Product) (*Award, error) {
 	if p.Status == ProductDraft {
 		return nil, ErrAwardProductInvalid
 	}
@@ -113,6 +96,51 @@ func (s *Service) GrantAward(ctx context.Context, in AwardInput) (*Award, error)
 		return nil, err
 	}
 	return a, nil
+}
+
+// HandleGrantRequested 处理业务模块请求的发放（入站事件），按 GrantID 幂等。事件本身不合法、商品不存在或是草稿、
+// 用户不存在或已注销、同一个 GrantID 内容变了时记错误日志后丢弃（重试也不会变好）；其它错误交给队列重试。
+func (s *Service) HandleGrantRequested(ctx context.Context, e events.GrantRequested) error {
+	grantID, okID := normalizeUUID(e.GrantID)
+	userID, okUser := normalizeUUID(e.UserID)
+	drop := func(why string) error {
+		s.log().ErrorContext(ctx, "billing: dropped grant request", slog.String("reason", why),
+			slog.String("grant_id", e.GrantID), slog.String("product_code", e.ProductCode), slog.Int64("quantity", e.Quantity))
+		return nil
+	}
+	if !okID || !okUser || e.ProductCode == "" || e.Quantity < 0 {
+		return drop("invalid event")
+	}
+	if e.Quantity == 0 {
+		e.Quantity = 1
+	}
+	p, err := s.catalog.ProductByCode(ctx, e.ProductCode)
+	if errors.Is(err, ErrProductNotFound) {
+		return drop("product not found")
+	}
+	if err != nil {
+		return err
+	}
+	in := AwardInput{UserID: userID, ProductID: p.ID, Quantity: e.Quantity, Source: AwardBusiness,
+		Reason: strings.TrimSpace(e.Reason), IdempotencyKey: grantID}
+	if _, ok, err := s.replayAward(ctx, in); ok || err != nil {
+		if errors.Is(err, ErrIdempotencyKeyReused) {
+			return drop("grant id reused with different content")
+		}
+		return err
+	}
+	_, err = s.grant(ctx, in, p)
+	switch {
+	case errors.Is(err, ErrAwardProductInvalid):
+		return drop("product is a draft")
+	case errors.Is(err, ErrQuantityInvalid):
+		return drop("invalid quantity")
+	case errors.Is(err, ErrUserNotFound):
+		return drop("user not found or deleted")
+	case errors.Is(err, ErrIdempotencyKeyReused):
+		return drop("grant id reused with different content")
+	}
+	return err
 }
 
 func (s *Service) replayAward(ctx context.Context, in AwardInput) (*Award, bool, error) {
@@ -227,5 +255,5 @@ func (s *Service) trialEligible(ctx context.Context, userID string, p *Product, 
 	if h.tiers[group].Level >= level {
 		return false, nil
 	}
-	return s.eligible(ctx, p.Trial.Rules, EligibilityQuery{UserID: userID, ProductID: p.ID, Client: client})
+	return s.satisfied(ctx, p.Trial.Conditions, EligibilityQuery{UserID: userID, ProductID: p.ID, Client: client}, h)
 }

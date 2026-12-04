@@ -13,9 +13,9 @@ DELETE FROM entitlement_segments WHERE source_type = 'subscription';
 DELETE FROM reclaim_logs WHERE source_type = 'subscription';
 UPDATE orders SET status = 'closed', closed_at = now(), updated_at = now() WHERE channel = 'apple' AND status = 'pending';
 
-ALTER TABLE quota_allowances DROP CONSTRAINT uk_quota_allowances_source_key_card_anchor;
-ALTER TABLE quota_allowances ADD CONSTRAINT uk_quota_allowances_source_type_source_id_key_card_id
-    UNIQUE NULLS NOT DISTINCT (source_type, source_id, key, card_id);
+ALTER TABLE quota_allowances DROP CONSTRAINT uk_quota_allowances_source_type_source_id_key_anchor_at;
+ALTER TABLE quota_allowances ADD CONSTRAINT uk_quota_allowances_source_type_source_id_key
+    UNIQUE (source_type, source_id, key);
 
 DROP INDEX idx_quota_buckets_refund_id;
 ALTER TABLE quota_buckets DROP COLUMN refund_id;

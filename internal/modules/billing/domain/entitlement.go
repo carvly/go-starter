@@ -27,9 +27,7 @@ type Segment struct {
 	SourceID   string
 	// ProductID 是发放它的商品：买断商品是否已拥有按它判断，收回时按它找对应的 grant。
 	ProductID string
-	// CardID 只对升级叠加的时段有值：它依附的那张卡（月卡订单），随这张卡收回、前移。
-	CardID   string
-	StartsAt time.Time
+	StartsAt  time.Time
 	// EndsAt 为空表示永久（买断的功能开关）。
 	EndsAt    *time.Time
 	CreatedAt time.Time

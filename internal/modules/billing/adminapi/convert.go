@@ -35,11 +35,9 @@ func fromProductInput(in oapi.BillingProductInput) *domain.Product {
 			Per: value(g.Per), ValidFor: value(g.ValidFor), OnRefund: domain.RefundPolicy(value(g.OnRefund)),
 		})
 	}
-	if in.PurchaseRequires != nil {
-		p.PurchaseRequires = &domain.Requirement{Group: in.PurchaseRequires.Group, MinTierLevel: in.PurchaseRequires.MinTierLevel}
-	}
+	p.PurchaseRequires = fromConditions(in.PurchaseRequires)
 	if in.Trial != nil {
-		p.Trial = &domain.Trial{Duration: in.Trial.Duration, Rules: value(in.Trial.Rules)}
+		p.Trial = &domain.Trial{Duration: in.Trial.Duration, Conditions: fromConditions(&in.Trial.Conditions)}
 	}
 	return p
 }
@@ -67,12 +65,10 @@ func toProduct(v *domain.Product) oapi.BillingProduct {
 	for _, g := range v.Grants {
 		out.Grants = append(out.Grants, toGrant(g))
 	}
-	if v.PurchaseRequires != nil {
-		out.PurchaseRequires = &oapi.BillingRequirement{Group: v.PurchaseRequires.Group, MinTierLevel: v.PurchaseRequires.MinTierLevel}
-	}
+	requires := toConditions(v.PurchaseRequires)
+	out.PurchaseRequires = &requires
 	if v.Trial != nil {
-		rules := slices.Clone(v.Trial.Rules)
-		out.Trial = &oapi.BillingTrial{Duration: v.Trial.Duration, Rules: &rules}
+		out.Trial = &oapi.BillingTrial{Duration: v.Trial.Duration, Conditions: toConditions(v.Trial.Conditions)}
 	}
 	return out
 }
@@ -91,10 +87,7 @@ func fromListingInput(in oapi.BillingListingInput) *domain.Listing {
 		Channel: in.Channel, ChannelApp: value(in.ChannelApp), PriceSource: domain.PriceSource(in.PriceSource),
 		StartsAt: in.StartsAt, EndsAt: in.EndsAt, Sort: in.Sort, Status: domain.ListingStatus(in.Status),
 		ExternalRef: map[string]string{}, Prices: make([]domain.Price, 0, len(value(in.Prices))),
-		Audience: domain.Audience{
-			Platforms: value(in.Audience.Platforms), OS: value(in.Audience.Os), Regions: value(in.Audience.Regions),
-			MinVersion: value(in.Audience.MinVersion), MaxVersion: value(in.Audience.MaxVersion),
-		},
+		Audience: fromConditions(&in.Audience),
 	}
 	for _, ref := range value(in.ExternalRef) {
 		l.ExternalRef[ref.Key] = ref.Value
@@ -114,19 +107,11 @@ func toListing(v *domain.Listing) oapi.BillingListing {
 	for _, p := range v.Prices {
 		prices = append(prices, oapi.BillingPrice{Currency: p.Currency, AmountCents: p.AmountCents})
 	}
-	platforms, os, regions := slices.Clone(v.Audience.Platforms), slices.Clone(v.Audience.OS), slices.Clone(v.Audience.Regions)
 	return oapi.BillingListing{
 		Id: v.ID, ProductId: v.ProductID, Channel: v.Channel, ChannelApp: nonEmpty(v.ChannelApp),
 		ExternalRef: &refs, PriceSource: oapi.BillingPriceSource(v.PriceSource), Prices: &prices,
-		Audience: oapi.BillingAudience{Platforms: &platforms, Os: &os, Regions: &regions, MinVersion: nonEmpty(v.Audience.MinVersion), MaxVersion: nonEmpty(v.Audience.MaxVersion)},
+		Audience: toConditions(v.Audience),
 		StartsAt: v.StartsAt, EndsAt: v.EndsAt, Sort: v.Sort, Status: oapi.BillingListingStatus(v.Status),
-		Version: v.Version, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
-	}
-}
-
-func toMeter(v *domain.Meter) oapi.BillingMeter {
-	return oapi.BillingMeter{
-		Code: v.Code, Name: v.Name, Unit: v.Unit, QuotaKey: v.QuotaKey, TierGroup: nonEmpty(v.TierGroup),
 		Version: v.Version, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }

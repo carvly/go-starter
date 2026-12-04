@@ -12,8 +12,7 @@ func validPromotion(code string) *domain.Promotion {
 	return &domain.Promotion{
 		ID: id(), Name: "首月八折", Code: code, ProductIDs: []string{id(), id()},
 		Discount:   domain.Discount{Type: domain.DiscountAmount, Amounts: map[string]int64{"CNY": 1000, "USD": 100}},
-		Bonus:      &domain.Bonus{Key: "credits", Amount: 1000, ValidFor: "P30D"},
-		Conditions: domain.PromotionConditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 2}, Platforms: []string{"web"}, Rules: []string{"new_user"}},
+		Conditions: domain.Conditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 2}, Platforms: []string{"web"}, Rules: []string{"new_user"}},
 		TotalLimit: 2, OncePerUser: true, StartsAt: ptr(base), EndsAt: ptr(base.AddDate(0, 1, 0)), Status: domain.PromotionActive, Version: 1,
 	}
 }
@@ -37,7 +36,7 @@ func promotionContract(t *testing.T, s Stores) {
 	wantErr(t, err, domain.ErrPromotionNotFound)
 
 	auto := validPromotion("")
-	auto.Bonus, auto.StartsAt, auto.EndsAt = nil, nil, nil
+	auto.Conditions, auto.StartsAt, auto.EndsAt = domain.Conditions{}, nil, nil
 	check(t, s.Promotions.CreatePromotion(ctx, auto))
 	check(t, s.Promotions.CreatePromotion(ctx, validPromotion("")))
 	off := validPromotion("")
@@ -48,7 +47,7 @@ func promotionContract(t *testing.T, s Stores) {
 	if len(autos) != 2 || autos[0].ID != auto.ID {
 		t.Fatalf("自动适用的：active、没有码，按创建先后：%d", len(autos))
 	}
-	same(t, "没有赠送、没有时间窗", auto, autos[0])
+	same(t, "没有条件、没有时间窗", auto, autos[0])
 	allRequest, _ := page.New(1, 20)
 	all, err := s.Promotions.ListPromotions(ctx, domain.PromotionFilter{}, allRequest)
 	check(t, err)
@@ -77,10 +76,9 @@ func promotionContract(t *testing.T, s Stores) {
 	wantErr(t, s.Promotions.UpdatePromotion(ctx, missing), domain.ErrPromotionNotFound)
 
 	user := id()
-	bonus := &domain.Bonus{Key: "credits", Amount: 500, ValidFor: "P7D"}
 	reserve := func(order string, limit int64) error {
 		return s.UoW.Run(ctx, func(ctx context.Context) error {
-			return s.Promotions.ReservePromotion(ctx, &domain.Redemption{OrderID: order, PromotionID: p.ID, UserID: user, OncePerUser: true, Bonus: bonus, Status: domain.RedemptionReserved}, limit)
+			return s.Promotions.ReservePromotion(ctx, &domain.Redemption{OrderID: order, PromotionID: p.ID, UserID: user, OncePerUser: true, Status: domain.RedemptionReserved}, limit)
 		})
 	}
 	o1, o2, o3 := id(), id(), id()
@@ -113,8 +111,8 @@ func promotionContract(t *testing.T, s Stores) {
 	if !consume(o2) {
 		t.Fatal("核销")
 	}
-	if got2.OrderID != o2 || got2.PromotionID != p.ID || got2.Status != domain.RedemptionConsumed || got2.Bonus == nil || *got2.Bonus != *bonus {
-		t.Fatalf("核销返回占用和赠送快照：%+v", got2)
+	if got2.OrderID != o2 || got2.PromotionID != p.ID || got2.Status != domain.RedemptionConsumed {
+		t.Fatalf("核销返回占用：%+v", got2)
 	}
 	if consume(o2) || consume(id()) {
 		t.Fatal("核销一次，没有占用的不核销")

@@ -182,4 +182,66 @@ describe("字段组件", () => {
     expect(onSubmit).toHaveBeenLastCalledWith({ regions: ["HK"] });
     act(() => root.unmount());
   });
+
+  it("多选只能勾选给定的项，已停用的值仍列出可以取消，没有可选项时显示提示", async () => {
+    const onSubmit = vi.fn();
+    function Checklist({ options }: { options: { value: string; label: string; description?: string }[] }) {
+      const form = useAppForm({ defaultValues: { rules: ["gone"] }, onSubmit: ({ value }) => onSubmit(value) });
+      return (
+        <form onSubmit={onFormSubmit(form)}>
+          <form.AppField name="rules" mode="array">
+            {(f) => <f.ChecklistField label="条件" options={options} empty="还没有可选的条件" />}
+          </form.AppField>
+        </form>
+      );
+    }
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root.render(<Checklist options={[{ value: "new_user", label: "新注册的用户", description: "注册 7 天内" }]} />));
+    expect(document.body.textContent).toContain("新注册的用户");
+    expect(document.body.textContent).toContain("注册 7 天内");
+    expect(document.body.textContent).toContain("已停用（gone）");
+    expect(document.querySelector("input:not([type=checkbox]):not([type=hidden])")).toBeNull();
+    await act(async () => document.querySelector<HTMLElement>("#rules-new_user")!.click());
+    await act(async () => document.querySelector<HTMLElement>("#rules-gone")!.click());
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(onSubmit).toHaveBeenLastCalledWith({ rules: ["new_user"] });
+    act(() => root.unmount());
+
+    const empty = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => empty.render(<Checklist options={[]} />));
+    expect(document.body.textContent).toContain("已停用（gone）");
+    act(() => empty.unmount());
+  });
+
+  it("PickerField 显示名称、提交 ID：搜索结果里选，已选的可以移除，多选不重复", async () => {
+    const onSubmit = vi.fn();
+    const all = [
+      { value: "p1", label: "Pro 月卡" },
+      { value: "p2", label: "加油包" },
+    ];
+    const useSource = ({ q }: { q: string; selected: readonly string[] }) => ({
+      results: all.filter((o) => o.label.includes(q)),
+      labelOf: (v: string) => all.find((o) => o.value === v)?.label,
+    });
+    function Picker() {
+      const form = useAppForm({ defaultValues: { ids: ["p1"] }, onSubmit: ({ value }) => onSubmit(value) });
+      return (
+        <form onSubmit={onFormSubmit(form)}>
+          <form.AppField name="ids" mode="array">
+            {(f) => <f.PickerField label="商品" multiple useSource={useSource} />}
+          </form.AppField>
+        </form>
+      );
+    }
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root.render(<Picker />));
+    const pick = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith(label))!;
+    expect(pick("Pro 月卡").disabled).toBe(true);
+    await act(async () => pick("加油包").click());
+    await act(async () => document.querySelector<HTMLElement>('button[aria-label="移除 Pro 月卡"]')!.click());
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(onSubmit).toHaveBeenLastCalledWith({ ids: ["p2"] });
+    act(() => root.unmount());
+  });
 });

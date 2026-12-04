@@ -35,6 +35,24 @@ async function choose(page: Page, id: string, option: string) {
   await page.getByRole("option", { name: option, exact: true }).click();
 }
 
+// pick 在 PickerField 里按名称或编码搜，点选搜索结果。
+async function pick(page: Page, label: string, search: string, option: string) {
+  await page.getByLabel(label, { exact: true }).fill(search);
+  await page.getByRole("button", { name: option }).click();
+}
+
+// expectToastOnTop 断言提示出现并且在最上层：对话框打开时，提示不能被对话框挡住。
+async function expectToastOnTop(page: Page, text: string) {
+  const toast = page.locator("[data-slot=toast]").filter({ hasText: text });
+  await expect(toast).toBeVisible();
+  const box = (await toast.boundingBox())!;
+  const onTop = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x, y)?.closest("[data-slot=toast]") !== null,
+    [box.x + box.width / 2, box.y + box.height / 2],
+  );
+  expect(onTop, "提示被对话框挡住了").toBe(true);
+}
+
 test("billing 运营主路径与无权限菜单", async ({ page, browser, baseURL }) => {
   test.setTimeout(180_000);
   const suffix = Date.now().toString();
@@ -77,11 +95,12 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByLabel("编码", { exact: true }).fill(productCode);
     await page.getByLabel("名称", { exact: true }).fill("E2E 月卡");
     await page.getByLabel("计费周期", { exact: true }).fill("1");
-    await page.getByLabel("档位组", { exact: true }).fill("plan");
-    await page.getByLabel("级别", { exact: true }).fill("2");
+    // 会员、积分是业务能力清单（internal/app/capabilities_billing.go）预置的。
+    await choose(page, "grants[0].group", "会员");
+    await choose(page, "grants[0].level", "专业版");
     await page.getByRole("button", { name: "添加权益" }).click();
     await choose(page, "grants[1].type", "额度");
-    await page.locator('[id="grants[1].key"]').fill("credits");
+    await choose(page, "grants[1].key", "积分");
     await page.locator('[id="grants[1].amount"]').fill("5000");
     await page.locator('[id="grants[1].per"]').fill("1");
     await page.getByRole("button", { name: "保存", exact: true }).click();
@@ -101,7 +120,20 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await expect(page.getByText("已发布", { exact: true }).first()).toBeVisible();
   });
 
-  const productID = page.url().split("/").at(-1)!;
+  await test.step("新建商品用了已有的编码：报错提示显示在对话框上面", async () => {
+    await menu(page, "商品").click();
+    await page.getByRole("button", { name: "新建商品" }).click();
+    await page.getByLabel("编码", { exact: true }).fill(productCode);
+    await page.getByLabel("名称", { exact: true }).fill("重复编码");
+    await page.getByLabel("计费周期", { exact: true }).fill("1");
+    await choose(page, "grants[0].group", "会员");
+    await choose(page, "grants[0].level", "基础版");
+    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await expectToastOnTop(page, "商品编码已被使用");
+    await page.keyboard.press("Escape");
+  });
+
   await test.step("给种子用户授予、查看权益并收回", async () => {
     await menuButton(page, "订单与售后").click();
     await menu(page, "用户权益与授予").click();
@@ -109,11 +141,10 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByRole("button", { name: "查看", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/billing/users/${userID}$`));
     await page.getByRole("button", { name: "发放权益" }).click();
-    await page.getByLabel("搜索商品").fill(productCode);
-    await choose(page, "product_id", `E2E 月卡（${productCode}）`);
+    await pick(page, "商品", productCode, `E2E 月卡（${productCode}）`);
     await page.getByLabel("发放原因", { exact: true }).fill("E2E 补偿");
     await page.getByRole("button", { name: "发放", exact: true }).click();
-    await expect(page.getByRole("cell", { name: "档位组 plan，第 2 级" }).first()).toBeVisible();
+    await expect(page.getByRole("cell", { name: "会员 · 专业版" }).first()).toBeVisible();
 
     await page.getByRole("button", { name: "收回授予" }).click();
     await page.getByLabel("原因", { exact: true }).fill("E2E 收回");
@@ -130,8 +161,8 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     expect(buttonBox.width).toBeLessThan(100);
     expect(Math.abs(inputBox.y + inputBox.height - buttonBox.y - buttonBox.height)).toBeLessThanOrEqual(1);
     await page.getByRole("button", { name: "新建批次" }).click();
+    await pick(page, "商品", productCode, `E2E 月卡（${productCode}）`);
     await page.getByLabel("名称", { exact: true }).fill("E2E 活动码");
-    await page.getByLabel("商品 ID", { exact: true }).fill(productID);
     await page.getByLabel("码数量", { exact: true }).fill("5");
     await page.getByRole("button", { name: "生成兑换码" }).click();
     const downloaded = page.waitForEvent("download");

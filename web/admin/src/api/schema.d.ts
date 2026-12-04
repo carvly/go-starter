@@ -605,7 +605,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/billing/grant-keys": {
+    "/billing/definitions": {
         parameters: {
             query?: never;
             header?: never;
@@ -613,10 +613,50 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * 计量项：可选的额度 Key 和档位组
-         * @description 全部商品（含草稿、归档）权益声明里出现过的额度 Key 和档位组，新建计量项时只能从中选择。
+         * 开发登记的功能、额度、档位、计量项、条件，和可选的端、系统、地区
+         * @description 业务代码里用到的名字和给运营看的名称、说明，各类按登记顺序。配置商品权益、购买资格、试用、优惠、上架项可见范围、计量价格时只能从中选择，各页面据此把名字显示成名称，所以登录即可读取。
          */
-        get: operations["getBillingGrantKeys"];
+        get: operations["getBillingDefinitions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 业务能力：引用关系
+         * @description 每个登记的功能、额度、档位组、条件被哪些商品（草稿和已发布）、优惠、计量项引用，按名字分组；包括已停用但还被引用的名字。
+         */
+        get: operations["getBillingCapabilities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/product-options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 商品：可选项
+         * @description 表单里选商品、把商品 ID 显示成名称用。传 ids 时返回这些商品（不存在的不返回）；否则按 q 搜索，最多 20 个。只返回编码、名称、类型和状态，配置优惠、兑换码、发放权益都要用，所以登录即可读取。
+         */
+        get: operations["listBillingProductOptions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -632,11 +672,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 计量项：列表 */
+        /**
+         * 计量项：列表
+         * @description 开发登记的全部计量项和各自现在生效的价格。计量项扣哪种额度、是否按档位定价见 /billing/definitions。
+         */
         get: operations["listBillingMeters"];
         put?: never;
-        /** 计量项：新建 */
-        post: operations["createBillingMeter"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -657,8 +699,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** 计量项：编辑 */
-        patch: operations["updateBillingMeter"];
+        patch?: never;
         trace?: never;
     };
     "/billing/meters/{code}/rates": {
@@ -1781,14 +1822,41 @@ export interface components {
             /** 最低档位 */
             min_tier_level: number;
         };
+        /** @description 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。 */
+        BillingConditions: {
+            /**
+             * 端
+             * @description /billing/definitions 的 platforms 里的名字。
+             */
+            platforms?: string[];
+            /**
+             * 小程序所在系统
+             * @description /billing/definitions 的 os 里的名字。
+             */
+            os?: string[];
+            /**
+             * 最低版本
+             * @example 2.0.0
+             */
+            min_version?: string;
+            /** 最高版本 */
+            max_version?: string;
+            /** 最低会员级别 */
+            min_tier?: components["schemas"]["BillingRequirement"];
+            /**
+             * 条件规则
+             * @description /billing/definitions 的 eligibility_rules 里的名字，多个要同时满足。
+             */
+            rules?: string[];
+        };
         BillingTrial: {
             /**
              * 试用时长
              * @example P7D
              */
             duration: string;
-            /** 资格规则 */
-            rules?: string[];
+            /** 谁能试用 */
+            conditions: components["schemas"]["BillingConditions"];
         };
         BillingProductInput: {
             /** 编码 */
@@ -1806,8 +1874,8 @@ export interface components {
             period?: string;
             /** 权益声明 */
             grants: components["schemas"]["BillingGrant"][];
-            /** 购买资格 */
-            purchase_requires?: components["schemas"]["BillingRequirement"];
+            /** 谁能买 */
+            purchase_requires?: components["schemas"]["BillingConditions"];
             /** 免费试用 */
             trial?: components["schemas"]["BillingTrial"];
             /** 状态 */
@@ -1861,18 +1929,6 @@ export interface components {
             /** 标识值 */
             value: string;
         };
-        BillingAudience: {
-            /** 平台 */
-            platforms?: string[];
-            /** 宿主系统 */
-            os?: string[];
-            /** 最低版本 */
-            min_version?: string;
-            /** 最高版本 */
-            max_version?: string;
-            /** 地区 */
-            regions?: string[];
-        };
         /** @enum {string} */
         BillingPriceSource: "merchant" | "channel";
         /** @enum {string} */
@@ -1887,7 +1943,7 @@ export interface components {
             /** 价格来源 */
             price_source: components["schemas"]["BillingPriceSource"];
             /** 可见范围 */
-            audience: components["schemas"]["BillingAudience"];
+            audience: components["schemas"]["BillingConditions"];
             /**
              * 上架时间
              * Format: date-time
@@ -1957,56 +2013,6 @@ export interface components {
              */
             on_sale_count: number;
         };
-        BillingMeterCreateRequest: {
-            /** 编码 */
-            code: string;
-            /** 名称 */
-            name: string;
-            /** 单位 */
-            unit: string;
-            /** 额度 Key */
-            quota_key: string;
-            /** 档位组 */
-            tier_group?: string;
-        };
-        BillingMeterUpdateRequest: {
-            /** 名称 */
-            name: string;
-            /** 单位 */
-            unit: string;
-            /**
-             * 版本号
-             * Format: int64
-             */
-            version: number;
-        };
-        BillingMeter: {
-            /** 编码 */
-            code: string;
-            /** 名称 */
-            name: string;
-            /** 单位 */
-            unit: string;
-            /** 额度 Key */
-            quota_key: string;
-            /** 档位组 */
-            tier_group?: string;
-            /**
-             * 版本号
-             * Format: int64
-             */
-            version: number;
-            /**
-             * 创建时间
-             * Format: date-time
-             */
-            created_at: string;
-            /**
-             * 更新时间
-             * Format: date-time
-             */
-            updated_at: string;
-        };
         BillingChannel: {
             /** 渠道编码 */
             name: string;
@@ -2038,15 +2044,136 @@ export interface components {
             /** 渠道 */
             items: components["schemas"]["BillingChannel"][];
         };
-        BillingGrantKeys: {
-            /** 额度 Key */
-            quota_keys: string[];
+        BillingDefinition: {
+            /**
+             * 名字
+             * @description 代码里用的名字，商品、优惠、计量项里保存的值。
+             */
+            name: string;
+            /** 名称 */
+            title: string;
+            /** 说明 */
+            description: string;
+        };
+        BillingTierLevelDefinition: {
+            /** 级别 */
+            level: number;
+            /** 名称 */
+            title: string;
+        };
+        BillingTierGroupDefinition: components["schemas"]["BillingDefinition"] & {
+            /**
+             * 级别
+             * @description 从低到高。
+             */
+            levels: components["schemas"]["BillingTierLevelDefinition"][];
+        };
+        BillingMeterDefinition: components["schemas"]["BillingDefinition"] & {
+            /** 单位 */
+            unit: string;
+            /**
+             * 扣哪种额度
+             * @description 登记的额度名字。
+             */
+            quota: string;
+            /**
+             * 按档位定价
+             * @description 非空时可以给这个档位组的各级别设专属价格。
+             */
+            tier_group?: string;
+        };
+        BillingDefinitions: {
+            /** 功能 */
+            features: components["schemas"]["BillingDefinition"][];
+            /** 额度 */
+            quotas: components["schemas"]["BillingDefinition"][];
             /** 档位组 */
-            tier_groups: string[];
+            tier_groups: components["schemas"]["BillingTierGroupDefinition"][];
+            /** 计量项 */
+            meters: components["schemas"]["BillingMeterDefinition"][];
+            /** 资格条件 */
+            eligibility_rules: components["schemas"]["BillingDefinition"][];
+            /**
+             * 端
+             * @description 上架项可见范围、优惠条件能选的端，名字和客户端上报的 X-Client-Platform 一致。
+             */
+            platforms: components["schemas"]["BillingDefinition"][];
+            /** 小程序所在系统 */
+            os: components["schemas"]["BillingDefinition"][];
+        };
+        BillingCapabilityRef: {
+            /**
+             * 类型
+             * @enum {string}
+             */
+            kind: "product" | "promotion" | "meter";
+            /**
+             * ID
+             * @description 商品、优惠的 ID，计量项的名字。
+             */
+            id: string;
+            /** 名称 */
+            title: string;
+            /**
+             * 状态
+             * @description 商品、优惠的状态，计量项为空。
+             */
+            status: string;
+            /**
+             * 关系
+             * @enum {string}
+             */
+            relation: "grant" | "purchase_requires" | "trial" | "min_tier" | "condition" | "deducts" | "tier_pricing";
+            /**
+             * 级别
+             * @description 档位相关的引用涉及的级别，其它为 0。
+             */
+            level: number;
+        };
+        BillingCapabilityRefs: {
+            [key: string]: components["schemas"]["BillingCapabilityRef"][];
+        };
+        BillingCapabilities: {
+            /** 功能 */
+            features: components["schemas"]["BillingCapabilityRefs"];
+            /** 额度 */
+            quotas: components["schemas"]["BillingCapabilityRefs"];
+            /** 档位组 */
+            tier_groups: components["schemas"]["BillingCapabilityRefs"];
+            /** 资格条件 */
+            eligibility_rules: components["schemas"]["BillingCapabilityRefs"];
+        };
+        BillingProductOption: {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /** 编码 */
+            code: string;
+            /** 名称 */
+            title: string;
+            /** 类型 */
+            kind: components["schemas"]["BillingProductKind"];
+            /** 状态 */
+            status: components["schemas"]["BillingProductStatus"];
+        };
+        BillingProductOptionList: {
+            /** 商品 */
+            items: components["schemas"]["BillingProductOption"][];
+        };
+        BillingMeterSummary: {
+            /** 计量项 */
+            code: string;
+            /**
+             * 现在生效的价格
+             * @description 通用价格一条，加上每个设了专属价格的级别各一条。
+             */
+            current_rates: components["schemas"]["BillingRate"][];
         };
         BillingMeterList: {
             /** 计量项 */
-            items: components["schemas"]["BillingMeter"][];
+            items: components["schemas"]["BillingMeterSummary"][];
         };
         BillingRateCreateRequest: {
             /** 档位级别 */
@@ -2102,7 +2229,9 @@ export interface components {
             /** 费率版本 */
             items: components["schemas"]["BillingRate"][];
         };
-        BillingMeterDetail: components["schemas"]["BillingMeter"] & {
+        BillingMeterDetail: {
+            /** 计量项 */
+            code: string;
             /** 费率版本 */
             rates: components["schemas"]["BillingRate"][];
         };
@@ -2215,7 +2344,7 @@ export interface components {
         /** @enum {string} */
         BillingOrderStatus: "pending" | "paid" | "closed";
         /** @enum {string} */
-        BillingOrderKind: "purchase" | "upgrade" | "renewal";
+        BillingOrderKind: "purchase" | "renewal";
         /** @enum {string} */
         BillingOrderOrigin: "client" | "channel";
         BillingOrder: {
@@ -2383,11 +2512,6 @@ export interface components {
              */
             product_id: string;
             /**
-             * 依附的卡 ID
-             * Format: uuid
-             */
-            card_id?: string;
-            /**
              * 开始时间
              * Format: date-time
              */
@@ -2431,11 +2555,6 @@ export interface components {
              */
             source_id: string;
             /**
-             * 依附的卡 ID
-             * Format: uuid
-             */
-            card_id?: string;
-            /**
              * 锚点
              * Format: date-time
              */
@@ -2466,7 +2585,7 @@ export interface components {
             updated_at: string;
         };
         /** @enum {string} */
-        BillingQuotaBucketKind: "period" | "bonus" | "addon" | "award" | "topup";
+        BillingQuotaBucketKind: "period" | "addon" | "award" | "topup";
         BillingBucket: {
             /**
              * ID
@@ -2639,7 +2758,7 @@ export interface components {
             items: components["schemas"]["BillingRefund"][];
         };
         /** @enum {string} */
-        BillingIssueKind: "notification_failed" | "payment_mismatch" | "duplicate_payment" | "ineligible_payment" | "upgrade_invalid" | "refund_failed" | "refund_blocked" | "refund_abnormal" | "refund_unavailable" | "duplicate_subscription" | "store_product_unmapped" | "ownership_conflict" | "subscription_sync_failed" | "deleted_user_transaction";
+        BillingIssueKind: "notification_failed" | "payment_mismatch" | "duplicate_payment" | "ineligible_payment" | "refund_failed" | "refund_blocked" | "refund_abnormal" | "refund_unavailable" | "duplicate_subscription" | "store_product_unmapped" | "ownership_conflict" | "subscription_sync_failed" | "deleted_user_transaction";
         /** @enum {string} */
         BillingIssueStatus: "open" | "resolved";
         BillingIssue: {
@@ -2775,53 +2894,6 @@ export interface components {
             /** 通知 */
             items: components["schemas"]["BillingNotification"][];
         };
-        BillingOrderUpgrade: {
-            /**
-             * 升级订单 ID
-             * Format: uuid
-             */
-            order_id: string;
-            /**
-             * 被升级的卡 ID
-             * Format: uuid
-             */
-            card_id: string;
-            /**
-             * 直接依赖的订单 ID
-             * Format: uuid
-             */
-            upgraded_id: string;
-            /**
-             * 原商品 ID
-             * Format: uuid
-             */
-            from_product_id: string;
-            /**
-             * 窗口起点
-             * Format: date-time
-             */
-            window_start: string;
-            /**
-             * 窗口终点
-             * Format: date-time
-             */
-            window_end: string;
-            /**
-             * 周期数
-             * Format: int64
-             */
-            periods: number;
-            /**
-             * 分到的差价
-             * Format: int64
-             */
-            amount_cents: number;
-            /**
-             * 创建时间
-             * Format: date-time
-             */
-            created_at: string;
-        };
         BillingReclaimItem: {
             /** 变化类型 */
             kind: string;
@@ -2839,11 +2911,6 @@ export interface components {
             type?: string;
             /** 名称或额度 Key */
             name?: string;
-            /**
-             * 依附的卡 ID
-             * Format: uuid
-             */
-            card_id?: string;
             /**
              * 开始时间
              * Format: date-time
@@ -2914,10 +2981,6 @@ export interface components {
             buckets: components["schemas"]["BillingBucket"][];
             /** 退款 */
             refunds: components["schemas"]["BillingRefund"][];
-            /** 升级依赖 */
-            upgrades: components["schemas"]["BillingOrderUpgrade"][];
-            /** 依附升级 */
-            dependents: components["schemas"]["BillingOrderUpgrade"][];
             /** 待处理 */
             issues: components["schemas"]["BillingIssue"][];
             /** 渠道通知 */
@@ -3131,7 +3194,7 @@ export interface components {
             next_cursor?: string;
         };
         /** @enum {string} */
-        BillingAwardSource: "trial" | "redeem" | "admin" | "compensation";
+        BillingAwardSource: "trial" | "redeem" | "admin" | "compensation" | "business";
         BillingAward: {
             /**
              * ID
@@ -3220,7 +3283,7 @@ export interface components {
         /** @enum {string} */
         BillingPromotionStatus: "active" | "disabled";
         /** @enum {string} */
-        BillingDiscountType: "percent" | "amount" | "fixed_price";
+        BillingDiscountType: "percent" | "amount";
         BillingDiscount: {
             /** 减价方式 */
             type: components["schemas"]["BillingDiscountType"];
@@ -3232,32 +3295,6 @@ export interface components {
             /** 币种金额 */
             amounts?: components["schemas"]["BillingPrice"][];
         };
-        BillingBonus: {
-            /** 额度 Key */
-            key: string;
-            /**
-             * 赠送数量
-             * Format: int64
-             */
-            amount: number;
-            /**
-             * 有效期
-             * @example P30D
-             */
-            valid_for?: string;
-        };
-        BillingPromotionConditions: {
-            /** 最低档位 */
-            min_tier?: components["schemas"]["BillingRequirement"];
-            /** 平台 */
-            platforms?: string[];
-            /** 地区 */
-            regions?: string[];
-            /** 指定用户 */
-            user_ids?: string[];
-            /** 资格规则 */
-            rules?: string[];
-        };
         BillingPromotionInput: {
             /** 名称 */
             name: string;
@@ -3267,10 +3304,8 @@ export interface components {
             product_ids: string[];
             /** 减价方式 */
             discount: components["schemas"]["BillingDiscount"];
-            /** 赠送额度 */
-            bonus?: components["schemas"]["BillingBonus"];
-            /** 适用条件 */
-            conditions: components["schemas"]["BillingPromotionConditions"];
+            /** 谁能用 */
+            conditions: components["schemas"]["BillingConditions"];
             /**
              * 总名额（0 表示不限）
              * Format: int64
@@ -4568,7 +4603,7 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    getBillingGrantKeys: {
+    getBillingDefinitions: {
         parameters: {
             query?: never;
             header?: never;
@@ -4577,15 +4612,66 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 额度 Key 和档位组 */
+            /** @description 登记过的名字 */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BillingGrantKeys"];
+                    "application/json": components["schemas"]["BillingDefinitions"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getBillingCapabilities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 引用关系 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingCapabilities"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listBillingProductOptions: {
+        parameters: {
+            query?: {
+                /** @description 按编码或名称搜索 */
+                q?: string;
+                /** @description 逗号分隔的商品 ID，最多 100 个 */
+                ids?: string;
+                status?: components["schemas"]["BillingProductStatus"][];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 商品 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingProductOptionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
         };
@@ -4612,34 +4698,6 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
-    createBillingMeter: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BillingMeterCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description 已新建 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillingMeter"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
-        };
-    };
     getBillingMeter: {
         parameters: {
             query?: never;
@@ -4651,7 +4709,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description 计量项和费率版本 */
+            /** @description 计量项的全部费率版本 */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4663,37 +4721,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-        };
-    };
-    updateBillingMeter: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                code: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["BillingMeterUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description 已保存 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillingMeter"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
         };
     };
     listBillingMeterRates: {
@@ -5421,6 +5448,8 @@ export interface operations {
             query?: {
                 status?: components["schemas"]["BillingPromotionStatus"][];
                 has_code?: boolean;
+                /** @description 只列适用这个商品的优惠 */
+                product_id?: string;
                 /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
                 page?: components["parameters"]["Page"];
                 /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */
@@ -5535,6 +5564,8 @@ export interface operations {
         parameters: {
             query?: {
                 status?: components["schemas"]["BillingRedeemBatchStatus"][];
+                /** @description 只列兑换这个商品的批次 */
+                product_id?: string;
                 /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */
                 page?: components["parameters"]["Page"];
                 /** @description 每页条数，默认 20，超过 100 会被服务端拉回默认值。 */

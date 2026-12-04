@@ -1082,19 +1082,68 @@ paths:
               schema: { $ref: "#/components/schemas/BillingChannelList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-  /billing/grant-keys:
+  /billing/definitions:
     get:
-      operationId: getBillingGrantKeys
+      operationId: getBillingDefinitions
       tags: [billing]
-      summary: 计量项：可选的额度 Key 和档位组
-      description: 全部商品（含草稿、归档）权益声明里出现过的额度 Key 和档位组，新建计量项时只能从中选择。
-      x-permission: billing_meter:read
+      summary: 开发登记的功能、额度、档位、计量项、条件，和可选的端、系统、地区
+      description: 业务代码里用到的名字和给运营看的名称、说明，各类按登记顺序。配置商品权益、购买资格、试用、优惠、上架项可见范围、计量价格时只能从中选择，各页面据此把名字显示成名称，所以登录即可读取。
+      x-permission: authenticated
       responses:
         "200":
-          description: 额度 Key 和档位组
+          description: 登记过的名字
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/BillingGrantKeys" }
+              schema: { $ref: "#/components/schemas/BillingDefinitions" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /billing/capabilities:
+    get:
+      operationId: getBillingCapabilities
+      tags: [billing]
+      summary: 业务能力：引用关系
+      description: 每个登记的功能、额度、档位组、条件被哪些商品（草稿和已发布）、优惠、计量项引用，按名字分组；包括已停用但还被引用的名字。
+      x-permission: billing_catalog:read
+      responses:
+        "200":
+          description: 引用关系
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingCapabilities" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /billing/product-options:
+    get:
+      operationId: listBillingProductOptions
+      tags: [billing]
+      summary: 商品：可选项
+      description: 表单里选商品、把商品 ID 显示成名称用。传 ids 时返回这些商品（不存在的不返回）；否则按 q 搜索，最多 20 个。只返回编码、名称、类型和状态，配置优惠、兑换码、发放权益都要用，所以登录即可读取。
+      x-permission: authenticated
+      parameters:
+        - name: q
+          in: query
+          description: 按编码或名称搜索
+          schema: { type: string, maxLength: 100 }
+          x-oapi-codegen-extra-tags: { validate: "max=100" }
+        - name: ids
+          in: query
+          description: 逗号分隔的商品 ID，最多 100 个
+          schema: { type: string, maxLength: 3700 }
+          x-oapi-codegen-extra-tags: { validate: "max=3700" }
+        - name: status
+          in: query
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/BillingProductStatus" }
+      responses:
+        "200":
+          description: 商品
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BillingProductOptionList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /billing/meters:
@@ -1102,6 +1151,7 @@ paths:
       operationId: listBillingMeters
       tags: [billing]
       summary: 计量项：列表
+      description: 开发登记的全部计量项和各自现在生效的价格。计量项扣哪种额度、是否按档位定价见 /billing/definitions。
       x-permission: billing_meter:read
       responses:
         "200":
@@ -1111,26 +1161,6 @@ paths:
               schema: { $ref: "#/components/schemas/BillingMeterList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
-    post:
-      operationId: createBillingMeter
-      tags: [billing]
-      summary: 计量项：新建
-      x-permission: billing_meter:write
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/BillingMeterCreateRequest" }
-      responses:
-        "200":
-          description: 已新建
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/BillingMeter" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "409": { $ref: "#/components/responses/Conflict" }
 
   /billing/meters/{code}:
     get:
@@ -1145,39 +1175,13 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: 计量项和费率版本
+          description: 计量项的全部费率版本
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BillingMeterDetail" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-    patch:
-      operationId: updateBillingMeter
-      tags: [billing]
-      summary: 计量项：编辑
-      x-permission: billing_meter:write
-      parameters:
-        - name: code
-          in: path
-          required: true
-          schema: { type: string }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/BillingMeterUpdateRequest" }
-      responses:
-        "200":
-          description: 已保存
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/BillingMeter" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "409": { $ref: "#/components/responses/Conflict" }
 
   /billing/meters/{code}/rates:
     get:
@@ -1686,6 +1690,7 @@ paths:
           explode: false
           schema: { type: array, items: { $ref: "#/components/schemas/BillingPromotionStatus" } }
         - { name: has_code, in: query, schema: { type: boolean } }
+        - { name: product_id, in: query, description: 只列适用这个商品的优惠, schema: { type: string, format: uuid, x-go-type: string } }
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/Size"
       responses:
@@ -1758,6 +1763,7 @@ paths:
           style: form
           explode: false
           schema: { type: array, items: { $ref: "#/components/schemas/BillingRedeemBatchStatus" } }
+        - { name: product_id, in: query, description: 只列兑换这个商品的批次, schema: { type: string, format: uuid, x-go-type: string } }
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/Size"
       responses:
@@ -2690,19 +2696,29 @@ components:
           minimum: 1
           x-oapi-codegen-extra-tags: { validate: "required,gte=1" }
 
+    BillingConditions:
+      type: object
+      description: >-
+        谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则；
+        免费试用只能写条件规则；优惠都能写。
+      properties:
+        platforms: { title: 端, description: "/billing/definitions 的 platforms 里的名字。", type: array, items: { type: string } }
+        os: { title: 小程序所在系统, description: "/billing/definitions 的 os 里的名字。", type: array, items: { type: string } }
+        min_version: { title: 最低版本, type: string, examples: ["2.0.0"] }
+        max_version: { title: 最高版本, type: string }
+        min_tier: { title: 最低会员级别, $ref: "#/components/schemas/BillingRequirement" }
+        rules: { title: 条件规则, description: "/billing/definitions 的 eligibility_rules 里的名字，多个要同时满足。", type: array, items: { type: string } }
+
     BillingTrial:
       type: object
-      required: [duration]
+      required: [duration, conditions]
       properties:
         duration:
           title: 试用时长
           type: string
           examples: ["P7D"]
           x-oapi-codegen-extra-tags: { validate: "required" }
-        rules:
-          title: 资格规则
-          type: array
-          items: { type: string }
+        conditions: { title: 谁能试用, $ref: "#/components/schemas/BillingConditions" }
 
     BillingProductInput:
       type: object
@@ -2731,7 +2747,7 @@ components:
           maxItems: 50
           x-oapi-codegen-extra-tags: { validate: "required,min=1,max=50,dive" }
           items: { $ref: "#/components/schemas/BillingGrant" }
-        purchase_requires: { title: 购买资格, $ref: "#/components/schemas/BillingRequirement" }
+        purchase_requires: { title: 谁能买, $ref: "#/components/schemas/BillingConditions" }
         trial: { title: 免费试用, $ref: "#/components/schemas/BillingTrial" }
         status:
           title: 状态
@@ -2795,15 +2811,6 @@ components:
           type: string
           x-oapi-codegen-extra-tags: { validate: "required" }
 
-    BillingAudience:
-      type: object
-      properties:
-        platforms: { title: 平台, type: array, items: { type: string } }
-        os: { title: 宿主系统, type: array, items: { type: string } }
-        min_version: { title: 最低版本, type: string }
-        max_version: { title: 最高版本, type: string }
-        regions: { title: 地区, type: array, items: { type: string } }
-
     BillingPriceSource:
       type: string
       enum: [merchant, channel]
@@ -2833,7 +2840,7 @@ components:
           x-oapi-codegen-extra-tags: { validate: "required" }
         audience:
           title: 可见范围
-          $ref: "#/components/schemas/BillingAudience"
+          $ref: "#/components/schemas/BillingConditions"
           x-oapi-codegen-extra-tags: { validate: "required" }
         starts_at: { title: 上架时间, type: string, format: date-time }
         ends_at: { title: 下架时间, type: string, format: date-time }
@@ -2910,64 +2917,6 @@ components:
               description: 已上架、在上下架时间内、渠道已启用的上架项个数。
               type: integer
 
-    BillingMeterCreateRequest:
-      type: object
-      required: [code, name, unit, quota_key]
-      properties:
-        code:
-          title: 编码
-          type: string
-          maxLength: 64
-          x-oapi-codegen-extra-tags: { validate: "required,max=64" }
-        name:
-          title: 名称
-          type: string
-          maxLength: 50
-          x-oapi-codegen-extra-tags: { validate: "required,max=50" }
-        unit:
-          title: 单位
-          type: string
-          maxLength: 20
-          x-oapi-codegen-extra-tags: { validate: "required,max=20" }
-        quota_key:
-          title: 额度 Key
-          type: string
-          x-oapi-codegen-extra-tags: { validate: "required" }
-        tier_group: { title: 档位组, type: string }
-
-    BillingMeterUpdateRequest:
-      type: object
-      required: [name, unit, version]
-      properties:
-        name:
-          title: 名称
-          type: string
-          maxLength: 50
-          x-oapi-codegen-extra-tags: { validate: "required,max=50" }
-        unit:
-          title: 单位
-          type: string
-          maxLength: 20
-          x-oapi-codegen-extra-tags: { validate: "required,max=20" }
-        version:
-          title: 版本号
-          type: integer
-          format: int64
-          x-oapi-codegen-extra-tags: { validate: "required" }
-
-    BillingMeter:
-      type: object
-      required: [code, name, unit, quota_key, version, created_at, updated_at]
-      properties:
-        code: { title: 编码, type: string }
-        name: { title: 名称, type: string }
-        unit: { title: 单位, type: string }
-        quota_key: { title: 额度 Key, type: string }
-        tier_group: { title: 档位组, type: string }
-        version: { title: 版本号, type: integer, format: int64 }
-        created_at: { title: 创建时间, type: string, format: date-time }
-        updated_at: { title: 更新时间, type: string, format: date-time }
-
     BillingChannel:
       type: object
       required: [name, title, enabled, price_source, product_kinds, currencies, requires_app, ref_keys]
@@ -3001,18 +2950,121 @@ components:
           type: array
           items: { $ref: "#/components/schemas/BillingChannel" }
 
-    BillingGrantKeys:
+    BillingDefinition:
       type: object
-      required: [quota_keys, tier_groups]
+      required: [name, title, description]
       properties:
-        quota_keys:
-          title: 额度 Key
+        name: { title: 名字, type: string, description: 代码里用的名字，商品、优惠、计量项里保存的值。 }
+        title: { title: 名称, type: string }
+        description: { title: 说明, type: string }
+
+    BillingTierLevelDefinition:
+      type: object
+      required: [level, title]
+      properties:
+        level: { title: 级别, type: integer }
+        title: { title: 名称, type: string }
+
+    BillingTierGroupDefinition:
+      allOf:
+        - $ref: "#/components/schemas/BillingDefinition"
+        - type: object
+          required: [levels]
+          properties:
+            levels:
+              title: 级别
+              description: 从低到高。
+              type: array
+              items: { $ref: "#/components/schemas/BillingTierLevelDefinition" }
+
+    BillingMeterDefinition:
+      allOf:
+        - $ref: "#/components/schemas/BillingDefinition"
+        - type: object
+          required: [unit, quota]
+          properties:
+            unit: { title: 单位, type: string }
+            quota: { title: 扣哪种额度, type: string, description: 登记的额度名字。 }
+            tier_group: { title: 按档位定价, type: string, description: 非空时可以给这个档位组的各级别设专属价格。 }
+
+    BillingDefinitions:
+      type: object
+      required: [features, quotas, tier_groups, meters, eligibility_rules, platforms, os]
+      properties:
+        features: { title: 功能, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
+        quotas: { title: 额度, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
+        tier_groups: { title: 档位组, type: array, items: { $ref: "#/components/schemas/BillingTierGroupDefinition" } }
+        meters: { title: 计量项, type: array, items: { $ref: "#/components/schemas/BillingMeterDefinition" } }
+        eligibility_rules: { title: 资格条件, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
+        platforms: { title: 端, description: 上架项可见范围、优惠条件能选的端，名字和客户端上报的 X-Client-Platform 一致。, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
+        os: { title: 小程序所在系统, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
+
+    BillingCapabilityRef:
+      type: object
+      required: [kind, id, title, status, relation, level]
+      properties:
+        kind: { title: 类型, type: string, enum: [product, promotion, meter], x-enum-labels: { product: 商品, promotion: 优惠, meter: 计量项 } }
+        id: { title: ID, type: string, description: 商品、优惠的 ID，计量项的名字。 }
+        title: { title: 名称, type: string }
+        status: { title: 状态, type: string, description: 商品、优惠的状态，计量项为空。 }
+        relation:
+          title: 关系
+          type: string
+          enum: [grant, purchase_requires, trial, min_tier, condition, deducts, tier_pricing]
+          x-enum-labels:
+            grant: 发放
+            purchase_requires: 购买资格
+            trial: 试用条件
+            min_tier: 优惠最低档位
+            condition: 优惠条件
+            deducts: 用量扣减
+            tier_pricing: 按档位定价
+        level: { title: 级别, type: integer, description: 档位相关的引用涉及的级别，其它为 0。 }
+
+    BillingCapabilityRefs:
+      type: object
+      additionalProperties:
+        type: array
+        items: { $ref: "#/components/schemas/BillingCapabilityRef" }
+
+    BillingCapabilities:
+      type: object
+      required: [features, quotas, tier_groups, eligibility_rules]
+      properties:
+        features: { title: 功能, $ref: "#/components/schemas/BillingCapabilityRefs" }
+        quotas: { title: 额度, $ref: "#/components/schemas/BillingCapabilityRefs" }
+        tier_groups: { title: 档位组, $ref: "#/components/schemas/BillingCapabilityRefs" }
+        eligibility_rules: { title: 资格条件, $ref: "#/components/schemas/BillingCapabilityRefs" }
+
+    BillingProductOption:
+      type: object
+      required: [id, code, title, kind, status]
+      properties:
+        id: { title: ID, type: string, format: uuid, x-go-type: string }
+        code: { title: 编码, type: string }
+        title: { title: 名称, type: string }
+        kind: { title: 类型, $ref: "#/components/schemas/BillingProductKind" }
+        status: { title: 状态, $ref: "#/components/schemas/BillingProductStatus" }
+
+    BillingProductOptionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          title: 商品
           type: array
-          items: { type: string }
-        tier_groups:
-          title: 档位组
+          items: { $ref: "#/components/schemas/BillingProductOption" }
+
+    BillingMeterSummary:
+      type: object
+      required: [code, current_rates]
+      properties:
+        code: { title: 计量项, type: string }
+        current_rates:
+          title: 现在生效的价格
+          description: 通用价格一条，加上每个设了专属价格的级别各一条。
           type: array
-          items: { type: string }
+          items: { $ref: "#/components/schemas/BillingRate" }
 
     BillingMeterList:
       type: object
@@ -3021,7 +3073,7 @@ components:
         items:
           title: 计量项
           type: array
-          items: { $ref: "#/components/schemas/BillingMeter" }
+          items: { $ref: "#/components/schemas/BillingMeterSummary" }
 
     BillingRateCreateRequest:
       type: object
@@ -3071,15 +3123,14 @@ components:
           items: { $ref: "#/components/schemas/BillingRate" }
 
     BillingMeterDetail:
-      allOf:
-        - $ref: "#/components/schemas/BillingMeter"
-        - type: object
-          required: [rates]
-          properties:
-            rates:
-              title: 费率版本
-              type: array
-              items: { $ref: "#/components/schemas/BillingRate" }
+      type: object
+      required: [code, rates]
+      properties:
+        code: { title: 计量项, type: string }
+        rates:
+          title: 费率版本
+          type: array
+          items: { $ref: "#/components/schemas/BillingRate" }
 
 
     BillingSubscriptionStatus:
@@ -3139,8 +3190,8 @@ components:
 
     BillingOrderKind:
       type: string
-      enum: [purchase, upgrade, renewal]
-      x-enum-labels: { purchase: 购买, upgrade: 升级, renewal: 续费 }
+      enum: [purchase, renewal]
+      x-enum-labels: { purchase: 购买, renewal: 续费 }
 
     BillingOrderOrigin:
       type: string
@@ -3216,7 +3267,6 @@ components:
         source_type: { title: 来源类型, $ref: "#/components/schemas/BillingSourceType" }
         source_id: { title: 来源 ID, type: string, format: uuid, x-go-type: string }
         product_id: { title: 商品 ID, type: string, format: uuid, x-go-type: string }
-        card_id: { title: 依附的卡 ID, type: string, format: uuid, x-go-type: string }
         starts_at: { title: 开始时间, type: string, format: date-time }
         ends_at: { title: 结束时间, type: string, format: date-time }
         created_at: { title: 创建时间, type: string, format: date-time }
@@ -3232,7 +3282,6 @@ components:
         per: { title: 额度周期, type: string }
         source_type: { title: 来源类型, $ref: "#/components/schemas/BillingSourceType" }
         source_id: { title: 来源 ID, type: string, format: uuid, x-go-type: string }
-        card_id: { title: 依附的卡 ID, type: string, format: uuid, x-go-type: string }
         anchor_at: { title: 锚点, type: string, format: date-time }
         issued: { title: 已发周期数, type: integer }
         next_at: { title: 下周期起点, type: string, format: date-time }
@@ -3243,8 +3292,8 @@ components:
 
     BillingQuotaBucketKind:
       type: string
-      enum: [period, bonus, addon, award, topup]
-      x-enum-labels: { period: 周期额度, bonus: 优惠赠送, addon: 加油包, award: 授予, topup: 充值 }
+      enum: [period, addon, award, topup]
+      x-enum-labels: { period: 周期额度, addon: 加油包, award: 授予, topup: 充值 }
 
     BillingBucket:
       type: object
@@ -3337,13 +3386,12 @@ components:
 
     BillingIssueKind:
       type: string
-      enum: [notification_failed, payment_mismatch, duplicate_payment, ineligible_payment, upgrade_invalid, refund_failed, refund_blocked, refund_abnormal, refund_unavailable, duplicate_subscription, store_product_unmapped, ownership_conflict, subscription_sync_failed, deleted_user_transaction]
+      enum: [notification_failed, payment_mismatch, duplicate_payment, ineligible_payment, refund_failed, refund_blocked, refund_abnormal, refund_unavailable, duplicate_subscription, store_product_unmapped, ownership_conflict, subscription_sync_failed, deleted_user_transaction]
       x-enum-labels:
         notification_failed: 通知处理失败
         payment_mismatch: 支付信息不符
         duplicate_payment: 重复支付
         ineligible_payment: 付款后不满足资格
-        upgrade_invalid: 升级依赖失效
         refund_failed: 退款失败
         refund_blocked: 退款暂时受阻
         refund_abnormal: 退款异常
@@ -3453,20 +3501,6 @@ components:
           properties:
             items: { title: 通知, type: array, items: { $ref: "#/components/schemas/BillingNotification" } }
 
-    BillingOrderUpgrade:
-      type: object
-      required: [order_id, card_id, upgraded_id, from_product_id, window_start, window_end, periods, amount_cents, created_at]
-      properties:
-        order_id: { title: 升级订单 ID, type: string, format: uuid, x-go-type: string }
-        card_id: { title: 被升级的卡 ID, type: string, format: uuid, x-go-type: string }
-        upgraded_id: { title: 直接依赖的订单 ID, type: string, format: uuid, x-go-type: string }
-        from_product_id: { title: 原商品 ID, type: string, format: uuid, x-go-type: string }
-        window_start: { title: 窗口起点, type: string, format: date-time }
-        window_end: { title: 窗口终点, type: string, format: date-time }
-        periods: { title: 周期数, type: integer, format: int64 }
-        amount_cents: { title: 分到的差价, type: integer, format: int64, x-field: money }
-        created_at: { title: 创建时间, type: string, format: date-time }
-
     BillingReclaimItem:
       type: object
       required: [kind, id]
@@ -3476,7 +3510,6 @@ components:
         replacement_id: { title: 新对象 ID, type: string, format: uuid, x-go-type: string }
         type: { title: 权益类型, type: string }
         name: { title: 名称或额度 Key, type: string }
-        card_id: { title: 依附的卡 ID, type: string, format: uuid, x-go-type: string }
         starts_at: { title: 开始时间, type: string, format: date-time }
         previous_ends_at: { title: 原结束时间, type: string, format: date-time }
         ends_at: { title: 新结束时间, type: string, format: date-time }
@@ -3498,15 +3531,13 @@ components:
 
     BillingOrderDetail:
       type: object
-      required: [order, segments, allowances, buckets, refunds, upgrades, dependents, issues, notifications, reclaim_logs]
+      required: [order, segments, allowances, buckets, refunds, issues, notifications, reclaim_logs]
       properties:
         order: { title: 订单, $ref: "#/components/schemas/BillingOrder" }
         segments: { title: 发放时段, type: array, items: { $ref: "#/components/schemas/BillingSegment" } }
         allowances: { title: 发放计划, type: array, items: { $ref: "#/components/schemas/BillingAllowance" } }
         buckets: { title: 额度桶, type: array, items: { $ref: "#/components/schemas/BillingBucket" } }
         refunds: { title: 退款, type: array, items: { $ref: "#/components/schemas/BillingRefund" } }
-        upgrades: { title: 升级依赖, type: array, items: { $ref: "#/components/schemas/BillingOrderUpgrade" } }
-        dependents: { title: 依附升级, type: array, items: { $ref: "#/components/schemas/BillingOrderUpgrade" } }
         issues: { title: 待处理, type: array, items: { $ref: "#/components/schemas/BillingIssue" } }
         notifications: { title: 渠道通知, type: array, items: { $ref: "#/components/schemas/BillingNotification" } }
         reclaim_logs: { title: 收回记录, type: array, items: { $ref: "#/components/schemas/BillingReclaimLog" } }
@@ -3628,8 +3659,8 @@ components:
 
     BillingAwardSource:
       type: string
-      enum: [trial, redeem, admin, compensation]
-      x-enum-labels: { trial: 免费试用, redeem: 兑换码, admin: 运营发放, compensation: 补偿 }
+      enum: [trial, redeem, admin, compensation, business]
+      x-enum-labels: { trial: 免费试用, redeem: 兑换码, admin: 运营发放, compensation: 补偿, business: 业务发放 }
 
     BillingAward:
       type: object
@@ -3706,8 +3737,8 @@ components:
 
     BillingDiscountType:
       type: string
-      enum: [percent, amount, fixed_price]
-      x-enum-labels: { percent: 按百分比减, amount: 每件减金额, fixed_price: 每件固定价格 }
+      enum: [percent, amount]
+      x-enum-labels: { percent: 按百分比减, amount: 每件减金额 }
 
     BillingDiscount:
       type: object
@@ -3725,27 +3756,6 @@ components:
           x-oapi-codegen-extra-tags: { validate: "omitempty,dive" }
           items: { $ref: "#/components/schemas/BillingPrice" }
 
-    BillingBonus:
-      type: object
-      required: [key, amount]
-      properties:
-        key: { title: 额度 Key, type: string, x-oapi-codegen-extra-tags: { validate: "required" } }
-        amount: { title: 赠送数量, type: integer, format: int64, minimum: 1, x-oapi-codegen-extra-tags: { validate: "required,gt=0" } }
-        valid_for: { title: 有效期, type: string, examples: ["P30D"] }
-
-    BillingPromotionConditions:
-      type: object
-      properties:
-        min_tier: { title: 最低档位, $ref: "#/components/schemas/BillingRequirement" }
-        platforms: { title: 平台, type: array, items: { type: string } }
-        regions: { title: 地区, type: array, items: { type: string } }
-        user_ids:
-          title: 指定用户
-          type: array
-          x-oapi-codegen-extra-tags: { validate: "omitempty,dive,uuid" }
-          items: { type: string, format: uuid, x-go-type: string }
-        rules: { title: 资格规则, type: array, items: { type: string } }
-
     BillingPromotionInput:
       type: object
       required: [name, product_ids, discount, conditions, total_limit, once_per_user, status]
@@ -3759,8 +3769,7 @@ components:
           x-oapi-codegen-extra-tags: { validate: "required,min=1,dive,uuid" }
           items: { type: string, format: uuid, x-go-type: string }
         discount: { title: 减价方式, $ref: "#/components/schemas/BillingDiscount", x-oapi-codegen-extra-tags: { validate: "required" } }
-        bonus: { title: 赠送额度, $ref: "#/components/schemas/BillingBonus" }
-        conditions: { title: 适用条件, $ref: "#/components/schemas/BillingPromotionConditions", x-oapi-codegen-extra-tags: { validate: "required" } }
+        conditions: { title: 谁能用, $ref: "#/components/schemas/BillingConditions", x-oapi-codegen-extra-tags: { validate: "required" } }
         total_limit: { title: 总名额（0 表示不限）, type: integer, format: int64, minimum: 0, x-oapi-codegen-extra-tags: { validate: "gte=0" } }
         once_per_user: { title: 每人一次, type: boolean }
         starts_at: { title: 开始时间, type: string, format: date-time }

@@ -57,21 +57,6 @@ func (f *Store) ListOrders(_ context.Context, filter domain.OrderFilter, sort pa
 	return resultPage(items, p), nil
 }
 
-func (f *Store) DependentsByOrder(_ context.Context, upgradedID string) ([]domain.OrderUpgrade, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []domain.OrderUpgrade
-	for _, u := range f.upgrades {
-		if u.UpgradedID == upgradedID {
-			out = append(out, u)
-		}
-	}
-	slices.SortFunc(out, func(a, b domain.OrderUpgrade) int {
-		return cmp.Or(strings.Compare(a.CardID, b.CardID), strings.Compare(a.OrderID, b.OrderID))
-	})
-	return out, nil
-}
-
 func (f *Store) ListRefunds(_ context.Context, filter domain.RefundFilter, sort page.Sort, p page.Request) (page.Result[*domain.Refund], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

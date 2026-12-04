@@ -18,6 +18,7 @@ import (
 
 	"app.local/internal/kit/page"
 	billing "app.local/internal/modules/billing/domain"
+	"app.local/internal/modules/billing/domain/domaintest"
 	staff "app.local/internal/modules/staff/domain"
 	"app.local/internal/platform/dbtx"
 	"app.local/internal/platform/httpserver"
@@ -58,7 +59,8 @@ func newBillingAdminHarness(t *testing.T) *billingAdminHarness {
 	in.Queue = queue.NewInserter(insertClient, in.DBTx)
 	in.Config.HTTP.AdminOrigin = "https://admin.example.com"
 	mods := buildModules(in, testModuleConfigs(t))
-	listener := &tierListener{version: map[string]int64{}, level: map[string]int{}}
+	domaintest.Define(mods.Billing.Service)
+	listener := &tierListener{version: map[string]int64{}, level: map[string]int{}, applied: map[string]int{}}
 	mods.Billing.AddEntitlementListener(listener)
 	admin, err := httpserver.NewAdmin(adminServerDeps(in, mods))
 	if err != nil {

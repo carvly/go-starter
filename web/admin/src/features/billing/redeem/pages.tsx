@@ -29,8 +29,9 @@ import {
   type RedeemCode,
   useLookupRedeemCode,
 } from "../queries";
+import { ProductName, useProductTitles } from "../shared/products";
 
-const columns: DataTableColumn<RedeemBatchDetail>[] = [
+const columns = (productTitle: (id: string) => string): DataTableColumn<RedeemBatchDetail>[] => [
   {
     header: "批次",
     cell: ({ row }) => (
@@ -39,7 +40,7 @@ const columns: DataTableColumn<RedeemBatchDetail>[] = [
       </Link>
     ),
   },
-  { header: "商品 ID", cell: ({ row }) => <span className="font-mono text-xs">{row.original.batch.product_id}</span> },
+  { header: "商品", cell: ({ row }) => productTitle(row.original.batch.product_id) },
   { header: "码数量", cell: ({ row }) => row.original.batch.code_count },
   {
     header: "兑换 / 作废 / 未用",
@@ -119,6 +120,10 @@ export function RedeemBatchListPage({
   onChange: (filters: RedeemBatchFilters) => void;
 }) {
   const { data, isLoading } = useQuery(billingRedeemBatchesQuery(filters));
+  const productTitle = useProductTitles([
+    ...(data?.items.map((v) => v.batch.product_id) ?? []),
+    ...(filters.product_id ? [filters.product_id] : []),
+  ]);
   return (
     <div className="flex flex-col gap-4">
       <BillingPageHeader page="redeem">{useCan("billing_redeem:write") && <CreateRedeemBatchDialog />}</BillingPageHeader>
@@ -130,7 +135,21 @@ export function RedeemBatchListPage({
           onChange={(status) => onChange({ ...filters, status, page: undefined })}
         />
       </FilterBar>
-      <DataTable columns={columns} data={data?.items} loading={isLoading} getRowId={(v) => v.batch.id} empty="还没有兑换码批次" />
+      {filters.product_id && (
+        <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          只看兑换 {productTitle(filters.product_id)} 的批次
+          <Button variant="link" size="sm" onClick={() => onChange({ ...filters, product_id: undefined, page: undefined })}>
+            看全部
+          </Button>
+        </p>
+      )}
+      <DataTable
+        columns={columns(productTitle)}
+        data={data?.items}
+        loading={isLoading}
+        getRowId={(v) => v.batch.id}
+        empty="还没有兑换码批次"
+      />
       <PagePager
         page={filters.page ?? 1}
         size={listBillingRedeemBatchesMeta.pageSize}
@@ -147,6 +166,7 @@ export function RedeemBatchDetailPage({ id }: { id: string }) {
   const { data: d } = useSuspenseQuery(billingRedeemBatchQuery(id));
   const canWrite = useCan("billing_redeem:write");
   const b = d.batch;
+  const productTitle = useProductTitles([b.product_id]);
   return (
     <div className="flex flex-col gap-4">
       <Link to="/billing/redeem" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -168,8 +188,8 @@ export function RedeemBatchDetailPage({ id }: { id: string }) {
             <DescriptionItem label="状态">
               <EnumCell value={b.status} labels={billingRedeemBatchStatusMeta.labels} />
             </DescriptionItem>
-            <DescriptionItem label="商品 ID">
-              <span className="font-mono text-xs">{b.product_id}</span>
+            <DescriptionItem label="商品">
+              <ProductName id={b.product_id} title={productTitle} />
             </DescriptionItem>
             <DescriptionItem label="每码件数">{b.quantity}</DescriptionItem>
             <DescriptionItem label="每人限一个">{b.once_per_user ? "是" : "否"}</DescriptionItem>

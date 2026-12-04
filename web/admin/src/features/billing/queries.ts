@@ -23,7 +23,10 @@ export type Product = components["schemas"]["BillingProduct"];
 export type ProductSummary = components["schemas"]["BillingProductSummary"];
 export type Channel = components["schemas"]["BillingChannel"];
 export type Listing = components["schemas"]["BillingListing"];
-export type Meter = components["schemas"]["BillingMeter"];
+export type ProductOption = components["schemas"]["BillingProductOption"];
+export type ProductStatus = components["schemas"]["BillingProductStatus"];
+export type Capabilities = components["schemas"]["BillingCapabilities"];
+export type CapabilityRef = components["schemas"]["BillingCapabilityRef"];
 export type ProductFilters = z.output<typeof listBillingProductsMeta.search>;
 
 export const billingProductsQuery = (filters: ProductFilters) => {
@@ -50,17 +53,38 @@ export const billingChannelsQuery = () =>
     staleTime: 5 * 60 * 1000,
   });
 
+// billingDefinitionsQuery 是开发在代码里登记的功能、额度、档位组、计量项和试用/优惠条件：配置时只能从中选择，
+// 各页面据此把名字显示成名称。登录即可读取，发版才会变。
+export const billingDefinitionsQuery = () =>
+  queryOptions({
+    queryKey: ["billing", "definitions"],
+    queryFn: () => call(api.GET("/billing/definitions")),
+    staleTime: 5 * 60 * 1000,
+  });
+
+// billingProductOptionsQuery 是表单里选商品用的商品：传 ids 时把这些 ID 换成名称，否则按 q 搜最新的 20 个。
+// 登录即可读取，没有商品页权限的员工也能选商品。
+export const billingProductOptionsQuery = ({ q, ids, status }: { q?: string; ids?: readonly string[]; status?: ProductStatus[] }) => {
+  const query = { q: q || undefined, ids: ids?.length ? [...ids].sort().join(",") : undefined, status };
+  return queryOptions({
+    queryKey: ["billing", "product-options", query],
+    queryFn: () => call(api.GET("/billing/product-options", { params: { query } })),
+    placeholderData: keepPreviousData,
+    enabled: ids === undefined || ids.length > 0,
+  });
+};
+
+// billingCapabilitiesQuery 是每个登记的名字被哪些商品、优惠、计量项引用（「业务能力」页）。
+export const billingCapabilitiesQuery = () =>
+  queryOptions({
+    queryKey: ["billing", "capabilities"],
+    queryFn: () => call(api.GET("/billing/capabilities")),
+  });
+
 export const billingMetersQuery = () =>
   queryOptions({
     queryKey: ["billing", "meters"],
     queryFn: () => call(api.GET("/billing/meters")),
-  });
-
-// billingGrantKeysQuery 是新建计量项时可选的额度 Key 和档位组：只能引用商品权益里出现过的。
-export const billingGrantKeysQuery = () =>
-  queryOptions({
-    queryKey: ["billing", "grant-keys"],
-    queryFn: () => call(api.GET("/billing/grant-keys")),
   });
 
 export const billingMeterQuery = (code: string) =>
@@ -110,16 +134,6 @@ export const useSaveListing = () =>
       return call(api.POST("/billing/products/{id}/listings", { params: { path: { id: productId } }, body: create }));
     },
     ["listing_conflict"],
-  );
-
-export const useSaveMeter = () =>
-  useBillingMutation(
-    ({ code, body }: { code?: string; body: components["schemas"]["BillingMeterCreateRequest"] & { version: number } }) => {
-      if (code) return call(api.PATCH("/billing/meters/{code}", { params: { path: { code } }, body }));
-      const { version: _, ...create } = body;
-      return call(api.POST("/billing/meters", { body: create }));
-    },
-    ["meter_conflict"],
   );
 
 export const useCreateRate = (code: string) =>

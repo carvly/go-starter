@@ -27,7 +27,8 @@ river 不做逐任务的心跳续租：`Work` 的 ctx 在任务超时后取消�
   每个 Kind 都有 worker，不检查值。
 - JSON 字段名同样是存量任务的格式：只能新增可选字段，不能改名或删除。
 - **入站事件**是例外：多个发布方、唯一的消费方时，事件类型放在**消费方**的 `events/` 包
-  （`internal/modules/billing/events/events.go` 的 `UsageRecorded`，kind `billing_usage_recorded`），发布方只依赖自己
+  （`internal/modules/billing/events/events.go` 的 `UsageRecorded`、`GrantRequested`，kind `billing_usage_recorded`、
+  `billing_grant_requested`），发布方只依赖自己
   domain 的端口，由组合根适配器在发布方的事务里入队。做法和理由见 [modules.md](modules.md) 的"跨模块协作"。
   `Kind()` 同样由消费方 `jobs/` 的测试锁死（`internal/modules/billing/jobs/jobs_test.go`）。
 - 日志关联字段和 trace 由 `internal/platform/queue` 的中间件统一处理，事件和 worker 都不用管：otelriver 在最外层，入队时

@@ -16,7 +16,7 @@ func (h *Handler) ListBillingRedeemBatches(c *echo.Context, params oapi.ListBill
 	if err != nil {
 		return err
 	}
-	f := domain.RedeemBatchFilter{}
+	f := domain.RedeemBatchFilter{ProductID: value(params.ProductId)}
 	for _, v := range value(params.Status) {
 		f.Status = append(f.Status, domain.RedeemBatchStatus(v))
 	}

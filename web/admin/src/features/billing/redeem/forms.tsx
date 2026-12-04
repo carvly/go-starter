@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type ReactElement } from "react";
 
 import { billingRedeemBatchCreateRequestMeta, billingRedeemPurposeMeta, billingRedeemVoidRequestMeta } from "@/api/meta.gen";
@@ -9,7 +10,26 @@ import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 
 import { downloadRedeemCSV } from "./csv";
-import { type RedeemBatchCreateResponse, useCreateRedeemBatch, useVoidRedeemBatch, useVoidRedeemCode } from "../queries";
+import {
+  billingChannelsQuery,
+  type RedeemBatchCreateResponse,
+  useCreateRedeemBatch,
+  useVoidRedeemBatch,
+  useVoidRedeemCode,
+} from "../queries";
+import { usePublishedProductSource } from "../shared/products";
+
+// redeemTips 是新建批次表单各字段的 ⓘ 说明。
+const redeemTips = {
+  name: "只在后台显示，方便你认出这批码，例如“11 月电商渠道 Pro 月卡”。",
+  purpose: "只用于统计和报表，不影响兑换。",
+  product: "用户兑换后得到这个商品的全部档位、功能和额度，和付款购买一样。只能选已发布的商品。",
+  codeCount: "这一批生成多少个码，最多 10000 个。",
+  quantity: "每个码兑换几份：订阅、月卡是几个周期，其它商品是几件。留空按 1 份。",
+  period: "不填开始时间表示立即可用，不填过期时间表示一直可用。",
+  settle: "卖给渠道或企业时每个码的结算价，只用于对账报表，不算收入。免费赠送不用填。",
+  oncePerUser: "打开后同一个用户在这批码里只能兑换一个。",
+};
 
 const createDefaults = {
   name: "",
@@ -24,8 +44,11 @@ const createDefaults = {
   settle_currency: "",
 };
 
-export function CreateRedeemBatchDialog() {
+// CreateRedeemBatchDialog 新建一批兑换码；从商品详情页发起时传 productId，商品自动带上。
+export function CreateRedeemBatchDialog({ productId, trigger }: { productId?: string; trigger?: ReactElement }) {
   const dialog = useDialog();
+  const { data: channels } = useQuery(billingChannelsQuery());
+  const currencies = [...new Set((channels?.items ?? []).flatMap((c) => c.currencies))];
   const create = useCreateRedeemBatch();
   const key = useRef("");
   const [result, setResult] = useState<RedeemBatchCreateResponse>();
@@ -33,7 +56,7 @@ export function CreateRedeemBatchDialog() {
   const schema = billingRedeemBatchCreateRequestMeta.form;
   const fields = billingRedeemBatchCreateRequestMeta.fields;
   const form = useAppForm({
-    defaultValues: createDefaults,
+    defaultValues: { ...createDefaults, product_id: productId ?? "" },
     validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
       const created = await create.mutateAsync({ key: key.current, body: schema.parse(value) });
@@ -51,7 +74,7 @@ export function CreateRedeemBatchDialog() {
   return (
     <>
       <FormDialog
-        trigger={<Button>新建批次</Button>}
+        trigger={trigger ?? <Button>新建批次</Button>}
         title="新建兑换码批次"
         description="兑换码只在创建成功时显示一次，请当场下载保存。提交出错时可以放心重试，不会重复创建。"
         submitText="生成兑换码"
@@ -60,25 +83,46 @@ export function CreateRedeemBatchDialog() {
         onOpenChange={dialog.onOpenChange}
         onOpen={() => {
           key.current = crypto.randomUUID();
-          form.reset(createDefaults);
+          form.reset({ ...createDefaults, product_id: productId ?? "" });
         }}
       >
-        <form.AppField name="name">{(f) => <f.TextField label={fields.name.title} />}</form.AppField>
+        <form.AppField name="product_id">
+          {(f) => <f.PickerField label="商品" tip={redeemTips.product} useSource={usePublishedProductSource} />}
+        </form.AppField>
         <div className="grid gap-4 sm:grid-cols-2">
+          <form.AppField name="name">{(f) => <f.TextField label={fields.name.title} tip={redeemTips.name} />}</form.AppField>
           <form.AppField name="purpose">
-            {(f) => <f.SelectField label={fields.purpose.title} options={enumOptions(billingRedeemPurposeMeta)} />}
+            {(f) => <f.SelectField label={fields.purpose.title} tip={redeemTips.purpose} options={enumOptions(billingRedeemPurposeMeta)} />}
           </form.AppField>
-          <form.AppField name="product_id">{(f) => <f.TextField label={fields.product_id.title} />}</form.AppField>
-          <form.AppField name="code_count">{(f) => <f.NumberField label={fields.code_count.title} />}</form.AppField>
-          <form.AppField name="quantity">{(f) => <f.NumberField label={fields.quantity.title} />}</form.AppField>
-          <form.AppField name="starts_at">{(f) => <f.DateTimeField label={fields.starts_at.title} />}</form.AppField>
-          <form.AppField name="expires_at">{(f) => <f.DateTimeField label={fields.expires_at.title} />}</form.AppField>
-          <form.AppField name="settle_price_cents">{(f) => <f.MoneyField label={fields.settle_price_cents.title} />}</form.AppField>
+          <form.AppField name="code_count">
+            {(f) => <f.NumberField label={fields.code_count.title} tip={redeemTips.codeCount} />}
+          </form.AppField>
+          <form.AppField name="quantity">
+            {(f) => <f.NumberField label="每码份数" tip={redeemTips.quantity} placeholder="1" />}
+          </form.AppField>
+          <form.AppField name="starts_at">
+            {(f) => <f.DateTimeField label={fields.starts_at.title} tip={redeemTips.period} placeholder="立即可用" />}
+          </form.AppField>
+          <form.AppField name="expires_at">
+            {(f) => <f.DateTimeField label={fields.expires_at.title} tip={redeemTips.period} placeholder="一直可用" />}
+          </form.AppField>
+          <form.AppField name="settle_price_cents">
+            {(f) => <f.MoneyField label={fields.settle_price_cents.title} tip={redeemTips.settle} />}
+          </form.AppField>
           <form.AppField name="settle_currency">
-            {(f) => <f.TextField label={fields.settle_currency.title} placeholder="CNY" />}
+            {(f) => (
+              <f.SelectField
+                label={fields.settle_currency.title}
+                options={currencies.map((c) => ({ value: c, label: c }))}
+                placeholder="不填"
+                clearable
+              />
+            )}
           </form.AppField>
         </div>
-        <form.AppField name="once_per_user">{(f) => <f.SwitchField label={fields.once_per_user.title} />}</form.AppField>
+        <form.AppField name="once_per_user">
+          {(f) => <f.SwitchField label={fields.once_per_user.title} tip={redeemTips.oncePerUser} />}
+        </form.AppField>
       </FormDialog>
       <Dialog
         open={result !== undefined}

@@ -35,7 +35,7 @@ func TestProduct_Validate(t *testing.T) {
 		"月卡功能写时长":        {Code: "c", Kind: domain.ProductNonRenewing, Title: "x", Period: "P1M", Grants: []domain.Grant{tier, {Type: domain.GrantFeature, Key: "f", Duration: "P7D"}}},
 		"买断功能写时长":        {Code: "c", Kind: domain.ProductNonConsumable, Title: "x", Grants: []domain.Grant{{Type: domain.GrantFeature, Key: "f", Duration: "P7D"}}},
 		"同一功能写两次":        {Code: "c", Kind: domain.ProductNonConsumable, Title: "x", Grants: []domain.Grant{{Type: domain.GrantFeature, Key: "f"}, {Type: domain.GrantFeature, Key: "f"}}},
-		"购买资格不完整":        {Code: "c", Kind: domain.ProductConsumable, Title: "x", Grants: addon2000().Grants, PurchaseRequires: &domain.Requirement{Group: "plan"}},
+		"购买资格不完整":        {Code: "c", Kind: domain.ProductConsumable, Title: "x", Grants: addon2000().Grants, PurchaseRequires: domain.Conditions{MinTier: &domain.Requirement{Group: "plan"}}},
 	}
 	for name, p := range cases {
 		p.Status = domain.ProductDraft
@@ -125,7 +125,7 @@ func TestCatalog_FiltersAndRelations(t *testing.T) {
 	iosOnly := e.product(templatesPack())
 	if err := e.svc.CreateListing(ctx, &domain.Listing{
 		ProductID: iosOnly.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-		Audience: domain.Audience{Platforms: []string{"android"}, MinVersion: "1.2"}, Prices: []domain.Price{{Currency: "CNY", AmountCents: 100}},
+		Audience: domain.Conditions{Platforms: []string{"android"}, MinVersion: "1.2"}, Prices: []domain.Price{{Currency: "CNY", AmountCents: 100}},
 	}); err != nil {
 		t.Fatal(err)
 	}

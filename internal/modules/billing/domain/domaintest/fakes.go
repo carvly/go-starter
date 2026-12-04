@@ -27,10 +27,8 @@ type Store struct {
 	mu            sync.Mutex
 	products      map[string]*domain.Product
 	listings      map[string]*domain.Listing
-	meters        map[string]*domain.Meter
 	rates         []*domain.Rate
 	orders        map[string]*domain.Order
-	upgrades      []domain.OrderUpgrade
 	refunds       map[string]*domain.Refund
 	issues        map[string]*domain.Issue
 	segments      []*domain.Segment
@@ -56,8 +54,7 @@ type Store struct {
 
 func NewStore() *Store {
 	return &Store{
-		products: map[string]*domain.Product{}, listings: map[string]*domain.Listing{},
-		meters: map[string]*domain.Meter{}, orders: map[string]*domain.Order{},
+		products: map[string]*domain.Product{}, listings: map[string]*domain.Listing{}, orders: map[string]*domain.Order{},
 		states: map[string]*domain.EntitlementState{}, allowances: map[string]*domain.Allowance{},
 		buckets: map[string]*domain.Bucket{}, usages: map[string]*domain.Usage{}, debts: map[string]*domain.Debt{},
 		notifications: map[string]*domain.ChannelNotification{}, subscriptions: map[string]*domain.Subscription{}, revocations: map[string]*domain.StoreRevocation{},
@@ -106,12 +103,20 @@ func (f *Store) CreateProduct(_ context.Context, v *domain.Product) error {
 func cloneProduct(v *domain.Product) *domain.Product {
 	c := clone(v)
 	c.Grants = slices.Clone(v.Grants)
-	if v.PurchaseRequires != nil {
-		c.PurchaseRequires = clone(v.PurchaseRequires)
-	}
+	c.PurchaseRequires = cloneConditions(v.PurchaseRequires)
 	if v.Trial != nil {
 		c.Trial = clone(v.Trial)
-		c.Trial.Rules = slices.Clone(v.Trial.Rules)
+		c.Trial.Conditions = cloneConditions(v.Trial.Conditions)
+	}
+	return c
+}
+
+// cloneConditions 深拷贝条件：存进假仓库的值不能和调用方共用切片和指针。
+func cloneConditions(v domain.Conditions) domain.Conditions {
+	c := v
+	c.Platforms, c.OS, c.Rules = slices.Clone(v.Platforms), slices.Clone(v.OS), slices.Clone(v.Rules)
+	if v.MinTier != nil {
+		c.MinTier = clone(v.MinTier)
 	}
 	return c
 }
@@ -170,6 +175,21 @@ func (f *Store) ProductsByIDs(_ context.Context, ids []string) ([]*domain.Produc
 	return out, nil
 }
 
+func (f *Store) ProductsByStatus(_ context.Context, statuses []domain.ProductStatus) ([]*domain.Product, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []*domain.Product
+	for _, v := range f.products {
+		if slices.Contains(statuses, v.Status) {
+			out = append(out, cloneProduct(v))
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.Product) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
+	return out, nil
+}
+
 func (f *Store) ListProducts(_ context.Context, flt domain.ProductFilter, s page.Sort, p page.Request) (page.Result[*domain.Product], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -210,9 +230,7 @@ func cloneListing(v *domain.Listing) *domain.Listing {
 	c := clone(v)
 	c.ExternalRef = maps.Clone(v.ExternalRef)
 	c.Prices = slices.Clone(v.Prices)
-	c.Audience.Platforms = slices.Clone(v.Audience.Platforms)
-	c.Audience.OS = slices.Clone(v.Audience.OS)
-	c.Audience.Regions = slices.Clone(v.Audience.Regions)
+	c.Audience = cloneConditions(v.Audience)
 	return c
 }
 
@@ -301,76 +319,7 @@ func (f *Store) ActiveListings(context.Context) ([]*domain.Listing, error) {
 	return f.sortedListings(func(l *domain.Listing) bool { return l.Status == domain.ListingActive }), nil
 }
 
-func (f *Store) GrantKeys(context.Context) (domain.GrantKeys, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var keys domain.GrantKeys
-	for _, p := range f.products {
-		for _, g := range p.Grants {
-			switch g.Type {
-			case domain.GrantQuota:
-				keys.QuotaKeys = append(keys.QuotaKeys, g.Key)
-			case domain.GrantTier:
-				keys.TierGroups = append(keys.TierGroups, g.Group)
-			}
-		}
-	}
-	slices.Sort(keys.QuotaKeys)
-	slices.Sort(keys.TierGroups)
-	keys.QuotaKeys, keys.TierGroups = slices.Compact(keys.QuotaKeys), slices.Compact(keys.TierGroups)
-	return keys, nil
-}
-
 // ---- MeterRepository ----
-
-func (f *Store) CreateMeter(_ context.Context, v *domain.Meter) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := f.meters[v.Code]; ok {
-		return domain.ErrMeterCodeTaken
-	}
-	now := f.now()
-	v.Version = 1
-	v.CreatedAt, v.UpdatedAt = now, now
-	f.meters[v.Code] = clone(v)
-	return nil
-}
-
-func (f *Store) UpdateMeter(_ context.Context, v *domain.Meter) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	cur, ok := f.meters[v.Code]
-	if !ok {
-		return domain.ErrMeterNotFound
-	}
-	if cur.Version != v.Version {
-		return domain.ErrMeterConflict
-	}
-	cur.Name, cur.Unit, cur.UpdatedAt = v.Name, v.Unit, f.now()
-	cur.Version++
-	*v = *clone(cur)
-	return nil
-}
-
-func (f *Store) GetMeter(_ context.Context, code string) (*domain.Meter, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	v, ok := f.meters[code]
-	if !ok {
-		return nil, domain.ErrMeterNotFound
-	}
-	return clone(v), nil
-}
-
-func (f *Store) ListMeters(context.Context) ([]*domain.Meter, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.Meter{}
-	for _, code := range slices.Sorted(maps.Keys(f.meters)) {
-		out = append(out, clone(f.meters[code]))
-	}
-	return out, nil
-}
 
 func cloneRate(v *domain.Rate) *domain.Rate {
 	c := clone(v)
@@ -520,52 +469,6 @@ func (f *Store) AddRefunded(_ context.Context, id string, cents int64) error {
 		return fmt.Errorf("fake: refunded %d + %d exceeds amount %d", o.RefundedCents, cents, o.AmountCents)
 	}
 	o.RefundedCents += cents
-	return nil
-}
-
-func (f *Store) CreateUpgrades(_ context.Context, v []domain.OrderUpgrade) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i := range v {
-		v[i].CreatedAt = f.now()
-		f.upgrades = append(f.upgrades, v[i])
-	}
-	return nil
-}
-
-func (f *Store) upgradesWhere(keep func(domain.OrderUpgrade) bool, by func(domain.OrderUpgrade) string) []domain.OrderUpgrade {
-	out := []domain.OrderUpgrade{}
-	for _, u := range f.upgrades {
-		if keep(u) {
-			out = append(out, u)
-		}
-	}
-	slices.SortFunc(out, func(a, b domain.OrderUpgrade) int { return strings.Compare(by(a), by(b)) })
-	return out
-}
-
-func (f *Store) Upgrades(_ context.Context, orderID string) ([]domain.OrderUpgrade, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.upgradesWhere(func(u domain.OrderUpgrade) bool { return u.OrderID == orderID },
-		func(u domain.OrderUpgrade) string { return u.CardID }), nil
-}
-
-func (f *Store) Dependents(_ context.Context, upgradedID, cardID string) ([]domain.OrderUpgrade, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.upgradesWhere(func(u domain.OrderUpgrade) bool { return u.UpgradedID == upgradedID && u.CardID == cardID },
-		func(u domain.OrderUpgrade) string { return u.OrderID }), nil
-}
-
-func (f *Store) MoveUpgrades(_ context.Context, cardID string, start, end time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i := range f.upgrades {
-		if f.upgrades[i].CardID == cardID {
-			f.upgrades[i].WindowStart, f.upgrades[i].WindowEnd = start, end
-		}
-	}
 	return nil
 }
 
@@ -1411,8 +1314,6 @@ type Checkout struct {
 	paid     map[string]domain.PaymentResult
 	created  map[string]bool
 	Closed   []string
-	// FixedAmount 时渠道不能按任意金额收款，没有补差价升级。
-	FixedAmount bool
 	// RefundState 是发起退款时渠道给出的状态，为空时直接成功。RefundErr 不为空时发起退款的结果未知（返回错误）。
 	RefundState domain.ChannelRefundState
 	RefundErr   error
@@ -1426,14 +1327,6 @@ func (c *Checkout) now() time.Time {
 		return c.Now()
 	}
 	return time.Now()
-}
-
-// MinAmountCents：替身渠道能按任意金额收款，最少 1 分；FixedAmount 时不能（模拟金额受限的渠道，没有补差价升级）。
-func (c *Checkout) MinAmountCents(string) int64 {
-	if c.FixedAmount {
-		return 0
-	}
-	return 1
 }
 
 // CreateRefund 按退款单号去重：同一个单号再发起返回已有的结果，只退一次。

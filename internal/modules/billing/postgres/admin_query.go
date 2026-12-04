@@ -41,10 +41,6 @@ func (r *OrderRepository) ListOrders(ctx context.Context, f domain.OrderFilter, 
 	return platformpg.ListPage(ctx, r.handle.Resolve(ctx), "orders", orderColumns, w, s, p, scanOrder)
 }
 
-func (r *OrderRepository) DependentsByOrder(ctx context.Context, upgradedID string) ([]domain.OrderUpgrade, error) {
-	return r.upgrades(ctx, `WHERE upgraded_id = $1 ORDER BY card_id, order_id`, upgradedID)
-}
-
 func (r *RefundRepository) ListRefunds(ctx context.Context, f domain.RefundFilter, s page.Sort, p page.Request) (page.Result[*domain.Refund], error) {
 	var w platformpg.Where
 	eqNonEmpty(&w, "user_id", f.UserID)

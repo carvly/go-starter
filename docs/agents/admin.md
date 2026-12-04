@@ -18,7 +18,8 @@ cd web/admin
 pnpm install
 pnpm dev            # 开发服务器，/admin/v1 代理到 ADMIN_SERVER（默认 http://127.0.0.1:8081）
 pnpm gen:api        # 改了 api/admin.yaml 之后重新生成 src/api/schema.d.ts（meta.gen.ts 由仓库根目录的 make generate 生成）
-pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm check:unused
+pnpm format         # 格式化用 oxfmt（按 .oxfmtrc.json 跳过 components/ui、生成文件等），不用 prettier 等别的格式化工具
+pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm check:unused && pnpm ui:check
 pnpm build          # 输出到 dist/，重新编译 api 后由后台 server 托管；先跑 vite（顺带重新生成路由树）再做类型检查
 pnpm e2e            # 端到端测试，见下文“测试”
 ```
@@ -184,6 +185,8 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | 日期 | `DateField` | `yyyy-mm-dd` | `dateInput({ title, required })` |
 | 时长 | `PeriodField`（填数字、选天 / 周 / 个月 / 年；已存的组合写法如 `P1Y6M` 原样显示为文本框） | `P1M` 这样的 ISO 8601 时长，清空为空串 | `textInput`，格式由服务端校验；显示用 `src/lib/period.ts` 的 `formatPeriod` |
 | 多个短文本 | `TagsField`（`suggestions` 给常用值，回车加入自定义值，`normalize` 规范化） | 字符串数组，空表示不限；`<form.AppField mode="array">` | 标量数组 |
+| 从固定项里多选 | `ChecklistField`（`options` 带名称和说明，不能输入列表外的值；`empty` 是没有可选项时的提示；已选但不在列表里的值仍列出，可以取消；名称短、没有说明时加 `inline` 排成一行） | 字符串数组，空表示不限；`<form.AppField mode="array">` | 标量数组 |
+| 选服务端的对象（如商品） | `PickerField`（`useSource` 是一个 hook：按搜索框的关键字返回结果，把已选的 ID 换成名称；同一字段一直传同一个，如 billing 的 `usePublishedProductSource`；`multiple` 时多选） | 单选是字符串（ID），多选是字符串数组 | `textInput` / 标量数组 |
 | 时间点 | `DateTimeField`（浏览器时区选日期和时分） | RFC 3339 | `dateTimeInput({ title, required })` |
 
 这些 zod 规则在 `src/lib/field-schemas.ts`（`required: true` 时输出类型不含 `undefined`）：输入框里的内容原样存成字符串，
@@ -251,6 +254,19 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
   这种授予的）。暂时不能用的选项标出原因（"（未开通）"）而不是直接隐藏，让管理员知道它存在。
 - 能从别处推出来的不让管理员填：由渠道决定的价格来源、币种、需要的渠道标识，选了渠道就带出来，
   只读显示并配 ⓘ；只有一个可选值时自动选上。
+- 不让管理员填只有开发知道的编码：值来自代码登记的（billing 的功能、额度、档位、计量项、条件、端、系统，支付渠道）由接口
+  返回名称和说明，表单里选（`ChecklistField`、`SelectField`），详情里显示名称。没有可选项时指向能看到全部可选项的页面
+  （billing 是「系统 › 业务能力」），不要每处都写“请联系开发”；需要开发改代码的事由那一页的“复制给开发的说明”转达，
+  运营不用懂文件和代码。可选值以后端为准，
+  前端不写死一份清单，后端保存时也校验。
+- 不让管理员填 ID：引用别的对象（商品等）用 `PickerField` 搜索选择，列表和详情里把 ID 显示成名称并链接过去。选项接口
+  只返回选择需要的字段，权限跟随使用它的操作（通常登录即可读取，如 `/billing/product-options`），不要求对象列表页的权限，
+  否则没有列表权限的员工只能去要 ID。
+- 从详情页发起的新建带上当前对象：商品详情里新建优惠、生成兑换码时商品已选好；详情页列出引用它的配置（商品的优惠、
+  兑换码批次、订单），列表按它筛选时显示名称和"看全部"，让管理员顺着关系走，而不是在几个页面之间对 ID。预填的值写进
+  `useAppForm` 的 `defaultValues`，不能只在 `form.reset` 里给（见下面 `reset` 那条）。
+- 不用"填 0 表示不限"这类约定：不限是一个显式的选择（按钮或开关），选了限制才出现数字框。
+- 表单的每个字段都写 ⓘ：是什么、填了对用户有什么影响、空着表示什么。
 - 输入方式贴近管理员的说法：时长用"数字 + 单位"（`PeriodField`），多个短值用标签（`TagsField`，
   带常用值），金额按元（`MoneyField`），时间用 `DateTimeField`，空值说明含义（placeholder 写
   "不限"）。

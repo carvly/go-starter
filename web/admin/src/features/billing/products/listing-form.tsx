@@ -11,7 +11,8 @@ import { enumOptions } from "@/lib/enum-options";
 import { centsToYuan } from "@/lib/money";
 
 import { billingChannelsQuery, billingProductQuery, type Channel, type Listing, useSaveListing } from "../queries";
-import { listingTips, osOptions, platformOptions, regionOptions } from "./help";
+import { ConditionsField, conditionsValue } from "../shared/conditions";
+import { listingTips } from "./help";
 
 const schema = billingListingUpdateRequestMeta.form;
 const fields = billingListingUpdateRequestMeta.fields;
@@ -35,13 +36,7 @@ function defaults(listing?: Listing): FormValue {
     channel_app: listing?.channel_app ?? "",
     external_ref: listing?.external_ref ?? [],
     price_source: listing?.price_source ?? "merchant",
-    audience: {
-      platforms: listing?.audience.platforms ?? [],
-      os: listing?.audience.os ?? [],
-      min_version: listing?.audience.min_version ?? "",
-      max_version: listing?.audience.max_version ?? "",
-      regions: listing?.audience.regions ?? [],
-    },
+    audience: conditionsValue(listing?.audience),
     starts_at: listing?.starts_at ?? "",
     ends_at: listing?.ends_at ?? "",
     sort: listing === undefined ? "0" : String(listing.sort),
@@ -201,31 +196,9 @@ export function ListingFormDialog({ productId, productKind, listing }: { product
         </form.AppField>
         <form.AppField name="sort">{(f) => <f.NumberField label="显示顺序" tip={listingTips.sort} />}</form.AppField>
       </div>
-      <div className="space-y-4 rounded-lg border p-4">
-        <span className="flex items-center gap-1.5 text-sm font-medium">
-          给哪些用户看
-          <InfoTip label="可见范围的说明">{listingTips.audience}</InfoTip>
-        </span>
-        <form.AppField name="audience.platforms" mode="array">
-          {(f) => <f.TagsField label="端" tip={listingTips.platforms} suggestions={platformOptions} />}
-        </form.AppField>
-        <form.AppField name="audience.regions" mode="array">
-          {(f) => (
-            <f.TagsField label="地区" tip={listingTips.regions} suggestions={regionOptions} normalize={(v) => v.trim().toUpperCase()} />
-          )}
-        </form.AppField>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <form.AppField name="audience.min_version">
-            {(f) => <f.TextField label="最低版本" tip={listingTips.versions} placeholder="不限，如 2.0.0" />}
-          </form.AppField>
-          <form.AppField name="audience.max_version">
-            {(f) => <f.TextField label="最高版本" tip={listingTips.versions} placeholder="不限" />}
-          </form.AppField>
-        </div>
-        <form.AppField name="audience.os" mode="array">
-          {(f) => <f.TagsField label="小程序所在系统" tip={listingTips.os} suggestions={osOptions} />}
-        </form.AppField>
-      </div>
+      <form.AppField name="audience">
+        {() => <ConditionsField label="给哪些用户看" tip={listingTips.audience} parts={["client"]} />}
+      </form.AppField>
     </FormDialog>
   );
 }

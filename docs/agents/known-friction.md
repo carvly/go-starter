@@ -32,3 +32,12 @@
   会被当作块标量之外，其中以 `#` 开头的行又会被当成注释，生成器插入位置和删除模块的范围随之错位。两份 spec 目前没有这种
   写法。影响：将来有人写 `|2` 时，生成器或删除模块的结果错位，到 diff 里才发现。建议的反哺去向：`specmap` 解析块标量头部
   的缩进指示符，`tools/internal/specmap/specmap_test.go` 补用例；或在 `http.md` 写明 spec 里不用显式缩进指示符。
+- **colima 下 `make test-integration` 起不来 ryuk**（2026-12-04，信号：环境问题导致检查跑不起来）。`scripts/test-integration.sh`
+  把 colima 的 docker context 地址（`~/.colima/default/docker.sock`）设成 `DOCKER_HOST`，testcontainers 再把这个宿主机路径
+  挂进 ryuk 容器，colima 虚拟机里没有这个路径，所有用 `pgtest` 的包都报 `mkdir ... docker.sock: operation not supported`。
+  手动设置环境变量 TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE（值为 /var/run/docker.sock）就能跑。影响：在 colima 上跑集成测试的人或 AI 会以为
+  改动把测试弄坏了。建议的反哺去向：脚本识别 colima 的 context 时自动设置这个变量，`database.md` 的容器引擎说明补一句。
+- **colima 下 `TestGateway` 读不到挂载的配置**（2026-12-04，信号：环境问题导致检查失败）。`deploy/baremetal/gatewaytest`
+  把宿主机临时目录 bind mount 进 openresty 容器，colima 默认只共享 home 目录，`/var/folders/...` 下的文件在容器里看不到，
+  报 `cp: can't stat '/gw/http.conf'`。影响：colima 上 `make test-integration` 必然有这一个失败，容易和真正的回归混在一起。
+  建议的反哺去向：测试把配置放进 home 下的临时目录或改用 `Files` 拷贝进容器，而不是 bind mount。

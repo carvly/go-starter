@@ -46,6 +46,7 @@ func newPGSubscriptionEnv(t *testing.T) *pgSubscriptionEnv {
 	d.Channels = domain.NewChannels([]domain.Channel{&pgStore{}}, []string{"apple"})
 	d.Config = e.svcConfig(t)
 	e.svc = domain.NewService(d)
+	domaintest.Define(e.svc)
 	p := proCard()
 	p.Code, p.Kind = "plan_pro_subscription", domain.ProductSubscription
 	p.Status = domain.ProductActive

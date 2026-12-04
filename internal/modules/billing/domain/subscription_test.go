@@ -551,8 +551,8 @@ func TestSubscription_CatalogIncludesCurrentSubscription(t *testing.T) {
 		t.Fatalf("商品应带当前订阅摘要：%+v", item.Subscription)
 	}
 	for _, listing := range item.Listings {
-		if item.Upgrades[listing.ID] != nil || item.Promotions[listing.ID] != nil {
-			t.Fatal("Apple 选项不应返回月卡升级价或优惠价")
+		if item.Promotions[listing.ID] != nil {
+			t.Fatal("Apple 选项不应返回优惠价")
 		}
 	}
 }

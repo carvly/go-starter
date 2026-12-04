@@ -32,8 +32,7 @@ type CreateOrderInput struct {
 }
 
 // CreateOrder 下单：校验上架项对这个客户端可见、渠道已启用、购买资格和支付场景，按上架项价格和优惠算金额（只来自服务端），
-// 建 pending 订单（用了优惠时在同一个事务里预占），再在事务外向渠道预下单。这个币种有升级报价（Offer.Upgrade）时是升级订单：金额是差价，依赖的卡快照进
-// order_upgrades，入账时按快照发放。按 (用户, Idempotency-Key) 幂等：参数（含解析后的支付场景）相同时返回已建的
+// 建 pending 订单（用了优惠时在同一个事务里预占），再在事务外向渠道预下单。按 (用户, Idempotency-Key) 幂等：参数（含解析后的支付场景）相同时返回已建的
 // 订单，不同返回 ErrIdempotencyKeyReused；预下单失败时订单保持 pending，用同一个 Key 重试即可。
 func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrderInput) (*Order, error) {
 	if in.Quantity == 0 {
@@ -87,19 +86,9 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 		return nil, ErrQuantityInvalid
 	}
 	kind, amount := OrderKindPurchase, listAmount
-	upgrade := offer.Upgrade[price.Currency]
-	if upgrade != nil {
-		if in.Quantity != 1 {
-			return nil, ErrQuantityInvalid
-		}
-		kind, amount = OrderKindUpgrade, upgrade.AmountCents
-	}
 	code := normalizePromotionCode(in.PromotionCode)
 	promo := offer.Promotion[price.Currency]
-	switch {
-	case code != "" && upgrade != nil:
-		return nil, ErrPromotionInvalid
-	case code != "":
+	if code != "" {
 		if promo, err = s.codePromotion(ctx, userID, code, product, price, in.Client, held, now); err != nil {
 			return nil, err
 		}
@@ -129,21 +118,13 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 		if err := s.orders.Create(ctx, o); err != nil {
 			return err
 		}
-		if promo != nil {
-			return s.promotions.ReservePromotion(ctx, &Redemption{
-				OrderID: o.ID, PromotionID: promo.Promotion.ID, UserID: userID, OncePerUser: promo.Promotion.OncePerUser,
-				Bonus: promo.Promotion.Bonus, Status: RedemptionReserved,
-			}, promo.Promotion.TotalLimit)
-		}
-		if upgrade == nil {
+		if promo == nil {
 			return nil
 		}
-		rows := make([]OrderUpgrade, len(upgrade.Units))
-		for i, u := range upgrade.Units {
-			u.OrderID = o.ID
-			rows[i] = u
-		}
-		return s.orders.CreateUpgrades(ctx, rows)
+		return s.promotions.ReservePromotion(ctx, &Redemption{
+			OrderID: o.ID, PromotionID: promo.Promotion.ID, UserID: userID, OncePerUser: promo.Promotion.OncePerUser,
+			Status: RedemptionReserved,
+		}, promo.Promotion.TotalLimit)
 	})
 	if err != nil {
 		if errors.Is(err, ErrIdempotencyKeyTaken) {
@@ -281,8 +262,7 @@ func (s *Service) ConfirmPayment(ctx context.Context, channel, orderID string, r
 // deliver 给刚入账的订单发放权益。下单之后、付款之前情况可能已经变了，入账前重新校验：不满足时钱已经收了，不能拒绝入账，
 // 改为不发放、记一条待处理并由系统发起全额退款。
 //   - 档位商品：当前有效档位已经比它高（如先下了一笔 Pro 不付，买了 Max 再回来付 Pro），发了也会被盖住；
-//   - 买断商品：已经拥有（两笔订单都付了）；
-//   - 升级订单：快照里依赖的卡已经被收回或改变，或当前档位已经不低于升级目标（upgradeBlocked）。
+//   - 买断商品：已经拥有（两笔订单都付了）。
 //
 // 校验和发放都在用户锁里：同一用户的两笔订单并发入账时，后一笔要看到前一笔发放的结果再校验，否则两笔都会通过。
 func (s *Service) deliver(ctx context.Context, o *Order) error {
@@ -293,15 +273,8 @@ func (s *Service) deliver(ctx context.Context, o *Order) error {
 	if err != nil {
 		return err
 	}
-	var rows []OrderUpgrade
 	kind, reason := IssueIneligiblePayment, ""
 	switch {
-	case o.Kind == OrderKindUpgrade:
-		if rows, err = s.orders.Upgrades(ctx, o.ID); err != nil {
-			return err
-		}
-		kind = IssueUpgradeInvalid
-		reason, err = s.upgradeBlocked(ctx, o, p, rows, s.now())
 	case p.Kind.timed():
 		group, level, _ := p.Tier()
 		var cur int
@@ -330,9 +303,6 @@ func (s *Service) deliver(ctx context.Context, o *Order) error {
 			}
 		}
 		return s.startSystemRefund(ctx, o, o.AmountCents, "undeliverable", "订单已不满足购买资格，全额退款")
-	}
-	if o.Kind == OrderKindUpgrade {
-		return s.fulfillUpgrade(ctx, o, p, rows)
 	}
 	if err := s.fulfill(ctx, o.source(), p); err != nil || o.PromotionID == "" {
 		return err

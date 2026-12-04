@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 	"uuid"
@@ -21,19 +22,23 @@ type env struct {
 	pub   *domaintest.Publisher
 	pay   *domaintest.Checkout
 	users domaintest.Users
-	svc   *domain.Service
-	clock time.Time
+	// channels、define 是重建 Service 用的渠道和登记的名字。
+	channels domain.Channels
+	define   func(*domain.Service)
+	svc      *domain.Service
+	clock    time.Time
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{
-		t:     t,
-		store: domaintest.NewStore(),
-		pub:   &domaintest.Publisher{},
-		pay:   &domaintest.Checkout{ChannelName: "wechatpay"},
-		users: domaintest.Users{Live: map[string]bool{}},
-		clock: time.Date(2026, 1, 15, 10, 0, 0, 0, shanghai),
+		t:      t,
+		store:  domaintest.NewStore(),
+		pub:    &domaintest.Publisher{},
+		pay:    &domaintest.Checkout{ChannelName: "wechatpay"},
+		users:  domaintest.Users{Live: map[string]bool{}},
+		clock:  time.Date(2026, 1, 15, 10, 0, 0, 0, shanghai),
+		define: domaintest.Define,
 	}
 	e.store.Now = e.now
 	e.withChannels(domain.NewChannels([]domain.Channel{e.pay, &domaintest.Checkout{ChannelName: "alipay"}}, []string{"wechatpay"}))
@@ -42,10 +47,22 @@ func newEnv(t *testing.T) *env {
 
 // withChannels 换一套渠道重建 Service，数据（store）不变。
 func (e *env) withChannels(channels domain.Channels) {
+	e.channels = channels
+	e.rebuild()
+}
+
+// withDefinitions 换一套登记的名字重建 Service（模拟开发后来停用了某个名字），数据不变。
+func (e *env) withDefinitions(define func(*domain.Service)) {
+	e.define = define
+	e.rebuild()
+}
+
+func (e *env) rebuild() {
 	d := e.store.Deps()
-	d.Users, d.Publisher, d.Channels = e.users, e.pub, channels
+	d.Users, d.Publisher, d.Channels = e.users, e.pub, e.channels
 	d.Config = domain.Config{Location: shanghai, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
 	e.svc = domain.NewService(d)
+	e.define(e.svc)
 }
 
 func (e *env) now() time.Time { return e.clock }
@@ -64,16 +81,6 @@ func (e *env) product(p domain.Product) *domain.Product {
 		e.t.Fatalf("CreateProduct(%s): %v", p.Code, err)
 	}
 	return &p
-}
-
-// grantKeys 建一个草稿商品，让计量项能引用额度 credits 和档位组 plan（计量项只能引用商品声明过的额度和档位组）。
-func (e *env) grantKeys() {
-	e.t.Helper()
-	p := proMonthCard()
-	p.Code, p.Status = "meter_keys", domain.ProductDraft
-	if err := e.svc.CreateProduct(e.t.Context(), &p); err != nil {
-		e.t.Fatalf("CreateProduct(meter_keys): %v", err)
-	}
 }
 
 // listing 把商品以 amount 分上架到微信支付。
@@ -182,7 +189,7 @@ func addon2000() domain.Product {
 	return domain.Product{
 		Code: "addon_credits_2000", Kind: domain.ProductConsumable, Title: "加油包 2000",
 		Grants:           []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 2000, ValidFor: "P30D"}},
-		PurchaseRequires: &domain.Requirement{Group: "plan", MinTierLevel: 1},
+		PurchaseRequires: domain.Conditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 1}},
 	}
 }
 
@@ -209,4 +216,24 @@ func firstPage(t *testing.T) page.Request {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// offerFor 是用户在网页端看到的这个上架项所在的商品列表项。
+func (e *env) offerFor(user string, l *domain.Listing) domain.CatalogItem {
+	e.t.Helper()
+	cat, err := e.svc.Catalog(e.t.Context(), user, webClient)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	items := cat.Addons
+	for _, g := range cat.Groups {
+		items = append(items, g.Tiers...)
+	}
+	for _, it := range items {
+		if slices.ContainsFunc(it.Listings, func(x *domain.Listing) bool { return x.ID == l.ID }) {
+			return it
+		}
+	}
+	e.t.Fatalf("商品列表里没有上架项 %s", l.ID)
+	return domain.CatalogItem{}
 }

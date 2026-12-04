@@ -34,8 +34,8 @@ type Service struct {
 	metrics       SubscriptionMetrics
 	cfg           Config
 	now           func() time.Time
-	// rules 是业务登记的资格规则，启动时登记完，之后只读。
-	rules map[string]EligibilityRule
+	// defs 是业务登记的功能、额度、档位组、计量项和资格规则，启动时登记完，之后只读。
+	defs definitions
 }
 
 func NewService(d Deps) *Service {
@@ -61,7 +61,7 @@ func NewService(d Deps) *Service {
 		logger:        d.Logger,
 		metrics:       d.Metrics,
 		cfg:           d.Config,
-		rules:         map[string]EligibilityRule{},
+		defs:          newDefinitions(),
 	}
 	now := d.Now
 	if now == nil {

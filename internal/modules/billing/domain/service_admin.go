@@ -54,8 +54,6 @@ type OrderDetail struct {
 	Allowances    []*Allowance
 	Buckets       []*Bucket
 	Refunds       []*Refund
-	Upgrades      []OrderUpgrade
-	Dependents    []OrderUpgrade
 	Issues        []*Issue
 	Notifications []*ChannelNotification
 	ReclaimLogs   []*ReclaimLog
@@ -108,12 +106,6 @@ func (s *Service) OrderDetail(ctx context.Context, id string) (*OrderDetail, err
 		d.Buckets = append(d.Buckets, periodic...)
 	}
 	if d.Refunds, err = s.refunds.RefundsByOrder(ctx, id); err != nil {
-		return nil, err
-	}
-	if d.Upgrades, err = s.orders.Upgrades(ctx, id); err != nil {
-		return nil, err
-	}
-	if d.Dependents, err = s.orders.DependentsByOrder(ctx, id); err != nil {
 		return nil, err
 	}
 	if d.Issues, err = s.issues.IssuesByOrder(ctx, id); err != nil {

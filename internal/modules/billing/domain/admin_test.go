@@ -87,7 +87,7 @@ func TestAdmin_PartialRefundsHaveSeparateReclaimLogs(t *testing.T) {
 	e := newEnv(t)
 	p := addon2000()
 	p.Code, p.Grants[0].OnRefund = "addon_prorated_logs", domain.RefundProrate
-	p.PurchaseRequires = nil
+	p.PurchaseRequires = domain.Conditions{}
 	o := e.buy(newUser(), e.listing(e.product(p), 2000), 1)
 	e.refund(o, 500, 0)
 	e.refund(o, 1500, 500)

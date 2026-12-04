@@ -59,8 +59,7 @@ func (h *Handler) GetBillingOrder(c *echo.Context, id oapi.ID) error {
 	resp := oapi.BillingOrderDetail{
 		Order: toOrder(d.Order), Segments: make([]oapi.BillingSegment, 0, len(d.Segments)),
 		Allowances: make([]oapi.BillingAllowance, 0, len(d.Allowances)), Buckets: make([]oapi.BillingBucket, 0, len(d.Buckets)),
-		Refunds: make([]oapi.BillingRefund, 0, len(d.Refunds)), Upgrades: make([]oapi.BillingOrderUpgrade, 0, len(d.Upgrades)),
-		Dependents: make([]oapi.BillingOrderUpgrade, 0, len(d.Dependents)), Issues: make([]oapi.BillingIssue, 0, len(d.Issues)),
+		Refunds: make([]oapi.BillingRefund, 0, len(d.Refunds)), Issues: make([]oapi.BillingIssue, 0, len(d.Issues)),
 		Notifications: make([]oapi.BillingNotification, 0, len(d.Notifications)), ReclaimLogs: make([]oapi.BillingReclaimLog, 0, len(d.ReclaimLogs)),
 	}
 	for _, v := range d.Segments {
@@ -74,12 +73,6 @@ func (h *Handler) GetBillingOrder(c *echo.Context, id oapi.ID) error {
 	}
 	for _, v := range d.Refunds {
 		resp.Refunds = append(resp.Refunds, toRefund(v))
-	}
-	for _, v := range d.Upgrades {
-		resp.Upgrades = append(resp.Upgrades, toUpgrade(v))
-	}
-	for _, v := range d.Dependents {
-		resp.Dependents = append(resp.Dependents, toUpgrade(v))
 	}
 	for _, v := range d.Issues {
 		resp.Issues = append(resp.Issues, toIssue(v))

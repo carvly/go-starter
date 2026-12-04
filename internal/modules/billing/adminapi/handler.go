@@ -3,7 +3,7 @@ package adminapi
 
 import (
 	"net/http"
-	"slices"
+	"strings"
 
 	"github.com/labstack/echo/v5"
 
@@ -93,12 +93,10 @@ func (h *Handler) GetBillingProduct(c *echo.Context, id oapi.ID) error {
 	for _, g := range v.Grants {
 		resp.Grants = append(resp.Grants, toGrant(g))
 	}
-	if v.PurchaseRequires != nil {
-		resp.PurchaseRequires = &oapi.BillingRequirement{Group: v.PurchaseRequires.Group, MinTierLevel: v.PurchaseRequires.MinTierLevel}
-	}
+	requires := toConditions(v.PurchaseRequires)
+	resp.PurchaseRequires = &requires
 	if v.Trial != nil {
-		rules := slices.Clone(v.Trial.Rules)
-		resp.Trial = &oapi.BillingTrial{Duration: v.Trial.Duration, Rules: &rules}
+		resp.Trial = &oapi.BillingTrial{Duration: v.Trial.Duration, Conditions: toConditions(v.Trial.Conditions)}
 	}
 	for _, l := range listings {
 		resp.Listings = append(resp.Listings, toListing(l))
@@ -177,4 +175,83 @@ func (h *Handler) ListBillingChannels(c *echo.Context) error {
 		resp.Items = append(resp.Items, ch)
 	}
 	return c.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) GetBillingDefinitions(c *echo.Context) error {
+	d := h.service.Definitions()
+	resp := oapi.BillingDefinitions{
+		Features: toDefinitions(d.Features), Quotas: toDefinitions(d.Quotas), EligibilityRules: toDefinitions(d.EligibilityRules),
+		Platforms: toDefinitions(d.Platforms), Os: toDefinitions(d.OS),
+		TierGroups: make([]oapi.BillingTierGroupDefinition, 0, len(d.TierGroups)),
+		Meters:     make([]oapi.BillingMeterDefinition, 0, len(d.Meters)),
+	}
+	for _, g := range d.TierGroups {
+		levels := make([]oapi.BillingTierLevelDefinition, 0, len(g.Levels))
+		for _, l := range g.Levels {
+			levels = append(levels, oapi.BillingTierLevelDefinition{Level: l.Level, Title: l.Title})
+		}
+		resp.TierGroups = append(resp.TierGroups, oapi.BillingTierGroupDefinition{Name: g.Name, Title: g.Title, Description: g.Description, Levels: levels})
+	}
+	for _, m := range d.Meters {
+		resp.Meters = append(resp.Meters, oapi.BillingMeterDefinition{
+			Name: m.Name, Title: m.Title, Description: m.Description, Unit: m.Unit, Quota: m.Quota, TierGroup: nonEmpty(m.TierGroup),
+		})
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+func (h *Handler) GetBillingCapabilities(c *echo.Context) error {
+	v, err := h.service.Capabilities(c.Request().Context())
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, oapi.BillingCapabilities{
+		Features: toCapabilityRefs(v.Features), Quotas: toCapabilityRefs(v.Quotas),
+		TierGroups: toCapabilityRefs(v.TierGroups), EligibilityRules: toCapabilityRefs(v.EligibilityRules),
+	})
+}
+
+func toCapabilityRefs(m map[string][]domain.CapabilityRef) oapi.BillingCapabilityRefs {
+	out := make(oapi.BillingCapabilityRefs, len(m))
+	for name, refs := range m {
+		items := make([]oapi.BillingCapabilityRef, 0, len(refs))
+		for _, r := range refs {
+			items = append(items, oapi.BillingCapabilityRef{
+				Kind: oapi.BillingCapabilityRefKind(r.Kind), Id: r.ID, Title: r.Title, Status: r.Status,
+				Relation: oapi.BillingCapabilityRefRelation(r.Relation), Level: r.Level,
+			})
+		}
+		out[name] = items
+	}
+	return out
+}
+
+func (h *Handler) ListBillingProductOptions(c *echo.Context, params oapi.ListBillingProductOptionsParams) error {
+	var ids []string
+	if v := strings.TrimSpace(value(params.Ids)); v != "" {
+		ids = strings.Split(v, ",")
+	}
+	var statuses []domain.ProductStatus
+	for _, v := range value(params.Status) {
+		statuses = append(statuses, domain.ProductStatus(v))
+	}
+	items, err := h.service.ProductOptions(c.Request().Context(), strings.TrimSpace(value(params.Q)), ids, statuses)
+	if err != nil {
+		return err
+	}
+	resp := oapi.BillingProductOptionList{Items: make([]oapi.BillingProductOption, 0, len(items))}
+	for _, p := range items {
+		resp.Items = append(resp.Items, oapi.BillingProductOption{
+			Id: p.ID, Code: p.Code, Title: p.Title, Kind: oapi.BillingProductKind(p.Kind), Status: oapi.BillingProductStatus(p.Status),
+		})
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+func toDefinitions(ds []domain.Definition) []oapi.BillingDefinition {
+	out := make([]oapi.BillingDefinition, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, oapi.BillingDefinition{Name: d.Name, Title: d.Title, Description: d.Description})
+	}
+	return out
 }

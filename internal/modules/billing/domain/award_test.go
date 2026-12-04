@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/modules/billing/events"
 )
@@ -99,15 +100,11 @@ func TestAward_MovesForwardWhenCardRefunded(t *testing.T) {
 func TestAward_OneTimeQuotaAndRevokedEvent(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	e.grantKeys()
-	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := e.svc.CreateRate(ctx, &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1}); err != nil {
 		t.Fatal(err)
 	}
 	addon := addon2000()
-	addon.PurchaseRequires = nil
+	addon.PurchaseRequires = domain.Conditions{}
 	user := newUser()
 	a := e.award(user, e.product(addon), 2)
 	if b := e.balance(user, "credits"); b.ByKind[domain.BucketAward] != 4000 || b.ByKind[domain.BucketAddon] != 0 {
@@ -153,31 +150,9 @@ func TestAward_Validation(t *testing.T) {
 	wantIs(t, func() error { _, err := e.svc.GrantAward(ctx, in); return err }(), domain.ErrQuantityInvalid)
 }
 
-// 授予的时长不参与升级补差价：只升付费的卡，授予的那段保持原档位，排在升级之后照常生效。
-func TestAward_NotUpgraded(t *testing.T) {
-	e, user, pro, maxCard, _ := upgradeEnv(t)
-	proProduct, err := e.svc.GetProduct(t.Context(), pro.ProductID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.award(user, proProduct, 1)
-	item := e.offerFor(user, maxCard)
-	if quote := item.Upgrades[maxCard.ID]["CNY"]; quote != 2710 {
-		t.Fatalf("只按付费的那张卡算差价：%d", quote)
-	}
-	e.buy(user, maxCard, 1)
-	e.at(date(2, 16))
-	if _, err := e.svc.RefreshDueEntitlements(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if lvl, until := e.tier(user, "plan"), e.planUntil(user); lvl != 2 || !until.Equal(date(3, 15)) {
-		t.Fatalf("付费卡结束后是授予的 Pro：%d %s", lvl, until)
-	}
-}
-
 func trialPro(rules ...string) domain.Product {
 	p := proMonthCard()
-	p.Trial = &domain.Trial{Duration: "P7D", Rules: rules}
+	p.Trial = &domain.Trial{Duration: "P7D", Conditions: domain.Conditions{Rules: rules}}
 	return p
 }
 
@@ -213,7 +188,7 @@ func TestTrial_EligibilityRules(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
 	newcomers := map[string]bool{}
-	e.svc.AddEligibilityRule("new_user", func(_ context.Context, q domain.EligibilityQuery) (bool, error) {
+	e.svc.AddEligibilityRule(domain.Definition{Name: "new_user", Title: "注册 7 天内的新用户"}, func(_ context.Context, q domain.EligibilityQuery) (bool, error) {
 		return newcomers[q.UserID], nil
 	})
 	bad := trialPro("unknown_rule")
@@ -231,7 +206,6 @@ func TestTrial_EligibilityRules(t *testing.T) {
 	}
 
 	maxCard := e.listing(e.product(maxMonthCard()), 9800)
-	e.pay.FixedAmount = true
 	e.buy(newbie, maxCard, 1)
 	_, err = e.svc.StartTrial(ctx, newbie, p.Code, webClient)
 	wantIs(t, err, domain.ErrTrialUnavailable)
@@ -253,5 +227,51 @@ func TestAward_StaffIdempotency(t *testing.T) {
 	in.Reason = "不同内容"
 	if _, err := e.svc.GrantAward(t.Context(), in); !errors.Is(err, domain.ErrIdempotencyKeyReused) {
 		t.Fatalf("同 Key 换内容 = %v", err)
+	}
+}
+
+// 业务模块请求的发放：按 grant_id 幂等，来源是业务发放、可以收回；事件不合法、商品是草稿或不存在、用户已注销、同一个
+// grant_id 内容变了时丢弃不重试（返回 nil），发不出去也不扣用户任何东西。
+func TestGrantRequested(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	p := e.product(topup100())
+	user := newUser()
+	e.users.Live[user] = true
+	ev := events.GrantRequested{GrantID: newUser(), UserID: user, ProductCode: p.Code, Reason: "签到 7 天"}
+	for range 2 {
+		if err := e.svc.HandleGrantRequested(ctx, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, _ := page.New(1, 20)
+	awards, err := e.svc.Awards(ctx, user, first)
+	if err != nil || len(awards.Items) != 1 || awards.Items[0].Source != domain.AwardBusiness || awards.Items[0].Reason != "签到 7 天" ||
+		e.balance(user, "credits").Total != 100 {
+		t.Fatalf("同一个 grant_id 只发一次：%+v %v", awards.Items, err)
+	}
+	if err := e.svc.RevokeAward(ctx, awards.Items[0].ID, newUser(), "误发"); err != nil {
+		t.Fatalf("业务发放可以在后台收回：%v", err)
+	}
+
+	draft := proMonthCard()
+	draft.Status = domain.ProductDraft
+	if err := e.svc.CreateProduct(ctx, &draft); err != nil {
+		t.Fatal(err)
+	}
+	gone := newUser()
+	for name, bad := range map[string]events.GrantRequested{
+		"grant_id 不是 UUID": {GrantID: "x", UserID: user, ProductCode: p.Code},
+		"商品不存在":            {GrantID: newUser(), UserID: user, ProductCode: "nope"},
+		"商品是草稿":            {GrantID: newUser(), UserID: user, ProductCode: draft.Code},
+		"用户不存在或已注销":        {GrantID: newUser(), UserID: gone, ProductCode: p.Code},
+		"同一个 grant_id 换内容": {GrantID: ev.GrantID, UserID: user, ProductCode: p.Code, Quantity: 2, Reason: "签到 7 天"},
+	} {
+		if err := e.svc.HandleGrantRequested(ctx, bad); err != nil {
+			t.Errorf("%s：丢弃，不交给队列重试：%v", name, err)
+		}
+	}
+	if awards, _ := e.svc.Awards(ctx, user, first); len(awards.Items) != 1 {
+		t.Fatalf("不合法的请求不发放：%+v", awards.Items)
 	}
 }

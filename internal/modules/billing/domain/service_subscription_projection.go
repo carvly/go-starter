@@ -162,7 +162,7 @@ func (s *Service) insertSubscriptionSegments(ctx context.Context, sub *Subscript
 		default:
 			continue
 		}
-		if err := s.insertSegment(ctx, sub.source(), product, "", typ, name, level, start, &end); err != nil {
+		if err := s.insertSegment(ctx, sub.source(), product, typ, name, level, start, &end); err != nil {
 			return err
 		}
 	}

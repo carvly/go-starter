@@ -136,7 +136,7 @@ func weChatPayProtocol(cfg WeChatPayConfig) (wechatpay.Config, error) {
 	return c, nil
 }
 
-// weChatPay 实现 Checkout、FlexibleAmount、Closer、Refunder、NotificationParser。没启用时 client 为 nil，只登记不调用。
+// weChatPay 实现 Checkout、Closer、Refunder、NotificationParser。没启用时 client 为 nil，只登记不调用。
 type weChatPay struct {
 	client  *wechatpay.Client
 	cfg     WeChatPayConfig
@@ -147,7 +147,6 @@ type weChatPay struct {
 
 var (
 	_ domain.Checkout           = (*weChatPay)(nil)
-	_ domain.FlexibleAmount     = (*weChatPay)(nil)
 	_ domain.Closer             = (*weChatPay)(nil)
 	_ domain.Refunder           = (*weChatPay)(nil)
 	_ domain.NotificationParser = (*weChatPay)(nil)
@@ -188,14 +187,6 @@ func truncateUTF8(s string, n int) string {
 
 // Currencies：微信支付（直连商户）只收人民币。
 func (*weChatPay) Currencies() []string { return []string{"CNY"} }
-
-// MinAmountCents：订单金额最少 1 分。
-func (*weChatPay) MinAmountCents(currency string) int64 {
-	if currency == "CNY" {
-		return 1
-	}
-	return 0
-}
 
 // ResolveScene 解析支付场景，返回场景和它在 WECHATPAY_APP_IDS 里的 appid（记在订单上）：没声明时按端选默认的。
 func (c *weChatPay) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {

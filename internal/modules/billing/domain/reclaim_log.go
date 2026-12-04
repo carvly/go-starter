@@ -26,7 +26,6 @@ type ReclaimItem struct {
 	ReplacementID     string     `json:"replacement_id,omitempty"`
 	Type              string     `json:"type,omitempty"`
 	Name              string     `json:"name,omitempty"`
-	CardID            string     `json:"card_id,omitempty"`
 	StartsAt          *time.Time `json:"starts_at,omitempty"`
 	PreviousEndsAt    *time.Time `json:"previous_ends_at,omitempty"`
 	EndsAt            *time.Time `json:"ends_at,omitempty"`
@@ -43,11 +42,11 @@ func (c *reclaimCollector) add(item ReclaimItem) {
 }
 
 func (c *reclaimCollector) segment(kind string, v *Segment, endsAt *time.Time) {
-	c.add(ReclaimItem{Kind: kind, ID: v.ID, Type: v.Type, Name: v.Name, CardID: v.CardID, StartsAt: &v.StartsAt, PreviousEndsAt: v.EndsAt, EndsAt: endsAt})
+	c.add(ReclaimItem{Kind: kind, ID: v.ID, Type: v.Type, Name: v.Name, StartsAt: &v.StartsAt, PreviousEndsAt: v.EndsAt, EndsAt: endsAt})
 }
 
 func (c *reclaimCollector) allowance(kind string, v *Allowance, endsAt time.Time) {
-	c.add(ReclaimItem{Kind: kind, ID: v.ID, Name: v.Key, CardID: v.CardID, StartsAt: &v.AnchorAt, PreviousEndsAt: &v.EndsAt, EndsAt: &endsAt})
+	c.add(ReclaimItem{Kind: kind, ID: v.ID, Name: v.Key, StartsAt: &v.AnchorAt, PreviousEndsAt: &v.EndsAt, EndsAt: &endsAt})
 }
 
 func (c *reclaimCollector) bucket(kind string, v *Bucket, remaining int64) {

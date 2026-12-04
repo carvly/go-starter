@@ -16,7 +16,7 @@ import (
 func (s *Service) CreateProduct(ctx context.Context, p *Product) error {
 	p.ID, p.Version = newID(), 1
 	p.normalize()
-	if err := s.validateProduct(p); err != nil {
+	if err := s.validateProduct(p, true); err != nil {
 		return err
 	}
 	return s.catalog.CreateProduct(ctx, p)
@@ -36,20 +36,29 @@ func (s *Service) UpdateProduct(ctx context.Context, p *Product) error {
 	if cur.Status != ProductDraft && (p.Code != cur.Code || p.Kind != cur.Kind || p.Period != cur.Period || !reflect.DeepEqual(p.Grants, cur.Grants)) {
 		return ErrProductImmutable
 	}
-	if err := s.validateProduct(p); err != nil {
+	if err := s.validateProduct(p, cur.Status == ProductDraft); err != nil {
 		return err
 	}
 	return s.catalog.UpdateProduct(ctx, p)
 }
 
-// validateProduct 检查商品的声明，以及免费试用引用的资格规则都已登记。
-func (s *Service) validateProduct(p *Product) error {
+// validateProduct 检查商品的声明，以及引用的名字都已登记。发布后权益不能改，不再检查（checkGrants 为 false）：
+// 开发后来停用了某个名字时，已发布的商品照样能改名称、状态。
+func (s *Service) validateProduct(p *Product, checkGrants bool) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
+	if checkGrants {
+		if err := s.requireGrants(p.Grants); err != nil {
+			return invalidProduct(err.Error())
+		}
+	}
+	if err := s.requireConditions(p.PurchaseRequires); err != nil {
+		return invalidProduct("购买资格：" + err.Error())
+	}
 	if p.Trial != nil {
-		if err := s.requireRules(p.Trial.Rules); err != nil {
-			return invalidProduct("免费试用的" + err.Error())
+		if err := s.requireConditions(p.Trial.Conditions); err != nil {
+			return invalidProduct("免费试用：" + err.Error())
 		}
 	}
 	return nil
@@ -57,6 +66,50 @@ func (s *Service) validateProduct(p *Product) error {
 
 func (s *Service) GetProduct(ctx context.Context, id string) (*Product, error) {
 	return s.catalog.GetProduct(ctx, id)
+}
+
+// ProductOptions 是表单里选商品用的商品（后台）：ids 非空时返回这些商品（不存在的不返回，非法 ID 返回
+// ErrProductIDsInvalid），否则按 keyword 搜索最新的 20 个。statuses 为空不限状态。
+func (s *Service) ProductOptions(ctx context.Context, keyword string, ids []string, statuses []ProductStatus) ([]*Product, error) {
+	if len(ids) > 0 {
+		if len(ids) > 100 {
+			return nil, ErrProductIDsInvalid
+		}
+		for i, id := range ids {
+			v, ok := normalizeUUID(id)
+			if !ok {
+				return nil, ErrProductIDsInvalid
+			}
+			ids[i] = v
+		}
+		items, err := s.catalog.ProductsByIDs(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		return slices.DeleteFunc(items, func(p *Product) bool { return len(statuses) > 0 && !slices.Contains(statuses, p.Status) }), nil
+	}
+	p, err := page.New(1, 20)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.catalog.ListProducts(ctx, ProductFilter{Keyword: keyword, Status: statuses}, page.Sort{Field: "created_at", Desc: true}, p)
+	if err != nil {
+		return nil, err
+	}
+	return r.Items, nil
+}
+
+// normalizeProductFilter 规范化列表筛选里的商品 ID，空表示不筛选。
+func normalizeProductFilter(id *string) error {
+	if *id == "" {
+		return nil
+	}
+	v, ok := normalizeUUID(*id)
+	if !ok {
+		return ErrProductIDsInvalid
+	}
+	*id = v
+	return nil
 }
 
 func (s *Service) ListProducts(ctx context.Context, f ProductFilter, sort page.Sort, p page.Request) (page.Result[*Product], error) {
@@ -125,6 +178,9 @@ func (s *Service) UpdateListing(ctx context.Context, l *Listing) error {
 
 // prepareListing 规范化上架项并校验：渠道已实现且能卖这类商品、定价方式、价格和可见范围。
 func (s *Service) prepareListing(l *Listing, p *Product) error {
+	if err := s.requireConditions(l.Audience); err != nil {
+		return invalidListing("可见范围：" + err.Error())
+	}
 	l.normalize()
 	ch, ok := s.channels.get(l.Channel)
 	if !ok {
@@ -168,64 +224,43 @@ func (s *Service) ListingsByProduct(ctx context.Context, productID string) ([]*L
 	return s.catalog.ListingsByProduct(ctx, productID)
 }
 
-// CreateMeter 新建计量项（后台）。
-func (s *Service) CreateMeter(ctx context.Context, m *Meter) error {
-	m.Version = 1
-	m.normalize()
-	if err := m.validate(); err != nil {
-		return err
-	}
-	keys, err := s.catalog.GrantKeys(ctx)
-	if err != nil {
-		return err
-	}
-	if !slices.Contains(keys.QuotaKeys, m.QuotaKey) {
-		return invalidMeter("额度 Key 要是某个商品权益里的额度（如 credits），请先在商品里声明这种额度")
-	}
-	if m.TierGroup != "" && !slices.Contains(keys.TierGroups, m.TierGroup) {
-		return invalidMeter("档位组要是某个商品权益里的档位组（如 plan）")
-	}
-	return s.meters.CreateMeter(ctx, m)
+// MeterSummary 是后台计量项列表的一行：登记的计量项和现在生效的价格。
+type MeterSummary struct {
+	MeterDefinition
+	CurrentRates []*Rate
 }
 
-// GrantKeys 是新建计量项时可选的额度 key 和档位组（后台）。
-func (s *Service) GrantKeys(ctx context.Context) (GrantKeys, error) {
-	return s.catalog.GrantKeys(ctx)
-}
-
-// UpdateMeter 修改计量项的名称和单位（后台）；编码、额度 key、档位组决定了已扣用量的含义，不能改。
-func (s *Service) UpdateMeter(ctx context.Context, m *Meter) error {
-	cur, err := s.meters.GetMeter(ctx, m.Code)
-	if err != nil {
-		return err
+// ListMeters 是登记过的全部计量项和各自现在生效的价格（后台）。
+func (s *Service) ListMeters(ctx context.Context) ([]MeterSummary, error) {
+	now := s.now()
+	out := make([]MeterSummary, 0, len(s.defs.list.Meters))
+	for _, m := range s.defs.list.Meters {
+		rates, err := s.meters.Rates(ctx, m.Name)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, MeterSummary{MeterDefinition: m, CurrentRates: currentRates(rates, now)})
 	}
-	m.QuotaKey, m.TierGroup = cur.QuotaKey, cur.TierGroup
-	m.normalize()
-	if err := m.validate(); err != nil {
-		return err
-	}
-	return s.meters.UpdateMeter(ctx, m)
+	return out, nil
 }
 
-func (s *Service) GetMeter(ctx context.Context, code string) (*Meter, error) {
-	return s.meters.GetMeter(ctx, code)
-}
-
-func (s *Service) ListMeters(ctx context.Context) ([]*Meter, error) {
-	return s.meters.ListMeters(ctx)
-}
-
-// CreateRate 新增一个费率版本（后台）。EffectiveFrom 为零值时从现在生效。
+// CreateRate 新增一个费率版本（后台）。EffectiveFrom 为零值时从现在生效。计量项没登记（开发后来去掉了）返回
+// ErrMeterNotFound：已有的费率保留，但不能再调价。
 func (s *Service) CreateRate(ctx context.Context, r *Rate) error {
-	m, err := s.meters.GetMeter(ctx, r.MeterCode)
+	m, err := s.requireMeter(r.MeterCode)
 	if err != nil {
-		return err
+		return ErrMeterNotFound
 	}
 	if err := r.validate(); err != nil {
 		return err
 	}
-	if r.TierLevel != nil && m.TierGroup == "" {
-		return invalidMeter("计量项没有设置档位组，只能添加通用费率")
+	if r.TierLevel != nil {
+		if m.TierGroup == "" {
+			return invalidMeter("计量项没有设置档位组，只能添加通用费率")
+		}
+		if err := s.requireTier(m.TierGroup, *r.TierLevel); err != nil {
+			return invalidMeter(err.Error())
+		}
 	}
 	if r.EffectiveFrom.IsZero() {
 		r.EffectiveFrom = s.now()
@@ -235,8 +270,8 @@ func (s *Service) CreateRate(ctx context.Context, r *Rate) error {
 }
 
 func (s *Service) Rates(ctx context.Context, meterCode string) ([]*Rate, error) {
-	if _, err := s.meters.GetMeter(ctx, meterCode); err != nil {
-		return nil, err
+	if _, err := s.requireMeter(meterCode); err != nil {
+		return nil, ErrMeterNotFound
 	}
 	return s.meters.Rates(ctx, meterCode)
 }
@@ -265,8 +300,6 @@ type CatalogItem struct {
 	// Eligible 为 false 时客户端展示但不能买（不满足 purchase_requires）。
 	Eligible bool
 	Listings []*Listing
-	// Upgrades 是能补差价升级的上架项在各币种下的差价（上架项 ID → 币种 → 分）：用这个上架项和币种下单就是升级订单。
-	Upgrades map[string]map[string]int64
 	// Promotions 是自动适用的优惠（上架项 ID → 币种 → 优惠后的单价），下单时不输入优惠码就按这个价格。
 	Promotions map[string]map[string]PromotionPrice
 	// TrialAvailable 是用户现在能开通这个商品的免费试用（Service.StartTrial）。
@@ -338,15 +371,6 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 				item = &CatalogItem{Product: p, Level: o.Level, Relation: o.Relation, Eligible: o.Ineligible == nil, Subscription: currentSubscriptions[p.ID]}
 			}
 			item.Listings = append(item.Listings, l)
-			for cur, q := range o.Upgrade {
-				if item.Upgrades == nil {
-					item.Upgrades = map[string]map[string]int64{}
-				}
-				if item.Upgrades[l.ID] == nil {
-					item.Upgrades[l.ID] = map[string]int64{}
-				}
-				item.Upgrades[l.ID][cur] = q.AmountCents
-			}
 			for cur, q := range o.Promotion {
 				price, _ := l.Price(cur)
 				if item.Promotions == nil {

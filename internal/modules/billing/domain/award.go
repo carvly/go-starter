@@ -13,6 +13,7 @@ const (
 	AwardRedeem       AwardSource = "redeem"       // 兑换码
 	AwardAdmin        AwardSource = "admin"        // 运营发放
 	AwardCompensation AwardSource = "compensation" // 故障补偿
+	AwardBusiness     AwardSource = "business"     // 业务模块请求的发放（events.GrantRequested）
 )
 
 // Award 是一次不经支付的授予：按一个商品的 grants 发放，派生的时段、发放计划、额度桶与订单发放的完全一样（来源是
@@ -30,10 +31,10 @@ type Award struct {
 	Duration string
 	// TierGroup 只对免费试用有值：同一用户在同一档位组只能试用一次，由唯一索引保证。
 	TierGroup string
-	// StaffID 是发放的员工，Reason 是发放原因（给人看）；不是员工发放的为空。
+	// StaffID 是发放的员工，不是员工发放的为空；Reason 是发放原因（给人看）。
 	StaffID string
 	Reason  string
-	// IdempotencyKey 是员工发放的防重键；试用和兑换为空。
+	// IdempotencyKey 是员工发放的防重键，业务发放是 GrantID；试用和兑换为空。
 	IdempotencyKey string
 	RevokedAt      *time.Time
 	RevokedBy      string

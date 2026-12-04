@@ -12,12 +12,14 @@ import { Button } from "@/components/ui/button";
 
 import { ArrayField } from "./array";
 import {
+  ChecklistField,
   DateField,
   DateTimeField,
   MoneyField,
   NumberField,
   PasswordField,
   PeriodField,
+  PickerField,
   SelectField,
   SwitchField,
   TagsField,
@@ -75,6 +77,7 @@ export const { useAppForm } = createFormHook({
   formContext,
   fieldComponents: {
     ArrayField,
+    ChecklistField,
     TextField,
     PasswordField,
     TextareaField,
@@ -82,6 +85,7 @@ export const { useAppForm } = createFormHook({
     NumberField,
     MoneyField,
     PeriodField,
+    PickerField,
     TagsField,
     SelectField,
     DateField,

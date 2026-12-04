@@ -8,7 +8,8 @@ import { zhCN } from "react-day-picker/locale";
 
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -444,6 +445,138 @@ export function TagsField({
           }
         }}
       />
+    </FieldShell>
+  );
+}
+
+export type PickerOption = { value: string; label: string; hint?: string };
+
+// PickerSource 是 PickerField 的数据来源：q 是搜索框里的关键字，selected 是已选的值。返回搜索结果和已选值的名称
+// （名称还没取到时返回 undefined，显示原值）。它是一个 hook，PickerField 每次渲染都调用，所以同一个字段要一直传同一个。
+export type PickerSource = (query: { q: string; selected: readonly string[] }) => {
+  results: readonly PickerOption[];
+  labelOf: (value: string) => string | undefined;
+};
+
+// PickerField 是从服务端搜出来的对象里选（如商品）：上面是已选的项（显示名称，可移除），下面是搜索框和结果。
+// multiple 时值是字符串数组，否则是字符串（选新的替换旧的）。管理员看到的是名称，提交的是 ID。
+export function PickerField({
+  label,
+  description,
+  tip,
+  multiple,
+  useSource,
+  placeholder = "输入名称或编码搜索",
+  empty = "没有找到",
+}: BaseProps & { multiple?: boolean; useSource: PickerSource; placeholder?: string; empty?: string }) {
+  const field = useFieldContext<string | string[]>();
+  const [q, setQ] = useState("");
+  const raw = field.state.value;
+  const values = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const { results, labelOf } = useSource({ q: q.trim(), selected: values });
+  const choose = (v: string) => {
+    if (!multiple) field.handleChange(v);
+    else if (!values.includes(v)) field.handleChange([...values, v]);
+    field.handleBlur();
+  };
+  const remove = (v: string) => field.handleChange(multiple ? values.filter((x) => x !== v) : "");
+  const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+  return (
+    <FieldShell label={label} description={description} tip={tip} htmlFor={field.name} invalid={invalid} errors={field.state.meta.errors}>
+      {values.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {values.map((v) => (
+            <span key={v} className="inline-flex items-center gap-1 rounded-md border bg-muted px-2 py-0.5 text-sm">
+              {labelOf(v) ?? v}
+              <button
+                type="button"
+                aria-label={`移除 ${labelOf(v) ?? v}`}
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => remove(v)}
+              >
+                <X className="size-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <Input
+        id={field.name}
+        value={q}
+        placeholder={placeholder}
+        onChange={(e) => setQ(e.target.value)}
+        aria-invalid={invalid || undefined}
+      />
+      <div className="max-h-48 overflow-y-auto rounded-md border">
+        {results.length === 0 ? (
+          <p className="px-3 py-2 text-sm text-muted-foreground">{empty}</p>
+        ) : (
+          results.map((o) => {
+            const chosen = values.includes(o.value);
+            return (
+              <button
+                key={o.value}
+                type="button"
+                disabled={chosen}
+                className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm hover:bg-muted disabled:text-muted-foreground disabled:hover:bg-transparent"
+                onClick={() => choose(o.value)}
+              >
+                <span>{o.label}</span>
+                <span className="text-xs text-muted-foreground">{chosen ? "已选" : o.hint}</span>
+              </button>
+            );
+          })
+        )}
+      </div>
+    </FieldShell>
+  );
+}
+
+export type ChecklistOption = { value: string; label: string; description?: string };
+
+// ChecklistField 是从一组固定的项里多选（如开发登记好的试用条件）：每项显示名称和说明，不能输入列表外的值，空表示不限。
+// 已选的值不在列表里（后来被停用）时仍列出，可以取消勾选。没有可选项时显示 empty。
+export function ChecklistField({
+  label,
+  description,
+  tip,
+  options,
+  empty,
+  unknownLabel = (v: string) => `已停用（${v}）`,
+  inline,
+}: BaseProps & {
+  options: readonly ChecklistOption[];
+  empty: ReactNode;
+  unknownLabel?: (value: string) => string;
+  // inline 把选项排成一行（放不下换行），适合名称短、没有说明的选项。
+  inline?: boolean;
+}) {
+  const field = useFieldContext<string[]>();
+  const values = field.state.value;
+  const stale = values.filter((v) => !options.some((o) => o.value === v)).map((v) => ({ value: v, label: unknownLabel(v) }));
+  const items: readonly ChecklistOption[] = [...options, ...stale];
+  const toggle = (v: string, checked: boolean) => field.handleChange(checked ? [...values, v] : values.filter((x) => x !== v));
+  const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
+  return (
+    <FieldShell label={label} description={description} tip={tip} htmlFor={field.name} invalid={invalid} errors={field.state.meta.errors}>
+      {items.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{empty}</p>
+      ) : (
+        <div id={field.name} className={inline ? "flex flex-wrap gap-x-6 gap-y-3" : "flex flex-col gap-3"}>
+          {items.map((o) => {
+            const id = `${field.name}-${o.value}`;
+            return (
+              <Field key={o.value} orientation="horizontal">
+                <Checkbox id={id} checked={values.includes(o.value)} onCheckedChange={(checked) => toggle(o.value, checked)} />
+                <FieldContent>
+                  <FieldLabel htmlFor={id}>{o.label}</FieldLabel>
+                  {o.description && <FieldDescription>{o.description}</FieldDescription>}
+                </FieldContent>
+              </Field>
+            );
+          })}
+        </div>
+      )}
     </FieldShell>
   );
 }

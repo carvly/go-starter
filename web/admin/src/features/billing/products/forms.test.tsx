@@ -69,6 +69,35 @@ describe("billing 嵌套表单", () => {
     expect(types).not.toContain("档位");
   });
 
+  it("没选档位组时不提交，在字段下提示；开发没添加会员级别时打开就说明", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["billing", "definitions"], {
+      features: [],
+      quotas: [],
+      tier_groups: [],
+      meters: [],
+      eligibility_rules: [],
+      platforms: [],
+      os: [],
+    });
+    mount(<ProductFormDialog />, client);
+    await act(async () => button("新建商品").click());
+    expect(document.body.textContent).toContain("产品里还没有会员级别");
+    const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+    const fill = async (id: string, value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(id), value);
+        input(id).dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await fill("code", "pro_monthly");
+    await fill("title", "Pro 月卡");
+    await fill("period", "1");
+    await act(async () => document.querySelector<HTMLFormElement>('[data-slot="dialog-content"] form')?.requestSubmit());
+    expect(saveProductMock).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("请选择档位组");
+    expect(document.body.textContent).toContain("请选择级别");
+  });
+
   it("上架项按渠道能力带出要填的字段", async () => {
     const client = new QueryClient();
     client.setQueryData(["billing", "channels"], {

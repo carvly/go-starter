@@ -75,7 +75,7 @@ func storeEventForAdmin(event *domain.StoreEvent) *map[string]interface{} {
 func toSegment(v *domain.Segment) oapi.BillingSegment {
 	return oapi.BillingSegment{
 		Id: v.ID, UserId: v.UserID, Type: oapi.BillingEntitlementType(v.Type), Name: v.Name, Level: v.Level,
-		SourceType: oapi.BillingSourceType(v.SourceType), SourceId: v.SourceID, ProductId: v.ProductID, CardId: nonEmpty(v.CardID),
+		SourceType: oapi.BillingSourceType(v.SourceType), SourceId: v.SourceID, ProductId: v.ProductID,
 		StartsAt: v.StartsAt, EndsAt: v.EndsAt, CreatedAt: v.CreatedAt,
 	}
 }
@@ -83,7 +83,7 @@ func toSegment(v *domain.Segment) oapi.BillingSegment {
 func toAllowance(v *domain.Allowance) oapi.BillingAllowance {
 	return oapi.BillingAllowance{
 		Id: v.ID, UserId: v.UserID, Key: v.Key, Amount: v.Amount, Per: v.Per, SourceType: oapi.BillingSourceType(v.SourceType),
-		SourceId: v.SourceID, CardId: nonEmpty(v.CardID), AnchorAt: v.AnchorAt, Issued: v.Issued, NextAt: v.NextAt,
+		SourceId: v.SourceID, AnchorAt: v.AnchorAt, Issued: v.Issued, NextAt: v.NextAt,
 		EndsAt: v.EndsAt, Suspended: v.Suspended, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
 }
@@ -97,13 +97,6 @@ func toBucket(v *domain.Bucket) oapi.BillingBucket {
 	}
 }
 
-func toUpgrade(v domain.OrderUpgrade) oapi.BillingOrderUpgrade {
-	return oapi.BillingOrderUpgrade{
-		OrderId: v.OrderID, CardId: v.CardID, UpgradedId: v.UpgradedID, FromProductId: v.FromProductID,
-		WindowStart: v.WindowStart, WindowEnd: v.WindowEnd, Periods: v.Periods, AmountCents: v.AmountCents, CreatedAt: v.CreatedAt,
-	}
-}
-
 func toReclaimLog(v *domain.ReclaimLog) oapi.BillingReclaimLog {
 	out := oapi.BillingReclaimLog{
 		Id: v.ID, UserId: v.UserID, SourceType: oapi.BillingSourceType(v.SourceType), SourceId: v.SourceID,
@@ -112,7 +105,7 @@ func toReclaimLog(v *domain.ReclaimLog) oapi.BillingReclaimLog {
 	for _, item := range v.Items {
 		x := oapi.BillingReclaimItem{
 			Kind: item.Kind, Id: item.ID, ReplacementId: nonEmpty(item.ReplacementID), Type: nonEmpty(item.Type), Name: nonEmpty(item.Name),
-			CardId: nonEmpty(item.CardID), StartsAt: item.StartsAt, PreviousEndsAt: item.PreviousEndsAt, EndsAt: item.EndsAt,
+			StartsAt: item.StartsAt, PreviousEndsAt: item.PreviousEndsAt, EndsAt: item.EndsAt,
 		}
 		if strings.HasPrefix(item.Kind, "bucket_") {
 			x.PreviousRemaining, x.Remaining = &item.PreviousRemaining, &item.Remaining

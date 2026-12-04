@@ -272,7 +272,7 @@ func TestNonConsumable_OwnedByEntitlement(t *testing.T) {
 // openAddon 是不要求档位的加油包。
 func openAddon() domain.Product {
 	p := addon2000()
-	p.Code, p.PurchaseRequires = "addon_open", nil
+	p.Code, p.PurchaseRequires = "addon_open", domain.Conditions{}
 	return p
 }
 

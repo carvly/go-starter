@@ -69,4 +69,16 @@ func awardContract(t *testing.T, s Stores) {
 	dup := *admin
 	dup.ID = id()
 	wantErr(t, s.Awards.CreateAward(ctx, &dup), domain.ErrAwardKeyTaken)
+
+	// 业务发放没有员工，幂等键在没有员工的授予之间唯一。
+	business := &domain.Award{ID: id(), UserID: user, Source: domain.AwardBusiness, ProductID: id(), Quantity: 1, Reason: "邀请奖励", IdempotencyKey: "grant-1"}
+	check(t, s.Awards.CreateAward(ctx, business))
+	byKey, err = s.Awards.AwardByKey(ctx, "", "grant-1")
+	check(t, err)
+	if byKey.ID != business.ID {
+		t.Fatalf("按业务幂等键读取：%+v", byKey)
+	}
+	again := *business
+	again.ID = id()
+	wantErr(t, s.Awards.CreateAward(ctx, &again), domain.ErrAwardKeyTaken)
 }

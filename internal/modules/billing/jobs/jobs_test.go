@@ -15,6 +15,12 @@ import (
 )
 
 // Kind 是存量任务找 worker 的依据，改名会让队列里已有的任务永远没人消费。
+func TestGrantRequestedKind_IsFrozen(t *testing.T) {
+	if got := (events.GrantRequested{}).Kind(); got != "billing_grant_requested" {
+		t.Fatalf("Kind() = %q, 不能修改，必须保持 billing_grant_requested", got)
+	}
+}
+
 func TestUsageRecordedKind_IsFrozen(t *testing.T) {
 	if got := (events.UsageRecorded{}).Kind(); got != "billing_usage_recorded" {
 		t.Fatalf("Kind() = %q, 不能修改，必须保持 billing_usage_recorded", got)

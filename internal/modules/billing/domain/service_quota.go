@@ -2,7 +2,6 @@ package domain
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -111,17 +110,17 @@ func (s *Service) RecordUsage(ctx context.Context, e events.UsageRecorded) error
 		return nil
 	}
 	return s.uow.Run(ctx, func(ctx context.Context) error {
-		if err := s.quota.LockAccount(ctx, userID, meter.QuotaKey); err != nil {
+		if err := s.quota.LockAccount(ctx, userID, meter.Quota); err != nil {
 			return err
 		}
-		buckets, err := s.quota.UsableBuckets(ctx, userID, meter.QuotaKey, e.OccurredAt)
+		buckets, err := s.quota.UsableBuckets(ctx, userID, meter.Quota, e.OccurredAt)
 		if err != nil {
 			return err
 		}
 		sortForDeduction(buckets)
 		allocs, changed, rest := allocate(usageID, buckets, amount)
 		inserted, err := s.quota.InsertUsage(ctx, &Usage{
-			UsageID: usageID, UserID: userID, Key: meter.QuotaKey, Meter: meter.Code, Quantity: e.Quantity,
+			UsageID: usageID, UserID: userID, Key: meter.Quota, Meter: meter.Name, Quantity: e.Quantity,
 			RateID: rate.ID, Amount: amount, Overdraft: rest, OccurredAt: e.OccurredAt,
 		})
 		if err != nil || !inserted {
@@ -138,40 +137,40 @@ func (s *Service) RecordUsage(ctx context.Context, e events.UsageRecorded) error
 		if rest == 0 {
 			return nil
 		}
-		return s.quota.InsertDebt(ctx, &Debt{UsageID: usageID, UserID: userID, Key: meter.QuotaKey, Amount: rest, Remaining: rest})
+		return s.quota.InsertDebt(ctx, &Debt{UsageID: usageID, UserID: userID, Key: meter.Quota, Amount: rest, Remaining: rest})
 	})
 }
 
 // rateFor 选 at 时适用的费率：按用户在 at 时的档位（取自档位时段，不取当前快照）选专属费率，没有就用通用费率。
-func (s *Service) rateFor(ctx context.Context, userID, meterCode string, at time.Time) (*Meter, *Rate, error) {
-	meter, err := s.meters.GetMeter(ctx, meterCode)
-	if errors.Is(err, ErrMeterNotFound) {
-		return nil, nil, fmt.Errorf("%w: meter %q is not configured", ErrUnpriceable, meterCode)
-	}
+func (s *Service) rateFor(ctx context.Context, userID, meterCode string, at time.Time) (MeterDefinition, *Rate, error) {
+	meter, err := s.requireMeter(meterCode)
 	if err != nil {
-		return nil, nil, err
+		return meter, nil, fmt.Errorf("%w: meter %q is not registered", ErrUnpriceable, meterCode)
 	}
 	level := 0
 	if meter.TierGroup != "" {
 		segs, err := s.entitlements.Segments(ctx, userID, EntitlementTier, meter.TierGroup)
 		if err != nil {
-			return nil, nil, err
+			return meter, nil, err
 		}
 		level = levelAt(segs, at)
 	}
 	rates, err := s.meters.Rates(ctx, meterCode)
 	if err != nil {
-		return nil, nil, err
+		return meter, nil, err
 	}
 	rate := pickRate(rates, level, at)
 	if rate == nil {
-		return nil, nil, fmt.Errorf("%w: meter %q has no rate effective at %s", ErrUnpriceable, meterCode, at.Format(time.RFC3339))
+		return meter, nil, fmt.Errorf("%w: meter %q has no rate effective at %s", ErrUnpriceable, meterCode, at.Format(time.RFC3339))
 	}
 	return meter, rate, nil
 }
 
 // Quote 按当前费率估算一笔用量要扣多少额度，供业务模块做"可用 ≥ 预估"的检查和前端展示。
 func (s *Service) Quote(ctx context.Context, userID, meterCode string, quantity int64) (int64, error) {
+	if _, err := s.requireMeter(meterCode); err != nil {
+		return 0, mustRegistered("meter", meterCode, false)
+	}
 	if quantity <= 0 {
 		return 0, ErrQuantityInvalid
 	}
@@ -217,6 +216,9 @@ func (s *Service) Balances(ctx context.Context, userID string) ([]QuotaBalance, 
 // Available 是用户现在能用的额度：余额减去欠额，不为负。业务模块在执行之前、事务之外调用它判断能不能用；查与扣之间
 // 的并发窗口可能让余额略微透支，透支记为欠额，下一笔额度入账时先抵扣。
 func (s *Service) Available(ctx context.Context, userID, key string) (int64, error) {
+	if err := mustRegistered("quota", key, s.requireQuota(key) == nil); err != nil {
+		return 0, err
+	}
 	bs, err := s.Balances(ctx, userID)
 	if err != nil {
 		return 0, err

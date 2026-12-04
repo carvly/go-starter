@@ -16,16 +16,7 @@ func clonePromotion(v *domain.Promotion) *domain.Promotion {
 	c := clone(v)
 	c.ProductIDs = slices.Clone(v.ProductIDs)
 	c.Discount.Amounts = maps.Clone(v.Discount.Amounts)
-	if v.Bonus != nil {
-		c.Bonus = clone(v.Bonus)
-	}
-	c.Conditions.Platforms = slices.Clone(v.Conditions.Platforms)
-	c.Conditions.Regions = slices.Clone(v.Conditions.Regions)
-	c.Conditions.UserIDs = slices.Clone(v.Conditions.UserIDs)
-	c.Conditions.Rules = slices.Clone(v.Conditions.Rules)
-	if v.Conditions.MinTier != nil {
-		c.Conditions.MinTier = clone(v.Conditions.MinTier)
-	}
+	c.Conditions = cloneConditions(v.Conditions)
 	return c
 }
 
@@ -120,9 +111,18 @@ func (f *Store) ListPromotions(_ context.Context, filter domain.PromotionFilter,
 		if len(filter.Status) > 0 && !slices.Contains(filter.Status, v.Status) {
 			return false
 		}
+		if filter.ProductID != "" && !slices.Contains(v.ProductIDs, filter.ProductID) {
+			return false
+		}
 		return filter.HasCode == nil || *filter.HasCode == (v.Code != "")
 	}, true)
 	return resultPage(items, p), nil
+}
+
+func (f *Store) AllPromotions(context.Context) ([]*domain.Promotion, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sortedPromotions(func(*domain.Promotion) bool { return true }, false), nil
 }
 
 func (f *Store) UsedPromotions(_ context.Context, userID string) ([]string, error) {
@@ -197,11 +197,7 @@ func (f *Store) ConsumeRedemption(_ context.Context, orderID string) (*domain.Re
 }
 
 func cloneRedemption(r *domain.Redemption) *domain.Redemption {
-	c := clone(r)
-	if r.Bonus != nil {
-		c.Bonus = clone(r.Bonus)
-	}
-	return c
+	return clone(r)
 }
 
 // Redemptions 是全部优惠占用，测试检查用。

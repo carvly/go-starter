@@ -110,7 +110,7 @@ COMMENT ON COLUMN orders.origin IS '来源：client（客户端下单或提交�
 COMMENT ON COLUMN orders.ownership IS '归属方式：purchased、family_shared';
 COMMENT ON COLUMN orders.sandbox IS '是否 Sandbox 交易；Sandbox 不计收入';
 COMMENT ON COLUMN orders.amount_known IS '金额是否已知；false 时 amount_cents=0、currency 为空，表示渠道未提供而非免费';
-COMMENT ON COLUMN orders.kind IS '类型：purchase（首购或档位变化）、upgrade（月卡升级补差价）、renewal（同商品订阅续费）';
+COMMENT ON COLUMN orders.kind IS '类型：purchase（首购或档位变化）、renewal（同商品订阅续费）';
 COMMENT ON COLUMN orders.amount_cents IS '订单金额，最小货币单位；amount_known=false 时固定为 0，表示未知而非免费';
 COMMENT ON COLUMN orders.currency IS 'ISO 4217 币种代码；amount_known=false 时为空串';
 
@@ -142,9 +142,9 @@ COMMENT ON COLUMN refunds.initiator IS '发起方：staff、system、channel（A
 COMMENT ON COLUMN refunds.amount_cents IS '退款金额，最小货币单位；amount_known=false 时固定为 0，表示未知';
 
 -- 订阅换档会结束旧计划并在新周期锚点创建新计划；同一锚点仍只能有一条计划。
-ALTER TABLE quota_allowances DROP CONSTRAINT uk_quota_allowances_source_type_source_id_key_card_id;
-ALTER TABLE quota_allowances ADD CONSTRAINT uk_quota_allowances_source_key_card_anchor
-    UNIQUE NULLS NOT DISTINCT (source_type, source_id, key, card_id, anchor_at);
+ALTER TABLE quota_allowances DROP CONSTRAINT uk_quota_allowances_source_type_source_id_key;
+ALTER TABLE quota_allowances ADD CONSTRAINT uk_quota_allowances_source_type_source_id_key_anchor_at
+    UNIQUE (source_type, source_id, key, anchor_at);
 
 ALTER TABLE quota_buckets ADD COLUMN refund_id UUID;
 -- 退款反转精确找到因该退款收回且仍可恢复的桶。

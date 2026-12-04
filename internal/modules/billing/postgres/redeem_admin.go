@@ -56,6 +56,9 @@ func scanRedeemBatchDetail(row pgx.CollectableRow) (*domain.RedeemBatchDetail, e
 func (r *RedeemRepository) ListRedeemBatches(ctx context.Context, f domain.RedeemBatchFilter, p page.Request) (page.Result[*domain.RedeemBatchDetail], error) {
 	var w platformpg.Where
 	w.In("status", enumStrings(f.Status))
+	if f.ProductID != "" {
+		w.Eq("product_id", f.ProductID)
+	}
 	return platformpg.ListPage(ctx, r.handle.Resolve(ctx), "redeem_batches", redeemBatchDetailColumns, w, page.Sort{Field: "created_at", Desc: true}, p, scanRedeemBatchDetail)
 }
 

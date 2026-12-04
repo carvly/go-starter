@@ -33,6 +33,8 @@ type CatalogRepository interface {
 	// ProductsByIDs 里不存在的 ID 不出现在结果中。
 	ProductsByIDs(ctx context.Context, ids []string) ([]*Product, error)
 	ListProducts(ctx context.Context, f ProductFilter, s page.Sort, p page.Request) (page.Result[*Product], error)
+	// ProductsByStatus 是这些状态的全部商品，按创建时间排序。
+	ProductsByStatus(ctx context.Context, statuses []ProductStatus) ([]*Product, error)
 
 	// CreateListing 时同一 (渠道, 渠道应用, 渠道商品标识) 已有上架项返回 ErrListingTaken。价格随上架项一起写入。
 	CreateListing(ctx context.Context, v *Listing) error
@@ -47,18 +49,10 @@ type CatalogRepository interface {
 	ListingsByProducts(ctx context.Context, productIDs []string) ([]*Listing, error)
 	// ActiveListings 是全部 active 的上架项（商品列表据此按端过滤），按 sort、创建时间排序。
 	ActiveListings(ctx context.Context) ([]*Listing, error)
-	// GrantKeys 是全部商品（含草稿、归档）权益声明里出现过的额度 key 和档位组，各自去重、按字典序排列。
-	GrantKeys(ctx context.Context) (GrantKeys, error)
 }
 
-// MeterRepository 管 meters、meter_rates。
+// MeterRepository 管 meter_rates（计量项本身由业务在代码里登记）。
 type MeterRepository interface {
-	// CreateMeter 时编码已被使用返回 ErrMeterCodeTaken。
-	CreateMeter(ctx context.Context, v *Meter) error
-	// UpdateMeter 只改名称、单位；不存在返回 ErrMeterNotFound。
-	UpdateMeter(ctx context.Context, v *Meter) error
-	GetMeter(ctx context.Context, code string) (*Meter, error)
-	ListMeters(ctx context.Context) ([]*Meter, error)
 	CreateRate(ctx context.Context, v *Rate) error
 	// Rates 是计量项的全部费率版本，按生效时间倒序。
 	Rates(ctx context.Context, meterCode string) ([]*Rate, error)
@@ -92,18 +86,9 @@ type OrderRepository interface {
 	DueOrders(ctx context.Context, now time.Time, limit int) ([]*Order, error)
 	// AddRefunded 把退款成功的金额累加到订单的已退金额。
 	AddRefunded(ctx context.Context, id string, cents int64) error
-	// CreateUpgrades 写入升级订单的依赖，与订单在同一个事务里。
-	CreateUpgrades(ctx context.Context, v []OrderUpgrade) error
-	// Upgrades 是一笔升级订单的全部依赖，按 card_id 排序。
-	Upgrades(ctx context.Context, orderID string) ([]OrderUpgrade, error)
-	// Dependents 是直接依赖 upgradedID 在 cardID 这张卡上那一段的升级，按 order_id 排序。
-	Dependents(ctx context.Context, upgradedID, cardID string) ([]OrderUpgrade, error)
-	// MoveUpgrades 把依附在这张卡上的全部升级的窗口改为这张卡新的起止（卡前移时）。
-	MoveUpgrades(ctx context.Context, cardID string, start, end time.Time) error
 	// PageByUser 按 created_at、id 倒序分页；cursor 非法返回 ErrInvalidCursor。
 	PageByUser(ctx context.Context, userID, cursor string, limit int) (items []*Order, nextCursor string, err error)
 	ListOrders(ctx context.Context, f OrderFilter, s page.Sort, p page.Request) (page.Result[*Order], error)
-	DependentsByOrder(ctx context.Context, upgradedID string) ([]OrderUpgrade, error)
 }
 
 // RefundRepository 管 refunds。
@@ -195,6 +180,8 @@ type PromotionRepository interface {
 	// AutoPromotions 是 active、不需要优惠码的优惠，按创建先后排序。
 	AutoPromotions(ctx context.Context) ([]*Promotion, error)
 	ListPromotions(ctx context.Context, f PromotionFilter, p page.Request) (page.Result[*Promotion], error)
+	// AllPromotions 是全部优惠，按创建时间排序。
+	AllPromotions(ctx context.Context) ([]*Promotion, error)
 	// UsedPromotions 是用户占用着（预占或已核销）的优惠 ID，去重。
 	UsedPromotions(ctx context.Context, userID string) ([]string, error)
 	// ReservePromotion 为订单预占一次优惠，必须在事务里调用：名额用条件更新判断（used < total_limit），用完返回

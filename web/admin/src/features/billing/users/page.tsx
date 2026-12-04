@@ -1,5 +1,5 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { z } from "zod";
 
@@ -25,8 +25,6 @@ import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
 import {
-  billingProductQuery,
-  billingProductsQuery,
   billingUserAwardsQuery,
   billingUserBucketsQuery,
   billingUserEntitlementsQuery,
@@ -44,6 +42,8 @@ import { allowanceEnded, allowanceText, SourceLink } from "../shared/display";
 import { SegmentsCard } from "../shared/grants";
 import { billingGuides, billingTip } from "../shared/guides";
 import { ReclaimLogs } from "../shared/reclaim";
+import { useDefinitions } from "../shared/definitions";
+import { ProductName, usePublishedProductSource } from "../shared/products";
 
 const userTips = {
   balances: "每种额度现在一共还能用多少，括号里按来源分开。欠额是用户用超了的部分，下次发放额度时先补上。",
@@ -57,18 +57,6 @@ const userTips = {
 };
 
 const bucketKindLabels: Record<string, string> = billingQuotaBucketKindMeta.labels;
-
-// ProductName 显示商品名并链接到商品详情；没有查看商品的权限时只显示 ID。
-function ProductName({ id }: { id: string }) {
-  const can = useCan("billing_catalog:read");
-  const { data } = useQuery({ ...billingProductQuery(id), enabled: can });
-  if (!can || !data?.title) return <span className="font-mono text-xs">{id}</span>;
-  return (
-    <Link to="/billing/products/$id" params={{ id }} className="hover:underline">
-      {data.title}
-    </Link>
-  );
-}
 
 export function UserLookupPage() {
   const [id, setID] = useState("");
@@ -164,12 +152,6 @@ function GrantDialog({ userId }: { userId: string }) {
   const dialog = useDialog();
   const create = useCreateAward();
   const key = useRef("");
-  const [q, setQ] = useState("");
-  const canPick = useCan("billing_catalog:read");
-  const { data: products } = useQuery({
-    ...billingProductsQuery({ status: ["active"], q: q.trim() || undefined }),
-    enabled: canPick && dialog.open,
-  });
   const schema = billingAwardCreateRequestMeta.form;
   const blank = { user_id: userId, product_id: "", quantity: "", source: "admin", reason: "" };
   const form = useAppForm({
@@ -192,28 +174,18 @@ function GrantDialog({ userId }: { userId: string }) {
       onOpenChange={dialog.onOpenChange}
       onOpen={() => {
         key.current = crypto.randomUUID();
-        setQ("");
         form.reset(blank);
       }}
     >
-      {canPick ? (
-        <div className="space-y-2">
-          <form.AppField name="product_id">
-            {(f) => (
-              <f.SelectField
-                label="商品"
-                tip="用户会得到这个商品设置的全部档位、功能和额度，和付款购买一样。下拉里只有已发布的商品，商品多时先在下面输入名称或编码缩小范围。"
-                options={(products?.items ?? []).map((p) => ({ value: p.id, label: `${p.title}（${p.code}）` }))}
-              />
-            )}
-          </form.AppField>
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="找不到商品？输入名称或编码搜索" aria-label="搜索商品" />
-        </div>
-      ) : (
-        <form.AppField name="product_id">
-          {(f) => <f.TextField label="商品 ID" tip="你没有查看商品的权限，请向有权限的同事要商品 ID（商品详情页地址里的那一串）。" />}
-        </form.AppField>
-      )}
+      <form.AppField name="product_id">
+        {(f) => (
+          <f.PickerField
+            label="商品"
+            tip="用户会得到这个商品设置的全部档位、功能和额度，和付款购买一样。只能选已发布的商品。"
+            useSource={usePublishedProductSource}
+          />
+        )}
+      </form.AppField>
       <form.AppField name="quantity">{(f) => <f.NumberField label="份数" tip={userTips.quantity} placeholder="1" />}</form.AppField>
       <form.AppField name="source">
         {(f) => (
@@ -254,9 +226,10 @@ export function UserEntitlementPage({
   const revokeAward = useRevokeAward();
   const revokeBucket = useRevokeBucket();
   const usagesPager = useCursorPager(id);
+  const defs = useDefinitions();
   const { data: usages } = useQuery(billingUserUsagesQuery(id, usagesPager.cursor));
   const bucketColumns: DataTableColumn<Bucket>[] = [
-    { header: "额度", cell: ({ row }) => row.original.key },
+    { header: "额度", cell: ({ row }) => defs.quotaTitle(row.original.key) },
     { header: "种类", cell: ({ row }) => <EnumCell value={row.original.kind} labels={billingQuotaBucketKindMeta.labels} /> },
     {
       header: "发放 / 剩余",
@@ -330,7 +303,7 @@ export function UserEntitlementPage({
         <CardContent className="space-y-3 text-sm">
           {quota.balances.map((b) => (
             <div key={b.key}>
-              <span className="font-medium">{b.key}</span>：可用 {b.total}
+              <span className="font-medium">{defs.quotaTitle(b.key)}</span>：可用 {b.total}
               {b.by_kind.length > 0 && (
                 <span className="text-muted-foreground">
                   （{b.by_kind.map((k) => `${bucketKindLabels[k.kind] ?? k.kind} ${k.amount}`).join("，")}）
@@ -352,7 +325,7 @@ export function UserEntitlementPage({
               </div>
               {quota.allowances.map((a) => (
                 <div key={a.id}>
-                  {a.key}：{allowanceText(a)}，
+                  {defs.quotaTitle(a.key)}：{allowanceText(a)}，
                   {allowanceEnded(a) ? (
                     <>
                       已于 <DateTimeCell value={a.ends_at} /> 停止
@@ -378,7 +351,7 @@ export function UserEntitlementPage({
               <div className="font-medium">还没补上的欠额</div>
               {quota.debts.map((d) => (
                 <div key={d.usage_id}>
-                  {d.key}：欠 {d.amount}，还差 {d.remaining}（<DateTimeCell value={d.created_at} /> 产生）
+                  {defs.quotaTitle(d.key)}：欠 {d.amount}，还差 {d.remaining}（<DateTimeCell value={d.created_at} /> 产生）
                 </div>
               ))}
             </div>
@@ -435,9 +408,9 @@ export function UserEntitlementPage({
         <CardContent>
           <DataTable
             columns={[
-              { header: "计量项", cell: ({ row }) => row.original.meter },
+              { header: "计量项", cell: ({ row }) => defs.meterTitle(row.original.meter) },
               { header: "用量", cell: ({ row }) => row.original.quantity },
-              { header: "扣减额度", cell: ({ row }) => `${row.original.key} ${row.original.amount}` },
+              { header: "扣减额度", cell: ({ row }) => `${defs.quotaTitle(row.original.key)} ${row.original.amount}` },
               { header: "欠额", cell: ({ row }) => row.original.overdraft || "—" },
               { header: "发生时间", cell: ({ row }) => <DateTimeCell value={row.original.occurred_at} /> },
             ]}

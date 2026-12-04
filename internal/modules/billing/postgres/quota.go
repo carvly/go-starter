@@ -32,13 +32,13 @@ func (r *QuotaRepository) LockAccount(ctx context.Context, userID, key string) e
 	return nil
 }
 
-const allowanceColumns = `id, user_id, key, amount, per, source_type, source_id, coalesce(card_id::text, ''), anchor_at, issued, next_at, ends_at,
+const allowanceColumns = `id, user_id, key, amount, per, source_type, source_id, anchor_at, issued, next_at, ends_at,
 	suspended, created_at, updated_at`
 
 func scanAllowance(row pgx.CollectableRow) (*domain.Allowance, error) {
 	var v domain.Allowance
 	var issued int64
-	err := row.Scan(&v.ID, &v.UserID, &v.Key, &v.Amount, &v.Per, &v.SourceType, &v.SourceID, &v.CardID, &v.AnchorAt, &issued, &v.NextAt, &v.EndsAt,
+	err := row.Scan(&v.ID, &v.UserID, &v.Key, &v.Amount, &v.Per, &v.SourceType, &v.SourceID, &v.AnchorAt, &issued, &v.NextAt, &v.EndsAt,
 		&v.Suspended, &v.CreatedAt, &v.UpdatedAt)
 	v.Issued = int(issued)
 	return &v, err
@@ -46,10 +46,10 @@ func scanAllowance(row pgx.CollectableRow) (*domain.Allowance, error) {
 
 func (r *QuotaRepository) CreateAllowance(ctx context.Context, v *domain.Allowance) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO quota_allowances (id, user_id, key, amount, per, source_type, source_id, card_id, anchor_at, issued, next_at, ends_at, suspended,
+		INSERT INTO quota_allowances (id, user_id, key, amount, per, source_type, source_id, anchor_at, issued, next_at, ends_at, suspended,
 			created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, '')::uuid, $9, $10, $11, $12, $13, now(), now()) RETURNING created_at, updated_at`,
-		v.ID, v.UserID, v.Key, v.Amount, v.Per, v.SourceType, v.SourceID, v.CardID, v.AnchorAt, v.Issued, v.NextAt, v.EndsAt, v.Suspended,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now(), now()) RETURNING created_at, updated_at`,
+		v.ID, v.UserID, v.Key, v.Amount, v.Per, v.SourceType, v.SourceID, v.AnchorAt, v.Issued, v.NextAt, v.EndsAt, v.Suspended,
 	).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: create quota allowance: %w", err)

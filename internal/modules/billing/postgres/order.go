@@ -223,53 +223,6 @@ func (r *OrderRepository) AddRefunded(ctx context.Context, id string, cents int6
 	return nil
 }
 
-func (r *OrderRepository) CreateUpgrades(ctx context.Context, v []domain.OrderUpgrade) error {
-	q := r.handle.Resolve(ctx)
-	for i := range v {
-		u := &v[i]
-		if err := q.QueryRow(ctx, `
-			INSERT INTO order_upgrades (order_id, card_id, upgraded_id, from_product_id, window_start, window_end, periods, amount_cents, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now()) RETURNING created_at`,
-			u.OrderID, u.CardID, u.UpgradedID, u.FromProductID, u.WindowStart, u.WindowEnd, u.Periods, u.AmountCents).Scan(&u.CreatedAt); err != nil {
-			return fmt.Errorf("postgres: create order upgrade: %w", err)
-		}
-	}
-	return nil
-}
-
-func (r *OrderRepository) upgrades(ctx context.Context, query string, args ...any) ([]domain.OrderUpgrade, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT order_id, card_id, upgraded_id, from_product_id, window_start, window_end,
-		periods, amount_cents, created_at FROM order_upgrades `+query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list order upgrades: %w", err)
-	}
-	v, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.OrderUpgrade, error) {
-		var u domain.OrderUpgrade
-		err := row.Scan(&u.OrderID, &u.CardID, &u.UpgradedID, &u.FromProductID, &u.WindowStart, &u.WindowEnd, &u.Periods, &u.AmountCents, &u.CreatedAt)
-		return u, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list order upgrades: %w", err)
-	}
-	return v, nil
-}
-
-func (r *OrderRepository) Upgrades(ctx context.Context, orderID string) ([]domain.OrderUpgrade, error) {
-	return r.upgrades(ctx, `WHERE order_id = $1 ORDER BY card_id`, orderID)
-}
-
-func (r *OrderRepository) Dependents(ctx context.Context, upgradedID, cardID string) ([]domain.OrderUpgrade, error) {
-	return r.upgrades(ctx, `WHERE upgraded_id = $1 AND card_id = $2 ORDER BY order_id`, upgradedID, cardID)
-}
-
-func (r *OrderRepository) MoveUpgrades(ctx context.Context, cardID string, start, end time.Time) error {
-	if _, err := r.handle.Resolve(ctx).Exec(ctx, `UPDATE order_upgrades SET window_start = $2, window_end = $3 WHERE card_id = $1`,
-		cardID, start, end); err != nil {
-		return fmt.Errorf("postgres: move order upgrades: %w", err)
-	}
-	return nil
-}
-
 func (r *OrderRepository) PageByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Order, string, error) {
 	limit = pageLimit(limit)
 	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)

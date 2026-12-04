@@ -35,7 +35,7 @@ func deref[T any](p *T) T {
 	return *p
 }
 
-func clientContext(platform, os, version *string, channels []string, region string) domain.ClientContext {
+func clientContext(platform, os, version *string, channels []string) domain.ClientContext {
 	info := httpserver.ClientInfo{Platform: deref(platform), OS: deref(os), Version: deref(version)}.Sanitized()
 	var chs []string
 	for _, c := range channels {
@@ -44,8 +44,7 @@ func clientContext(platform, os, version *string, channels []string, region stri
 		}
 	}
 	return domain.ClientContext{
-		Platform: info.Platform, OS: info.OS, Version: info.Version,
-		Region: strings.ToUpper(strings.TrimSpace(region)), Channels: chs,
+		Platform: info.Platform, OS: info.OS, Version: info.Version, Channels: chs,
 	}
 }
 
@@ -58,7 +57,7 @@ func (h *Handler) GetBillingCatalog(c *echo.Context, params oapi.GetBillingCatal
 	if params.Channels != nil {
 		channels = strings.Split(*params.Channels, ",")
 	}
-	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channels, deref(params.Region))
+	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channels)
 	cat, err := h.service.Catalog(c.Request().Context(), s.UserID, client)
 	if err != nil {
 		return err
@@ -105,13 +104,6 @@ func (h *Handler) catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 		}
 		for _, pr := range l.Prices {
 			o.Prices = append(o.Prices, oapi.BillingPrice{Currency: pr.Currency, AmountCents: pr.AmountCents})
-			if amount, ok := it.Upgrades[l.ID][pr.Currency]; ok {
-				up := oapi.BillingPrice{Currency: pr.Currency, AmountCents: amount}
-				if o.UpgradePrices == nil {
-					o.UpgradePrices = &[]oapi.BillingPrice{}
-				}
-				*o.UpgradePrices = append(*o.UpgradePrices, up)
-			}
 			if promo, ok := it.Promotions[l.ID][pr.Currency]; ok {
 				if o.PromotionPrices == nil {
 					o.PromotionPrices = &[]oapi.BillingPromotionPrice{}
@@ -201,7 +193,7 @@ func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingO
 		Quantity:       deref(body.Quantity),
 		Currency:       deref(body.Currency),
 		IdempotencyKey: params.IdempotencyKey,
-		Client:         clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, deref(body.Channels), deref(body.Region)),
+		Client:         clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, deref(body.Channels)),
 		PaymentScene:   strings.TrimSpace(deref(body.PaymentScene)),
 		ClientIP:       c.RealIP(),
 		PromotionCode:  deref(body.PromotionCode),
@@ -239,7 +231,7 @@ func (h *Handler) StartBillingTrial(c *echo.Context, params oapi.StartBillingTri
 	if err := c.Validate(&body); err != nil {
 		return err
 	}
-	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil, "")
+	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
 	a, err := h.service.StartTrial(c.Request().Context(), s.UserID, strings.TrimSpace(body.ProductCode), client)
 	if err != nil {
 		return err
@@ -260,7 +252,7 @@ func (h *Handler) RedeemBillingCode(c *echo.Context, params oapi.RedeemBillingCo
 		return err
 	}
 	ctx := c.Request().Context()
-	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil, "")
+	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
 	a, err := h.service.Redeem(ctx, s.UserID, body.Code, client)
 	if err != nil {
 		return err

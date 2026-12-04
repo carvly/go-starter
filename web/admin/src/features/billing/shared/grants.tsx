@@ -5,6 +5,7 @@ import { TitleWithTip } from "@/components/info-tip";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
+import { type DefinitionsView, useDefinitions } from "./definitions";
 import { allowanceEnded, allowanceText, SourceLink } from "./display";
 
 type Segment = components["schemas"]["BillingSegment"];
@@ -13,17 +14,17 @@ type Bucket = components["schemas"]["BillingBucket"];
 
 const grantTips = {
   segments: "用户因为这笔购买或授予得到的档位和功能，以及各自的有效时间。同一档位组里同时有多段时，按级别最高的生效。",
-  card: "这一段是升级补差价得到的，跟随原来那张月卡：原月卡被退款收回或往前挪时，这一段跟着一起变。",
   allowances: "按周期发放的额度：每到一个周期发一笔，周期结束时没用完的清零。",
   buckets: "每一笔实际发到用户账上的额度，用户使用时先扣快到期的。",
 };
 
-function segmentText(s: Segment): string {
-  return s.type === "tier" ? `档位组 ${s.name}，第 ${s.level} 级` : `功能 ${s.name}`;
+function segmentText(s: Segment, defs: DefinitionsView): string {
+  return s.type === "tier" ? defs.tierText(s.name, s.level ?? 0) : defs.featureTitle(s.name);
 }
 
 // SegmentsCard 列出档位和功能的有效时段。showSource 用于用户页这种来源混在一起的地方。
 export function SegmentsCard({ segments, showSource = false }: { segments: Segment[]; showSource?: boolean }) {
+  const defs = useDefinitions();
   return (
     <Card>
       <CardHeader>
@@ -48,9 +49,7 @@ export function SegmentsCard({ segments, showSource = false }: { segments: Segme
                 <TableCell>
                   <EnumCell value={s.type} labels={billingEntitlementTypeMeta.labels} />
                 </TableCell>
-                <TableCell>
-                  {s.card_id ? <TitleWithTip tip={grantTips.card}>{`${segmentText(s)}（升级）`}</TitleWithTip> : segmentText(s)}
-                </TableCell>
+                <TableCell>{segmentText(s, defs)}</TableCell>
                 <TableCell>
                   <DateTimeCell value={s.starts_at} />
                 </TableCell>
@@ -80,6 +79,7 @@ export function SegmentsCard({ segments, showSource = false }: { segments: Segme
 
 // QuotaCard 列出一次购买的额度：按周期发放的计划，以及实际发出的每一笔额度。
 export function QuotaCard({ allowances, buckets }: { allowances: Allowance[]; buckets: Bucket[] }) {
+  const defs = useDefinitions();
   return (
     <Card>
       <CardHeader>
@@ -102,7 +102,7 @@ export function QuotaCard({ allowances, buckets }: { allowances: Allowance[]; bu
             <TableBody>
               {allowances.map((a) => (
                 <TableRow key={a.id}>
-                  <TableCell>{a.card_id ? <TitleWithTip tip={grantTips.card}>{`${a.key}（升级补差）`}</TitleWithTip> : a.key}</TableCell>
+                  <TableCell>{defs.quotaTitle(a.key)}</TableCell>
                   <TableCell>{allowanceText(a)}</TableCell>
                   <TableCell>{allowanceEnded(a) ? "已停止" : <DateTimeCell value={a.next_at} />}</TableCell>
                   <TableCell>{a.ends_at ? <DateTimeCell value={a.ends_at} /> : "一直发放"}</TableCell>
@@ -126,7 +126,7 @@ export function QuotaCard({ allowances, buckets }: { allowances: Allowance[]; bu
           <TableBody>
             {buckets.map((b) => (
               <TableRow key={b.id}>
-                <TableCell>{b.key}</TableCell>
+                <TableCell>{defs.quotaTitle(b.key)}</TableCell>
                 <TableCell>
                   <EnumCell value={b.kind} labels={billingQuotaBucketKindMeta.labels} />
                 </TableCell>

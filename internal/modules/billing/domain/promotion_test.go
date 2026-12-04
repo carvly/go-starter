@@ -36,7 +36,7 @@ func (e *env) payOrder(o *domain.Order) {
 func TestPromotion_AutoAppliesOncePerUser(t *testing.T) {
 	e := newEnv(t)
 	addon := addon2000()
-	addon.PurchaseRequires = nil
+	addon.PurchaseRequires = domain.Conditions{}
 	p := e.product(addon)
 	l := e.listing(p, 2500)
 	promo := e.promotion(domain.Promotion{
@@ -80,7 +80,7 @@ func TestPromotion_Code(t *testing.T) {
 	})
 	e.promotion(domain.Promotion{
 		Name: "美元专享", Code: "USONLY", ProductIDs: []string{p.ID},
-		Discount: domain.Discount{Type: domain.DiscountFixedPrice, Amounts: map[string]int64{"USD": 500}},
+		Discount: domain.Discount{Type: domain.DiscountAmount, Amounts: map[string]int64{"USD": 500}},
 	})
 	user := newUser()
 	if item := e.offerFor(user, l); item.Promotions != nil {
@@ -165,35 +165,13 @@ func TestPromotion_PaidAfterClose(t *testing.T) {
 	}
 }
 
-// 优惠赠送：支付成功时另发一笔 bonus 额度；全额退款时作废剩余。
-func TestPromotion_BonusRevokedOnFullRefund(t *testing.T) {
-	e := newEnv(t)
-	p := e.product(proMonthCard())
-	l := e.listing(p, 5800)
-	e.promotion(domain.Promotion{
-		Name: "首月送积分", ProductIDs: []string{p.ID},
-		Discount: domain.Discount{Type: domain.DiscountPercent, Percent: 10},
-		Bonus:    &domain.Bonus{Key: "bonus_credits", Amount: 1000, ValidFor: "P30D"},
-	})
-	user := newUser()
-	o := e.order(user, l, 1)
-	e.payOrder(o)
-	if b := e.balance(user, "bonus_credits"); b.ByKind[domain.BucketBonus] != 1000 || !b.NextExpiry.At.Equal(e.clock.AddDate(0, 0, 30)) {
-		t.Fatalf("赠送：%+v", b)
-	}
-	e.refund(o, o.AmountCents, 0)
-	if b := e.balance(user, "bonus_credits"); b.Total != 0 {
-		t.Fatalf("全额退款作废赠送：%+v", b)
-	}
-}
-
-// 资格：声明式条件（档位、端）和业务规则都满足才适用；升级补差价的订单不用优惠。
+// 资格：声明式条件（档位、端）和业务规则都满足才适用。
 func TestPromotion_Conditions(t *testing.T) {
 	e := newEnv(t)
 	vip := map[string]bool{}
-	e.svc.AddEligibilityRule("vip", func(_ context.Context, q domain.EligibilityQuery) (bool, error) { return vip[q.UserID], nil })
+	e.svc.AddEligibilityRule(domain.Definition{Name: "vip", Title: "VIP 用户"}, func(_ context.Context, q domain.EligibilityQuery) (bool, error) { return vip[q.UserID], nil })
 	addon := addon2000()
-	addon.PurchaseRequires = nil
+	addon.PurchaseRequires = domain.Conditions{}
 	ap := e.product(addon)
 	al := e.listing(ap, 2500)
 	pro := e.listing(e.product(proMonthCard()), 5800)
@@ -201,7 +179,7 @@ func TestPromotion_Conditions(t *testing.T) {
 	e.promotion(domain.Promotion{
 		Name: "Pro 用户加油包八折", ProductIDs: []string{ap.ID, maxCard.ProductID},
 		Discount:   domain.Discount{Type: domain.DiscountPercent, Percent: 20},
-		Conditions: domain.PromotionConditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 2}, Platforms: []string{"web"}, Rules: []string{"vip"}},
+		Conditions: domain.Conditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 2}, Platforms: []string{"web"}, Rules: []string{"vip"}},
 	})
 	user := newUser()
 	if e.offerFor(user, al).Promotions != nil {
@@ -214,9 +192,6 @@ func TestPromotion_Conditions(t *testing.T) {
 	vip[user] = true
 	if e.offerFor(user, al).Promotions == nil {
 		t.Fatal("都满足")
-	}
-	if item := e.offerFor(user, maxCard); item.Upgrades[maxCard.ID] == nil || item.Promotions != nil {
-		t.Fatalf("有升级报价的币种不用优惠：%+v %+v", item.Upgrades, item.Promotions)
 	}
 }
 
@@ -246,52 +221,4 @@ func TestPromotion_Validation(t *testing.T) {
 	again := ok
 	again.Code = "same"
 	wantIs(t, e.svc.CreatePromotion(ctx, &again), domain.ErrPromotionCodeTaken)
-}
-
-// 赠送按下单时的快照发放：下单后、付款前修改或去掉优惠的赠送，不影响这笔订单。
-func TestPromotion_BonusSnapshotAtOrder(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	p := e.product(proMonthCard())
-	l := e.listing(p, 5800)
-	promo := e.promotion(domain.Promotion{
-		Name: "送积分", ProductIDs: []string{p.ID},
-		Discount: domain.Discount{Type: domain.DiscountPercent, Percent: 10},
-		Bonus:    &domain.Bonus{Key: "bonus_credits", Amount: 1000},
-	})
-	user := newUser()
-	o := e.order(user, l, 1)
-	promo.Bonus = &domain.Bonus{Key: "bonus_credits", Amount: 1}
-	if err := e.svc.UpdatePromotion(ctx, promo); err != nil {
-		t.Fatal(err)
-	}
-	e.payOrder(o)
-	if b := e.balance(user, "bonus_credits"); b.Total != 1000 {
-		t.Fatalf("按下单时的赠送：%+v", b)
-	}
-}
-
-// 客户端的地区一律是大写代码，后台填成小写或带空白的地区也要匹配上。
-func TestPromotion_RegionsMatchClientRegionRegardlessOfCase(t *testing.T) {
-	e := newEnv(t)
-	addon := addon2000()
-	addon.PurchaseRequires = nil
-	p := e.product(addon)
-	l := &domain.Listing{ProductID: p.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-		Audience: domain.Audience{Regions: []string{" cn"}}, Prices: []domain.Price{{Currency: "CNY", AmountCents: 2500}}}
-	if err := e.svc.CreateListing(t.Context(), l); err != nil {
-		t.Fatal(err)
-	}
-	promo := e.promotion(domain.Promotion{Name: "国内八折", ProductIDs: []string{p.ID},
-		Discount: domain.Discount{Type: domain.DiscountPercent, Percent: 20}, Conditions: domain.PromotionConditions{Regions: []string{"cn"}}})
-	cat, err := e.svc.Catalog(t.Context(), newUser(), domain.ClientContext{Platform: "web", Version: "abc1234", Region: "CN"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cat.Addons) != 1 || len(cat.Addons[0].Listings) != 1 || cat.Addons[0].Listings[0].ID != l.ID {
-		t.Fatalf("地区 cn 的上架项对 CN 的客户端可见：%+v", cat.Addons)
-	}
-	if got := cat.Addons[0].Promotions[l.ID]["CNY"]; got.PromotionID != promo.ID {
-		t.Fatalf("地区 cn 的优惠对 CN 的客户端适用：%+v", cat.Addons[0].Promotions)
-	}
 }

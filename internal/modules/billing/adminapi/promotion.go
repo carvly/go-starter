@@ -15,7 +15,7 @@ func (h *Handler) ListBillingPromotions(c *echo.Context, params oapi.ListBilling
 	if err != nil {
 		return err
 	}
-	f := domain.PromotionFilter{HasCode: params.HasCode}
+	f := domain.PromotionFilter{HasCode: params.HasCode, ProductID: value(params.ProductId)}
 	for _, v := range value(params.Status) {
 		f.Status = append(f.Status, domain.PromotionStatus(v))
 	}
@@ -62,7 +62,7 @@ func (h *Handler) UpdateBillingPromotion(c *echo.Context, id oapi.ID) error {
 		return err
 	}
 	v := fromPromotionInput(oapi.BillingPromotionInput{
-		Name: req.Name, Code: req.Code, ProductIds: req.ProductIds, Discount: req.Discount, Bonus: req.Bonus,
+		Name: req.Name, Code: req.Code, ProductIds: req.ProductIds, Discount: req.Discount,
 		Conditions: req.Conditions, TotalLimit: req.TotalLimit, OncePerUser: req.OncePerUser,
 		StartsAt: req.StartsAt, EndsAt: req.EndsAt, Status: req.Status,
 	})

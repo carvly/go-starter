@@ -95,10 +95,9 @@ func TestMonthCard_SameLevelChains(t *testing.T) {
 	}
 }
 
-// 渠道不能补差价时，高档位的卡按普通购买，与当前档位并行（能补差价时是升级，见 upgrade_test.go）。
+// 高档位的卡按普通购买，与当前档位并行，有效级别取最高；高档位到期后回到原档位。
 func TestMonthCard_DifferentLevelsRunInParallel(t *testing.T) {
 	e := newEnv(t)
-	e.pay.FixedAmount = true
 	ctx := t.Context()
 	pro := e.listing(e.product(proMonthCard()), 5800)
 	maxCard := e.listing(e.product(maxMonthCard()), 9800)
@@ -189,10 +188,6 @@ func TestAllowance_CatchesUpAfterDowntime(t *testing.T) {
 func ledgerEnv(t *testing.T) (*env, string) {
 	e := newEnv(t)
 	ctx := t.Context()
-	e.grantKeys()
-	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits", TierGroup: "plan"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := e.svc.CreateRate(ctx, &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -289,10 +284,6 @@ func TestRecordUsage_UsesBucketsAvailableWhenUsageOccurred(t *testing.T) {
 func TestRecordUsage_RateByTierAtOccurredAt(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	e.grantKeys()
-	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits", TierGroup: "plan"}); err != nil {
-		t.Fatal(err)
-	}
 	two := 2
 	since := e.clock.Add(-day)
 	for _, r := range []domain.Rate{
@@ -419,10 +410,6 @@ func TestIssueDueAllowances_SkipsFailingAllowance(t *testing.T) {
 func TestMeter_TierRateRequiresTierGroup(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	e.grantKeys()
-	if err := e.svc.CreateMeter(ctx, &domain.Meter{Code: "images", Name: "图片", Unit: "张", QuotaKey: "credits"}); err != nil {
-		t.Fatal(err)
-	}
 	two := 2
 	if err := e.svc.CreateRate(ctx, &domain.Rate{MeterCode: "images", TierLevel: &two, Credits: 1, PerUnits: 1}); err == nil {
 		t.Fatal("没有档位组的计量项不能加专属费率：这条费率永远不会被选中")

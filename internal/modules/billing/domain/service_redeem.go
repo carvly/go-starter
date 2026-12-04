@@ -30,6 +30,8 @@ type RedeemBatchInput struct {
 
 type RedeemBatchFilter struct {
 	Status []RedeemBatchStatus
+	// ProductID 非空时只列兑换这个商品的批次。
+	ProductID string
 }
 
 type RedeemBatchStats struct {
@@ -122,6 +124,9 @@ func (s *Service) GetRedeemBatch(ctx context.Context, id string) (*RedeemBatch, 
 }
 
 func (s *Service) ListRedeemBatches(ctx context.Context, f RedeemBatchFilter, p page.Request) (page.Result[*RedeemBatchDetail], error) {
+	if err := normalizeProductFilter(&f.ProductID); err != nil {
+		return page.Result[*RedeemBatchDetail]{}, err
+	}
 	return s.redeem.ListRedeemBatches(ctx, f, p)
 }
 

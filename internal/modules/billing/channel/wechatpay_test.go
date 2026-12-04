@@ -274,6 +274,7 @@ func TestWeChatPay_EndToEnd(t *testing.T) {
 	d.Publisher, d.Channels = pub, domain.NewChannels([]domain.Channel{ch}, []string{"wechatpay"})
 	d.Config = domain.Config{Location: time.UTC, OrderTTL: 30 * time.Minute}
 	svc := domain.NewService(d)
+	domaintest.Define(svc)
 	ctx := t.Context()
 	p := &domain.Product{Code: "topup", Kind: domain.ProductConsumable, Title: "充值", Status: domain.ProductActive,
 		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 100, Kind: domain.BucketTopup}}}
@@ -410,9 +411,6 @@ func TestWeChatPayRefund(t *testing.T) {
 	}
 	if _, err := c.CreateRefund(ctx, domain.RefundRequest{RefundNumber: "x", Currency: "USD"}); err == nil {
 		t.Error("只退人民币")
-	}
-	if c.MinAmountCents("CNY") != 1 || c.MinAmountCents("USD") != 0 {
-		t.Errorf("最少 1 分：%d %d", c.MinAmountCents("CNY"), c.MinAmountCents("USD"))
 	}
 }
 

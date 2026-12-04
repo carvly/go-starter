@@ -38,6 +38,7 @@ func newServer(t *testing.T) *harness {
 	d.Channels = domain.NewChannels([]domain.Channel{pay}, []string{"wechatpay"})
 	d.Config = domain.Config{Location: time.UTC, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
 	svc := domain.NewService(d)
+	domaintest.Define(svc)
 	pass := func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			httpserver.SetStaffSession(c, httpserver.StaffSession{StaffID: "01936f3c-2b3c-7d4e-8f5a-6b7c8d9e0f1a"})
@@ -156,36 +157,92 @@ func TestListBillingChannelsHTTP(t *testing.T) {
 	}
 }
 
-func TestMeterHTTPOptimisticLock(t *testing.T) {
+func TestBillingDefinitionsHTTP(t *testing.T) {
 	h := newServer(t)
-	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/grant-keys", ""); code != http.StatusOK || len(got["quota_keys"].([]any)) != 0 {
-		t.Fatalf("没有商品时没有可选的额度 Key = %d %v", code, got)
+	code, got := h.do(t, http.MethodGet, "/admin/v1/billing/definitions", "")
+	if code != http.StatusOK {
+		t.Fatalf("登记的名字 = %d %v", code, got)
 	}
-	if code, got := h.do(t, http.MethodPost, "/admin/v1/billing/meters", `{"code":"tokens","name":"对话","unit":"token","quota_key":"credits"}`); code != http.StatusBadRequest || got["code"] != "billing_meter_invalid" {
-		t.Fatalf("额度 Key 不在任何商品里 = %d %v", code, got)
+	features, groups, meters := got["features"].([]any), got["tier_groups"].([]any), got["meters"].([]any)
+	if f := features[0].(map[string]any); f["name"] != "export_pdf" || f["title"] != "功能 export_pdf" || f["description"] != "" {
+		t.Errorf("功能 = %v", f)
 	}
-	if code, got := h.do(t, http.MethodPost, "/admin/v1/billing/products", `{"code":"addon","kind":"consumable","title":"加油包","status":"draft","grants":[{"type":"quota","key":"credits","amount":100,"kind":"addon"}]}`); code != http.StatusOK {
-		t.Fatalf("新建商品 = %d %v", code, got)
+	if g := groups[0].(map[string]any); g["name"] != "plan" || len(g["levels"].([]any)) != 4 ||
+		g["levels"].([]any)[1].(map[string]any)["title"] != "专业版" {
+		t.Errorf("档位组 = %v", g)
 	}
-	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/grant-keys", ""); code != http.StatusOK || len(got["quota_keys"].([]any)) != 1 {
-		t.Fatalf("商品里的额度 Key 可选 = %d %v", code, got)
+	if m := meters[0].(map[string]any); m["name"] != "chat_tokens" || m["unit"] != "token" || m["quota"] != "credits" || m["tier_group"] != "plan" {
+		t.Errorf("计量项 = %v", m)
 	}
-	code, meter := h.do(t, http.MethodPost, "/admin/v1/billing/meters", `{"code":"tokens","name":"对话","unit":"token","quota_key":"credits"}`)
-	if code != http.StatusOK || meter["version"] != float64(1) {
-		t.Fatalf("新建计量项 = %d %v", code, meter)
+	if p := got["platforms"].([]any)[0].(map[string]any); p["name"] != "android" || p["title"] != "安卓 App" || len(got["os"].([]any)) != 3 {
+		t.Errorf("端、系统 = %v %v", got["platforms"], got["os"])
 	}
-	path := "/admin/v1/billing/meters/tokens"
-	if code, got := h.do(t, http.MethodPatch, path, `{"name":"聊天","unit":"token","version":1}`); code != http.StatusOK || got["version"] != float64(2) {
-		t.Fatalf("编辑计量项 = %d %v", code, got)
+	if rules := got["eligibility_rules"].([]any); len(rules) != 0 {
+		t.Errorf("没有登记资格规则 = %v", rules)
 	}
-	if code, got := h.do(t, http.MethodPatch, path, `{"name":"再次","unit":"token","version":1}`); code != http.StatusConflict || got["code"] != "meter_conflict" {
-		t.Errorf("旧版本 = %d %v", code, got)
+}
+
+func TestMeterHTTP(t *testing.T) {
+	h := newServer(t)
+	if code, got := h.do(t, http.MethodPost, "/admin/v1/billing/meters/tokens/rates", `{"credits":1,"per_units":1}`); code != http.StatusNotFound || got["code"] != "meter_not_found" {
+		t.Fatalf("计量项没有登记 = %d %v", code, got)
 	}
-	if code, got := h.do(t, http.MethodPost, path+"/rates", `{"credits":1,"per_units":1000}`); code != http.StatusOK || got["meter_code"] != "tokens" {
+	path := "/admin/v1/billing/meters/chat_tokens"
+	if code, got := h.do(t, http.MethodPost, path+"/rates", `{"credits":1,"per_units":1000,"effective_from":"2020-01-01T00:00:00Z"}`); code != http.StatusOK || got["meter_code"] != "chat_tokens" {
 		t.Errorf("追加费率 = %d %v", code, got)
 	}
 	if code, got := h.do(t, http.MethodGet, path, ""); code != http.StatusOK || len(got["rates"].([]any)) != 1 {
 		t.Errorf("计量项详情 = %d %v", code, got)
+	}
+	code, got := h.do(t, http.MethodGet, "/admin/v1/billing/meters", "")
+	items, _ := got["items"].([]any)
+	if code != http.StatusOK || len(items) != 2 {
+		t.Fatalf("计量项列表 = %d %v", code, got)
+	}
+	if m := items[0].(map[string]any); m["code"] != "chat_tokens" || len(m["current_rates"].([]any)) != 1 || len(items[1].(map[string]any)["current_rates"].([]any)) != 0 {
+		t.Errorf("现在生效的价格 = %v", items)
+	}
+}
+
+func TestCapabilitiesAndProductOptionsHTTP(t *testing.T) {
+	h := newServer(t)
+	ctx := t.Context()
+	p := &domain.Product{Code: "topup", Kind: domain.ProductConsumable, Title: "充值", Status: domain.ProductActive,
+		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 100, Kind: domain.BucketTopup}}}
+	if err := h.svc.CreateProduct(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	promo := &domain.Promotion{Name: "九折", ProductIDs: []string{p.ID}, Discount: domain.Discount{Type: domain.DiscountPercent, Percent: 10}}
+	if err := h.svc.CreatePromotion(ctx, promo); err != nil {
+		t.Fatal(err)
+	}
+	code, got := h.do(t, http.MethodGet, "/admin/v1/billing/capabilities", "")
+	credits, _ := got["quotas"].(map[string]any)["credits"].([]any)
+	if code != http.StatusOK || len(credits) != 3 {
+		t.Fatalf("业务能力 = %d %v", code, got)
+	}
+	if r := credits[0].(map[string]any); r["kind"] != "product" || r["id"] != p.ID || r["title"] != "充值" || r["relation"] != "grant" {
+		t.Errorf("商品发放额度 = %v", r)
+	}
+	if _, ok := got["features"].(map[string]any); !ok {
+		t.Errorf("没有引用的类别也是对象：%v", got)
+	}
+
+	code, got = h.do(t, http.MethodGet, "/admin/v1/billing/product-options?q=充值", "")
+	if items, _ := got["items"].([]any); code != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["code"] != "topup" {
+		t.Fatalf("搜商品 = %d %v", code, got)
+	}
+	code, got = h.do(t, http.MethodGet, "/admin/v1/billing/product-options?ids="+p.ID+",bad", "")
+	if code != http.StatusBadRequest || got["code"] != "billing_product_ids_invalid" {
+		t.Fatalf("非法 ID = %d %v", code, got)
+	}
+	code, got = h.do(t, http.MethodGet, "/admin/v1/billing/promotions?product_id="+p.ID, "")
+	if code != http.StatusOK || got["total"] != float64(1) {
+		t.Fatalf("按商品筛优惠 = %d %v", code, got)
+	}
+	code, got = h.do(t, http.MethodGet, "/admin/v1/billing/redeem-batches?product_id="+p.ID, "")
+	if code != http.StatusOK || got["total"] != float64(0) {
+		t.Fatalf("按商品筛兑换码批次 = %d %v", code, got)
 	}
 }
 
@@ -290,7 +347,7 @@ func TestPromotionHTTP(t *testing.T) {
 	if err := h.svc.CreateProduct(t.Context(), p); err != nil {
 		t.Fatal(err)
 	}
-	body := `{"name":"新客优惠","code":"WELCOME","product_ids":["` + p.ID + `"],"discount":{"type":"fixed_price","amounts":[{"currency":"cny","amount_cents":1000}]},"bonus":{"key":"credits","amount":100,"valid_for":"P30D"},"conditions":{"min_tier":{"group":"plan","min_tier_level":1},"platforms":["web"],"regions":["CN"],"user_ids":[],"rules":[]},"total_limit":10,"once_per_user":true,"status":"disabled"}`
+	body := `{"name":"新客优惠","code":"WELCOME","product_ids":["` + p.ID + `"],"discount":{"type":"amount","amounts":[{"currency":"cny","amount_cents":1000}]},"conditions":{"min_tier":{"group":"plan","min_tier_level":1},"platforms":["web"],"min_version":"2.0.0","rules":[]},"total_limit":10,"once_per_user":true,"status":"disabled"}`
 	code, created := h.do(t, http.MethodPost, "/admin/v1/billing/promotions", body)
 	if code != http.StatusOK || created["status"] != "disabled" || created["discount"].(map[string]any)["amounts"].([]any)[0].(map[string]any)["currency"] != "CNY" {
 		t.Fatalf("新建优惠默认停用并转换币种金额 = %d %v", code, created)
@@ -306,7 +363,7 @@ func TestPromotionHTTP(t *testing.T) {
 	if code, got := h.do(t, http.MethodPatch, "/admin/v1/billing/promotions/"+id, update); code != http.StatusConflict || got["code"] != "promotion_conflict" {
 		t.Fatalf("优惠乐观锁 = %d %v", code, got)
 	}
-	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/promotions/"+id, ""); code != http.StatusOK || got["bonus"].(map[string]any)["amount"] != float64(100) || got["conditions"].(map[string]any)["min_tier"] == nil {
+	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/promotions/"+id, ""); code != http.StatusOK || got["conditions"].(map[string]any)["min_tier"] == nil || got["conditions"].(map[string]any)["min_version"] != "2.0.0" {
 		t.Fatalf("优惠详情保留可选对象 = %d %v", code, got)
 	}
 }

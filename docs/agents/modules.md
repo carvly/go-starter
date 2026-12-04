@@ -131,9 +131,9 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 组合根在 `internal/app/adapters_user_<模块>.go` 里用该模块的 Service 实现它，并在 `modules.go` 用独立一行
 `userM.AddDeletionGuard(userBilling{billingM.Service})` 登记。删除该模块时登记行和适配器随之删除。
 
-**入站事件**（多个发布方、唯一的消费方，如业务模块上报用量、billing 扣减额度）：
+**入站事件**（多个发布方、唯一的消费方，如业务模块上报用量、请求发放奖励，billing 扣减额度、发放）：
 
-1. 消费方在自己的 `events/` 里定义事件契约（`internal/modules/billing/events/events.go` 的 `UsageRecorded`），
+1. 消费方在自己的 `events/` 里定义事件契约（`internal/modules/billing/events/events.go` 的 `UsageRecorded`、`GrantRequested`），
    并在自己的 `jobs/` 里注册 worker；
 2. 发布方只在自己的 domain 里定义端口（如 `UsageRecorder`），在业务事务里调用它；**不 import 消费方**，连它的
    `events` 包也不 import；

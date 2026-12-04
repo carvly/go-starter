@@ -4,6 +4,7 @@ import { billingBucketKindMeta, billingRefundPolicyMeta } from "@/api/meta.gen";
 import { formatPeriod } from "@/lib/period";
 
 import type { Channel, Grant, Listing } from "../queries";
+import type { DefinitionsView } from "../shared/definitions";
 
 // 商品与上架项页面上字段的说明（ⓘ）和展示文字。写给运营看：说清是什么、对用户有什么影响、怎么填，不出现开发用语。
 
@@ -50,18 +51,18 @@ export const productTips = {
       <List>
         <li>档位：会员等级，例如基础版、专业版。只有订阅和月卡能给，且必须给一项。</li>
         <li>功能开关：开通某个单项功能，例如导出 PDF。</li>
-        <li>额度：可以消耗的次数或点数，例如 credits。</li>
+        <li>额度：可以消耗的次数或点数，例如积分。</li>
       </List>
     </>
   ),
   tierGroup: (
     <>
-      <p>一组互相替代的会员等级的名字，例如 plan（基础版、专业版、旗舰版都属于 plan）。</p>
-      <p>同一个用户在同一组里同时只按最高的那一级生效。和开发约定好名字后保持不变。</p>
+      <p>一组互相替代的会员等级，例如“会员”下有基础版、专业版、旗舰版。</p>
+      <p>同一个用户在同一组里同时只按最高的那一级生效。可选的档位组和级别见「系统 › 业务能力」。</p>
     </>
   ),
-  tierLevel: "这一组里的第几级，数字越大级别越高，例如基础版 1、专业版 2、旗舰版 3。",
-  featureKey: "要开通的功能的名字，由开发提供，例如 export_pdf。产品功能按这个名字判断用户有没有开通。",
+  tierLevel: "用户买了得到哪一级。列表从低到高排列。",
+  featureKey: "用户买了能用哪个功能，例如导出 PDF。可选的功能见「系统 › 业务能力」。",
   featureDuration: (
     <>
       <p>开通多久。不填表示永久。</p>
@@ -70,8 +71,8 @@ export const productTips = {
   ),
   quotaKey: (
     <>
-      <p>额度的名字，由开发提供，例如 credits。</p>
-      <p>“用量计费”里按这个名字扣额度，所以同一种额度在所有商品里要用同一个名字。</p>
+      <p>用户买了得到哪种额度，例如积分。可选的额度见「系统 › 业务能力」。</p>
+      <p>“用量计费”里配置每次使用扣哪种额度，用户的余额按种类分别计算。</p>
     </>
   ),
   quotaAmount: "每次发放多少额度。",
@@ -107,7 +108,8 @@ export const productTips = {
       <p>已经是同级或更高级会员的用户不能试用。</p>
     </>
   ),
-  trialRules: "进一步限制谁能试用，例如只给新用户。填写开发登记好的规则名（如 new_user），不填表示没试用过的用户都可以。",
+  trialRules:
+    "进一步限制谁能试用，例如只给新注册的用户。勾选多个时要同时满足；都不勾表示没试用过的用户都可以。可选的条件见「系统 › 业务能力」。",
 } satisfies Record<string, ReactNode>;
 
 export const listingTips = {
@@ -149,33 +151,7 @@ export const listingTips = {
       <p>iOS App 内只能用 Apple 应用内购买卖数字商品，微信支付、支付宝的上架项不会在 iOS App 里出现（iPhone 上的浏览器不受影响）。</p>
     </>
   ),
-  platforms: "用户在哪个端：安卓 App、iOS App、鸿蒙 App、网页、微信小程序等。",
-  os: "只对小程序、小游戏有用：它们运行在哪个手机系统上。App 和网页不用填。",
-  versions: "只给这个版本范围内的 App、小程序看，例如新功能只给 2.0.0 及以上的版本。网页版没有版本号，设置了版本范围后网页端看不到。",
-  regions: "只给这些国家或地区的用户看，填两位地区代码，例如 CN（中国大陆）、HK（中国香港）。",
 } satisfies Record<string, ReactNode>;
-
-export const platformOptions = [
-  { value: "android", label: "安卓 App" },
-  { value: "ios", label: "iOS App" },
-  { value: "harmonyos", label: "鸿蒙 App" },
-  { value: "web", label: "网页" },
-  { value: "wechat-miniprogram", label: "微信小程序" },
-];
-
-export const osOptions = [
-  { value: "ios", label: "iOS" },
-  { value: "android", label: "安卓" },
-  { value: "ohos", label: "鸿蒙" },
-];
-
-export const regionOptions = [
-  { value: "CN", label: "中国大陆" },
-  { value: "HK", label: "中国香港" },
-  { value: "MO", label: "中国澳门" },
-  { value: "TW", label: "中国台湾" },
-  { value: "US", label: "美国" },
-];
 
 const refundLabels: Record<string, string> = billingRefundPolicyMeta.labels;
 
@@ -189,28 +165,15 @@ export function refundText(g: Grant) {
   return g.on_refund ? refundLabels[g.on_refund] : `${refundLabels[defaultRefund(g)]}（默认）`;
 }
 
-// grantText 是一项权益的白话描述，例如“plan 第 2 级”“credits 每 1 个月发 1000”。
-export function grantText(g: Grant): string {
-  if (g.type === "tier") return `档位组 ${g.group}，第 ${g.level} 级`;
-  if (g.type === "feature") return `开通 ${g.key}，${g.duration ? formatPeriod(g.duration) : "永久"}`;
-  if (g.per) return `${g.key} 每 ${formatPeriod(g.per)}发 ${g.amount}，周期结束清零`;
+// grantText 是一项权益的白话描述，例如“会员 · 专业版”“积分 每 1 个月发 1000”。
+export function grantText(g: Grant, defs: DefinitionsView): string {
+  if (g.type === "tier") return defs.tierText(g.group ?? "", g.level ?? 0);
+  if (g.type === "feature") return `开通 ${defs.featureTitle(g.key ?? "")}，${g.duration ? formatPeriod(g.duration) : "永久"}`;
+  const quota = defs.quotaTitle(g.key ?? "");
+  if (g.per) return `${quota} 每 ${formatPeriod(g.per)}发 ${g.amount}，周期结束清零`;
   const kind = g.kind ? billingBucketKindMeta.labels[g.kind] : "加油包";
-  if (g.kind === "topup") return `${g.key} ${g.amount}（${kind}，永不过期）`;
-  return `${g.key} ${g.amount}（${kind}，${g.valid_for ? `${formatPeriod(g.valid_for)}内有效` : "永不过期"}）`;
-}
-
-const labelOf = (options: { value: string; label: string }[], v: string) => options.find((o) => o.value === v)?.label ?? v;
-
-// audienceText 是可见范围的白话描述，空的项不写；全部为空时是“所有用户”。
-export function audienceText(a: Listing["audience"]): string {
-  const parts: string[] = [];
-  if (a.platforms?.length) parts.push(a.platforms.map((v) => labelOf(platformOptions, v)).join("、"));
-  if (a.os?.length) parts.push(`系统 ${a.os.map((v) => labelOf(osOptions, v)).join("、")}`);
-  if (a.min_version && a.max_version) parts.push(`版本 ${a.min_version}–${a.max_version}`);
-  else if (a.min_version) parts.push(`版本 ≥ ${a.min_version}`);
-  else if (a.max_version) parts.push(`版本 ≤ ${a.max_version}`);
-  if (a.regions?.length) parts.push(a.regions.map((v) => labelOf(regionOptions, v)).join("、"));
-  return parts.length ? parts.join("；") : "所有用户";
+  if (g.kind === "topup") return `${quota} ${g.amount}（${kind}，永不过期）`;
+  return `${quota} ${g.amount}（${kind}，${g.valid_for ? `${formatPeriod(g.valid_for)}内有效` : "永不过期"}）`;
 }
 
 // listingAvailability 说明一个上架项此刻用户能不能买。不能买时 short 是表格里的一句话，detail 是页面顶部提示里的完整原因和处理办法。

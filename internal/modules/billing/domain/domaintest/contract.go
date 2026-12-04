@@ -102,7 +102,6 @@ func wantErr(t *testing.T, err, target error) {
 func RunContract(t *testing.T, newStores func(t *testing.T) Stores) {
 	t.Run("商品", func(t *testing.T) { productContract(t, newStores(t)) })
 	t.Run("商品搜索", func(t *testing.T) { productSearchContract(t, newStores(t)) })
-	t.Run("权益里的额度与档位组", func(t *testing.T) { grantKeysContract(t, newStores(t)) })
 	t.Run("上架项", func(t *testing.T) { listingContract(t, newStores(t)) })
 	t.Run("计量项与费率", func(t *testing.T) { meterContract(t, newStores(t)) })
 	t.Run("订单", func(t *testing.T) { orderContract(t, newStores(t)) })
@@ -130,35 +129,9 @@ func validProduct() *domain.Product {
 			{Type: domain.GrantTier, Group: "plan", Level: 2, OnRefund: domain.RefundRevoke},
 			{Type: domain.GrantQuota, Key: "credits", Amount: 5000, Kind: domain.BucketPeriod, Per: "P1M", OnRefund: domain.RefundRevokeRemaining},
 		},
-		PurchaseRequires: &domain.Requirement{Group: "plan", MinTierLevel: 1},
-		Trial:            &domain.Trial{Duration: "P7D", Rules: []string{"new_user"}},
+		PurchaseRequires: domain.Conditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 1}, Rules: []string{"old_user"}},
+		Trial:            &domain.Trial{Duration: "P7D", Conditions: domain.Conditions{Rules: []string{"new_user"}}},
 		Status:           domain.ProductActive, Version: 1,
-	}
-}
-
-// grantKeysContract 锁住计量项可引用的范围：全部商品（含草稿、归档）里的额度 key 和档位组，去重、按字典序，空库返回空。
-func grantKeysContract(t *testing.T, s Stores) {
-	ctx := t.Context()
-	empty, err := s.Catalog.GrantKeys(ctx)
-	check(t, err)
-	if len(empty.QuotaKeys)+len(empty.TierGroups) != 0 {
-		t.Fatalf("空库 = %+v", empty)
-	}
-	pro := validProduct()
-	check(t, s.Catalog.CreateProduct(ctx, pro))
-	draft := validProduct()
-	draft.Status = domain.ProductDraft
-	draft.Grants = []domain.Grant{
-		{Type: domain.GrantTier, Group: "addon_plan", Level: 1, OnRefund: domain.RefundRevoke},
-		{Type: domain.GrantQuota, Key: "images", Amount: 10, Kind: domain.BucketPeriod, Per: "P1M", OnRefund: domain.RefundRevokeRemaining},
-		{Type: domain.GrantFeature, Key: "export", OnRefund: domain.RefundRevoke},
-		{Type: domain.GrantQuota, Key: "credits", Amount: 1, Kind: domain.BucketPeriod, Per: "P1M", OnRefund: domain.RefundRevokeRemaining},
-	}
-	check(t, s.Catalog.CreateProduct(ctx, draft))
-	got, err := s.Catalog.GrantKeys(ctx)
-	check(t, err)
-	if !slices.Equal(got.QuotaKeys, []string{"credits", "images"}) || !slices.Equal(got.TierGroups, []string{"addon_plan", "plan"}) {
-		t.Fatalf("GrantKeys = %+v", got)
 	}
 }
 
@@ -233,14 +206,14 @@ func productContract(t *testing.T, s Stores) {
 	_, err = s.Catalog.ProductByCode(ctx, "missing")
 	wantErr(t, err, domain.ErrProductNotFound)
 
-	got.Title, got.PurchaseRequires, got.Trial = "新名称", nil, nil
+	got.Title, got.PurchaseRequires, got.Trial = "新名称", domain.Conditions{}, nil
 	check(t, s.Catalog.UpdateProduct(ctx, got))
 	if got.Version != 2 {
 		t.Fatalf("修改后版本 = %d", got.Version)
 	}
 	again, err := s.Catalog.GetProduct(ctx, p.ID)
 	check(t, err)
-	if again.Title != "新名称" || again.PurchaseRequires != nil || again.Trial != nil || again.Version != 2 {
+	if again.Title != "新名称" || again.PurchaseRequires.MinTier != nil || again.PurchaseRequires.Rules != nil || again.Trial != nil || again.Version != 2 {
 		t.Fatalf("修改后读回 = %+v", again)
 	}
 	stale := *again
@@ -281,7 +254,7 @@ func validListing(productID string) *domain.Listing {
 	return &domain.Listing{
 		ID: id(), ProductID: productID, Channel: "apple", ChannelApp: "app1",
 		ExternalRef: map[string]string{"productId": "pro.monthly." + id()[24:]}, PriceSource: domain.PriceChannel,
-		Audience: domain.Audience{Platforms: []string{"ios"}, OS: []string{"ios"}, MinVersion: "1.2", MaxVersion: "9", Regions: []string{"CN"}},
+		Audience: domain.Conditions{Platforms: []string{"ios"}, OS: []string{"ios"}, MinVersion: "1.2", MaxVersion: "9"},
 		StartsAt: &start, EndsAt: ptr(base.Add(time.Hour)), Sort: 3, Status: domain.ListingActive,
 		Prices:  []domain.Price{{Currency: "CNY", AmountCents: 6800}, {Currency: "USD", AmountCents: 999}},
 		Version: 1,
@@ -349,32 +322,6 @@ func listingContract(t *testing.T, s Stores) {
 
 func meterContract(t *testing.T, s Stores) {
 	ctx := t.Context()
-	m := &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "tokens", QuotaKey: "credits", TierGroup: "plan"}
-	check(t, s.Meters.CreateMeter(ctx, m))
-	got, err := s.Meters.GetMeter(ctx, "chat_tokens")
-	check(t, err)
-	same(t, "计量项", m, got)
-	wantErr(t, s.Meters.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "x", Unit: "x", QuotaKey: "x"}), domain.ErrMeterCodeTaken)
-	_, err = s.Meters.GetMeter(ctx, "nope")
-	wantErr(t, err, domain.ErrMeterNotFound)
-
-	got.Name, got.Unit, got.QuotaKey, got.TierGroup = "聊天", "token", "other", "other"
-	stale := *got
-	check(t, s.Meters.UpdateMeter(ctx, got))
-	wantErr(t, s.Meters.UpdateMeter(ctx, &stale), domain.ErrMeterConflict)
-	back, err := s.Meters.GetMeter(ctx, got.Code)
-	check(t, err)
-	if back.Name != "聊天" || back.Unit != "token" || back.QuotaKey != "credits" || back.TierGroup != m.TierGroup {
-		t.Fatalf("UpdateMeter 只改名称和单位：%+v", back)
-	}
-	wantErr(t, s.Meters.UpdateMeter(ctx, &domain.Meter{Code: "nope"}), domain.ErrMeterNotFound)
-	check(t, s.Meters.CreateMeter(ctx, &domain.Meter{Code: "images", Name: "图片", Unit: "张", QuotaKey: "credits"}))
-	ms, err := s.Meters.ListMeters(ctx)
-	check(t, err)
-	if len(ms) != 2 || ms[0].Code != "chat_tokens" {
-		t.Fatalf("按编码排序：%+v", ms)
-	}
-
 	old := &domain.Rate{ID: id(), MeterCode: "chat_tokens", Credits: 3, PerUnits: 1000, EffectiveFrom: base}
 	special := &domain.Rate{ID: id(), MeterCode: "chat_tokens", TierLevel: ptr(2), Credits: 2, PerUnits: 1000, EffectiveFrom: base.Add(time.Hour)}
 	check(t, s.Meters.CreateRate(ctx, old))
@@ -1054,47 +1001,21 @@ func reclaimContract(t *testing.T, s Stores) {
 	}
 }
 
-// refundContract 是退款单、待处理记录、订单的已退金额和升级依赖。
+// refundContract 是退款单、待处理记录和订单的已退金额。
 func refundContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	user := id()
-	o := &domain.Order{ID: id(), UserID: user, ProductID: id(), ProductCode: "p", ListingID: id(), Kind: domain.OrderKindUpgrade, Channel: "wechatpay",
+	o := &domain.Order{ID: id(), UserID: user, ProductID: id(), ProductCode: "p", ListingID: id(), Kind: domain.OrderKindRenewal, Channel: "wechatpay",
 		Quantity: 1, ListAmountCents: 9800, AmountCents: 2710, Currency: "CNY", Status: domain.OrderPending, IdempotencyKey: id(), ExpiresAt: base,
 		Origin: domain.OrderOriginClient, Ownership: domain.OwnershipPurchased, AmountKnown: true}
 	check(t, s.Orders.Create(ctx, o))
 	check(t, s.Orders.AddRefunded(ctx, o.ID, 1000))
 	got, err := s.Orders.Get(ctx, o.ID)
 	check(t, err)
-	if got.Kind != domain.OrderKindUpgrade || got.RefundedCents != 1000 {
+	if got.Kind != domain.OrderKindRenewal || got.RefundedCents != 1000 {
 		t.Fatalf("订单类型和已退金额：%+v", got)
 	}
 	wantErr(t, s.Orders.AddRefunded(ctx, id(), 1), domain.ErrOrderNotFound)
-
-	card, mid := id(), id()
-	rows := []domain.OrderUpgrade{
-		{OrderID: o.ID, CardID: card, UpgradedID: mid, FromProductID: id(), WindowStart: base, WindowEnd: base.AddDate(0, 1, 0), Periods: 1, AmountCents: 2710},
-		{OrderID: o.ID, CardID: id(), UpgradedID: id(), FromProductID: id(), WindowStart: base, WindowEnd: base.AddDate(0, 2, 0), Periods: 2, AmountCents: 0},
-	}
-	check(t, s.Orders.CreateUpgrades(ctx, rows))
-	ups, err := s.Orders.Upgrades(ctx, o.ID)
-	check(t, err)
-	if len(ups) != 2 || ups[0].CardID > ups[1].CardID {
-		t.Fatalf("Upgrades 按 card_id 排序：%+v", ups)
-	}
-	deps, err := s.Orders.Dependents(ctx, mid, card)
-	check(t, err)
-	if len(deps) != 1 {
-		t.Fatalf("Dependents 按 (upgraded_id, card_id) 找：%+v", deps)
-	}
-	same(t, "升级依赖", &rows[0], &deps[0])
-	if deps, _ := s.Orders.Dependents(ctx, mid, id()); len(deps) != 0 {
-		t.Fatalf("别的卡上的不算：%+v", deps)
-	}
-	check(t, s.Orders.MoveUpgrades(ctx, card, base.Add(time.Hour), base.AddDate(0, 1, 0).Add(time.Hour)))
-	deps, _ = s.Orders.Dependents(ctx, mid, card)
-	if !deps[0].WindowStart.Equal(base.Add(time.Hour)) || !deps[0].WindowEnd.Equal(base.AddDate(0, 1, 0).Add(time.Hour)) {
-		t.Fatalf("MoveUpgrades 改这张卡上的窗口：%+v", deps[0])
-	}
 
 	staff := &domain.Refund{ID: id(), OrderID: o.ID, UserID: user, Channel: "wechatpay", AmountCents: 500, Currency: "CNY",
 		Status: domain.RefundPending, Initiator: domain.RefundByStaff, StaffID: id(), Reason: "客服", IdempotencyKey: "k1", AmountKnown: true}
@@ -1208,17 +1129,17 @@ func refundContract(t *testing.T, s Stores) {
 	}
 }
 
-// ownedContract 是买断商品是否已拥有、时段的商品和依附的卡、差额计划的唯一键。
+// ownedContract 是买断商品是否已拥有、时段的商品和发放计划的读回。
 func ownedContract(t *testing.T, s Stores) {
 	ctx := t.Context()
-	user, forever, expired, card := id(), id(), id(), id()
-	overlay := &domain.Segment{ID: id(), UserID: user, Type: domain.EntitlementTier, Name: "plan", Level: 3, SourceType: domain.SourceOrder,
-		SourceID: id(), ProductID: id(), CardID: card, StartsAt: base, EndsAt: ptr(base.AddDate(0, 1, 0))}
+	user, forever, expired := id(), id(), id()
+	tier := &domain.Segment{ID: id(), UserID: user, Type: domain.EntitlementTier, Name: "plan", Level: 3, SourceType: domain.SourceOrder,
+		SourceID: id(), ProductID: id(), StartsAt: base, EndsAt: ptr(base.AddDate(0, 1, 0))}
 	for _, x := range []*domain.Segment{
 		{ID: id(), UserID: user, Type: domain.EntitlementFeature, Name: "tpl", Level: 1, SourceType: domain.SourceOrder, SourceID: id(), ProductID: forever, StartsAt: base},
 		{ID: id(), UserID: user, Type: domain.EntitlementFeature, Name: "old", Level: 1, SourceType: domain.SourceOrder, SourceID: id(), ProductID: expired,
 			StartsAt: base, EndsAt: ptr(base.Add(time.Hour))},
-		overlay,
+		tier,
 	} {
 		check(t, s.Entitlements.InsertSegment(ctx, x))
 	}
@@ -1229,28 +1150,21 @@ func ownedContract(t *testing.T, s Stores) {
 	}
 	segs, err := s.Entitlements.Segments(ctx, user, domain.EntitlementTier, "plan")
 	check(t, err)
-	same(t, "升级时段", overlay, segs[0])
+	same(t, "档位时段", tier, segs[0])
 
 	src := id()
 	a := &domain.Allowance{ID: id(), UserID: user, Key: "credits", Amount: 100, Per: "P1M", SourceType: domain.SourceOrder, SourceID: src,
-		CardID: card, AnchorAt: base, Issued: 1, NextAt: base.AddDate(0, 1, 0), EndsAt: base.AddDate(0, 2, 0)}
-	b := *a
-	b.ID, b.CardID = id(), id()
+		AnchorAt: base, Issued: 1, NextAt: base.AddDate(0, 1, 0), EndsAt: base.AddDate(0, 2, 0)}
 	check(t, s.Quota.CreateAllowance(ctx, a))
-	check(t, s.Quota.CreateAllowance(ctx, &b))
 	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
 		as, err := s.Quota.AllowancesBySource(ctx, domain.SourceOrder, src)
 		if err != nil {
 			return err
 		}
-		if len(as) != 2 {
-			t.Errorf("同一来源、同一 key，依附不同的卡各一条：%+v", as)
+		if len(as) != 1 {
+			t.Fatalf("按来源读回发放计划：%+v", as)
 		}
-		for _, x := range as {
-			if x.ID == a.ID {
-				same(t, "差额计划", a, x)
-			}
-		}
+		same(t, "发放计划", a, as[0])
 		return nil
 	}))
 }

@@ -40,6 +40,7 @@ func newPGService(t *testing.T) *pgEnv {
 	d.Channels = domain.NewChannels([]domain.Channel{ch}, []string{"wechatpay"})
 	d.Config = domain.Config{Location: loc, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
 	svc := domain.NewService(d)
+	domaintest.Define(svc)
 	return &pgEnv{h: h, svc: svc, pub: pub, ch: ch}
 }
 
@@ -128,9 +129,6 @@ func setupMeter(t *testing.T, e *pgEnv) {
 			{Type: domain.GrantQuota, Key: "credits", Amount: 1, Per: "P1M"},
 		}}
 	if err := e.svc.CreateProduct(t.Context(), &keys); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.svc.CreateMeter(t.Context(), &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits", TierGroup: "plan"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.svc.CreateRate(t.Context(), &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1, EffectiveFrom: time.Now().Add(-time.Hour)}); err != nil {
@@ -435,44 +433,6 @@ func TestService_ConcurrentRefundsNeverExceedPaid(t *testing.T) {
 	}
 }
 
-// 升级、原卡退款、联动收回在真实的锁和约束下跑通：升级订单的差价按剩余时长退回，档位全部收回。
-func TestService_UpgradeThenCardRefundCascades(t *testing.T) {
-	e := newPGService(t)
-	ctx := t.Context()
-	user := uuid.NewV7().String()
-	card := e.order(t, user, e.sell(t, proCard(), 5800), 1)
-	e.pay(t, card)
-	maxCard := proCard()
-	maxCard.Code, maxCard.Title = "plan_max_card", "Max 月卡"
-	maxCard.Grants = []domain.Grant{{Type: domain.GrantTier, Group: "plan", Level: 3}, {Type: domain.GrantQuota, Key: "credits", Amount: 20000, Per: "P1M"}}
-	u := e.order(t, user, e.sell(t, maxCard, 9800), 1)
-	if u.Kind != domain.OrderKindUpgrade || u.AmountCents <= 0 || u.AmountCents > 4000 {
-		t.Fatalf("升级订单：%+v", u)
-	}
-	e.pay(t, u)
-	if lvl, err := e.svc.TierLevel(ctx, user, "plan"); err != nil || lvl != 3 {
-		t.Fatalf("升级后：%d %v", lvl, err)
-	}
-	if _, err := e.svc.RefundOrder(ctx, domain.RefundInput{OrderID: card.ID, Reason: "r", IdempotencyKey: "k"}); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < len(e.pub.Refunds); i++ {
-		if err := e.svc.ProcessRefund(ctx, e.pub.Refunds[i]); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if lvl, err := e.svc.TierLevel(ctx, user, "plan"); err != nil || lvl != 0 {
-		t.Fatalf("原卡退款后升级一起收回：%d %v", lvl, err)
-	}
-	rs, err := e.svc.OrderRefunds(ctx, u.ID)
-	if err != nil || len(rs) != 1 || rs[0].Initiator != domain.RefundBySystem || rs[0].Status != domain.RefundSucceeded {
-		t.Fatalf("升级订单的联动退款：%+v %v", rs, err)
-	}
-	if b, err := e.svc.Available(ctx, user, "credits"); err != nil || b != 0 {
-		t.Fatalf("额度全部作废：%d %v", b, err)
-	}
-}
-
 // payWhileUserLocked 先在另一个事务里锁住用户，再并发入账这几笔订单，等它们都卡在锁上之后放开：校验如果不在锁里，
 // 几笔都会在锁外通过校验，竞态由此变得确定。
 func (e *pgEnv) payWhileUserLocked(t *testing.T, user string, orders ...*domain.Order) {
@@ -533,77 +493,5 @@ func TestService_ConcurrentNonConsumableDeliversOnce(t *testing.T) {
 	e.payWhileUserLocked(t, user, a, b)
 	if n := e.systemRefunds(t, a, b); n != 1 {
 		t.Fatalf("只发放一笔，另一笔自动退款：系统退款 %d 笔", n)
-	}
-}
-
-// 两笔升到同一档位的升级订单并发入账：只生效一笔，另一笔因当前档位已不低于目标而自动退款。
-func TestService_ConcurrentUpgradesDeliverOnce(t *testing.T) {
-	e := newPGService(t)
-	user := uuid.NewV7().String()
-	card := e.order(t, user, e.sell(t, proCard(), 5800), 1)
-	e.pay(t, card)
-	maxCard := proCard()
-	maxCard.Code, maxCard.Title = "plan_max_card", "Max 月卡"
-	maxCard.Grants = []domain.Grant{{Type: domain.GrantTier, Group: "plan", Level: 3}}
-	l := e.sell(t, maxCard, 9800)
-	a, b := e.order(t, user, l, 1), e.order(t, user, l, 1)
-	if a.Kind != domain.OrderKindUpgrade || b.Kind != domain.OrderKindUpgrade {
-		t.Fatalf("两笔都是升级订单：%s %s", a.Kind, b.Kind)
-	}
-	e.payWhileUserLocked(t, user, a, b)
-	if n := e.systemRefunds(t, a, b); n != 1 {
-		t.Fatalf("只生效一笔，另一笔自动退款：系统退款 %d 笔", n)
-	}
-}
-
-// 原卡和它上面的升级订单同时退款成功：两边都先拿用户锁再锁订单，不会一边持有订单锁等用户锁、另一边持有用户锁等订单锁
-// （联动收回要锁升级订单）。原卡的退款先排到用户锁上，放开后它先联动收回，升级订单的退款随后完成。
-func TestService_ConcurrentCardAndUpgradeRefundsDoNotDeadlock(t *testing.T) {
-	e := newPGService(t)
-	ctx := t.Context()
-	user := uuid.NewV7().String()
-	card := e.order(t, user, e.sell(t, proCard(), 5800), 1)
-	e.pay(t, card)
-	maxCard := proCard()
-	maxCard.Code, maxCard.Title = "plan_max_card", "Max 月卡"
-	maxCard.Grants = []domain.Grant{{Type: domain.GrantTier, Group: "plan", Level: 3}, {Type: domain.GrantQuota, Key: "credits", Amount: 20000, Per: "P1M"}}
-	u := e.order(t, user, e.sell(t, maxCard, 9800), 1)
-	e.pay(t, u)
-	cardRefund, err := e.svc.RefundOrder(ctx, domain.RefundInput{OrderID: card.ID, Reason: "r", IdempotencyKey: "card"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	upRefund, err := e.svc.RefundOrder(ctx, domain.RefundInput{OrderID: u.ID, AmountCents: 1, Reason: "r", IdempotencyKey: "up"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	locked, release := make(chan struct{}), make(chan struct{})
-	held := make(chan error, 1)
-	go func() {
-		held <- e.h.Run(ctx, func(ctx context.Context) error {
-			if err := postgres.NewEntitlementRepository(e.h).LockUser(ctx, user); err != nil {
-				return err
-			}
-			close(locked)
-			<-release
-			return nil
-		})
-	}()
-	<-locked
-	results := make(chan error, 2)
-	go func() { results <- e.svc.ProcessRefund(ctx, cardRefund.ID) }()
-	time.Sleep(300 * time.Millisecond)
-	go func() { results <- e.svc.ProcessRefund(ctx, upRefund.ID) }()
-	time.Sleep(300 * time.Millisecond)
-	close(release)
-	if err := <-held; err != nil {
-		t.Fatal(err)
-	}
-	noErrors(t, []error{<-results, <-results})
-	for _, id := range []string{cardRefund.ID, upRefund.ID} {
-		if r, err := e.svc.Refund(ctx, id); err != nil || r.Status != domain.RefundSucceeded {
-			t.Fatalf("退款成功：%+v %v", r, err)
-		}
 	}
 }

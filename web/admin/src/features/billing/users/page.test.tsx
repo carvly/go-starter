@@ -14,7 +14,10 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
     if (section === "quota") return { data: { balances: [], allowances: [], debts: [] } };
     return { data: { items: [], total: 1000, total_capped: false } };
   },
-  useQuery: () => ({ data: { items: [], next_cursor: undefined } }),
+  useQuery: (query: { queryKey: readonly unknown[] }) =>
+    query.queryKey[1] === "definitions"
+      ? { data: { features: [], quotas: [], tier_groups: [], meters: [], eligibility_rules: [], platforms: [], os: [], regions: [] } }
+      : { data: { items: [], next_cursor: undefined } },
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: () => ({ mutateAsync: vi.fn() }),
 }));

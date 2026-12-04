@@ -143,7 +143,7 @@ func httpsURL(s string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.RawQuery == ""
 }
 
-// alipayChannel 实现 Checkout、FlexibleAmount、Closer、Refunder、NotificationParser。没启用时 client 为 nil，只登记不调用。
+// alipayChannel 实现 Checkout、Closer、Refunder、NotificationParser。没启用时 client 为 nil，只登记不调用。
 type alipayChannel struct {
 	client *alipay.Client
 	cfg    AlipayConfig
@@ -153,7 +153,6 @@ type alipayChannel struct {
 
 var (
 	_ domain.Checkout           = (*alipayChannel)(nil)
-	_ domain.FlexibleAmount     = (*alipayChannel)(nil)
 	_ domain.Closer             = (*alipayChannel)(nil)
 	_ domain.Refunder           = (*alipayChannel)(nil)
 	_ domain.NotificationParser = (*alipayChannel)(nil)
@@ -171,14 +170,6 @@ func (c *alipayChannel) clock() time.Time {
 
 // Currencies：支付宝（国内）只收人民币。
 func (*alipayChannel) Currencies() []string { return []string{"CNY"} }
-
-// MinAmountCents：订单金额最少 0.01 元。
-func (*alipayChannel) MinAmountCents(currency string) int64 {
-	if currency == "CNY" {
-		return 1
-	}
-	return 0
-}
 
 // ResolveScene 解析支付场景：没声明时按端选默认的，场景要在 ALIPAY_SCENES 里开通；应用是 ALIPAY_APP_ID（三种场景共用）。
 func (c *alipayChannel) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {

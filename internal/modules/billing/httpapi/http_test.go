@@ -41,6 +41,7 @@ func newServer(t *testing.T) *harness {
 	d.Publisher, d.Channels = pub, domain.NewChannels([]domain.Channel{pay}, []string{"wechatpay"})
 	d.Config = domain.Config{Location: time.UTC, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
 	svc := domain.NewService(d)
+	domaintest.Define(svc)
 	auth := func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			user := alice
@@ -231,9 +232,6 @@ func TestOrderLifecycle(t *testing.T) {
 func TestUsages(t *testing.T) {
 	h := newServer(t)
 	ctx := t.Context()
-	if err := h.svc.CreateMeter(ctx, &domain.Meter{Code: "chat_tokens", Name: "对话", Unit: "token", QuotaKey: "credits"}); err != nil {
-		t.Fatal(err)
-	}
 	if err := h.svc.CreateRate(ctx, &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1, EffectiveFrom: time.Now().Add(-time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
@@ -283,8 +281,8 @@ func TestNotify(t *testing.T) {
 	}
 }
 
-// 持有 Pro 时 Max 的选项带 upgrade_prices，用它下单是升级订单（kind=upgrade，金额是差价）。
-func TestCatalog_UpgradePrices(t *testing.T) {
+// 持有 Pro 时 Max 的关系是 upgrade，按原价下单买一张新卡（kind=purchase），与当前档位并行。
+func TestCatalog_HigherTierIsPurchase(t *testing.T) {
 	h := newServer(t)
 	ctx := t.Context()
 	code, order := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+h.listing.ID+`"}`, "Idempotency-Key", "k1")
@@ -311,16 +309,15 @@ func TestCatalog_UpgradePrices(t *testing.T) {
 	var upgrade map[string]any
 	for _, tier := range items(t, items(t, body, "groups")[0], "tiers") {
 		if tier["level"] == float64(3) {
-			upgrade = items(t, tier, "options")[0]
+			upgrade = tier
 		}
 	}
-	prices, _ := upgrade["upgrade_prices"].([]any)
-	if len(prices) != 1 || prices[0].(map[string]any)["amount_cents"].(float64) > 4000 {
-		t.Fatalf("Max 的选项带差价：%v", upgrade)
+	if upgrade["relation"] != "upgrade" || upgrade["eligible"] != true {
+		t.Fatalf("Max 是升级、能买：%v", upgrade)
 	}
 	code, up := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+l.ID+`"}`, "Idempotency-Key", "k2")
-	if code != http.StatusCreated || up["kind"] != "upgrade" || up["amount_cents"] != prices[0].(map[string]any)["amount_cents"] {
-		t.Fatalf("升级订单 = %d %v", code, up)
+	if code != http.StatusCreated || up["kind"] != "purchase" || up["amount_cents"] != float64(9800) {
+		t.Fatalf("按原价购买 = %d %v", code, up)
 	}
 }
 

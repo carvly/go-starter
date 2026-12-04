@@ -111,7 +111,6 @@ func TestReclaim_PendingCardRefunded(t *testing.T) {
 // 不同档位并行：退掉 Max 后回到 Pro，发布原因为 refund 的事件；Pro 的额度不受影响。
 func TestReclaim_HigherTierRevokedFallsBack(t *testing.T) {
 	e := newEnv(t)
-	e.pay.FixedAmount = true
 	pro := e.listing(e.product(proMonthCard()), 5800)
 	maxCard := e.listing(e.product(maxMonthCard()), 9800)
 	user := newUser()

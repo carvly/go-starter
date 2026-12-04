@@ -15,12 +15,16 @@ import { useCan } from "@/lib/session";
 
 import { billingChannelsQuery, billingProductQuery } from "../queries";
 import { ProductFormDialog } from "./form";
-import { audienceText, grantText, listingAvailability, listingTips, productTips, refundText, timed } from "./help";
+import { conditionsText } from "../shared/conditions";
+import { useDefinitions } from "../shared/definitions";
+import { grantText, listingAvailability, listingTips, productTips, refundText, timed } from "./help";
 import { ListingFormDialog } from "./listing-form";
+import { ProductOrdersLink, ProductPromotionsCard, ProductRedeemCard } from "./related";
 
 export function ProductDetailPage({ id }: { id: string }) {
   const { data: v } = useSuspenseQuery(billingProductQuery(id));
   const { data: channels } = useQuery(billingChannelsQuery());
+  const defs = useDefinitions();
   const canWrite = useCan("billing_catalog:write");
   const channelOf = (name: string) => channels?.items.find((c) => c.name === name);
   const availability = v.listings.map((l) => listingAvailability(l, channelOf(l.channel)));
@@ -82,14 +86,12 @@ export function ProductDetailPage({ id }: { id: string }) {
               </DescriptionItem>
             )}
             <DescriptionItem label={<TitleWithTip tip={productTips.purchaseRequires}>购买资格</TitleWithTip>}>
-              {v.purchase_requires
-                ? `档位组 ${v.purchase_requires.group} 达到第 ${v.purchase_requires.min_tier_level} 级及以上`
-                : "所有用户"}
+              {conditionsText(v.purchase_requires, defs)}
             </DescriptionItem>
             {timed(v.kind) && (
               <DescriptionItem label={<TitleWithTip tip={productTips.trial}>免费试用</TitleWithTip>}>
                 {v.trial
-                  ? `${formatPeriod(v.trial.duration)}${v.trial.rules?.length ? `，需满足 ${v.trial.rules.join("、")}` : ""}`
+                  ? `${formatPeriod(v.trial.duration)}，${conditionsText(v.trial.conditions, defs, "没试用过的用户都能试")}`
                   : "不提供"}
               </DescriptionItem>
             )}
@@ -122,7 +124,7 @@ export function ProductDetailPage({ id }: { id: string }) {
                   <TableCell>
                     <EnumCell value={g.type} labels={billingGrantTypeMeta.labels} />
                   </TableCell>
-                  <TableCell>{grantText(g)}</TableCell>
+                  <TableCell>{grantText(g, defs)}</TableCell>
                   <TableCell>{refundText(g)}</TableCell>
                 </TableRow>
               ))}
@@ -176,7 +178,7 @@ export function ProductDetailPage({ id }: { id: string }) {
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="max-w-64 whitespace-normal">{audienceText(l.audience)}</TableCell>
+                    <TableCell className="max-w-64 whitespace-normal">{conditionsText(l.audience, defs)}</TableCell>
                     <TableCell>
                       <div className="flex flex-col gap-1">
                         <EnumCell value={l.status} labels={billingListingStatusMeta.labels} />
@@ -220,6 +222,9 @@ export function ProductDetailPage({ id }: { id: string }) {
           </Table>
         </CardContent>
       </Card>
+      <ProductPromotionsCard productId={id} />
+      <ProductRedeemCard productId={id} published={v.status === "active"} />
+      <ProductOrdersLink productId={id} />
     </div>
   );
 }

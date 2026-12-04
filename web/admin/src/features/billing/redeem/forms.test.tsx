@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,8 @@ const { createMock } = vi.hoisted(() => ({ createMock: vi.fn() }));
 vi.mock("../queries", async (importOriginal) => ({
   ...(await importOriginal()),
   useCreateRedeemBatch: () => ({ mutate: createMock, mutateAsync: createMock }),
+  billingChannelsQuery: () => ({ queryKey: ["channels"], queryFn: async () => ({ items: [] }) }),
+  billingProductOptionsQuery: () => ({ queryKey: ["product-options"], queryFn: async () => ({ items: [] }) }),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -39,7 +42,6 @@ async function fill(name: string, value: string) {
 async function open() {
   await act(async () => button("新建批次").click());
   await fill("name", "活动批次");
-  await fill("product_id", "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f");
 }
 
 async function submit() {
@@ -48,7 +50,14 @@ async function submit() {
 
 function mount() {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  act(() => root?.render(<CreateRedeemBatchDialog />));
+  // 从商品详情页发起：商品已经带上，不用再选。
+  act(() =>
+    root?.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <CreateRedeemBatchDialog productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" />
+      </QueryClientProvider>,
+    ),
+  );
 }
 
 describe("CreateRedeemBatchDialog", () => {

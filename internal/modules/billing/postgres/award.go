@@ -110,5 +110,8 @@ func (r *AwardRepository) PageAwardsByUser(ctx context.Context, userID string, p
 }
 
 func (r *AwardRepository) AwardByKey(ctx context.Context, staffID, key string) (*domain.Award, error) {
+	if staffID == "" {
+		return r.one(ctx, `WHERE staff_id IS NULL AND idempotency_key = $1`, key)
+	}
 	return r.one(ctx, `WHERE staff_id = $1 AND idempotency_key = $2`, staffID, key)
 }

@@ -48,6 +48,11 @@ func (w *Where) In(col string, values []string) {
 	w.conds = append(w.conds, col+" = ANY("+w.arg(values)+")")
 }
 
+// Has 加一个数组列 col 包含 v 的条件（v = ANY(col)）。
+func (w *Where) Has(col string, v any) {
+	w.conds = append(w.conds, w.arg(v)+" = ANY("+col+")")
+}
+
 // IsNull 加一个 IS NULL / IS NOT NULL 条件。
 func (w *Where) IsNull(col string, null bool) {
 	if null {

@@ -16,6 +16,7 @@ import (
 // Defines values for BillingAwardSource.
 const (
 	Admin        BillingAwardSource = "admin"
+	Business     BillingAwardSource = "business"
 	Compensation BillingAwardSource = "compensation"
 	Redeem       BillingAwardSource = "redeem"
 	Trial        BillingAwardSource = "trial"
@@ -25,6 +26,8 @@ const (
 func (e BillingAwardSource) Valid() bool {
 	switch e {
 	case Admin:
+		return true
+	case Business:
 		return true
 	case Compensation:
 		return true
@@ -63,22 +66,22 @@ func (e BillingCatalogItemKind) Valid() bool {
 
 // Defines values for BillingCatalogItemRelation.
 const (
-	BillingCatalogItemRelationCurrent   BillingCatalogItemRelation = "current"
-	BillingCatalogItemRelationDowngrade BillingCatalogItemRelation = "downgrade"
-	BillingCatalogItemRelationNew       BillingCatalogItemRelation = "new"
-	BillingCatalogItemRelationUpgrade   BillingCatalogItemRelation = "upgrade"
+	Current   BillingCatalogItemRelation = "current"
+	Downgrade BillingCatalogItemRelation = "downgrade"
+	New       BillingCatalogItemRelation = "new"
+	Upgrade   BillingCatalogItemRelation = "upgrade"
 )
 
 // Valid indicates whether the value is a known member of the BillingCatalogItemRelation enum.
 func (e BillingCatalogItemRelation) Valid() bool {
 	switch e {
-	case BillingCatalogItemRelationCurrent:
+	case Current:
 		return true
-	case BillingCatalogItemRelationDowngrade:
+	case Downgrade:
 		return true
-	case BillingCatalogItemRelationNew:
+	case New:
 		return true
-	case BillingCatalogItemRelationUpgrade:
+	case Upgrade:
 		return true
 	default:
 		return false
@@ -165,19 +168,16 @@ func (e BillingGrantType) Valid() bool {
 
 // Defines values for BillingOrderKind.
 const (
-	BillingOrderKindPurchase BillingOrderKind = "purchase"
-	BillingOrderKindRenewal  BillingOrderKind = "renewal"
-	BillingOrderKindUpgrade  BillingOrderKind = "upgrade"
+	Purchase BillingOrderKind = "purchase"
+	Renewal  BillingOrderKind = "renewal"
 )
 
 // Valid indicates whether the value is a known member of the BillingOrderKind enum.
 func (e BillingOrderKind) Valid() bool {
 	switch e {
-	case BillingOrderKindPurchase:
+	case Purchase:
 		return true
-	case BillingOrderKindRenewal:
-		return true
-	case BillingOrderKindUpgrade:
+	case Renewal:
 		return true
 	default:
 		return false
@@ -317,13 +317,13 @@ type BillingAward struct {
 	// Quantity Examples: 1
 	Quantity int64 `json:"quantity"`
 
-	// Source trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿。
+	// Source trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿、business 业务发放。
 	//
 	// Examples: trial
 	Source BillingAwardSource `json:"source"`
 }
 
-// BillingAwardSource trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿。
+// BillingAwardSource trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿、business 业务发放。
 //
 // Examples: trial
 type BillingAwardSource string
@@ -395,7 +395,8 @@ type BillingCatalogItem struct {
 	// ProductCode Examples: plan_pro_card
 	ProductCode string `json:"product_code"`
 
-	// Relation 订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
+	// Relation 订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 upgrade 按原价购买一张新卡，与当前档位并行，有效级别取
+	// 最高。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
 	// 低档位会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported；商店订阅由渠道延期降级。
 	//
 	//
@@ -424,7 +425,8 @@ type BillingCatalogItem struct {
 // Examples: non_renewing
 type BillingCatalogItemKind string
 
-// BillingCatalogItemRelation 订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
+// BillingCatalogItemRelation 订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 upgrade 按原价购买一张新卡，与当前档位并行，有效级别取
+// 最高。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
 // 低档位会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported；商店订阅由渠道延期降级。
 //
 // Examples: upgrade
@@ -449,13 +451,8 @@ type BillingCatalogOption struct {
 	PriceSource BillingCatalogOptionPriceSource `json:"price_source"`
 	Prices      []BillingPrice                  `json:"prices"`
 
-	// PromotionPrices 当前用户自动适用的优惠后的单价，没有优惠的币种不列出；下单时不填优惠码就按这个价格。升级补差价不用优惠。
+	// PromotionPrices 当前用户自动适用的优惠后的单价，没有优惠的币种不列出；下单时不填优惠码就按这个价格。
 	PromotionPrices *[]BillingPromotionPrice `json:"promotion_prices,omitempty"`
-
-	// UpgradePrices 比当前档位高的月卡能补差价升级时才返回：用这个选项、这里列出的币种下单就是升级订单，金额是差价（当前档位剩余的
-	// 整段时长按新旧价差折算，向上取整到分），升级后当前剩余时长都按新档位，到期时间不变。没有列出的币种按 prices 购买
-	// 一张新卡，与当前档位并行。
-	UpgradePrices *[]BillingPrice `json:"upgrade_prices,omitempty"`
 }
 
 // BillingCatalogOptionPriceSource merchant 我方定价（prices 就是下单价）；channel 渠道定价（prices 只是参考价，以商店 SDK 查到的为准）。
@@ -595,7 +592,7 @@ type BillingOrder struct {
 	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	Id string `json:"id"`
 
-	// Kind purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）；renewal 商店订阅续费。
+	// Kind purchase 购买；renewal 商店订阅续费。
 	//
 	// Examples: purchase
 	Kind BillingOrderKind `json:"kind"`
@@ -654,7 +651,7 @@ type BillingOrder struct {
 	SubscriptionId *string `json:"subscription_id,omitempty"`
 }
 
-// BillingOrderKind purchase 购买；upgrade 补差价升级（商品列表里 upgrade_prices 的选项）；renewal 商店订阅续费。
+// BillingOrderKind purchase 购买；renewal 商店订阅续费。
 //
 // Examples: purchase
 type BillingOrderKind string
@@ -721,7 +718,7 @@ type BillingQuota struct {
 // BillingQuotaBalance defines model for BillingQuotaBalance.
 type BillingQuotaBalance struct {
 	// ByKind 按额度种类分开的余额，合计等于 total，没有余额的种类不出现：period（订阅、月卡的周期额度，周期结束清零）、
-	// bonus（优惠赠送）、addon（加油包）、award（免费试用、兑换码、运营发放的一次性额度）、topup（充值，永不过期）。
+	// addon（加油包）、award（免费试用、兑换码、运营发放的一次性额度）、topup（充值，永不过期）。
 	// 以后新增的种类也放在这里，客户端不认识的种类按"其它"展示。
 	//
 	//
@@ -904,11 +901,6 @@ type CreateBillingOrderRequest struct {
 	//
 	// Examples: 1
 	Quantity *int64 `json:"quantity,omitempty" validate:"omitempty,min=1,max=100"`
-
-	// Region 地区代码，与商品列表的 region 参数相同。
-	//
-	// Examples: CN
-	Region *string `json:"region,omitempty" validate:"omitempty,max=8"`
 }
 
 // Error defines model for Error.
@@ -999,9 +991,6 @@ type Unauthorized = Error
 type GetBillingCatalogParams struct {
 	// Channels 客户端内置的支付渠道，逗号分隔（如 wechatpay,alipay）；不传时按平台的默认渠道。
 	Channels *string `form:"channels,omitempty" json:"channels,omitempty"`
-
-	// Region 地区代码（如 CN），只对限定了地区的上架项生效。
-	Region *string `form:"region,omitempty" json:"region,omitempty"`
 
 	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
@@ -1158,13 +1147,6 @@ func (w *ServerInterfaceWrapper) GetBillingCatalog(ctx *echo.Context) error {
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "channels", ctx.QueryParams(), &params.Channels, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter channels: %s", err))
-	}
-
-	// ------------- Optional query parameter "region" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "region", ctx.QueryParams(), &params.Region, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter region: %s", err))
 	}
 
 	headers := ctx.Request().Header

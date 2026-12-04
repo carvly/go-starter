@@ -22,23 +22,23 @@ func NewPromotionRepository(handle *dbtx.Handle) *PromotionRepository {
 	return &PromotionRepository{handle: handle}
 }
 
-const promotionColumns = `id, name, code, product_ids::text[], discount, bonus, conditions, total_limit, used, once_per_user,
+const promotionColumns = `id, name, code, product_ids::text[], discount, conditions, total_limit, used, once_per_user,
 	starts_at, ends_at, status, version, created_at, updated_at`
 
 func scanPromotion(row pgx.CollectableRow) (*domain.Promotion, error) {
 	var v domain.Promotion
-	err := row.Scan(&v.ID, &v.Name, &v.Code, &v.ProductIDs, &v.Discount, &v.Bonus, &v.Conditions, &v.TotalLimit, &v.Used, &v.OncePerUser,
+	err := row.Scan(&v.ID, &v.Name, &v.Code, &v.ProductIDs, &v.Discount, &v.Conditions, &v.TotalLimit, &v.Used, &v.OncePerUser,
 		&v.StartsAt, &v.EndsAt, &v.Status, &v.Version, &v.CreatedAt, &v.UpdatedAt)
 	return &v, err
 }
 
 func (r *PromotionRepository) CreatePromotion(ctx context.Context, v *domain.Promotion) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO promotions (id, name, code, product_ids, discount, bonus, conditions, total_limit, used, once_per_user,
+		INSERT INTO promotions (id, name, code, product_ids, discount, conditions, total_limit, used, once_per_user,
 			starts_at, ends_at, status, version, created_at, updated_at)
-		VALUES ($1, $2, $3, $4::uuid[], $5, $6, $7, $8, 0, $9, $10, $11, $12, $13, now(), now())
+		VALUES ($1, $2, $3, $4::uuid[], $5, $6, $7, 0, $8, $9, $10, $11, $12, now(), now())
 		RETURNING created_at, updated_at`,
-		v.ID, v.Name, v.Code, v.ProductIDs, v.Discount, v.Bonus, v.Conditions, v.TotalLimit, v.OncePerUser,
+		v.ID, v.Name, v.Code, v.ProductIDs, v.Discount, v.Conditions, v.TotalLimit, v.OncePerUser,
 		v.StartsAt, v.EndsAt, v.Status, v.Version).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if platformpg.UniqueViolation(err) == "uk_promotions_code" {
 		return domain.ErrPromotionCodeTaken
@@ -52,11 +52,11 @@ func (r *PromotionRepository) CreatePromotion(ctx context.Context, v *domain.Pro
 func (r *PromotionRepository) UpdatePromotion(ctx context.Context, v *domain.Promotion) error {
 	q := r.handle.Resolve(ctx)
 	err := q.QueryRow(ctx, `
-		UPDATE promotions SET name = $3, code = $4, product_ids = $5::uuid[], discount = $6, bonus = $7, conditions = $8,
-			total_limit = $9, once_per_user = $10, starts_at = $11, ends_at = $12, status = $13, version = version + 1, updated_at = now()
+		UPDATE promotions SET name = $3, code = $4, product_ids = $5::uuid[], discount = $6, conditions = $7,
+			total_limit = $8, once_per_user = $9, starts_at = $10, ends_at = $11, status = $12, version = version + 1, updated_at = now()
 		WHERE id = $1 AND version = $2
 		RETURNING used, version, created_at, updated_at`,
-		v.ID, v.Version, v.Name, v.Code, v.ProductIDs, v.Discount, v.Bonus, v.Conditions, v.TotalLimit, v.OncePerUser,
+		v.ID, v.Version, v.Name, v.Code, v.ProductIDs, v.Discount, v.Conditions, v.TotalLimit, v.OncePerUser,
 		v.StartsAt, v.EndsAt, v.Status).Scan(&v.Used, &v.Version, &v.CreatedAt, &v.UpdatedAt)
 	if platformpg.UniqueViolation(err) == "uk_promotions_code" {
 		return domain.ErrPromotionCodeTaken
@@ -115,9 +115,16 @@ func (r *PromotionRepository) AutoPromotions(ctx context.Context) ([]*domain.Pro
 	return r.list(ctx, `WHERE status = 'active' AND code = '' ORDER BY created_at, id`)
 }
 
+func (r *PromotionRepository) AllPromotions(ctx context.Context) ([]*domain.Promotion, error) {
+	return r.list(ctx, `ORDER BY created_at, id`)
+}
+
 func (r *PromotionRepository) ListPromotions(ctx context.Context, f domain.PromotionFilter, p page.Request) (page.Result[*domain.Promotion], error) {
 	var w platformpg.Where
 	w.In("status", enumStrings(f.Status))
+	if f.ProductID != "" {
+		w.Has("product_ids", f.ProductID)
+	}
 	if f.HasCode != nil {
 		if *f.HasCode {
 			w.Gt("code", "")
@@ -156,9 +163,9 @@ func (r *PromotionRepository) ReservePromotion(ctx context.Context, v *domain.Re
 		return domain.ErrPromotionExhausted
 	}
 	err = q.QueryRow(ctx, `
-		INSERT INTO promotion_redemptions (order_id, promotion_id, user_id, once_per_user, bonus, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, now(), now()) RETURNING created_at`,
-		v.OrderID, v.PromotionID, v.UserID, v.OncePerUser, v.Bonus, v.Status).Scan(&v.CreatedAt)
+		INSERT INTO promotion_redemptions (order_id, promotion_id, user_id, once_per_user, status, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, now(), now()) RETURNING created_at`,
+		v.OrderID, v.PromotionID, v.UserID, v.OncePerUser, v.Status).Scan(&v.CreatedAt)
 	if platformpg.UniqueViolation(err) == "uk_promotion_redemptions_promotion_id_user_id" {
 		return domain.ErrPromotionUsed
 	}
@@ -196,9 +203,9 @@ func (r *PromotionRepository) ConsumeRedemption(ctx context.Context, orderID str
 	q := r.handle.Resolve(ctx)
 	v := domain.Redemption{OrderID: orderID}
 	err := q.QueryRow(ctx, `
-		SELECT promotion_id::text, user_id::text, once_per_user, bonus, status, created_at FROM promotion_redemptions
+		SELECT promotion_id::text, user_id::text, once_per_user, status, created_at FROM promotion_redemptions
 		WHERE order_id = $1 FOR UPDATE`,
-		orderID).Scan(&v.PromotionID, &v.UserID, &v.OncePerUser, &v.Bonus, &v.Status, &v.CreatedAt)
+		orderID).Scan(&v.PromotionID, &v.UserID, &v.OncePerUser, &v.Status, &v.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && v.Status == domain.RedemptionConsumed {
 		return nil, nil
 	}

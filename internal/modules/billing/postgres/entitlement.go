@@ -21,9 +21,9 @@ func NewEntitlementRepository(handle *dbtx.Handle) *EntitlementRepository {
 
 func (r *EntitlementRepository) InsertSegment(ctx context.Context, v *domain.Segment) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO entitlement_segments (id, user_id, type, name, level, source_type, source_id, product_id, card_id, starts_at, ends_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11, now()) RETURNING created_at`,
-		v.ID, v.UserID, v.Type, v.Name, v.Level, v.SourceType, v.SourceID, v.ProductID, v.CardID, v.StartsAt, v.EndsAt).Scan(&v.CreatedAt)
+		INSERT INTO entitlement_segments (id, user_id, type, name, level, source_type, source_id, product_id, starts_at, ends_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()) RETURNING created_at`,
+		v.ID, v.UserID, v.Type, v.Name, v.Level, v.SourceType, v.SourceID, v.ProductID, v.StartsAt, v.EndsAt).Scan(&v.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("postgres: insert entitlement segment: %w", err)
 	}
@@ -41,7 +41,7 @@ func (r *EntitlementRepository) LockUser(ctx context.Context, userID string) err
 	return nil
 }
 
-const segmentColumns = `id, user_id, type, name, level, source_type, source_id, product_id, coalesce(card_id::text, ''), starts_at, ends_at, created_at`
+const segmentColumns = `id, user_id, type, name, level, source_type, source_id, product_id, starts_at, ends_at, created_at`
 
 func (r *EntitlementRepository) segments(ctx context.Context, query string, args ...any) ([]*domain.Segment, error) {
 	rows, err := r.handle.Resolve(ctx).Query(ctx, query, args...)
@@ -50,7 +50,7 @@ func (r *EntitlementRepository) segments(ctx context.Context, query string, args
 	}
 	v, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.Segment, error) {
 		var v domain.Segment
-		err := row.Scan(&v.ID, &v.UserID, &v.Type, &v.Name, &v.Level, &v.SourceType, &v.SourceID, &v.ProductID, &v.CardID, &v.StartsAt, &v.EndsAt, &v.CreatedAt)
+		err := row.Scan(&v.ID, &v.UserID, &v.Type, &v.Name, &v.Level, &v.SourceType, &v.SourceID, &v.ProductID, &v.StartsAt, &v.EndsAt, &v.CreatedAt)
 		return &v, err
 	})
 	if err != nil {

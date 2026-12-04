@@ -34,10 +34,8 @@ func scanProduct(row pgx.CollectableRow) (*domain.Product, error) {
 	if err := json.Unmarshal(grants, &v.Grants); err != nil {
 		return nil, fmt.Errorf("decode grants of product %s: %w", v.ID, err)
 	}
-	if requires != nil {
-		if err := json.Unmarshal(requires, &v.PurchaseRequires); err != nil {
-			return nil, fmt.Errorf("decode purchase_requires of product %s: %w", v.ID, err)
-		}
+	if err := json.Unmarshal(requires, &v.PurchaseRequires); err != nil {
+		return nil, fmt.Errorf("decode purchase_requires of product %s: %w", v.ID, err)
 	}
 	return &v, nil
 }
@@ -46,10 +44,8 @@ func productJSON(v *domain.Product) (grants, requires []byte, err error) {
 	if grants, err = json.Marshal(v.Grants); err != nil {
 		return nil, nil, err
 	}
-	if v.PurchaseRequires != nil {
-		if requires, err = json.Marshal(v.PurchaseRequires); err != nil {
-			return nil, nil, err
-		}
+	if requires, err = json.Marshal(v.PurchaseRequires); err != nil {
+		return nil, nil, err
 	}
 	return grants, requires, nil
 }
@@ -140,6 +136,19 @@ func (r *CatalogRepository) ProductsByIDs(ctx context.Context, ids []string) ([]
 	v, err := pgx.CollectRows(rows, scanProduct)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: products by ids: %w", err)
+	}
+	return v, nil
+}
+
+func (r *CatalogRepository) ProductsByStatus(ctx context.Context, statuses []domain.ProductStatus) ([]*domain.Product, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx,
+		`SELECT `+productColumns+` FROM products WHERE status = ANY($1) ORDER BY created_at, id`, strs(statuses))
+	if err != nil {
+		return nil, fmt.Errorf("postgres: products by status: %w", err)
+	}
+	v, err := pgx.CollectRows(rows, scanProduct)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: products by status: %w", err)
 	}
 	return v, nil
 }
@@ -299,31 +308,6 @@ func (r *CatalogRepository) ListingsByProducts(ctx context.Context, productIDs [
 
 func (r *CatalogRepository) ActiveListings(ctx context.Context) ([]*domain.Listing, error) {
 	return r.listings(ctx, `SELECT `+listingColumns+` FROM product_listings WHERE status = $1 ORDER BY sort, created_at, id`, domain.ListingActive)
-}
-
-func (r *CatalogRepository) GrantKeys(ctx context.Context) (domain.GrantKeys, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		SELECT DISTINCT g->>'type', COALESCE(CASE g->>'type' WHEN 'quota' THEN g->>'key' ELSE g->>'group' END, '')
-		FROM products, jsonb_array_elements(grants) AS g
-		WHERE g->>'type' IN ('quota', 'tier')
-		ORDER BY 1, 2`)
-	if err != nil {
-		return domain.GrantKeys{}, fmt.Errorf("postgres: grant keys: %w", err)
-	}
-	var keys domain.GrantKeys
-	var kind, key string
-	_, err = pgx.ForEachRow(rows, []any{&kind, &key}, func() error {
-		if kind == string(domain.GrantQuota) {
-			keys.QuotaKeys = append(keys.QuotaKeys, key)
-		} else {
-			keys.TierGroups = append(keys.TierGroups, key)
-		}
-		return nil
-	})
-	if err != nil {
-		return domain.GrantKeys{}, fmt.Errorf("postgres: grant keys: %w", err)
-	}
-	return keys, nil
 }
 
 // listings 查上架项并一次读出它们的价格。

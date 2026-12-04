@@ -14,6 +14,8 @@ import (
 type PromotionFilter struct {
 	Status  []PromotionStatus
 	HasCode *bool
+	// ProductID 非空时只列适用这个商品的优惠。
+	ProductID string
 }
 
 func (s *Service) CreatePromotion(ctx context.Context, p *Promotion) error {
@@ -40,6 +42,9 @@ func (s *Service) GetPromotion(ctx context.Context, id string) (*Promotion, erro
 }
 
 func (s *Service) ListPromotions(ctx context.Context, f PromotionFilter, p page.Request) (page.Result[*Promotion], error) {
+	if err := normalizeProductFilter(&f.ProductID); err != nil {
+		return page.Result[*Promotion]{}, err
+	}
 	return s.promotions.ListPromotions(ctx, f, p)
 }
 
@@ -56,7 +61,7 @@ func (s *Service) preparePromotion(ctx context.Context, p *Promotion) error {
 	if len(products) != len(p.ProductIDs) {
 		return invalidPromotion("适用的商品不存在")
 	}
-	if err := s.requireRules(p.Conditions.Rules); err != nil {
+	if err := s.requireConditions(p.Conditions); err != nil {
 		return invalidPromotion(err.Error())
 	}
 	return nil
@@ -71,19 +76,18 @@ type PromotionQuote struct {
 // applicable 报告用户此刻能不能在这个商品上用优惠 p（不含名额）：启用并在有效期、商品和声明式条件满足、每人一次的没有
 // 用过，业务规则都通过。
 func (s *Service) applicable(ctx context.Context, p *Promotion, userID string, product *Product, client ClientContext, h *holdings, now time.Time) (bool, error) {
-	if !p.open(now) || !p.matches(userID, product.ID, client, h) {
+	if !p.open(now) || !slices.Contains(p.ProductIDs, product.ID) {
 		return false, nil
 	}
 	used, err := h.usedPromotions(ctx, s, userID)
 	if err != nil || p.OncePerUser && used[p.ID] {
 		return false, err
 	}
-	return s.eligible(ctx, p.Conditions.Rules, EligibilityQuery{UserID: userID, ProductID: product.ID, PromotionID: p.ID, Client: client})
+	return s.satisfied(ctx, p.Conditions, EligibilityQuery{UserID: userID, ProductID: product.ID, PromotionID: p.ID, Client: client}, h)
 }
 
-// autoPromotionQuotes 是上架项每个币种下自动适用的优惠：减得最多的那个，一样多时取先建的。skip 里的币种不算（升级订单
-// 不用优惠）。没有时返回 nil。
-func (s *Service) autoPromotionQuotes(ctx context.Context, userID string, l *Listing, p *Product, client ClientContext, h *holdings, skip map[string]*UpgradeQuote, now time.Time) (map[string]*PromotionQuote, error) {
+// autoPromotionQuotes 是上架项每个币种下自动适用的优惠：减得最多的那个，一样多时取先建的。没有时返回 nil。
+func (s *Service) autoPromotionQuotes(ctx context.Context, userID string, l *Listing, p *Product, client ClientContext, h *holdings, now time.Time) (map[string]*PromotionQuote, error) {
 	autos, err := h.autoPromotions(ctx, s)
 	if err != nil {
 		return nil, err
@@ -101,9 +105,6 @@ func (s *Service) autoPromotionQuotes(ctx context.Context, userID string, l *Lis
 			continue
 		}
 		for _, price := range l.Prices {
-			if skip[price.Currency] != nil {
-				continue
-			}
 			off := promo.Discount.unitOff(price)
 			if off == 0 || out[price.Currency] != nil && out[price.Currency].UnitOff >= off {
 				continue
@@ -147,8 +148,8 @@ func (s *Service) codePromotion(ctx context.Context, userID, code string, p *Pro
 	return &PromotionQuote{Promotion: promo, UnitOff: off}, nil
 }
 
-// redeemPromotion 在订单入账时核销它的优惠，并按下单时的快照发放优惠赠送的额度；同一用户的每人一次已经用在别的订单上时
-// 不再核销、不发赠送（钱已经按优惠价收了，照常发放商品）。调用方已经 LockUser。
+// redeemPromotion 在订单入账时核销它的优惠；同一用户的每人一次已经用在别的订单上时不再核销（钱已经按优惠价收了，照常
+// 发放商品）。调用方已经 LockUser。
 func (s *Service) redeemPromotion(ctx context.Context, o *Order) error {
 	r, err := s.promotions.ConsumeRedemption(ctx, o.ID)
 	if err != nil {
@@ -157,26 +158,8 @@ func (s *Service) redeemPromotion(ctx context.Context, o *Order) error {
 	if r == nil {
 		s.log().WarnContext(ctx, "billing: promotion not consumed on payment, the user already used it on another order",
 			slog.String("order_id", o.ID), slog.String("promotion_id", o.PromotionID))
-		return nil
 	}
-	bonus := r.Bonus
-	if bonus == nil {
-		return nil
-	}
-	now := s.now()
-	b := &Bucket{
-		ID: newID(), UserID: o.UserID, Key: bonus.Key, Kind: BucketBonus, SourceType: SourceOrder, SourceID: o.ID,
-		Granted: bonus.Amount, Remaining: bonus.Amount, StartsAt: now,
-	}
-	if bonus.ValidFor != "" {
-		d, err := ParsePeriod(bonus.ValidFor)
-		if err != nil {
-			return err
-		}
-		e := d.AddTo(now, 1, s.cfg.Location)
-		b.ExpiresAt = &e
-	}
-	return s.addBucket(ctx, b)
+	return nil
 }
 
 // autoPromotions 是自动适用的优惠，一次请求里只读一次。

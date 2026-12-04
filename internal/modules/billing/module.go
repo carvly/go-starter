@@ -114,6 +114,7 @@ func redeemRate(perMinute int) ratelimit.Limit {
 // 退款、批次授予收回、定时任务。
 func (m *Module) RegisterJobs(workers *queue.Workers) {
 	queue.AddWorker(workers, jobs.NewUsageRecordedWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewGrantRequestedWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewEntitlementChangedWorker(m.listeners))
 	queue.AddWorker(workers, jobs.NewChannelNotificationWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewOrderSyncWorker(m.Service))

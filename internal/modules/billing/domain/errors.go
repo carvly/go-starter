@@ -17,9 +17,8 @@ var (
 	ErrListingConflict = errs.New(errs.KindConflict, "listing_conflict", "上架项已被其他人修改，请刷新后重试")
 	ErrUnknownChannel  = errs.New(errs.KindInvalid, "channel_unknown", "渠道不存在，或这个渠道不能卖这类商品")
 
-	ErrMeterNotFound  = errs.New(errs.KindNotFound, "meter_not_found", "计量项不存在")
-	ErrMeterCodeTaken = errs.New(errs.KindConflict, "meter_code_taken", "计量项编码已被使用")
-	ErrMeterConflict  = errs.New(errs.KindConflict, "meter_conflict", "计量项已被其他人修改，请刷新后重试")
+	ErrProductIDsInvalid = errs.New(errs.KindInvalid, "billing_product_ids_invalid", "商品 ID 不对，最多 100 个")
+	ErrMeterNotFound     = errs.New(errs.KindNotFound, "meter_not_found", "计量项不存在")
 
 	ErrOrderNotFound       = errs.New(errs.KindNotFound, "order_not_found", "订单不存在")
 	ErrListingUnavailable  = errs.New(errs.KindConflict, "listing_unavailable", "这个商品当前不能购买，请刷新商品列表")
@@ -113,4 +112,6 @@ var (
 	// ErrUnpriceable 是计量项或费率还没配置，用量暂时没法计价：交给队列重试，补上配置后自动扣减。用量事件本身不合法、
 	// 计价结果溢出时不返回它，记错误日志后丢弃（重试也不会变好）。
 	ErrUnpriceable = errs.New(errs.KindInternal, "billing_usage_unpriceable", "usage cannot be priced")
+	// ErrUnregistered 是业务代码查询或上报时用了没登记的功能、额度、档位组、计量项，是开发漏了登记。
+	ErrUnregistered = errs.New(errs.KindInternal, "billing_name_unregistered", "name is not registered")
 )

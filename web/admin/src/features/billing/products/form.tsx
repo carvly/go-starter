@@ -19,9 +19,23 @@ import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 
 import { billingProductQuery, type Product, useSaveProduct } from "../queries";
+import { type DefinitionsView, missing, useDefinitions, withCurrent } from "../shared/definitions";
+import { ConditionsField, conditionsValue } from "../shared/conditions";
 import { productTips, timed } from "./help";
 
-const schema = billingProductUpdateRequestMeta.form;
+// schema 在生成的校验之外，按权益类型要求选上档位组和级别、功能或额度：生成的 schema 里这些字段对所有类型都是可选的，
+// 不在这里拦住，空值会发到后端，变成一句给开发看的报错。
+const schema = billingProductUpdateRequestMeta.form.superRefine((value, ctx) => {
+  value.grants.forEach((g, i) => {
+    const need = (field: string, message: string) => ctx.addIssue({ code: "custom", path: ["grants", i, field], message });
+    if (g.type === "tier") {
+      if (!g.group) need("group", "请选择档位组");
+      if (!g.level) need("level", "请选择级别");
+    } else if (!g.key) {
+      need("key", g.type === "feature" ? "请选择功能" : "请选择额度");
+    }
+  });
+});
 const fields = billingProductUpdateRequestMeta.fields;
 type FormValue = z.input<typeof schema>;
 type GrantValue = FormValue["grants"][number];
@@ -68,10 +82,8 @@ function defaults(product?: Product): FormValue {
       valid_for: g.valid_for ?? "",
       on_refund: g.on_refund ?? "",
     })) ?? [emptyGrant("tier")],
-    purchase_requires: product?.purchase_requires
-      ? { group: product.purchase_requires.group, min_tier_level: String(product.purchase_requires.min_tier_level) }
-      : undefined,
-    trial: product?.trial ? { duration: product.trial.duration, rules: product.trial.rules ?? [] } : undefined,
+    purchase_requires: conditionsValue(product?.purchase_requires),
+    trial: product?.trial ? { duration: product.trial.duration, conditions: conditionsValue(product.trial.conditions) } : undefined,
     status: product?.status ?? "draft",
     version: product?.version ?? 1,
   };
@@ -82,6 +94,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
   const save = useSaveProduct();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const defs = useDefinitions();
   const form = useAppForm({
     defaultValues: defaults(product),
     validators: { onSubmit: schema },
@@ -122,17 +135,42 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
               {grant.type === "tier" && (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <form.AppField name={`grants[${index}].group`}>
-                    {(f) => <f.TextField label="档位组" tip={productTips.tierGroup} placeholder="plan" disabled={disabled} />}
+                    {(f) => (
+                      <f.SelectField
+                        label="档位组"
+                        tip={productTips.tierGroup}
+                        options={withCurrent(defs.tierGroupOptions, grant.group)}
+                        description={defs.loaded && defs.tierGroupOptions.length === 0 ? missing("档位组") : undefined}
+                        disabled={disabled}
+                        onChange={() => form.setFieldValue(`grants[${index}].level`, "")}
+                      />
+                    )}
                   </form.AppField>
                   <form.AppField name={`grants[${index}].level`}>
-                    {(f) => <f.NumberField label="级别" tip={productTips.tierLevel} placeholder="2" disabled={disabled} />}
+                    {(f) => (
+                      <f.SelectField
+                        label="级别"
+                        tip={productTips.tierLevel}
+                        options={withCurrent(defs.levelOptions(grant.group), grant.level)}
+                        placeholder={grant.group ? "请选择" : "先选档位组"}
+                        disabled={disabled}
+                      />
+                    )}
                   </form.AppField>
                 </div>
               )}
               {grant.type === "feature" && (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <form.AppField name={`grants[${index}].key`}>
-                    {(f) => <f.TextField label="功能名" tip={productTips.featureKey} placeholder="export_pdf" disabled={disabled} />}
+                    {(f) => (
+                      <f.SelectField
+                        label="功能"
+                        tip={productTips.featureKey}
+                        options={withCurrent(defs.featureOptions, grant.key)}
+                        description={defs.loaded && defs.featureOptions.length === 0 ? missing("功能") : undefined}
+                        disabled={disabled}
+                      />
+                    )}
                   </form.AppField>
                   {kind === "consumable" && (
                     <form.AppField name={`grants[${index}].duration`}>
@@ -152,7 +190,15 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
               {grant.type === "quota" && (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <form.AppField name={`grants[${index}].key`}>
-                    {(f) => <f.TextField label="额度名" tip={productTips.quotaKey} placeholder="credits" disabled={disabled} />}
+                    {(f) => (
+                      <f.SelectField
+                        label="额度"
+                        tip={productTips.quotaKey}
+                        options={withCurrent(defs.quotaOptions, grant.key)}
+                        description={defs.loaded && defs.quotaOptions.length === 0 ? missing("额度") : undefined}
+                        disabled={disabled}
+                      />
+                    )}
                   </form.AppField>
                   <form.AppField name={`grants[${index}].amount`}>
                     {(f) => <f.NumberField label="数量" tip={productTips.quotaAmount} placeholder="1000" disabled={disabled} />}
@@ -234,6 +280,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
           : undefined
       }
     >
+      <form.Subscribe selector={(state) => state.values.kind}>{(kind) => <NothingToGrant kind={kind} defs={defs} />}</form.Subscribe>
       <div className="grid gap-4 sm:grid-cols-2">
         <form.AppField name="code">
           {(f) => <f.TextField label={fields.code.title} tip={productTips.code} placeholder="pro_monthly" disabled={immutable} />}
@@ -297,38 +344,9 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
         )}
       </form.Subscribe>
 
-      <form.Subscribe selector={(state) => state.values.purchase_requires !== undefined}>
-        {(enabled) => (
-          <div className="rounded-lg border p-4">
-            <div className="mb-4 flex items-center justify-between">
-              <span className="flex items-center gap-1.5 text-sm font-medium">
-                购买资格
-                <InfoTip>{productTips.purchaseRequires}</InfoTip>
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => form.setFieldValue("purchase_requires", enabled ? undefined : { group: "", min_tier_level: "" })}
-              >
-                {enabled ? "改为不限" : "设置购买资格"}
-              </Button>
-            </div>
-            {enabled ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <form.AppField name="purchase_requires.group">
-                  {(f) => <f.TextField label="档位组" tip={productTips.tierGroup} placeholder="plan" />}
-                </form.AppField>
-                <form.AppField name="purchase_requires.min_tier_level">
-                  {(f) => <f.NumberField label="最低级别" tip="用户在这个档位组里至少要达到第几级才能买。" />}
-                </form.AppField>
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">所有用户都能买。</p>
-            )}
-          </div>
-        )}
-      </form.Subscribe>
+      <form.AppField name="purchase_requires">
+        {() => <ConditionsField label="谁能买" tip={productTips.purchaseRequires} parts={["tier", "rules"]} />}
+      </form.AppField>
 
       <form.Subscribe selector={(state) => [state.values.kind, state.values.trial !== undefined] as const}>
         {([kind, enabled]) =>
@@ -343,7 +361,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => form.setFieldValue("trial", enabled ? undefined : { duration: "P7D", rules: [] })}
+                  onClick={() => form.setFieldValue("trial", enabled ? undefined : { duration: "P7D", conditions: conditionsValue() })}
                 >
                   {enabled ? "取消试用" : "设置试用"}
                 </Button>
@@ -353,8 +371,8 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                   <form.AppField name="trial.duration">
                     {(f) => <f.PeriodField label="试用时长" defaultUnit="D" placeholder="7" />}
                   </form.AppField>
-                  <form.AppField name="trial.rules" mode="array">
-                    {(f) => <f.TagsField label="试用条件" tip={productTips.trialRules} placeholder="输入规则名后回车，如 new_user" />}
+                  <form.AppField name="trial.conditions">
+                    {() => <ConditionsField label="谁能试用" tip={productTips.trialRules} parts={["rules"]} />}
                   </form.AppField>
                 </div>
               ) : (
@@ -366,4 +384,18 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
       </form.Subscribe>
     </FormDialog>
   );
+}
+
+// NothingToGrant 在开发还没添加这类商品能发放的东西时提示：订阅和月卡必须发会员级别，其它商品至少要有功能或额度。
+// 这时保存不了，打开对话框就说明原因，不等填完提交才报错。
+function NothingToGrant({ kind, defs }: { kind: string; defs: DefinitionsView }) {
+  if (!defs.loaded) return null;
+  let message = "";
+  if (timed(kind) && defs.tierGroupOptions.length === 0) {
+    message = "订阅和月卡要发放会员级别，但产品里还没有会员级别，暂时建不了这类商品。可以在「系统 › 业务能力」复制说明发给开发添加。";
+  } else if (!timed(kind) && defs.featureOptions.length === 0 && defs.quotaOptions.length === 0) {
+    message = "产品里还没有可以发放的功能或额度，商品暂时没有东西可发，建不了。可以在「系统 › 业务能力」复制说明发给开发添加。";
+  }
+  if (!message) return null;
+  return <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">{message}</p>;
 }

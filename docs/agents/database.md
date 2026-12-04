@@ -291,7 +291,7 @@
   `updated_at = now()`。
 - 后台的页码分页（见 [http.md](http.md) 的"后台接入面"）用 `platformpg.ListPage`
   （`internal/platform/postgres/list.go`）：条件用 `platformpg.Where` 收集（`Eq`、`In`、
-  `Range`、`Gt`、`IsNull`、`Contains`，值为空的条件不加，查询计划才能用上索引；`Contains` 内部用
+  `Has`（数组列包含某个值）、`Range`、`Gt`、`IsNull`、`Contains`，值为空的条件不加，查询计划才能用上索引；`Contains` 内部用
   `ContainsPattern` 转义 `%` `_`），内部用 `LIMIT/OFFSET` 取一页、`CountCapped` 数总数（最多
   数到 10000，多数一行判断是否超过），起始位置由 `page.New` 限制在前 10000 条内。后台只读详情和列表不加锁、不开事务，
   不复用为扣减或收回准备的 `FOR UPDATE` 查询；另设不加锁的读取方法，并在 Repository 契约里验证事务外可用、持锁时不被挡住。参考

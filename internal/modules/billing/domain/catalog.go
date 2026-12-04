@@ -64,12 +64,11 @@ const (
 )
 
 // BucketKind 是额度桶的种类，扣减时同一时刻到期的桶按这里的先后。商品 quota grant 的 kind 只能是 period、addon、topup；
-// bonus、award 由优惠和授予产生，不出现在商品的 grants 里。
+// award 由授予产生，不出现在商品的 grants 里。
 type BucketKind string
 
 const (
 	BucketPeriod BucketKind = "period" // 订阅、月卡每个额度周期发放的额度，周期结束清零
-	BucketBonus  BucketKind = "bonus"  // 优惠赠送：支付成功时按下单时的快照另发的一笔
 	BucketAddon  BucketKind = "addon"  // 加油包
 	BucketAward  BucketKind = "award"  // 授予（试用、兑换码、运营发放、补偿）发的一次性额度；授予的周期额度仍是 period
 	BucketTopup  BucketKind = "topup"  // 充值余额，永不过期
@@ -104,17 +103,11 @@ type Grant struct {
 	OnRefund RefundPolicy `json:"on_refund,omitempty"`
 }
 
-// Requirement 是购买资格：只有在 Group 里的档位不低于 MinTierLevel 的用户能买。
-type Requirement struct {
-	Group        string `json:"group"`
-	MinTierLevel int    `json:"min_tier_level"`
-}
-
 // Trial 是商品的免费试用：不付款，按商品的 grants 发放 Duration 这么长。每个用户在一个档位组只能试用一次；其余资格
-// （新用户、注册多久以内等）是业务策略，由 Rules 列出的规则决定（Service.AddEligibilityRule），都通过才能试用。
+// （新用户、注册多久以内等）是业务策略，写成 Conditions 的规则（只允许规则）。
 type Trial struct {
-	Duration string   `json:"duration"`
-	Rules    []string `json:"rules,omitempty"`
+	Duration   string     `json:"duration"`
+	Conditions Conditions `json:"conditions"`
 }
 
 // Product 是渠道无关的商品。价格不在商品上，在上架项上（同一商品在不同渠道价格不同）。
@@ -125,9 +118,10 @@ type Product struct {
 	Title       string
 	Description string
 	// Period 是订阅、月卡的计费周期（P1M、P1Y），其它类型为空。
-	Period           string
-	Grants           []Grant
-	PurchaseRequires *Requirement
+	Period string
+	Grants []Grant
+	// PurchaseRequires 是谁能买（会员级别、业务规则），空的不限。
+	PurchaseRequires Conditions
 	// Trial 为空表示没有免费试用；只有订阅和月卡能设。
 	Trial     *Trial
 	Status    ProductStatus
@@ -160,6 +154,10 @@ func (p *Product) normalize() {
 	p.Code = strings.TrimSpace(p.Code)
 	p.Title = strings.TrimSpace(p.Title)
 	p.Description = strings.TrimSpace(p.Description)
+	p.PurchaseRequires.normalize()
+	if p.Trial != nil {
+		p.Trial.Conditions.normalize()
+	}
 	for i := range p.Grants {
 		g := &p.Grants[i]
 		switch g.Type {
@@ -272,8 +270,8 @@ func (p *Product) validate() error {
 	if p.Kind == ProductNonConsumable && !slices.ContainsFunc(p.Grants, func(g Grant) bool { return g.Type == GrantFeature }) {
 		return invalidProduct("买断商品至少要给一个功能开关：是否已拥有按它的功能开关判断")
 	}
-	if r := p.PurchaseRequires; r != nil && (!codePattern.MatchString(r.Group) || r.MinTierLevel < 1) {
-		return invalidProduct("购买资格要写档位组和不小于 1 的最低档位")
+	if err := p.PurchaseRequires.validate(purchaseFields); err != nil {
+		return invalidProduct("购买资格：" + err.Error())
 	}
 	if t := p.Trial; t != nil {
 		if !p.Kind.timed() {
@@ -282,8 +280,8 @@ func (p *Product) validate() error {
 		if _, err := ParsePeriod(t.Duration); err != nil {
 			return invalidProduct("免费试用要写时长，如 P7D")
 		}
-		if err := validateRules(t.Rules); err != nil {
-			return invalidProduct("免费试用的" + err.Error())
+		if err := t.Conditions.validate(trialFields); err != nil {
+			return invalidProduct("免费试用：" + err.Error())
 		}
 	}
 	return nil
@@ -381,15 +379,6 @@ func (v ListingStatus) Valid() bool {
 	return false
 }
 
-// Audience 是上架项对哪些端可见。空的列表表示不限。
-type Audience struct {
-	Platforms  []string `json:"platforms,omitempty"`
-	OS         []string `json:"os,omitempty"`
-	MinVersion string   `json:"min_version,omitempty"`
-	MaxVersion string   `json:"max_version,omitempty"`
-	Regions    []string `json:"regions,omitempty"`
-}
-
 // Price 是上架项在一个币种上的价格，金额是最小货币单位。
 type Price struct {
 	Currency    string
@@ -405,15 +394,16 @@ type Listing struct {
 	// ExternalRef 是渠道里的商品标识（Apple productId 等）；我方定价的渠道为空。
 	ExternalRef map[string]string
 	PriceSource PriceSource
-	Audience    Audience
-	StartsAt    *time.Time
-	EndsAt      *time.Time
-	Sort        int
-	Status      ListingStatus
-	Prices      []Price
-	Version     int64
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
+	// Audience 是对哪些客户端可见（只允许端、系统、版本）。
+	Audience  Conditions
+	StartsAt  *time.Time
+	EndsAt    *time.Time
+	Sort      int
+	Status    ListingStatus
+	Prices    []Price
+	Version   int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 func invalidListing(msg string) error {
@@ -421,10 +411,10 @@ func invalidListing(msg string) error {
 }
 
 // validate 检查上架项本身；渠道是否存在、能不能卖这类商品由 Service 结合渠道能力检查。
-// normalize 规范化后台输入：渠道应用去空白，币种转大写并排序，地区转成客户端上报的大写代码。
+// normalize 规范化后台输入：渠道应用去空白，币种转大写并排序。
 func (l *Listing) normalize() {
 	l.ChannelApp = strings.TrimSpace(l.ChannelApp)
-	l.Audience.Regions = normalizeRegions(l.Audience.Regions)
+	l.Audience.normalize()
 	for i := range l.Prices {
 		l.Prices[i].Currency = strings.ToUpper(strings.TrimSpace(l.Prices[i].Currency))
 	}
@@ -439,9 +429,9 @@ func (l *Listing) validate() error {
 		return invalidListing("价格来源只能是 merchant 或 channel")
 	case l.StartsAt != nil && l.EndsAt != nil && !l.EndsAt.After(*l.StartsAt):
 		return invalidListing("下架时间要晚于上架时间")
-	case l.Audience.MinVersion != "" && !versionValid(l.Audience.MinVersion),
-		l.Audience.MaxVersion != "" && !versionValid(l.Audience.MaxVersion):
-		return invalidListing("版本范围要写成 1.2.3 这样的数字版本号")
+	}
+	if err := l.Audience.validate(listingFields); err != nil {
+		return invalidListing("可见范围：" + err.Error())
 	}
 	if l.PriceSource == PriceMerchant && len(l.Prices) == 0 {
 		return invalidListing("我方定价的上架项至少要有一个币种的价格")
@@ -480,7 +470,6 @@ type ClientContext struct {
 	Platform string
 	OS       string
 	Version  string
-	Region   string
 	// Channels 是客户端声明内置了哪些支付 SDK；为空时按平台的默认渠道。
 	Channels []string
 }
@@ -495,28 +484,7 @@ func (l *Listing) visibleTo(c ClientContext, now time.Time) bool {
 	if !l.liveAt(now) {
 		return false
 	}
-	a := l.Audience
-	if len(a.Platforms) > 0 && !slices.Contains(a.Platforms, c.Platform) {
-		return false
-	}
-	if len(a.OS) > 0 && !slices.Contains(a.OS, c.OS) {
-		return false
-	}
-	if len(a.Regions) > 0 && !slices.Contains(a.Regions, c.Region) {
-		return false
-	}
-	if a.MinVersion != "" || a.MaxVersion != "" {
-		if !versionValid(c.Version) {
-			return false
-		}
-		if a.MinVersion != "" && compareVersions(c.Version, a.MinVersion) < 0 {
-			return false
-		}
-		if a.MaxVersion != "" && compareVersions(c.Version, a.MaxVersion) > 0 {
-			return false
-		}
-	}
-	return true
+	return l.Audience.matchClient(c)
 }
 
 // versionParts 取版本号的数字部分：1.2.3-beta+45 → [1 2 3]。不是数字开头时 ok 为 false（Web 的 commit hash）。
@@ -578,19 +546,4 @@ func (l *Listing) ExternalKey() string {
 		parts[i] = k + "=" + l.ExternalRef[k]
 	}
 	return strings.Join(parts, "&")
-}
-
-// normalizeRegions 把地区转成大写代码、去掉空项和重复，与客户端上报的地区（ClientContext.Region）同一种写法。
-func normalizeRegions(regions []string) []string {
-	if len(regions) == 0 {
-		return regions
-	}
-	out := make([]string, 0, len(regions))
-	for _, r := range regions {
-		if r = strings.ToUpper(strings.TrimSpace(r)); r != "" {
-			out = append(out, r)
-		}
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
 }

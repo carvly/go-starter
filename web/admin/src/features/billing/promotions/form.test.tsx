@@ -29,8 +29,8 @@ describe("PromotionFormDialog", () => {
     const trigger = [...document.querySelectorAll<HTMLButtonElement>("button")].find((v) => v.textContent === "新建优惠")!;
     await act(async () => trigger.click());
     await act(async () => document.getElementById("discount.type")?.click());
-    const fixed = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((v) => v.textContent === "每件固定价格")!;
-    await act(async () => fixed.click());
+    const amount = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((v) => v.textContent === "每件减金额")!;
+    await act(async () => amount.click());
 
     expect(document.getElementById("discount.amounts[0].currency")).toBeNull();
     const add = [...document.querySelectorAll<HTMLButtonElement>("button")].find((v) => v.textContent === "添加金额")!;
