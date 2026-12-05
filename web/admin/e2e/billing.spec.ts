@@ -129,7 +129,8 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await choose(page, "grants[0].group", "会员");
     await choose(page, "grants[0].level", "基础版");
     await page.getByRole("button", { name: "保存", exact: true }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    // 提示也是 role=dialog，按名称找表单对话框：保存失败后它还开着。
+    await expect(page.getByRole("dialog", { name: "新建商品" })).toBeVisible();
     await expectToastOnTop(page, "商品编码已被使用");
     await page.keyboard.press("Escape");
   });
