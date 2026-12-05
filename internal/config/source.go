@@ -14,6 +14,8 @@ import (
 type Source struct {
 	sections map[string]yaml.Node
 	claimed  map[string]bool
+	// insecure 是 HTTP_INSECURE_ORIGINS 的每一项，值表示有没有配置用到它。
+	insecure map[string]bool
 }
 
 func NewSource() *Source {
@@ -59,6 +61,36 @@ func (s *Source) Section(name string, out any) error {
 	return nil
 }
 
+// NewSourceWithInsecureOrigins 是登记了明文 origin 的 Source（HTTP_INSECURE_ORIGINS），给不经过 Load 的测试用。
+func NewSourceWithInsecureOrigins(origins ...string) *Source {
+	s := NewSource()
+	s.setInsecureOrigins(origins)
+	return s
+}
+
+func (s *Source) setInsecureOrigins(origins []string) {
+	s.insecure = make(map[string]bool, len(origins))
+	for _, o := range origins {
+		s.insecure[o] = false
+	}
+}
+
+// CheckInsecureOrigin 检查一处下发 cookie 的 origin：明文（IsInsecureOrigin）时必须登记在 HTTP_INSECURE_ORIGINS，并把这一项
+// 记为已用到（Finish 报出没用到的项）。env 是这个 origin 的配置名，用在错误信息里。
+func (s *Source) CheckInsecureOrigin(env, origin string) error {
+	if !IsInsecureOrigin(origin) {
+		return nil
+	}
+	if s != nil {
+		if _, ok := s.insecure[origin]; ok {
+			s.insecure[origin] = true
+			return nil
+		}
+	}
+	return fmt.Errorf("config: %s=%q is plain HTTP: use https in production; a test environment without TLS lists it in "+
+		"HTTP_INSECURE_ORIGINS (its session cookies are then sent without Secure)", env, origin)
+}
+
 // Env 用环境变量覆盖一个已解码字段。
 func (s *Source) Env(name string, dst any) error {
 	switch v := dst.(type) {
@@ -101,6 +133,17 @@ func (s *Source) Finish() error {
 	if len(unknown) > 0 {
 		slices.Sort(unknown)
 		return fmt.Errorf("config: unclaimed top-level section(s): %v", unknown)
+	}
+	var unused []string
+	for o, used := range s.insecure {
+		if !used {
+			unused = append(unused, o)
+		}
+	}
+	if len(unused) > 0 {
+		slices.Sort(unused)
+		// 典型来源：测试环境的配置被复制到了 origin 是 https 的环境。
+		return fmt.Errorf("config: HTTP_INSECURE_ORIGINS lists %v but no configured origin uses it: remove it", unused)
 	}
 	return nil
 }

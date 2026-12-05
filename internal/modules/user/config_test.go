@@ -212,3 +212,18 @@ func TestLoadConfig_GatewayChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfig_PlainHTTPPublicBaseURLMustBeListed(t *testing.T) {
+	setAuthEnv(t)
+	t.Setenv("USER_PUBLIC_BASE_URL", "http://api.test.example.com")
+	if _, err := LoadConfig(config.NewSource()); err == nil || !strings.Contains(err.Error(), "HTTP_INSECURE_ORIGINS") {
+		t.Fatalf("LoadConfig() error = %v, want plain-HTTP USER_PUBLIC_BASE_URL rejected", err)
+	}
+	src := config.NewSourceWithInsecureOrigins("http://api.test.example.com")
+	if _, err := LoadConfig(src); err != nil {
+		t.Fatalf("登记后应通过：%v", err)
+	}
+	if err := src.Finish(); err != nil {
+		t.Fatalf("登记的项已被 USER_PUBLIC_BASE_URL 用到，Finish 应通过：%v", err)
+	}
+}

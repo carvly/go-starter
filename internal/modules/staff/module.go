@@ -30,12 +30,16 @@ type Deps struct {
 	// Operations 来自 api/admin.yaml，用于权限映射和可授予的权限码清单。
 	Operations []httpserver.AdminOperation
 	Logger     *slog.Logger
+	// AdminOrigin 是后台前端的 origin（HTTP_ADMIN_ORIGIN）。它是明文（config.IsInsecureOrigin，只有 HTTP_INSECURE_ORIGINS
+	// 登记的测试环境）时会话 cookie 不带 Secure、不用 __Host- 前缀；https 和本机地址照常。
+	AdminOrigin string
 }
 
 type Module struct {
-	Service *domain.Service
-	cfg     Config
-	ops     []domain.Operation
+	Service   *domain.Service
+	cfg       Config
+	ops       []domain.Operation
+	plainHTTP bool
 }
 
 func New(d Deps) *Module {
@@ -58,18 +62,18 @@ func New(d Deps) *Module {
 		SessionMaxAge:      d.Config.SessionMaxAge,
 		TempPasswordTTL:    d.Config.TempPasswordTTL,
 	}, ops)
-	return &Module{Service: svc, cfg: d.Config, ops: ops}
+	return &Module{Service: svc, cfg: d.Config, ops: ops, plainHTTP: config.IsInsecureOrigin(d.AdminOrigin)}
 }
 
 // AdminGuard 返回后台 server 的鉴权中间件（会话校验 → 改密拦截 → 权限检查 → 操作日志），
 // 由组合根注入 httpserver.AdminDeps.Auth。
 func (m *Module) AdminGuard() echo.MiddlewareFunc {
-	return adminapi.NewGuard(m.Service, m.ops)
+	return adminapi.NewGuard(m.Service, m.ops, m.plainHTTP)
 }
 
 // RegisterAdminHTTP 挂载 api/admin.yaml 中 tag=staff 的全部操作。
 func (m *Module) RegisterAdminHTTP(g *echo.Group) {
-	adminapi.Register(g, adminapi.NewHandler(m.Service, m.cfg.SessionMaxAge))
+	adminapi.Register(g, adminapi.NewHandler(m.Service, m.cfg.SessionMaxAge, m.plainHTTP))
 }
 
 // RegisterJobs 注册操作日志清理任务的 worker。

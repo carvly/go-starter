@@ -82,7 +82,8 @@
   415（`httpapi/json_only.go`，挂在哪些操作上见 `httpapi/routes.go`），跨站页面不触发
   预检的表单请求到不了 handler。唯一的例外是表单 POST 回调（`oauthCallbackForm`）：第三方本来就用跨站
   表单回调，防护由一次性 state 和绑定 cookie 承担——绑定 cookie 是 `SameSite=None; Secure`，只在发起
-  授权的浏览器里有，跨站表单带不来别人的。
+  授权的浏览器里有，跨站表单带不来别人的。`USER_PUBLIC_BASE_URL` 是明文 HTTP 的测试环境里 cookie 不带 Secure、绑定 cookie
+  退到 `SameSite=Lax`（见 [deploy-ci.md](../../../../docs/agents/deploy-ci.md) 的"配置"）。
 - **必需配置**：`USER_PUBLIC_BASE_URL` 是浏览器 OAuth 流程 redirect_uri 的 origin，必须是
   浏览器会发出的规范 origin（小写 `scheme://host[:port]`，不带默认端口、路径和用户信息），
   `USER_COOKIE_DELIVERY_ORIGINS` 的每一项同样要求，不规范时启动失败。`WECHAT_*` 不是

@@ -63,7 +63,7 @@ func (h *Handler) handleOAuthCallback(c *echo.Context, provider string, callback
 	}
 	if st.Intent != domain.IntentLogin {
 		// 绑定 / 重新验证在回调里直接完成，绑定 cookie 随之清除；登录的留到兑换时清除。
-		defer clearBindingCookie(c, prefix)
+		defer h.cookies.clearBinding(c, prefix)
 	}
 	idn, err := entry.Provider.Exchange(ctx, oauth.ExchangeParams{
 		Code:         callback.Get("code"),
@@ -117,7 +117,7 @@ func (h *Handler) authorizeURL(c *echo.Context, provider string, entry oauth.Ent
 	if err != nil {
 		return "", err
 	}
-	setBindingCookie(c, domain.ExchangeCodePrefix(start.State), binding, domain.OAuthStateTTL)
+	h.cookies.setBinding(c, domain.ExchangeCodePrefix(start.State), binding, domain.OAuthStateTTL)
 	p := oauth.AuthorizeParams{
 		State:          start.State,
 		RedirectURI:    h.redirectURI(provider),

@@ -75,7 +75,8 @@ spec 一致，并检查 spec 符合下面依赖的约定（见 [http.md](http.md
    `127.0.0.1`：写请求的 `Origin` 必须等于 `HTTP_ADMIN_ORIGIN`。
 
 浏览器只访问 Vite，`/admin/v1` 由 Vite 代理到后台 server，同源，不需要 CORS；代理原样转发
-`Set-Cookie`。会话 cookie 是 `__Host-admin_session`，`__Host-` 前缀要求 `Secure`，各浏览器
+`Set-Cookie`。会话 cookie 是 `__Host-admin_session`（后台 origin 是非本机的明文 HTTP 时是 `admin_session`，见
+[deploy-ci.md](deploy-ci.md) 的"配置"），`__Host-` 前缀要求 `Secure`，各浏览器
 在 `http://localhost` 上的表现（Playwright 1.64 实测，2026-11-08）：
 
 | 浏览器 | 结果 |

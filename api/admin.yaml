@@ -178,7 +178,8 @@ paths:
       summary: 员工登录
       description: |
         成功后下发会话 cookie（__Host-admin_session，HttpOnly、Secure、SameSite=Strict），
-        页面 JS 接触不到任何凭据。用户名不存在、密码错误、账号停用返回完全相同的 401
+        页面 JS 接触不到任何凭据。没有证书的测试环境（后台 origin 是明文 HTTP、登记在 HTTP_INSECURE_ORIGINS）里
+        cookie 名是 admin_session、不带 Secure，其余相同。用户名不存在、密码错误、账号停用返回完全相同的 401
         invalid_credentials，不暴露账号是否存在；临时密码过期（密码正确时才会返回）是 401
         temporary_password_expired。同一用户名（不管账号是否存在）在同一 IP 连续失败 5 次后
         进入等待，从 30 秒起逐次翻倍，最长 15 分钟；等待期内返回 429 login_throttled，

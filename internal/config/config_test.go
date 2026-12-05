@@ -416,3 +416,94 @@ func TestLoad_APIInternalAddrRejected(t *testing.T) {
 		})
 	}
 }
+
+// 明文 origin（http:// 且不是本机地址）的会话 cookie 不带 Secure：只有逐个登记在 HTTP_INSECURE_ORIGINS 时才允许，
+// 登记了却没用到的项也拒绝，生产环境要误用得同时写错两处。
+func TestInsecureOrigins(t *testing.T) {
+	t.Run("IsInsecureOrigin：只有 http 且不是本机地址", func(t *testing.T) {
+		for origin, want := range map[string]bool{
+			"http://admin.test.example.com": true,
+			"http://10.0.0.5:8081":          true,
+			"https://admin.example.com":     false,
+			"http://localhost:8081":         false,
+			"http://127.0.0.1:8081":         false,
+			"http://[::1]:8081":             false,
+			"":                              false,
+		} {
+			if got := config.IsInsecureOrigin(origin); got != want {
+				t.Errorf("IsInsecureOrigin(%q) = %v, want %v", origin, got, want)
+			}
+		}
+	})
+	admin := func(t *testing.T, origin string) {
+		t.Helper()
+		setRequiredEnv(t)
+		t.Setenv("HTTP_ADMIN_ADDR", "127.0.0.1:8081")
+		t.Setenv("HTTP_ADMIN_ORIGIN", origin)
+	}
+	t.Run("明文的后台 origin 没登记：启动失败", func(t *testing.T) {
+		admin(t, "http://admin.test.example.com")
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "HTTP_INSECURE_ORIGINS") {
+			t.Fatalf("Load() error = %v, want HTTP_INSECURE_ORIGINS required", err)
+		}
+	})
+	t.Run("登记了：启动成功，Finish 通过", func(t *testing.T) {
+		admin(t, "http://admin.test.example.com")
+		t.Setenv("HTTP_INSECURE_ORIGINS", "http://admin.test.example.com")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Source.Finish(); err != nil {
+			t.Fatalf("Finish() = %v", err)
+		}
+	})
+	t.Run("本机地址不用登记", func(t *testing.T) {
+		admin(t, "http://localhost:8081")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Source.Finish(); err != nil {
+			t.Fatalf("Finish() = %v", err)
+		}
+	})
+	t.Run("名单只能是明文、规范的非本机 origin", func(t *testing.T) {
+		for _, bad := range []string{"https://admin.example.com", "http://localhost:8081", "http://Admin.test.com", "http://a.test/"} {
+			admin(t, "https://admin.example.com")
+			t.Setenv("HTTP_INSECURE_ORIGINS", bad)
+			if _, err := config.Load(); err == nil {
+				t.Errorf("HTTP_INSECURE_ORIGINS=%q 应被拒绝", bad)
+			}
+		}
+	})
+	t.Run("登记了但没有配置用到（如测试配置复制到 https 的环境）：Finish 失败", func(t *testing.T) {
+		admin(t, "https://admin.example.com")
+		t.Setenv("HTTP_INSECURE_ORIGINS", "http://admin.test.example.com")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Source.Finish(); err == nil || !strings.Contains(err.Error(), "http://admin.test.example.com") {
+			t.Fatalf("Finish() = %v, want unused insecure origin rejected", err)
+		}
+	})
+	t.Run("模块的 origin 经 Source 检查，同样计入用到", func(t *testing.T) {
+		src := config.NewSourceWithInsecureOrigins("http://api.test.example.com")
+		if err := src.CheckInsecureOrigin("USER_PUBLIC_BASE_URL", "http://other.test.example.com"); err == nil {
+			t.Error("未登记的明文 origin 应被拒绝")
+		}
+		if err := src.Finish(); err == nil {
+			t.Error("登记的项还没用到，Finish 应失败")
+		}
+		if err := src.CheckInsecureOrigin("USER_PUBLIC_BASE_URL", "http://api.test.example.com"); err != nil {
+			t.Fatal(err)
+		}
+		if err := src.Finish(); err != nil {
+			t.Fatalf("Finish() = %v", err)
+		}
+		if err := config.NewSource().CheckInsecureOrigin("USER_PUBLIC_BASE_URL", "https://api.example.com"); err != nil {
+			t.Fatalf("https 不需要登记：%v", err)
+		}
+	})
+}

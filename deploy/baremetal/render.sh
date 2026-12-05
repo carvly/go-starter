@@ -13,7 +13,7 @@
 # --internal-port 启用网关鉴权（docs/agents/auth.md 的"网关鉴权"）：api 的内部端口、网关的会话校验子请求和 <项目>_auth.lua、带 auth
 # 字段的访问日志格式；省略时以 @gateway 开头的行全部去掉。
 # --no-tls 只开 HTTP（80），不需要证书，给没有证书的测试环境用：没有 443、跳转和 HSTS，USER_PUBLIC_BASE_URL 等是 http://。
-# 浏览器不保存 HTTP 下发的 Secure cookie：后台登录和 web 前端的 refresh cookie 在这种部署里用不了，App 和接口调试不受影响。
+# app.env 里写好 HTTP_INSECURE_ORIGINS（登记这两个明文 origin），会话 cookie 不带 Secure：后台和 web 前端照常登录。
 # 全机一份、不随项目渲染的文件：openresty/00-default.conf（随渲染结果一起输出，内容固定）、alloy/host.alloy、sysctl/。
 set -euo pipefail
 
@@ -86,6 +86,10 @@ mkdir -p "$OUT"/{systemd,openresty,alloy,bin,etc}
 API_LOG_FORMAT=${NAME//-/_}_trace_json
 $GATEWAY && API_LOG_FORMAT=${API_LOG_FORMAT}_auth
 
+# --no-tls 时 app.env 的 HTTP_INSECURE_ORIGINS：登记两个明文 origin，应用才允许它们（见 internal/config 的 IsInsecureOrigin）。
+INSECURE_ORIGINS=http://$API_DOMAIN
+$ADMIN && INSECURE_ORIGINS+=,http://$ADMIN_DOMAIN
+
 # render <模板> <目标>：替换占位符。以 "@admin "、"@gateway"、"@tls" 开头的行在启用后台、网关鉴权、TLS 时去掉前缀，否则整行
 # 删除；"@notls" 开头的行相反，只在 --no-tls 时保留。
 render() {
@@ -97,6 +101,7 @@ render() {
     $ADMIN && admin_rule='s/^\([[:space:]]*\)@admin /\1/'
     $GATEWAY && gateway_rule='s/^\([[:space:]]*\)@gateway \{0,1\}/\1/'
     sed -e "$admin_rule" -e "$gateway_rule" -e "$tls_rule" -e "$notls_rule" -e "s/{{scheme}}/$scheme/g" \
+        -e "s|{{insecure_origins}}|$INSECURE_ORIGINS|g" \
         -e "s/{{name}}/$NAME/g" -e "s/{{name_id}}/${NAME//-/_}/g" \
         -e "s/{{api_port}}/$API_PORT/g" -e "s/{{admin_port}}/$ADMIN_PORT/g" -e "s/{{worker_port}}/$WORKER_PORT/g" \
         -e "s/{{internal_port}}/$INTERNAL_PORT/g" -e "s/{{api_log_format}}/$API_LOG_FORMAT/g" \
@@ -148,7 +153,7 @@ fi
 if $TLS; then
     echo "证书放到 $GATEWAY_DIR/ssl/<域名>/<域名>.pem、.key（没有证书的测试环境用 --no-tls 重新渲染）。"
 else
-    echo "--no-tls：只有 HTTP。浏览器不保存 HTTP 下发的 Secure cookie，后台登录和 web 前端的 refresh cookie 用不了。"
+    echo "--no-tls：只有 HTTP。app.env 的 HTTP_INSECURE_ORIGINS 登记了明文 origin，会话 cookie 不带 Secure；生产环境不要用。"
 fi
 cat <<MSG
 已生成到 ${OUT}。在本机构建并发布（ssh 到目标机器，root 或免密 sudo）：

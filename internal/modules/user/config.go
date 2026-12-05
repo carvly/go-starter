@@ -113,6 +113,10 @@ func LoadConfig(src *config.Source) (Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
+	// cookie 由 USER_PUBLIC_BASE_URL 下发：明文时必须登记在 HTTP_INSECURE_ORIGINS（cookie 随之不带 Secure）。
+	if err := src.CheckInsecureOrigin("USER_PUBLIC_BASE_URL", cfg.PublicBaseURL); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
 }
 

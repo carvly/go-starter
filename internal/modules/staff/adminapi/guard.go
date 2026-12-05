@@ -18,6 +18,19 @@ import (
 // 浏览器据此保证它只属于这个主机、只走 HTTPS（localhost 例外）。
 const SessionCookie = "__Host-admin_session"
 
+// PlainSessionCookie 是后台 origin 为明文时（HTTP_INSECURE_ORIGINS 登记的测试环境，见 config.IsInsecureOrigin）的会话 cookie：
+// __Host- 前缀要求 Secure，浏览器不保存明文下发的 Secure cookie，只能换一个不带前缀的名字。
+const PlainSessionCookie = "admin_session"
+
+// sessionCookieName 按后台 origin 的协议选会话 cookie 名。下发和校验用同一个名字：https 部署不认不带前缀的 cookie，
+// 别人塞进来的 admin_session 降级不了会话。
+func sessionCookieName(plainHTTP bool) string {
+	if plainHTTP {
+		return PlainSessionCookie
+	}
+	return SessionCookie
+}
+
 const prefix = httpserver.AdminAPIPrefix
 
 // mustChangeAllowed 是"必须先改密码"时仍然放行的操作。
@@ -38,7 +51,9 @@ var mustChangeAllowed = map[string]bool{
 //     的尝试；未登录的请求不知道是谁，不记（由限流兜底）。
 //
 // Echo 先匹配路由再执行分组中间件，所以这里的 c.Path() 是路由模板。
-func NewGuard(svc *staff.Service, ops []staff.Operation) echo.MiddlewareFunc {
+// plainHTTP 见 sessionCookieName。
+func NewGuard(svc *staff.Service, ops []staff.Operation, plainHTTP bool) echo.MiddlewareFunc {
+	cookieName := sessionCookieName(plainHTTP)
 	perms := make(map[string]string, len(ops))
 	routes := map[string]bool{}
 	for _, op := range ops {
@@ -67,7 +82,7 @@ func NewGuard(svc *staff.Service, ops []staff.Operation) echo.MiddlewareFunc {
 				return next(c)
 			}
 
-			cookie, err := c.Cookie(SessionCookie)
+			cookie, err := c.Cookie(cookieName)
 			if err != nil {
 				return staff.ErrSessionInvalid
 			}

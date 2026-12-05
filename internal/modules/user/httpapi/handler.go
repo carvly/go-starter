@@ -22,6 +22,7 @@ type Handler struct {
 	nativeClients map[string]string
 	publicBaseURL string
 	cookieOrigins map[string]bool
+	cookies       cookieJar
 }
 
 type Deps struct {
@@ -33,6 +34,8 @@ type Deps struct {
 	NativeClients         map[string]string
 	PublicBaseURL         string
 	CookieDeliveryOrigins []string
+	// PlainHTTP：PublicBaseURL 是明文 origin（config.IsInsecureOrigin），cookie 不带 Secure。零值是带 Secure。
+	PlainHTTP bool
 }
 
 func NewHandler(d Deps) *Handler {
@@ -40,7 +43,8 @@ func NewHandler(d Deps) *Handler {
 	for _, o := range d.CookieDeliveryOrigins {
 		origins[o] = true
 	}
-	return &Handler{service: d.Service, oauth: d.OAuth, nativeClients: d.NativeClients, publicBaseURL: d.PublicBaseURL, cookieOrigins: origins}
+	return &Handler{service: d.Service, oauth: d.OAuth, nativeClients: d.NativeClients, publicBaseURL: d.PublicBaseURL, cookieOrigins: origins,
+		cookies: cookieJar{plainHTTP: d.PlainHTTP}}
 }
 
 // toExternalIdentity 把 oauth.Identity 转换成 domain 的中立类型。
@@ -136,7 +140,7 @@ func (h *Handler) ExchangeOAuth(c *echo.Context, params oapi.ExchangeOAuthParams
 		return err
 	}
 	// 兑换完成，清除绑定 cookie。
-	clearBindingCookie(c, domain.ExchangeCodePrefix(body.Code))
+	h.cookies.clearBinding(c, domain.ExchangeCodePrefix(body.Code))
 	if st.Identity == nil {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid exchange code")
 	}
@@ -240,7 +244,7 @@ func (h *Handler) Logout(c *echo.Context) error {
 	if err := h.service.Logout(c.Request().Context(), h.refreshTokenFrom(c, body.RefreshToken)); err != nil {
 		return err
 	}
-	clearRefreshCookie(c)
+	h.cookies.clearRefresh(c)
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -443,7 +447,7 @@ func (h *Handler) respondWithTokens(c *echo.Context, tokens *domain.IssuedTokens
 		resp.ReturnTo = &tokens.ReturnTo
 	}
 	if h.cookieOrigins[c.Request().Header.Get("Origin")] {
-		setRefreshCookie(c, tokens.RefreshToken, tokens.Session.ExpiresAt)
+		h.cookies.setRefresh(c, tokens.RefreshToken, tokens.Session.ExpiresAt)
 		resp.RefreshDelivery = oapi.Cookie
 	} else {
 		rt := tokens.RefreshToken

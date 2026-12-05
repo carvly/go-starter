@@ -80,7 +80,7 @@ go run ./tools/gen apply .gen/category.yaml
 ```bash
 # 1. 按项目名、端口、域名渲染部署文件（一次；改端口、域名时重新渲染）
 deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --worker-port 9090 \
-    --api-domain api.myshop.com --admin-domain admin.myshop.com   # 没有证书的测试环境加 --no-tls（后台登录用不了，见下面链接）
+    --api-domain api.myshop.com --admin-domain admin.myshop.com   # 没有证书的测试环境加 --no-tls（只用于测试环境，见下面链接）
 # 2. 首次部署：本机构建、上传、在服务器上安装并启动。第一次会停下来，到服务器上填好 /data/myshop/app.env 后原样重跑
 deploy/baremetal/release.sh --host <ssh 目标> --rendered rendered-myshop --install
 ssh <ssh 目标> /data/myshop/bin/app-cmd staff create -username root   # 后台超级管理员

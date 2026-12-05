@@ -18,7 +18,8 @@ JOIN（表归属规则），还要经适配器互相调用。
   时间（`STAFF_TEMP_PASSWORD_TTL`，默认 24 小时），首次登录后必须改密；
   `api staff reset-password -username root` 是所有超级管理员都进不来时的恢复手段（在一个事务里
   重设密码、启用账号、吊销全部会话）。CLI 操作记操作日志，操作人为空；
-- **会话**：登录成功下发 `__Host-admin_session`（HttpOnly、Secure、SameSite=Strict、Path=/），
+- **会话**：登录成功下发 `__Host-admin_session`（HttpOnly、Secure、SameSite=Strict、Path=/；后台 origin 是明文 HTTP 的测试环境里
+  是 `admin_session`、不带 Secure，按 origin 的协议决定，见 [deploy-ci.md](../../../../docs/agents/deploy-ci.md) 的"配置"），
   库里只存 token 的 sha256 摘要。每个请求用一条查询取出会话和账号状态，不缓存：吊销、停用、
   空闲超时（`STAFF_SESSION_IDLE_TIMEOUT`，默认 30 分钟）、绝对过期（`STAFF_SESSION_MAX_AGE`，
   默认 12 小时）立即生效，查询失败也拒绝。改密吊销其它会话，重设密码和停用吊销全部会话；

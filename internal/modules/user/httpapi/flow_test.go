@@ -241,7 +241,7 @@ func TestBrowserLoginFlow(t *testing.T) {
 			binding = nil // 已清除
 		}
 	}
-	if refreshCookie == nil || !refreshCookie.HttpOnly || refreshCookie.SameSite != http.SameSiteStrictMode || refreshCookie.Path != "/v1/auth/session" {
+	if refreshCookie == nil || !refreshCookie.HttpOnly || !refreshCookie.Secure || refreshCookie.SameSite != http.SameSiteStrictMode || refreshCookie.Path != "/v1/auth/session" {
 		t.Errorf("refresh cookie = %+v", refreshCookie)
 	}
 	if binding != nil {

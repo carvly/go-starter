@@ -16,10 +16,12 @@ type Handler struct {
 	svc *staff.Service
 	// sessionMaxAge 是会话的绝对时长，也是 cookie 的 Max-Age。
 	sessionMaxAge time.Duration
+	// plainHTTP：后台 origin 是明文，会话 cookie 换成 PlainSessionCookie、不带 Secure（sessionCookieName）。
+	plainHTTP bool
 }
 
-func NewHandler(svc *staff.Service, sessionMaxAge time.Duration) *Handler {
-	return &Handler{svc: svc, sessionMaxAge: sessionMaxAge}
+func NewHandler(svc *staff.Service, sessionMaxAge time.Duration, plainHTTP bool) *Handler {
+	return &Handler{svc: svc, sessionMaxAge: sessionMaxAge, plainHTTP: plainHTTP}
 }
 
 // principal 取出 Guard 写入的当前员工。
@@ -44,12 +46,12 @@ func bind[T any](c *echo.Context) (*T, error) {
 
 func (h *Handler) setSessionCookie(c *echo.Context, token string, maxAge time.Duration) {
 	c.SetCookie(&http.Cookie{
-		Name:     SessionCookie,
+		Name:     sessionCookieName(h.plainHTTP),
 		Value:    token,
 		Path:     "/",
 		MaxAge:   int(maxAge.Seconds()),
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   !h.plainHTTP,
 		SameSite: http.SameSiteStrictMode,
 	})
 }
@@ -81,7 +83,7 @@ func (h *Handler) StaffLogout(c *echo.Context) error {
 	if err := h.svc.Logout(c.Request().Context(), p); err != nil {
 		return err
 	}
-	c.SetCookie(&http.Cookie{Name: SessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+	h.setSessionCookie(c, "", -time.Second)
 	return c.NoContent(http.StatusNoContent)
 }
 

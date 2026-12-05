@@ -37,6 +37,10 @@ func RunAPI(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 	log.InfoContext(ctx, "starting api", slog.Any("config", configs.Redacted(cfg)))
+	if len(cfg.HTTP.InsecureOrigins) > 0 {
+		log.WarnContext(ctx, "HTTP_INSECURE_ORIGINS 不为空：这些 origin 走明文 HTTP，下发的会话 cookie 不带 Secure，只用于没有证书的测试环境",
+			slog.Any("origins", cfg.HTTP.InsecureOrigins))
+	}
 	lns := &apiListeners{}
 	if cfg.HTTP.SocketActivation {
 		if lns, err = inheritListeners(cfg.HTTP); err != nil {

@@ -101,6 +101,11 @@ type HTTPConfig struct {
 	// AdminAddr 时必填：后台会话用 cookie，写请求的 Origin 必须等于它。
 	AdminOrigin string `yaml:"admin_origin"`
 
+	// InsecureOrigins 逐个列出允许走明文 HTTP 的 origin（见 IsInsecureOrigin），给没有证书的测试环境用：这些 origin
+	// 下发的会话 cookie 不带 Secure。没列进来的明文 origin、列了却没有配置用到的项，都让启动失败（Source.Finish），
+	// 生产环境要误用，得同时把 origin 配成 http:// 并把它写进这里。
+	InsecureOrigins []string `yaml:"insecure_origins"`
+
 	// APIDocsEnabled 控制要不要挂 /docs（Redoc）和 spec 原文（前台 /openapi.yaml、后台 /admin.yaml）
 	// 这组只读文档路由。默认关闭，漏配时不会意外挂出文档；本地开发（.env.example、docker-compose）
 	// 和测试环境显式打开，生产环境保持关闭（见 docs/agents/deploy-ci.md）。
@@ -174,6 +179,10 @@ func Load() (*Config, error) {
 	if err := validate(cfg); err != nil {
 		return nil, err
 	}
+	src.setInsecureOrigins(cfg.HTTP.InsecureOrigins)
+	if err := src.CheckInsecureOrigin("HTTP_ADMIN_ORIGIN", cfg.HTTP.AdminOrigin); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
@@ -241,6 +250,7 @@ func applyEnvOverrides(cfg *Config) error {
 	setString(&cfg.HTTP.AdminAddr, "HTTP_ADMIN_ADDR")
 	setString(&cfg.HTTP.APIInternalAddr, "HTTP_API_INTERNAL_ADDR")
 	setString(&cfg.HTTP.AdminOrigin, "HTTP_ADMIN_ORIGIN")
+	setStringSlice(&cfg.HTTP.InsecureOrigins, "HTTP_INSECURE_ORIGINS")
 	setStringSlice(&cfg.CORS.AllowOrigins, "CORS_ALLOW_ORIGINS")
 	setString(&cfg.Redis.Addr, "REDIS_ADDR")
 	setString(&cfg.Redis.Password, "REDIS_PASSWORD")
@@ -338,6 +348,12 @@ func validate(cfg *Config) error {
 			}
 		}
 	}
+	for _, o := range cfg.HTTP.InsecureOrigins {
+		if !IsCanonicalOrigin(o) || !IsInsecureOrigin(o) {
+			return fmt.Errorf("config: HTTP_INSECURE_ORIGINS lists only plain-HTTP origins that are not localhost, like "+
+				"http://admin.test.example.com (lowercase, no default port, no path), got %q", o)
+		}
+	}
 	if o := cfg.HTTP.AdminOrigin; o != "" && !IsCanonicalOrigin(o) {
 		return fmt.Errorf("config: HTTP_ADMIN_ORIGIN must be exactly what browsers send as Origin, like https://admin.example.com "+
 			"(lowercase scheme://host[:port], no default port, no path, no user info), got %q", o)
@@ -392,6 +408,21 @@ func IsCanonicalOrigin(o string) bool {
 	return o == u.Scheme+"://"+strings.ToLower(u.Host)
 }
 
+// IsInsecureOrigin 判断 origin 是不是明文：http:// 且主机不是 localhost、127.0.0.1、::1。浏览器把这几个本机地址当作安全
+// 上下文，Secure cookie 照常可用，本地开发不需要登记；其它明文 origin 下发的 cookie 不能带 Secure（浏览器不保存），
+// 必须登记在 HTTP_INSECURE_ORIGINS（Source.CheckInsecureOrigin）。
+func IsInsecureOrigin(o string) bool {
+	u, err := url.Parse(o)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1":
+		return false
+	}
+	return true
+}
+
 // Redacted 返回敏感字段脱敏成 "***" 的配置快照，供启动时打日志用。
 func (c *Config) Redacted() map[string]any {
 	return map[string]any{
@@ -402,6 +433,7 @@ func (c *Config) Redacted() map[string]any {
 		"http_internal_addr":          c.HTTP.InternalAddr,
 		"http_admin_addr":             c.HTTP.AdminAddr,
 		"http_admin_origin":           c.HTTP.AdminOrigin,
+		"http_insecure_origins":       c.HTTP.InsecureOrigins,
 		"http_api_internal_addr":      c.HTTP.APIInternalAddr,
 		"gateway_assertion_kids":      slices.Sorted(maps.Keys(c.Gateway.AssertionPublicKeys)),
 		"cors_allow_origins":          c.CORS.AllowOrigins,

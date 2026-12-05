@@ -18,6 +18,9 @@
 （邮箱被盗就等于后台被盗）；后台只有一个同源的 web 客户端，用服务端会话 cookie 即可，不需要为 App
 和小程序设计的 JWT + refresh。
 
+两套体系的会话 cookie 都按下发它的 origin 的协议决定带不带 `Secure`：https 和本机地址带，登记在
+`HTTP_INSECURE_ORIGINS` 的明文测试环境不带，见 [deploy-ci.md](deploy-ci.md) 的"配置"。
+
 请求上下文里的身份按主体分类型（`internal/platform/httpserver/identity.go`：前台用户 `UserSession`，后台员工
 `StaffSession`），一个 handler 读错了类型只会得到 401，不会把另一类主体的 ID 当成用户 ID。
 

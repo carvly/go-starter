@@ -30,9 +30,17 @@ type testServer struct {
 	e    *echo.Echo
 	svc  *staff.Service
 	repo *domaintest.Repository
+	// cookieName 是这个 server 下发和校验的会话 cookie 名。
+	cookieName string
 }
 
 func newServer(t *testing.T) *testServer {
+	t.Helper()
+	return newServerWith(t, false)
+}
+
+// newServerWith：plainHTTP 为 true 时模拟后台 origin 是明文的测试环境。
+func newServerWith(t *testing.T, plainHTTP bool) *testServer {
 	t.Helper()
 	parsed, err := httpserver.ParseAdminOperations(api.AdminSpec)
 	if err != nil {
@@ -45,7 +53,7 @@ func newServer(t *testing.T) *testServer {
 	repo := domaintest.NewRepository()
 	svc := staff.NewService(repo, fakePasswords{}, uowtest.Immediate{},
 		staff.Config{SessionIdleTimeout: 30 * time.Minute, SessionMaxAge: 12 * time.Hour, TempPasswordTTL: 24 * time.Hour}, ops)
-	h := adminapi.NewHandler(svc, 12*time.Hour)
+	h := adminapi.NewHandler(svc, 12*time.Hour, plainHTTP)
 	e, err := httpserver.NewAdmin(httpserver.AdminDeps{
 		Tracer: tracing.Disabled(),
 		Logger: slog.New(slog.DiscardHandler),
@@ -58,12 +66,16 @@ func newServer(t *testing.T) *testServer {
 				g.GET("/unmapped", func(c *echo.Context) error { return c.NoContent(http.StatusOK) })
 			},
 		},
-		Auth: []echo.MiddlewareFunc{adminapi.NewGuard(svc, ops)},
+		Auth: []echo.MiddlewareFunc{adminapi.NewGuard(svc, ops, plainHTTP)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testServer{e: e, svc: svc, repo: repo}
+	name := adminapi.SessionCookie
+	if plainHTTP {
+		name = adminapi.PlainSessionCookie
+	}
+	return &testServer{e: e, svc: svc, repo: repo, cookieName: name}
 }
 
 type response struct {
@@ -79,14 +91,14 @@ func (s *testServer) do(t *testing.T, method, path, cookie, body string) respons
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	}
 	if cookie != "" {
-		req.AddCookie(&http.Cookie{Name: adminapi.SessionCookie, Value: cookie})
+		req.AddCookie(&http.Cookie{Name: s.cookieName, Value: cookie})
 	}
 	rec := httptest.NewRecorder()
 	s.e.ServeHTTP(rec, req)
 	r := response{code: rec.Code}
 	_ = json.Unmarshal(rec.Body.Bytes(), &r.body)
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == adminapi.SessionCookie {
+		if c.Name == s.cookieName {
 			r.cookie = c
 		}
 	}
@@ -360,5 +372,42 @@ func TestAudit_RecordsTraceID(t *testing.T) {
 	got := s.repo.Audit()[before:]
 	if loginID == "" || writeID == "" || len(got) != 2 || got[0].TraceID != loginID || got[1].TraceID != writeID {
 		t.Errorf("操作日志 = %+v, want trace_id 依次为 %q、%q", got, loginID, writeID)
+	}
+}
+
+// 会话 cookie 跟后台 origin 的协议走：https 下是 __Host-admin_session（Secure），明文 origin（测试环境）下是 admin_session
+// （不带 Secure）。下发和校验用同一个名字：https 部署不认不带前缀的 cookie，别人塞进来的 admin_session 降级不了会话。
+func TestSessionCookie_FollowsOriginScheme(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		plainHTTP bool
+		want      string
+		other     string
+	}{
+		{"https", false, adminapi.SessionCookie, adminapi.PlainSessionCookie},
+		{"明文 origin", true, adminapi.PlainSessionCookie, adminapi.SessionCookie},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newServerWith(t, tc.plainHTTP)
+			_, token := s.createActive(t, "root", true)
+			r := s.do(t, http.MethodPost, "/admin/v1/auth/login", "", `{"username":"root","password":"a-long-new-password"}`)
+			if r.code != http.StatusOK || r.cookie == nil {
+				t.Fatalf("login = %d %v", r.code, r.body)
+			}
+			if r.cookie.Name != tc.want || r.cookie.Secure == tc.plainHTTP || !r.cookie.HttpOnly ||
+				r.cookie.SameSite != http.SameSiteStrictMode || r.cookie.Path != "/" {
+				t.Errorf("会话 cookie = %+v", r.cookie)
+			}
+			if r := s.do(t, http.MethodGet, "/admin/v1/me", token, ""); r.code != http.StatusOK {
+				t.Errorf("用 %s 访问 = %d", tc.want, r.code)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/admin/v1/me", nil)
+			req.AddCookie(&http.Cookie{Name: tc.other, Value: token})
+			rec := httptest.NewRecorder()
+			s.e.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Errorf("用另一个名字 %s 访问 = %d, want 401", tc.other, rec.Code)
+			}
+		})
 	}
 }

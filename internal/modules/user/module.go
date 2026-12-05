@@ -12,6 +12,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/riverqueue/river"
 
+	"app.local/internal/config"
 	"app.local/internal/modules/user/adminapi"
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/modules/user/httpapi"
@@ -141,6 +142,7 @@ func (m *Module) RegisterHTTP(g *echo.Group) {
 		NativeClients:         nativeClients,
 		PublicBaseURL:         m.cfg.PublicBaseURL,
 		CookieDeliveryOrigins: m.cfg.CookieDeliveryOrigin,
+		PlainHTTP:             config.IsInsecureOrigin(m.cfg.PublicBaseURL),
 	}), httpapi.Middlewares{
 		Auth:              m.Middleware(),
 		RequireRecentAuth: m.RequireRecentAuth(),

@@ -22,6 +22,17 @@
   需要填占位值才能启动，说明必需项定错了；
 - secrets 不进 git：JWT 签名密钥、轮换用的旧密钥和微信各应用的 AppID / Secret 只能来自环境变量
   （字段是 `yaml:"-"`）；
+- **明文 HTTP 的测试环境**（`HTTP_INSECURE_ORIGINS`）：会话 cookie 是否带 `Secure` 跟下发它的 origin 走，不设开关。
+  `USER_PUBLIC_BASE_URL`（前台的 refresh、绑定 cookie）、`HTTP_ADMIN_ORIGIN`（后台会话 cookie）是 `https://` 或本机地址
+  （localhost、127.0.0.1、::1，浏览器当安全上下文）时一律 `Secure`，后台用 `__Host-admin_session`；是其它 `http://`
+  时（`internal/config` 的 `IsInsecureOrigin`）不带 `Secure`——浏览器不保存明文下发的 Secure cookie——后台 cookie 名换成
+  `admin_session`（`__Host-` 要求 Secure），前台的绑定 cookie 从 `SameSite=None` 退到 `Lax`（None 要求 Secure；微信的
+  顶层跳回照常，Apple 本来只接受 https 回调）。防止生产误用：
+  - 明文 origin 必须逐个登记在 `HTTP_INSECURE_ORIGINS`（只能写 `http://` 的非本机 origin），没登记的启动失败；
+  - 登记了却没有配置用到的项也启动失败（`config.Source.Finish`）：测试环境的 app.env 复制到 origin 是 https 的环境时
+    拦下来。生产要误用，得同时把 origin 配成 `http://` 并把它写进名单；
+  - 名单不为空时 api 启动日志有一条 WARN。`APP_ENV` 不参与判断（它不允许做代码分支）；
+  - `render.sh --no-tls` 在 app.env 里写好这一项，见下文"裸机发布"；
 - **JWT 签名密钥**（`JWT_SIGNING_KEY`、`JWT_KEY_ID`、`JWT_ADDITIONAL_KEYS`）：密钥至少 32 字节（`openssl rand -base64 32`），
   `JWT_ADDITIONAL_KEYS` 是 `kid:密钥` 列表，只用于校验、不用于签发；不满足、格式不对或含有当前 `kid` 时拒绝启动
   （`internal/modules/user/config.go` 的 `validateJWTKeys`）。只有 access token 受密钥影响，refresh token 存在库里，
@@ -162,10 +173,9 @@ deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --wor
 ```
 
 `--no-tls` 给没有证书的测试环境用：网关只开 80，没有 443、跳转 https 和 HSTS，`USER_PUBLIC_BASE_URL`、`HTTP_ADMIN_ORIGIN` 是
-`http://`，`install.sh` 不检查证书。代价：会话 cookie 都带 `Secure`，浏览器不保存 HTTP 下发的 Secure cookie，**后台登录和 web
-前端的 refresh cookie 在这种部署里用不了**（登录接口返回成功，下一个请求 401）；App 和接口调试用 `Authorization` 头，不受影响。
-后台要在测试环境用，就给它配证书，或者经 ssh 隧道走 `http://localhost`（浏览器把 localhost 当安全上下文），这时
-`HTTP_ADMIN_ORIGIN` 改成隧道的地址。模板里以 `@tls`、`@notls` 开头的行分别只在有、没有 TLS 时保留。
+`http://`，app.env 里写好 `HTTP_INSECURE_ORIGINS`（登记这两个明文 origin，会话 cookie 不带 `Secure`，后台和 web 前端照常登录，
+见上文"配置"的"明文 HTTP 的测试环境"），`install.sh` 不检查证书。生产环境不要用 `--no-tls`。模板里以 `@tls`、`@notls`
+开头的行分别只在有、没有 TLS 时保留。
 
 渲染结果不提交（含项目的域名和端口，按需在业务项目里管理）；首次部署和之后的发布见下文"发布脚本"。
 
