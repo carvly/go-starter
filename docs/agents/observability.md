@@ -242,13 +242,13 @@ billing_subscription_sync_failures
   时才接受上游的 `traceparent`（以后拆出的内部服务之间），其次是 `X-Trace-Id`（网关的 `$trace_id`，由 nginx 内置的 `$request_id` 经 `map` 改名，必须是 32 位十六进制
   且非全零，否则忽略），都没有时随机生成。网关给的 ID 经自定义 IDGenerator 直接成为根 span 的 `trace_id`，根 span 没有
   伪造的父 span。直连时一律新生成：客户端不能指定 trace_id，把自己的请求混进别人的日志；
-- 客户端（浏览器、App）带来的 `traceparent` 一律不作为父 span（网关在 `snippets/proxy.conf` 里清掉它）。接入客户端遥测
+- 客户端（浏览器、App）带来的 `traceparent` 一律不作为父 span（网关在 `<项目>.conf` 的转发设置里清掉它）。接入客户端遥测
   时，服务端仍新开 trace，用 span link 指向客户端的 span（OTel 对不可信入口的建议，和 river 任务关联入队方的做法相同）；
 - 网关因连接错误把请求重试到另一个实例（`proxy_next_upstream`）时，两个实例收到同一个 `$trace_id`，同一条 trace 下
   会有两个根 span、`instance` 不同：这是同一个网关请求的两次尝试，不是执行了两遍。`trace_id` 的含义是"网关请求"，
   网关 access log 只有一行，`upstream` 字段列出两个实例；
 - 开了网关鉴权时，同一个 trace 下还有一个路由为 `/internal/auth/verify` 的根 span：那是网关为这个请求做的会话校验
-  （gateway_auth.lua 把 `$trace_id` 显式传给子请求，子请求自己的 `$request_id` 与父请求不同），不是重试。按路由区分；
+  （网关鉴权的 Lua 把 `$trace_id` 显式传给子请求，子请求自己的 `$request_id` 与父请求不同），不是重试。按路由区分；
 - 响应头 `X-Trace-Id` 写回当前 `trace_id`，前台 CORS 在 `ExposeHeaders` 里放行它，跨域的前端出错时能展示给用户、报给客服；
 - 需要持久化这个 ID 的适配器（后台操作日志）用 `httpserver.TraceID(ctx)` 取值，模块不 import otel；
 

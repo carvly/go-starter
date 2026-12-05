@@ -1,6 +1,6 @@
 # 使用 go-starter
 
-事实来源：`deploy/docker-compose.yml`、`Makefile`、`configs/.env.example`、`tools/gen/`
+事实来源：`deploy/docker-compose.yml`、`Makefile`、`configs/.env.example`、`tools/gen/`、`deploy/baremetal/`
 
 starter 的使用说明：怎么跑起来、常用命令、怎么加模块、怎么建业务项目和升级。结构和依赖方向见
 [`ARCHITECTURE.md`](ARCHITECTURE.md)，改代码前按 [`AGENTS.md`](../AGENTS.md) 的索引读 `docs/agents/` 下的主题文档。
@@ -72,6 +72,24 @@ go run ./tools/gen apply .gen/category.yaml
 ```
 
 不需要改 `cmd/*/main.go`。完整说明见 [`docs/agents/generator.md`](agents/generator.md)；手写模块见 [`docs/agents/modules.md`](agents/modules.md)。
+
+## 部署到服务器
+
+裸机或 VM（systemd 管理进程，OpenResty 反代，CentOS 7 及以上），发布时请求不中断，同一台机器可以部署多个项目：
+
+```bash
+# 1. 按项目名、端口、域名渲染部署文件（一次；改端口、域名时重新渲染）
+deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --worker-port 9090 \
+    --api-domain api.myshop.com --admin-domain admin.myshop.com   # 没有证书的测试环境加 --no-tls（后台登录用不了，见下面链接）
+# 2. 首次部署：本机构建、上传、在服务器上安装并启动。第一次会停下来，到服务器上填好 /data/myshop/app.env 后原样重跑
+deploy/baremetal/release.sh --host <ssh 目标> --rendered rendered-myshop --install
+ssh <ssh 目标> /data/myshop/bin/app-cmd staff create -username root   # 后台超级管理员
+# 3. 之后每次发布（改了渲染结果时加 --install）；回滚在服务器上执行 rollout.sh --rollback <版本>
+deploy/baremetal/release.sh --host <ssh 目标> --rendered rendered-myshop
+```
+
+目录、证书位置、网关、同机多项目、故障处理见 [`docs/agents/deploy-ci.md`](agents/deploy-ci.md) 的"裸机发布"；
+用 Docker 部署见同一篇的"进程与部署"。
 
 ## 新建业务项目与升级
 

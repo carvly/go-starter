@@ -157,8 +157,17 @@
 ```bash
 deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --worker-port 9090 \
     --api-domain api.myshop.com --admin-domain admin.myshop.com \
-    [--internal-port 8082] [--root /opt/myshop] [--conf-dir /etc/myshop]   # 生成到 ./rendered-myshop，并打印安装命令
+    [--internal-port 8082] [--root /data/myshop] [--conf-dir /data/myshop] [--gateway-dir /data/apigateway] [--no-tls]
+    # 生成到 ./rendered-myshop：渲染出的文件、install.sh、deploy.env（项目参数）
 ```
+
+`--no-tls` 给没有证书的测试环境用：网关只开 80，没有 443、跳转 https 和 HSTS，`USER_PUBLIC_BASE_URL`、`HTTP_ADMIN_ORIGIN` 是
+`http://`，`install.sh` 不检查证书。代价：会话 cookie 都带 `Secure`，浏览器不保存 HTTP 下发的 Secure cookie，**后台登录和 web
+前端的 refresh cookie 在这种部署里用不了**（登录接口返回成功，下一个请求 401）；App 和接口调试用 `Authorization` 头，不受影响。
+后台要在测试环境用，就给它配证书，或者经 ssh 隧道走 `http://localhost`（浏览器把 localhost 当安全上下文），这时
+`HTTP_ADMIN_ORIGIN` 改成隧道的地址。模板里以 `@tls`、`@notls` 开头的行分别只在有、没有 TLS 时保留。
+
+渲染结果不提交（含项目的域名和端口，按需在业务项目里管理）；首次部署和之后的发布见下文"发布脚本"。
 
 | 模板 | 生成 | 作用 |
 |---|---|---|
@@ -166,24 +175,43 @@ deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --wor
 | `systemd/api@.service` | `<项目>-api@.service` | api 实例（`%i` 为 `1`、`2`），`Sockets=` 继承同一个 socket |
 | `systemd/worker.service` | `<项目>-worker.service` | worker，单实例 |
 | `systemd/migrate@.service` | `<项目>-migrate@.service` | 迁移（`%i` 为版本号），一次性服务，环境与 api 相同 |
-| `openresty/project.conf`、`openresty/admin.conf` | `<项目>.conf` | 网关：单地址 upstream、只转发业务路径；后台是独立域名 |
+| `openresty/project.conf`、`openresty/admin.conf` | `<项目>.conf` | 网关：单地址 upstream、只转发业务路径；后台是独立域名。自带 `$trace_id` 的 map、带项目名的访问日志格式（`<项目>_trace_json`）和转发设置，不依赖其它配置文件 |
+| `openresty/lua/gateway_auth.lua` | `<项目>_auth.lua` | 网关鉴权（只在给了 `--internal-port` 时生成），见下文"网关鉴权" |
 | `alloy/project.alloy` | `<项目>.alloy` | 抓本项目 3 个端口的指标、按 `SYSLOG_IDENTIFIER` 读 journald，打 `project` 标签 |
-| `rollout.sh` | `/opt/<项目>/bin/rollout.sh` | 发布、回滚、零排队重启 |
-| `app-cmd` | `/opt/<项目>/bin/app-cmd` | 以服务的用户和环境执行子命令 |
-| `app.env.example` | `/etc/<项目>/app.env` | 配置骨架，地址与 socket 一致 |
+| `rollout.sh` | `/data/<项目>/bin/rollout.sh` | 发布、回滚、零排队重启 |
+| `app-cmd` | `/data/<项目>/bin/app-cmd` | 以服务的用户和环境执行子命令 |
+| `app.env.example` | `/data/<项目>/app.env` | 配置骨架，地址与 socket 一致 |
+| `install.sh`（不是模板，原样复制） | 输出目录的 `install.sh` | 在目标机器上安装、首次启动，读同目录的 `deploy.env`，见下文"发布脚本" |
 
-**全机一份**、不随项目渲染：`openresty/http.conf`（`$trace_id` 的 map、`trace_json` 日志格式）、
-`openresty/snippets/proxy.conf`（各项目 server 块共用的转发设置）、`openresty/lua/gateway_auth.lua`（网关鉴权，放到
-`/etc/openresty/lua/`，项目配置用 `access_by_lua_file` 按绝对路径引用，不在共享文件里加 `lua_package_path`）、`alloy/host.alloy`（remote_write、Loki 写入、日志 JSON 解析、OTLP 接收与尾部采样；Alloy
+网关每个项目只有 `<项目>.conf` 和（开了网关鉴权时的）`<项目>_auth.lua`，加上整机一份的 `openresty/00-default.conf`。
+**同一个 OpenResty 代理多个项目时互不冲突**，`TestGateway` 逐条验证：
+- 各项目自带 `$trace_id` 的 map（`map` 重复定义同一个变量不报错），日志格式、upstream、Lua、访问日志都带项目名
+  （`log_format` 重名会让 `openresty -t` 失败）：两个项目的配置装进同一个 OpenResty，`openresty -t` 通过；
+- `00-default.conf` 是 80、443 的 `default_server`：不认识的 Host（用 IP 直接访问、扫描器）没有它时会落到 `conf.d` 里按字母
+  排第一的项目，拿到它的证书、请求被转给它；有它时 HTTPS 拒绝握手（`ssl_reject_handshake`，不需要证书），HTTP 直接断开。
+  它随渲染结果输出、各项目内容相同，重复安装无害。`install.sh` 发现 `nginx.conf` 或 `conf.d` 里已经有 `default_server`
+  （比如网关自带的默认站点）时不装它：每个 listen 地址只能有一个 `default_server`，而且共用网关的默认行为归网关的维护方决定；
+- 端口：渲染时看不到同机其它项目，`install.sh` 先用 `ss` 检查这组端口是否已被占用（本项目已在监听的跳过）；
+- 密钥：每个项目单独生成，不从别的项目复制。断言的 `iss`/`aud` 不区分项目、后端只验签名不查会话，共用断言密钥时 A 项目
+  签发的断言 B 项目也认（见下文"网关鉴权"）；`JWT_SIGNING_KEY` 共用不会被冒用（会话按 `sid` 查本项目的库），也单独生成；
+- 所有项目共用一个 OpenResty：一个项目的配置写错，`openresty -t` 失败，所有项目都 reload 不了。`install.sh` 改网关文件后先
+  `openresty -t`，失败时恢复原文件再退出，通过了才 reload。
+  某个项目的实例全挂时请求挂到 `proxy_read_timeout`（30s），连接会累积，项目多时按总量规划 `worker_connections`；
+- 机器上非 go-starter 的站点定义了含义不同的 `$trace_id` 时，最后加载的定义对所有站点生效，改它们的变量名。
+
+**全机一份**、不随项目渲染：`alloy/host.alloy`（remote_write、Loki 写入、日志 JSON 解析、OTLP 接收与尾部采样；Alloy
 以目录方式加载，各项目的片段引用它的组件）、`sysctl/90-somaxconn.conf`。
 
-部署目录由 `--root` 指定（默认 `/opt/<项目>`，下有 `releases/<版本>/`、`current`、`bin/`），配置目录由 `--conf-dir` 指定（默认
-`/etc/<项目>`，放 `app.env`），下文以默认值举例。项目名派生其余名字：运行用户、单元名、锁
+部署目录由 `--root` 指定（默认 `/data/<项目>`，下有 `releases/<版本>/`、`current`、`bin/`），配置目录由 `--conf-dir` 指定（默认
+与 `--root` 相同，放 `app.env`），下文以默认值举例。OpenResty 的目录由 `--gateway-dir` 指定（默认 `/data/apigateway`，全机共用）：
+`conf.d/` 放各项目的 `<项目>.conf`，OpenResty 的 `nginx.conf` 在 http 块里 `include /data/apigateway/conf.d/*.conf;`；
+`lua/<项目>_auth.lua` 由项目配置按绝对路径引用（不加 `lua_package_path`）；证书放
+`ssl/<域名>/<域名>.pem`、`ssl/<域名>/<域名>.key`；访问日志写到 `logs/<项目>_access.log`、`logs/<项目>_admin_access.log`。项目名派生其余名字：运行用户、单元名、锁
 `/run/<项目>-rollout.lock`、日志标识 `<项目>-api-1`、`<项目>-api-2`、`<项目>-worker`、`<项目>-migrate`、网关 upstream 名、Alloy 组件名。
 端口和域名由参数给出，同机的项目各用一组。`service_name` 固定是 `api`/`worker`，多个项目共用观测后端时靠指标和日志的
 `project` 标签与 `INSTANCE_ID`（`<主机>-<项目>-api-<n>`）区分。
 
-`/etc/<项目>/app.env` 放全部配置（属主 `root:<项目>`、权限 640）：业务配置（`DB_DSN`、`REDIS_ADDR`、密钥、`CORS_ALLOW_ORIGINS`
+`/data/<项目>/app.env` 放全部配置（属主 `root:<项目>`、权限 640）：业务配置（`DB_DSN`、`REDIS_ADDR`、密钥、`CORS_ALLOW_ORIGINS`
 和 `USER_COOKIE_DELIVERY_ORIGINS` 列 web 前端、`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`），以及渲染时填好的
 `HTTP_ADDR`、`HTTP_ADMIN_ADDR`、`HTTP_ADMIN_ORIGIN`、`USER_PUBLIC_BASE_URL`。格式：每行 `KEY=VALUE`，`#` 开头为注释，
 值不加引号、不含反斜杠、行首行尾没有空白、不续行：这个范围内 systemd 的 `EnvironmentFile=` 和 `app-cmd` 读到的值相同
@@ -219,10 +247,10 @@ deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --wor
 （排查用 `journalctl -t <项目>-api-1`，单元都设了 `SyslogIdentifier=`）；不设置 `JOURNAL_STREAM`（日志级别见
 [observability.md](observability.md) 的"排查"）；`somaxconn` 默认 128，要装 `sysctl/90-somaxconn.conf`，并在 socket 里写 `Backlog=4096`。
 
-**发布**：`/opt/<项目>/bin/rollout.sh v1.2.3`，顺序是迁移 → 原子切换 `current` → worker（等它的 `/healthz`）→ api（启动不在线的
+**发布**：`/data/<项目>/bin/rollout.sh v1.2.3`，顺序是迁移 → 原子切换 `current` → worker（等它的 `/healthz`）→ api（启动不在线的
 那个实例、等 READY、观察 5 秒、停掉在线的），1、2 轮流上线，在线实例被 `enable`、下线的被 `disable`。观察期每秒检查新实例
 仍在运行且 `MainPID` 没变（219 没有 `NRestarts`），发现被 `Restart=` 重新拉起也算失败。发布前的版本记在
-`/opt/<项目>/.rollout-prev`，发布或回滚成功、或退回后删除；`--restart` 不换版本，不动它。worker 必须先于 api，见
+`/data/<项目>/.rollout-prev`，发布或回滚成功、或退回后删除；`--restart` 不换版本，不动它。worker 必须先于 api，见
 [queue.md](queue.md) 的"发布顺序"。实测一次约 10–12 秒。同时只允许一个 `rollout.sh`（`flock`）；在 tmux/screen 里执行：
 ssh 断开会中断脚本，已提交给 systemd 的操作会继续，重跑脚本时会先收敛实例状态。`systemctl stop` 打印的
 "can still be activated by <项目>-api.socket" 是 systemd 的正常提示。
@@ -238,15 +266,48 @@ golang-migrate 直接报错。前提是迁移遵守 expand/contract，旧代码�
 **重启**：`rollout.sh --restart` 不换版本换一个 api 进程。不要用 `systemctl restart <项目>-api@1`：单实例 restart 是先停后起，
 请求不会失败，但要在队列里等排空 + 初始化的时间。
 
-**子命令**（`staff create`、`queue cancel-orphans`）：`/opt/<项目>/bin/app-cmd staff create -username root`，以项目用户执行
-`/opt/<项目>/current/api`，env 文件逐行 `export`，不经 shell 求值，输出和退出码直接回到终端。
+**子命令**（`staff create`、`queue cancel-orphans`）：`/data/<项目>/bin/app-cmd staff create -username root`，以项目用户执行
+`/data/<项目>/current/api`，env 文件逐行 `export`，不经 shell 求值，输出和退出码直接回到终端。
 
-**首次部署**：全机一份的文件只装一次（CentOS 7 装 `sysctl/90-somaxconn.conf`；OpenResty 的 `http.conf`、`snippets/proxy.conf`；
-Alloy 的 `host.alloy`）。每个项目：`render.sh` 生成并按它打印的命令安装（建用户、目录、单元、`app.env`、网关和 Alloy 片段），
-上传版本到 `/opt/<项目>/releases/<版本>/`，`ln -sfn releases/<版本> /opt/<项目>/current`，`systemctl start <项目>-migrate@<版本>`，
-`systemctl enable --now <项目>-api.socket <项目>-worker`，`systemctl enable --now <项目>-api@1`；之后一律用 `rollout.sh`。
+**首次部署**：全机一份的只做一次，`install.sh` 不改全机配置，只检查和提示（CentOS 7 装 `sysctl/90-somaxconn.conf`；
+OpenResty 的 `nginx.conf` 在 http 块里 `include conf.d/*.conf;`；Alloy 的 `host.alloy`）。每个项目用下文"发布脚本"的
+`release.sh --install`：`install.sh <版本>` 建用户、目录、单元、`app.env`，装网关和 Alloy 片段，然后 `current` → 迁移 →
+worker（等 `/healthz`）→ `<项目>-api.socket`、`<项目>-api@1`（等 READY、`/readyz`）→ reload OpenResty；之后一律用 `rollout.sh`。
 **不要在发布中 stop/restart `<项目>-api.socket`**：会关闭 systemd 持有的 fd，`Requires=` 连带停止实例；改端口是维护操作（停实例
 → 重新渲染、替换 socket 和 `app.env` → `daemon-reload` → 启动），期间服务中断。
+
+**发布脚本**：本机的 `deploy/baremetal/release.sh` 构建、上传，再调目标机器上的 `install.sh` 或 `rollout.sh`（ssh 到 root，
+或者免密 sudo）：
+
+```bash
+deploy/baremetal/release.sh --host <ssh 目标> --rendered rendered-myshop --install   # 首次部署；改了渲染结果时也带上
+deploy/baremetal/release.sh --host <ssh 目标> --rendered rendered-myshop             # 之后每次发布：只换二进制
+    [--version <版本>] [--arch amd64|arm64] [--keep 5] [--install --skip-gateway]
+```
+
+- **构建**：后台前端（`pnpm build`，不启用后台时跳过）→ `api`、`worker`（`linux/<arch>`、`CGO_ENABLED=0`、`-trimpath`，
+  版本号经 `-ldflags` 注入日志的 `service_version`）。版本默认 `git describe --tags --always`，已跟踪文件有未提交的改动时拒绝，
+  显式给 `--version` 才放行（未跟踪的渲染目录不算）；
+- **上传**：解到 `releases/<版本>.upload` 再换名，中断不会留下半个版本。已部署时这个版本正在使用（`current` 或
+  `.rollout-prev`）则拒绝覆盖，换个版本号；首次部署中途失败后重跑可以覆盖（没有实例在服务）；
+- **`--install`**：上传渲染目录到 `/tmp/<项目>-install`，执行其中的 `install.sh`。没部署过：安装并首次启动。第一次执行时
+  `app.env` 还不存在，`install.sh` 放好骨架（`root:<项目>`、640）后停下：到服务器上填好，原样重跑同一条命令。部署过：同步文件
+  （单元、`bin/`、网关、Alloy；不覆盖 `app.env`；运行中的 `<项目>-api.socket` 不替换，改端口是下面的维护操作），再 `rollout.sh`；
+- **`--skip-gateway`**（只和 `--install` 一起用，透传给 `install.sh`）：不碰网关——不写 `conf.d/<项目>.conf`、
+  `lua/<项目>_auth.lua`、`00-default.conf`，不检查证书，不 `openresty -t`、不 reload。网关由别人维护，或者在服务器上手工改过、
+  不想被渲染结果覆盖时用。不带它时，服务器上和渲染结果不同的网关文件会被覆盖（先备份，`openresty -t` 不通过就恢复，通过后
+  备份删除），所以网关配置以本机的渲染目录为准；
+- **不带 `--install`**：`rollout.sh <版本>`，没部署过时拒绝；本来就不碰网关；
+- **清理**：成功后 `releases/` 只保留最近 `--keep` 个，`current` 和退回目标不删。
+
+`install.sh [--skip-gateway] [<版本>]` 可以重复执行，不带版本时只同步文件。它检查：端口没被占用、`app.env` 没有 `<...>` 占位符、没有单元里设定的键、
+`HTTP_ADDR` 等地址和 socket 一致、`DB_DSN` 不为空（空着的其它项只提示，必需项缺失时进程启动失败，日志写明缺哪一项）、
+证书文件存在。网关：OpenResty 的命令在 `<gateway-dir>/nginx.conf` 存在时是 `openresty -p <gateway-dir>/ -c nginx.conf`，
+否则是 `openresty`，`OPENRESTY` 环境变量可以覆盖。首次启动的任一步失败，停掉失败的单元（否则 `Restart=` 一直重试），
+带上最后几行日志退出；修好后带同一个版本重跑。实测（xw-test，CentOS 7 / systemd 219，独立的 OpenResty master 和 Postgres）：
+首次部署（含 `app.env` 缺项失败后重跑）、两次发布（其中一次带 `--install`）、网关配置写错被 `openresty -t` 拦下并恢复、
+配置变更触发 reload、回滚、清理旧版本；发布和回滚期间经网关持续请求 843 次，全部正常返回。`--skip-gateway` 的首次部署和
+已部署后的发布：网关目录始终没有被创建。
 
 **故障**：
 
@@ -274,14 +335,14 @@ Alloy 在 CentOS 7 上读 systemd 219 的 journald 未验证，部署前单独�
 
 - **渲染**：`render.sh --internal-port <端口>` 生成 api 的内部端口（socket 的 `ListenStream=`、`app.env` 的
   `HTTP_API_INTERNAL_ADDR`，两个实例共享，和前台端口一样按地址认领）、网关的 `/_auth` 子请求和 `access_by_lua`、带
-  `auth` 字段的访问日志格式（由 `http.conf` 的 `trace_json` 派生，名字带项目名）。全机一份的 `lua/gateway_auth.lua`
-  装到 `/etc/openresty/lua/`；
+  `auth` 字段的访问日志格式（`<项目>_trace_json_auth`，前台用它）。渲染出的
+  `openresty/lua/<项目>_auth.lua` 装到 `/data/apigateway/lua/`；
 - **密钥**（ES256/P-256）：`openssl ecparam -name prime256v1 -genkey -noout -out k.pem`，私钥
   `openssl pkcs8 -topk8 -nocrypt -in k.pem -outform DER | base64 | tr -d '\n'` 配到 user 服务的
   `USER_ASSERTION_SIGNING_KEY`（`kid` 配 `USER_ASSERTION_SIGNING_KID`），公钥
   `openssl ec -in k.pem -pubout -outform DER | base64 | tr -d '\n'` 以 `kid:公钥` 配到所有服务的
   `GATEWAY_ASSERTION_PUBLIC_KEYS`。启动时检查：私钥和公钥都是 P-256；user 服务的签名 `kid` 必须在公钥清单里且公钥匹配；
-  `USER_AUTH_MODE=gateway` 时必须有公钥清单；
+  `USER_AUTH_MODE=gateway` 时必须有公钥清单。同机多个项目时每个项目各生成一对，不能共用（见上文"裸机发布"）；
 - **切换顺序**（每一步可以单独回滚，回滚按相反顺序）：
   1. 应用保持 `USER_AUTH_MODE=session`，配好上面的密钥和 `HTTP_API_INTERNAL_ADDR`，发布；
   2. 装网关配置（`openresty -t` 后 reload）。后端仍走会话中间件，断言被忽略，这一步每个带令牌的请求查两次会话；

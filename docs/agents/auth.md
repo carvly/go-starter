@@ -43,7 +43,7 @@
 ## 网关鉴权
 
 ```
-客户端 ──Authorization──> OpenResty（location /v1/，access_by_lua：openresty/lua/gateway_auth.lua）
+客户端 ──Authorization──> OpenResty（location /v1/，access_by_lua：<项目>_auth.lua，由 openresty/lua/gateway_auth.lua 渲染）
   清掉客户端带来的 X-Auth-*；没带令牌 → 匿名放行（不发子请求）
   读完请求体 → 子请求 /_auth ──> api 内部端口 GET /internal/auth/verify（只转发 Authorization、Host、X-Trace-Id、X-Forwarded-For）
     200 + X-Auth-Assertion → 转给后端
@@ -59,7 +59,7 @@
 **为什么用 Lua 而不是 nginx 的 `auth_request`**：网关不可用时要返回和应用一致的 JSON 错误体（`auth_unavailable`），
 `auth_request` 的子请求失败只能得到 nginx 的错误页；断言的有效期要从请求体读完之后算起（Lua 先 `ngx.req.read_body()`，
 否则弱网慢上传会让断言在途过期），`auth_request` 在读请求体之前就发子请求；把结果转给上游要在 location 里写
-`proxy_set_header`，会让 server 级的 `snippets/proxy.conf` 全部失效，Lua 用 `ngx.req.set_header` 直接改请求头。
+`proxy_set_header`，会让 server 级的转发设置（`proxy_set_header`）全部失效，Lua 用 `ngx.req.set_header` 直接改请求头。
 
 **身份断言**（`internal/platform/crypto/assertion.go`）：ES256（P-256）JWT，header 带 `kid`，`aud` 为
 `gateway-assertion`（与 access token 不同，两种令牌不能互相冒用），30 秒有效，每个请求重新签发（不是缓存）。claims

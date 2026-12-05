@@ -1,7 +1,7 @@
 //go:build integration
 
 // Package gatewaytest 在真实的 OpenResty 里验证网关鉴权（docs/agents/auth.md 的"网关鉴权"）：配置由 render.sh 渲染，
-// gateway_auth.lua、全机一份的 http.conf 和 snippets/proxy.conf 原样装进容器；后端是同一个容器里的 stub（真实的
+// 渲染出的 <项目>.conf、<项目>_auth.lua 和整机一份的 00-default.conf 原样装进容器；后端是同一个容器里的 stub（真实的
 // httpserver 和网关身份中间件，校验端点按令牌返回约定里的每一种结果）。
 package gatewaytest
 
@@ -20,6 +20,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,13 +40,19 @@ const (
 	image  = "openresty/openresty:1.27.1.2-alpine"
 	domain = "api.test"
 	name   = "gw"
+	// 同机的第二个项目：不开网关鉴权、只有 HTTP（--no-tls），和 name 的配置一起装进同一个 OpenResty。
+	plainName   = "gw2"
+	plainDomain = "api2.test"
+	// gatewayDir 是 render.sh --gateway-dir 的默认值：测试按默认值渲染，配置里的绝对路径都在它下面。
+	gatewayDir = "/data/apigateway"
 )
 
 type gateway struct {
-	t      *testing.T
-	ctr    testcontainers.Container
-	base   string
-	client *http.Client
+	t        *testing.T
+	ctr      testcontainers.Container
+	base     string // 443
+	httpBase string // 80
+	client   *http.Client
 }
 
 func startGateway(t *testing.T) *gateway {
@@ -63,7 +70,7 @@ func startGateway(t *testing.T) *gateway {
 	}
 	rendered, plain := filepath.Join(dir, "rendered"), filepath.Join(dir, "plain")
 	renderConf(t, root, rendered, "--internal-port", "8082")
-	renderConf(t, root, plain) // 不开网关鉴权的渲染结果，只做 openresty -t
+	renderConf(t, root, plain, "--name", plainName, "--api-domain", plainDomain, "--api-port", "8090", "--worker-port", "9091", "--no-tls")
 	selfSigned(t, dir)
 	priv, pub, err := crypto.NewAssertionKeyPair()
 	if err != nil {
@@ -72,36 +79,37 @@ func startGateway(t *testing.T) *gateway {
 
 	// 挂载目录、由入口脚本放到位：socktainer 下 testcontainers 的 Files 复制不可靠。
 	for src, dst := range map[string]string{
-		filepath.Join(root, "deploy/baremetal/openresty/http.conf"):            "http.conf",
-		filepath.Join(root, "deploy/baremetal/openresty/snippets/proxy.conf"):  "proxy.conf",
-		filepath.Join(root, "deploy/baremetal/openresty/lua/gateway_auth.lua"): "gateway_auth.lua",
-		filepath.Join(rendered, "openresty", name+".conf"):                     "project.conf",
-		filepath.Join(plain, "openresty", name+".conf"):                        "plain.conf",
+		filepath.Join(rendered, "openresty", "00-default.conf"):       "00-default.conf",
+		filepath.Join(rendered, "openresty", "lua", name+"_auth.lua"): "auth.lua",
+		filepath.Join(rendered, "openresty", name+".conf"):            "project.conf",
+		filepath.Join(plain, "openresty", plainName+".conf"):          "plain.conf",
 	} {
 		copyFile(t, src, filepath.Join(dir, dst))
 	}
 	install := strings.Join([]string{
-		"rm -f /etc/nginx/conf.d/default.conf",
-		"mkdir -p /var/log/openresty /etc/openresty/certs /etc/openresty/lua /usr/local/openresty/nginx/conf/snippets",
-		"cp /gw/http.conf /etc/nginx/conf.d/00-http.conf",
-		"cp /gw/project.conf /etc/nginx/conf.d/" + name + ".conf",
-		"cp /gw/proxy.conf /usr/local/openresty/nginx/conf/snippets/proxy.conf",
-		"cp /gw/gateway_auth.lua /etc/openresty/lua/gateway_auth.lua",
-		"cp /gw/tls.crt /etc/openresty/certs/" + domain + ".crt",
-		"cp /gw/tls.key /etc/openresty/certs/" + domain + ".key",
+		// 镜像的 nginx.conf 只 include /etc/nginx/conf.d/*.conf：那里放一行 include，与服务器上 nginx.conf 的写法相同。
+		"echo 'include " + gatewayDir + "/conf.d/*.conf;' > /etc/nginx/conf.d/default.conf",
+		"mkdir -p " + strings.Join([]string{gatewayDir + "/conf.d", gatewayDir + "/lua", gatewayDir + "/logs",
+			gatewayDir + "/ssl/" + domain}, " "),
+		"cp /gw/00-default.conf " + gatewayDir + "/conf.d/00-default.conf",
+		"cp /gw/project.conf " + gatewayDir + "/conf.d/" + name + ".conf",
+		"cp /gw/auth.lua " + gatewayDir + "/lua/" + name + "_auth.lua",
+		"cp /gw/tls.crt " + gatewayDir + "/ssl/" + domain + "/" + domain + ".pem",
+		"cp /gw/tls.key " + gatewayDir + "/ssl/" + domain + "/" + domain + ".key",
 		"(/gw/stub &)",
 		"exec openresty -g 'daemon off;'",
 	}, " && ")
 	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        image,
-			ExposedPorts: []string{"443/tcp"},
+			ExposedPorts: []string{"443/tcp", "80/tcp"},
 			HostConfigModifier: func(hc *container.HostConfig) {
 				hc.Binds = append(hc.Binds, dir+":/gw:ro")
 			},
 			Env:        map[string]string{"STUB_SIGNING_KEY": priv, "STUB_PUBLIC_KEY": pub},
 			Entrypoint: []string{"sh", "-c", install},
-			WaitingFor: wait.ForAll(wait.ForLog("stub ready"), wait.ForListeningPort("443/tcp")).WithDeadline(time.Minute),
+			WaitingFor: wait.ForAll(wait.ForLog("stub ready"), wait.ForListeningPort("443/tcp"), wait.ForListeningPort("80/tcp")).
+				WithDeadline(time.Minute),
 		},
 		Started: true,
 	})
@@ -125,10 +133,15 @@ func startGateway(t *testing.T) *gateway {
 	if err != nil {
 		t.Fatal(err)
 	}
+	httpPort, err := ctr.MappedPort(ctx, "80/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &gateway{
-		t:    t,
-		ctr:  ctr,
-		base: "https://" + net.JoinHostPort(host, port.Port()),
+		t:        t,
+		ctr:      ctr,
+		base:     "https://" + net.JoinHostPort(host, port.Port()),
+		httpBase: "http://" + net.JoinHostPort(host, httpPort.Port()),
 		client: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{ServerName: domain, InsecureSkipVerify: true},
 		}},
@@ -171,7 +184,7 @@ func (g *gateway) verifyCalls() []verifyCall {
 
 func (g *gateway) accessLog() string {
 	g.t.Helper()
-	_, r, err := g.ctr.Exec(g.t.Context(), []string{"cat", "/var/log/openresty/" + name + "_access.log"})
+	_, r, err := g.ctr.Exec(g.t.Context(), []string{"cat", gatewayDir + "/logs/" + name + "_access.log"})
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -260,10 +273,42 @@ func TestGateway(t *testing.T) {
 		}
 	})
 
-	t.Run("不开网关鉴权的渲染结果也能通过 openresty -t", func(t *testing.T) {
+	t.Run("不认识的域名不落到任何项目：HTTPS 拒绝握手，HTTP 直接断开", func(t *testing.T) {
+		u, _ := url.Parse(g.base)
+		conn, err := tls.Dial("tcp", u.Host, &tls.Config{ServerName: "unknown.test", InsecureSkipVerify: true})
+		if err == nil {
+			_ = conn.Close()
+			t.Error("不认识的 SNI 握手成功了，应该被 00-default.conf 拒绝")
+		}
+
+		noRedirect := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}
+		get := func(host string) (*http.Response, error) {
+			req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, g.httpBase+"/v1/x", nil)
+			req.Host = host
+			return noRedirect.Do(req)
+		}
+		if resp, err := get("unknown.test"); err == nil {
+			_ = resp.Body.Close()
+			t.Errorf("不认识的 Host 得到了响应 %d，应该被直接断开", resp.StatusCode)
+		}
+		resp, err := get(domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusMovedPermanently || resp.Header.Get("Location") != "https://"+domain+"/v1/x" {
+			t.Errorf("项目的域名 = %d %s，want 301 跳转 https", resp.StatusCode, resp.Header.Get("Location"))
+		}
+	})
+
+	t.Run("同机第二个项目（不开网关鉴权、只有 HTTP）和第一个一起装，openresty -t 通过", func(t *testing.T) {
+		// 每个项目的配置都自带 $trace_id 的 map 和带项目名的日志格式：同机多个项目不能互相冲突。
+		// 只有 HTTP：不给它准备证书。
+		conf := gatewayDir + "/conf.d/" + plainName + ".conf"
 		code, out, err := g.ctr.Exec(t.Context(), []string{"sh", "-c",
-			"cp /gw/plain.conf /etc/nginx/conf.d/" + name + ".conf && openresty -t; rc=$?; " +
-				"cp /gw/project.conf /etc/nginx/conf.d/" + name + ".conf; exit $rc"})
+			"cp /gw/plain.conf " + conf + " && openresty -t; rc=$?; rm -f " + conf + "; exit $rc"})
 		if err != nil {
 			t.Fatal(err)
 		}
