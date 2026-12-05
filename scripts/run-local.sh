@@ -8,6 +8,9 @@ COMPOSE=${COMPOSE:-"docker compose -f deploy/docker-compose.yml"}
 ADMIN_URL=${ADMIN_URL:-http://localhost:8081}
 ADMIN_USERNAME=${ADMIN_USERNAME:-root}
 
+. scripts/lib-container.sh
+warn_low_container_memory
+
 # socktainer（Apple Container 的 Docker API）同时构建 api、worker 两个镜像时，发送构建上下文会报
 # "archive/tar: invalid tar header"，单独构建正常，所以在 socktainer 下串行构建；已设置时尊重用户的值。
 if [ -z "${COMPOSE_PARALLEL_LIMIT:-}" ] &&

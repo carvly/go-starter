@@ -335,6 +335,9 @@
   路径，脚本设置 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`（虚拟机里的 socket）；colima 默认只把 home
   共享进虚拟机，bind mount 的临时目录（`t.TempDir()`，macOS 上在 `/var/folders` 下）在容器里是空的，`TMPDIR` 不在 home 下时
   改成 `~/.cache/go-starter-integration`。两项都只在没设置时才设；
+- 容器引擎可用内存不足 4 GiB 时（colima 默认 2 GiB），`test-integration.sh` 和 `run-local.sh` 开头打警告
+  （`scripts/lib-container.sh`）：构建镜像编译 Go、加上集成测试的 Postgres，内存不够时编译器被内核杀掉，只报
+  `signal: killed`。按警告里的命令调大虚拟机；
 - socktainer 下同一次 `go test` 的各个包共用一个 ryuk，会撞名或被上一个包的 ryuk 清掉容器，
   所以带 `//go:build integration` 的包每个单独跑一次 `go test`，其余的包合在一次里跑。用
   socktainer 前先 `container system start`，socktainer 本身没在运行时 docker 命令连不上。

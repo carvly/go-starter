@@ -74,6 +74,9 @@ else
 	exit 1
 fi
 
+. scripts/lib-container.sh
+warn_low_container_memory
+
 if [ "$#" -eq 0 ]; then
 	set -- ./...
 fi
