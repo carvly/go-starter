@@ -39,6 +39,22 @@ elif is_docker_cli; then
 		export DOCKER_HOST="$endpoint"
 		echo "test-integration: 使用 docker context 的地址 DOCKER_HOST=${DOCKER_HOST}" >&2
 	fi
+	case "$endpoint" in
+	*/.colima/*)
+		# colima：testcontainers 把 DOCKER_HOST 的宿主机路径挂进 ryuk 容器，虚拟机里没有这个路径，ryuk 起不来；
+		# 虚拟机里的 socket 是 /var/run/docker.sock。colima 默认只把 home 共享进虚拟机，bind mount 的临时目录
+		# （t.TempDir()，macOS 上在 /var/folders 下）在容器里是空的，所以临时目录放到 home 下。
+		export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
+		case "${TMPDIR:-}" in
+		"$HOME"/*) ;;
+		*)
+			export TMPDIR="$HOME/.cache/go-starter-integration"
+			mkdir -p "$TMPDIR"
+			;;
+		esac
+		echo "test-integration: colima，TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE}，TMPDIR=${TMPDIR}" >&2
+		;;
+	esac
 elif command -v podman >/dev/null 2>&1; then
 	sock="$(podman info --format '{{.Host.RemoteSocket.Path}}')"
 	# 只看文件存在不够：podman.socket 停掉后 socket 文件可能还在，但连不上。
