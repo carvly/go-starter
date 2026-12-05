@@ -307,6 +307,8 @@ deploy/baremetal/release.sh --host <ssh 目标> --rendered rendered-myshop      
   `lua/<项目>_auth.lua`、`00-default.conf`，不检查证书，不 `openresty -t`、不 reload。网关由别人维护，或者在服务器上手工改过、
   不想被渲染结果覆盖时用。不带它时，服务器上和渲染结果不同的网关文件会被覆盖（先备份，`openresty -t` 不通过就恢复，通过后
   备份删除），所以网关配置以本机的渲染目录为准；
+- **只同步文件**：已部署、版本就是当前版本时，`--install` 不构建、不上传、不 rollout，只执行 `install.sh` 同步渲染出的文件
+  （发布后单独改了网关配置、单元等）；不带 `--install` 时拒绝；
 - **不带 `--install`**：`rollout.sh <版本>`，没部署过时拒绝；本来就不碰网关；
 - **清理**：成功后 `releases/` 只保留最近 `--keep` 个，`current` 和退回目标不删。
 
