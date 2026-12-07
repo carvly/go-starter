@@ -42,14 +42,15 @@ func (s *Service) ListIdentities(ctx context.Context, userID string) ([]*Identit
 }
 
 // ResolveBind 是绑定分支：同一账号只更新痕迹；属于其它账号则拒绝；换绑时替换
-// 登录方式并吊销旧方式建立的其它会话。
+// 登录方式并吊销旧方式建立的其它会话。只能在事务里调用：先锁住 active 的用户行，和停用、注销串行，
+// 注销之后不会再留下新绑定的登录方式。
 func (s *Service) ResolveBind(ctx context.Context, sess *Session, ext ExternalIdentity) (*Identity, error) {
-	user, err := s.users.GetByID(ctx, sess.UserID)
+	user, err := s.users.LockActive(ctx, sess.UserID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("resolve bind: %w", ErrAccountUnavailable)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("resolve bind: %w", err)
-	}
-	if user.Status != UserStatusActive {
-		return nil, fmt.Errorf("resolve bind: %w", ErrAccountUnavailable)
 	}
 
 	idn, err := s.identities.GetByProviderSubject(ctx, ext.Provider, ext.Subject)
@@ -130,9 +131,16 @@ func (s *Service) BindIdentity(ctx context.Context, sid string, ext ExternalIden
 	return idn, nil
 }
 
-// UnbindIdentity 拒绝解绑最后一种登录方式，并吊销被解绑方式建立的其它会话。
+// UnbindIdentity 拒绝解绑最后一种登录方式，并吊销被解绑方式建立的其它会话。先锁住用户行：同一账号并发解绑两种
+// 登录方式时，后到的要看到先到的已经删掉一种，不能两个都通过"不是最后一种"的检查。
 func (s *Service) UnbindIdentity(ctx context.Context, userID, identityID, currentSID string) error {
 	return s.uow.Run(ctx, func(ctx context.Context) error {
+		if _, err := s.users.LockActive(ctx, userID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return fmt.Errorf("unbind identity: %w", ErrAccountUnavailable)
+			}
+			return fmt.Errorf("unbind identity: %w", err)
+		}
 		idns, err := s.identities.ListByUser(ctx, userID)
 		if err != nil {
 			return fmt.Errorf("unbind identity: %w", err)

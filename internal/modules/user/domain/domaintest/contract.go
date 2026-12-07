@@ -97,6 +97,27 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) domain.Repos
 		}
 	})
 
+	t.Run("LockActive 只返回 active 账号", func(t *testing.T) {
+		repo := newRepo(t)
+		active := ValidUser()
+		active.Status = domain.UserStatusActive
+		create(t, repo, active)
+		if got, err := repo.LockActive(ctx, active.ID); err != nil || got.ID != active.ID {
+			t.Fatalf("LockActive(active) = %+v, %v", got, err)
+		}
+		for _, status := range []domain.UserStatus{domain.UserStatusDisabled, domain.UserStatusDeleted} {
+			v := ValidUser()
+			v.Status = status
+			create(t, repo, v)
+			if _, err := repo.LockActive(ctx, v.ID); !errors.Is(err, domain.ErrNotFound) {
+				t.Errorf("LockActive(%s) error = %v, want ErrNotFound", status, err)
+			}
+		}
+		if _, err := repo.LockActive(ctx, uuid.NewV7().String()); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("LockActive 不存在 error = %v, want ErrNotFound", err)
+		}
+	})
+
 	t.Run("动作停用", func(t *testing.T) { runDisableContract(t, newRepo) })
 
 	t.Run("动作启用", func(t *testing.T) {

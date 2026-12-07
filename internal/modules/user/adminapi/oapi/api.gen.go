@@ -149,7 +149,7 @@ type Error struct {
 	RetryAfter *int `json:"retry_after,omitempty"`
 }
 
-// IdentityProvider 登录方式；目前只有微信
+// IdentityProvider 登录方式：微信或手机号
 type IdentityProvider string
 
 // PageTotal 页码分页的总数，最多数到 10000。
@@ -185,10 +185,10 @@ type UserIdentity struct {
 	Id          string     `json:"id"`
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 
-	// Provider 登录方式；目前只有微信
+	// Provider 登录方式：微信或手机号
 	Provider IdentityProvider `json:"provider"`
 
-	// Subject 该 provider 下稳定的唯一 ID：微信是 unionid
+	// Subject 该登录方式下稳定的唯一标识：微信是 unionid，手机号是带国家码的号码（如 +8613800000000）
 	Subject *string `json:"subject,omitempty"`
 }
 

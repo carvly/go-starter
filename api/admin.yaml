@@ -2518,7 +2518,7 @@ components:
         google: "Google"
         apple: "Apple"
         wechat: "微信"
-      description: "登录方式；目前只有微信"
+      description: "登录方式：微信或手机号"
 
     UserIdentity:
       type: object
@@ -2533,9 +2533,9 @@ components:
           title: "登录方式"
           $ref: "#/components/schemas/IdentityProvider"
         subject:
-          title: "第三方唯一 ID"
+          title: "账号标识"
           type: string
-          description: "该 provider 下稳定的唯一 ID：微信是 unionid"
+          description: "该登录方式下稳定的唯一标识：微信是 unionid，手机号是带国家码的号码（如 +8613800000000）"
         last_login_at:
           title: "最近登录时间"
           type: string

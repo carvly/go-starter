@@ -411,7 +411,7 @@ export const userIdentityMeta = {
   fields: {
     id: { title: "ID" },
     provider: { title: "登录方式", labels: identityProviderMeta.labels },
-    subject: { title: "第三方唯一 ID" },
+    subject: { title: "账号标识" },
     last_login_at: { title: "最近登录时间" },
     created_at: { title: "绑定时间" },
   },

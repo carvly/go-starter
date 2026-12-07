@@ -201,4 +201,21 @@ func (r *Repository) MarkDeleted(ctx context.Context, id string) error {
 	return nil
 }
 
+// LockActive 锁住 active 账号的行；只能在事务里调用（锁随事务结束释放）。等锁期间账号被停用、注销时，
+// READ COMMITTED 下 FOR UPDATE 会按新版本重新判断 status，返回 ErrNotFound。
+func (r *Repository) LockActive(ctx context.Context, id string) (*domain.User, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+columns+` FROM users WHERE id = $1 AND status = $2 FOR UPDATE`, id, domain.UserStatusActive)
+	if err != nil {
+		return nil, mapErr("lock active", err)
+	}
+	v, err := pgx.CollectExactlyOneRow(rows, scan)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	if err != nil {
+		return nil, mapErr("lock active", err)
+	}
+	return v, nil
+}
+
 var _ domain.Repository = (*Repository)(nil)

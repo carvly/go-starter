@@ -227,3 +227,60 @@ func TestLoadConfig_PlainHTTPPublicBaseURLMustBeListed(t *testing.T) {
 		t.Fatalf("登记的项已被 USER_PUBLIC_BASE_URL 用到，Finish 应通过：%v", err)
 	}
 }
+
+func setAliyunSMSEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("ALIYUN_SMS_ACCESS_KEY_ID", "ak")
+	t.Setenv("ALIYUN_SMS_ACCESS_KEY_SECRET", "aliyun-secret")
+	t.Setenv("ALIYUN_SMS_SIGN_NAME", "示例")
+	t.Setenv("ALIYUN_SMS_TEMPLATE_CODE", "SMS_1")
+}
+
+func TestLoadConfig_OTP(t *testing.T) {
+	key := strings.Repeat("k", 32)
+	t.Run("默认不启用", func(t *testing.T) {
+		setAuthEnv(t)
+		cfg, err := LoadConfig(config.NewSource())
+		if err != nil || cfg.OTPEnabled() {
+			t.Fatalf("OTPEnabled = %v, err = %v, want 默认不启用", cfg.OTPEnabled(), err)
+		}
+	})
+	t.Run("密钥、预算和短信服务商都配齐才启用，密钥不进 Redacted", func(t *testing.T) {
+		setAuthEnv(t)
+		setAliyunSMSEnv(t)
+		t.Setenv("USER_OTP_HMAC_KEY", key)
+		t.Setenv("USER_SMS_DAILY_BUDGET", "5000")
+		cfg, err := LoadConfig(config.NewSource())
+		if err != nil || !cfg.OTPEnabled() || cfg.SMSDailyBudget != 5000 || !cfg.AliyunSMS.Enabled() {
+			t.Fatalf("cfg = %+v, err = %v", cfg, err)
+		}
+		r := cfg.Redacted()
+		if r["otp_hmac_key"] != "***" || r["sms_daily_budget"] != int64(5000) {
+			t.Errorf("Redacted = %v", r)
+		}
+		for k, v := range r {
+			if v == "aliyun-secret" || v == key {
+				t.Errorf("Redacted 的 %s 泄露了密钥", k)
+			}
+		}
+	})
+	for name, env := range map[string]map[string]string{
+		"只配密钥":     {"USER_OTP_HMAC_KEY": key},
+		"只配预算":     {"USER_SMS_DAILY_BUDGET": "10"},
+		"密钥太短":     {"USER_OTP_HMAC_KEY": "short", "USER_SMS_DAILY_BUDGET": "10"},
+		"预算为负数":    {"USER_OTP_HMAC_KEY": key, "USER_SMS_DAILY_BUDGET": "-1"},
+		"启用但没有服务商": {"USER_OTP_HMAC_KEY": key, "USER_SMS_DAILY_BUDGET": "10"},
+		"阿里云只配一部分": {"USER_OTP_HMAC_KEY": key, "USER_SMS_DAILY_BUDGET": "10", "ALIYUN_SMS_ACCESS_KEY_ID": "ak"},
+		"有服务商但没启用": {"ALIYUN_SMS_ACCESS_KEY_ID": "ak", "ALIYUN_SMS_ACCESS_KEY_SECRET": "s", "ALIYUN_SMS_SIGN_NAME": "x", "ALIYUN_SMS_TEMPLATE_CODE": "SMS_1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setAuthEnv(t)
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			if _, err := LoadConfig(config.NewSource()); err == nil || !strings.Contains(err.Error(), "_") {
+				t.Fatalf("error = %v, want 配置错误并写明变量名", err)
+			}
+		})
+	}
+}

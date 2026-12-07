@@ -52,6 +52,18 @@ func TestOAuthStateRepository_Contract(t *testing.T) {
 	})
 }
 
+func TestVerificationCodeRepository_Contract(t *testing.T) {
+	domaintest.RunVerificationCodeRepositoryContract(t, func(t *testing.T) domain.VerificationCodeRepository {
+		return postgres.NewVerificationCodeRepository(pgtest.Handle(t, user.Migrations))
+	})
+}
+
+func TestVerificationCounterRepository_Contract(t *testing.T) {
+	domaintest.RunVerificationCounterRepositoryContract(t, func(t *testing.T) domain.VerificationCounterRepository {
+		return postgres.NewVerificationCounterRepository(pgtest.Handle(t, user.Migrations))
+	})
+}
+
 // 停用要在同一个事务里吊销该用户全部未吊销的会话：已吊销的不改吊销时间，别人的会话不受影响。
 func TestService_DisableRevokesSessions(t *testing.T) {
 	handle := pgtest.Handle(t, user.Migrations)

@@ -329,15 +329,29 @@ func TestGateway(t *testing.T) {
 			sent <- time.Now()
 			_ = pw.Close()
 		}()
+		// 子请求的时间由容器里的 stub 记录，容器时钟和宿主机可能差一两秒：先发一个带令牌的请求，用它在 stub 里的时间作参照，
+		// 只在容器时钟上比较。请求体中间停了 2 秒，网关要是不等请求体读完就换断言，两次子请求只差几毫秒。
+		before := len(g.verifyCalls())
+		g.do(http.MethodGet, "/v1/x", map[string]string{"Authorization": "Bearer valid"}, nil)
+		marks := g.verifyCalls()[before:]
+		if len(marks) != 1 {
+			t.Fatalf("参照请求的子请求 = %v，want 1 次", marks)
+		}
+		ref := marks[0].At
 		start := len(g.verifyCalls())
 		resp, body := g.do(http.MethodPost, "/v1/upload", map[string]string{"Authorization": "Bearer valid", "Content-Type": "application/octet-stream"}, pr)
 		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"bytes":1048576`)) {
 			t.Fatalf("= %d %s", resp.StatusCode, body)
 		}
-		finished := <-sent
+		<-sent
 		calls := g.verifyCalls()[start:]
-		if len(calls) != 1 || calls[0].At.Before(finished.Add(-500*time.Millisecond)) {
-			t.Errorf("子请求在 %v，请求体在 %v 发完：断言要在请求体读完之后才签发", calls, finished)
+		if len(calls) != 1 || calls[0].At.Sub(ref) < 1500*time.Millisecond {
+			t.Errorf("子请求 %v 只比参照 %v 晚 %v：断言要在请求体读完之后才签发（请求体中间停了 2 秒）", calls, ref, func() time.Duration {
+				if len(calls) == 0 {
+					return 0
+				}
+				return calls[0].At.Sub(ref)
+			}())
 		}
 	})
 }

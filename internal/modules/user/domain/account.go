@@ -11,9 +11,9 @@ import (
 	"app.local/internal/modules/user/events"
 )
 
-// fallbackDisplayName 是建号时的兜底昵称：小程序入口拿不到微信昵称、或昵称
-// 为空时使用（见 internal/modules/user/docs/user.md）。
-const fallbackDisplayName = "微信用户"
+// fallbackDisplayName 是建号时的兜底昵称：登录方式没有昵称（手机号、小程序入口）或昵称为空时使用
+// （见 internal/modules/user/docs/user.md）。
+const fallbackDisplayName = "用户"
 
 // ProviderWeChat 是 user_identities.provider 的取值（微信，含四个入口）。
 const ProviderWeChat = "wechat"

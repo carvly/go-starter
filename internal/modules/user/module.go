@@ -54,6 +54,9 @@ type Module struct {
 	verifier     *crypto.AssertionVerifier
 	signer       *crypto.AssertionSigner
 	metrics      prometheus.Registerer
+	// smsSender 是按配置装配的短信服务商，验证码没启用时为 nil；captchaSet 报告组合根是否已用 SetCaptchaVerifier 登记。
+	smsSender  domain.CodeSender
+	captchaSet bool
 }
 
 func New(d Deps) *Module {
@@ -64,6 +67,8 @@ func New(d Deps) *Module {
 		OpenIDs:    postgres.NewWeChatOpenIDRepository(d.DB),
 		Sessions:   postgres.NewSessionRepository(d.DB, d.Config.SessionIdleTimeout),
 		States:     postgres.NewOAuthStateRepository(d.DB),
+		Codes:      postgres.NewVerificationCodeRepository(d.DB),
+		Counters:   postgres.NewVerificationCounterRepository(d.DB),
 		Publisher:  publisher{q: d.Queue},
 		Issuer:     issuer,
 		UoW:        d.DB,
@@ -78,13 +83,14 @@ func New(d Deps) *Module {
 		SessionPolicy: configuredSessionPolicy(d.Config),
 	})
 	m := &Module{
-		Service:  svc,
-		cfg:      d.Config,
-		oauth:    wechatRegistry(d.Config.WeChat, oauth.WeChatOptions{Metrics: d.HTTPClientMetrics}),
-		redis:    d.Redis,
-		logger:   d.Logger,
-		verifier: d.AssertionVerifier,
-		metrics:  d.Metrics,
+		Service:   svc,
+		cfg:       d.Config,
+		oauth:     wechatRegistry(d.Config.WeChat, oauth.WeChatOptions{Metrics: d.HTTPClientMetrics}),
+		redis:     d.Redis,
+		logger:    d.Logger,
+		verifier:  d.AssertionVerifier,
+		metrics:   d.Metrics,
+		smsSender: configuredSMSSender(d.Config, d),
 	}
 	if m.metrics == nil {
 		m.metrics = prometheus.NewRegistry()
@@ -134,8 +140,10 @@ func (m *Module) RegisterInternalHTTP(g *echo.Group) {
 	httpapi.RegisterInternal(g, verify)
 }
 
-// RegisterHTTP 挂载 api/openapi.yaml 中 tag=user 的全部操作。
+// RegisterHTTP 挂载 api/openapi.yaml 中 tag=user 的全部操作。配置启用了验证码却没有登记人机验证时 panic（见
+// SetCaptchaVerifier）。
 func (m *Module) RegisterHTTP(g *echo.Group) {
+	m.checkOTP()
 	httpapi.Register(g, httpapi.NewHandler(httpapi.Deps{
 		Service:               m.Service,
 		OAuth:                 m.oauth,
@@ -152,7 +160,7 @@ func (m *Module) RegisterHTTP(g *echo.Group) {
 	})
 }
 
-// authRatePerSecond 是 /v1/auth/* 按 IP 限流的默认值（全局限流之外的一道防线）。
+// authRatePerSecond 是 /v1/auth/* 和验证码操作按 IP 限流的默认值（全局限流之外的一道防线）。
 const authRatePerSecond = 5
 
 // RegisterAdminHTTP 挂载 api/admin.yaml 中 tag=users 的全部操作。
@@ -167,7 +175,7 @@ func (m *Module) RegisterJobs(workers *queue.Workers) {
 	queue.AddWorker(workers, jobs.NewUserDeletedWorker(m.dataCleaners))
 }
 
-// PeriodicJobs 每小时清理一次 oauth_states 和 user_sessions 的过期行，
+// PeriodicJobs 每小时清理一次 oauth_states、验证码、发码计数和 user_sessions 的过期行，
 // 进程启动时先跑一次。
 func (m *Module) PeriodicJobs() []queue.Periodic {
 	return []queue.Periodic{{

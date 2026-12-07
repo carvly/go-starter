@@ -26,6 +26,8 @@ func newPostgresService(handle *dbtx.Handle, policy domain.SessionPolicy) *domai
 		OpenIDs:       postgres.NewWeChatOpenIDRepository(handle),
 		Sessions:      postgres.NewSessionRepository(handle, cfg.SessionIdleTimeout),
 		States:        postgres.NewOAuthStateRepository(handle),
+		Codes:         postgres.NewVerificationCodeRepository(handle),
+		Counters:      postgres.NewVerificationCounterRepository(handle),
 		Publisher:     &domaintest.Publisher{},
 		Issuer:        domaintest.Issuer{},
 		UoW:           handle,

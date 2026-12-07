@@ -191,6 +191,8 @@ func resultCodeOf(err error) string {
 		return "account_unavailable"
 	case errors.Is(err, domain.ErrReauthWrongAccount):
 		return "reauth_wrong_account"
+	case errors.Is(err, domain.ErrReauthMethodUnavailable):
+		return "reauth_method_unavailable"
 	default:
 		return "error"
 	}

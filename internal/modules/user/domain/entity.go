@@ -87,12 +87,21 @@ type UserFilter struct {
 // ExternalIdentity 是校验通过的第三方身份：oauth.Identity 在 user 的 module.go
 // 里转换成本类型再进 domain，domain 不依赖 platform/oauth。
 type ExternalIdentity struct {
-	Provider     string // 登录方式 provider（wechat）
-	Subject      string // provider 下稳定的唯一 ID（微信是 unionid）
+	Provider     string // 登录方式 provider（wechat、phone）
+	Subject      string // provider 下稳定的唯一 ID（微信是 unionid，手机号是 E.164）
+	AMR          string // 这次的验证方式，写进会话 amr；为空时就是 Provider（短信验证码是 otp_sms）
 	Name         string // 昵称，可能为空
 	AvatarURL    string // 头像，可能为空
 	WeChatAppID  string // 仅微信：本次登录入口的 appid
 	WeChatOpenID string // 仅微信：该 appid 下的 openid
+}
+
+// method 是写进会话 amr 的验证方式。
+func (e ExternalIdentity) method() string {
+	if e.AMR != "" {
+		return e.AMR
+	}
+	return e.Provider
 }
 
 // Identity 是登录方式：一个账号可绑定多个，(provider, subject) 唯一定位，

@@ -146,6 +146,7 @@ internal/
     httpclient/            调用外部 HTTP 服务的统一出口：client span 和出站指标只记低基数属性、错误不带 URL、应答体上限、
                            默认不跟随重定向、不传播 traceparent
     oauth/                 第三方登录：浏览器 OAuth 流程与原生 code 换身份（目前只有微信）
+    sms/                   短信服务商的协议实现（出站经 httpclient），只发验证码、不认识用户（aliyun：阿里云短信 V3 签名与 SendSms）
     payment/               支付渠道的协议实现（出站经 httpclient），只做协议、不认识订单（wechatpay：微信支付 APIv3 的签名、验签、通知解密、
                            下单、查单、关单、退款；alipay：支付宝开放平台的签名、验签、支付串、查单、关单、退款；
                            appstore：App Store Server API JWT、Status、History 和通知；storejws：x5c 证书链与 ES256 验签；
@@ -161,7 +162,7 @@ internal/
     cli/                   api 子命令的查找与执行（命令由模块提供）
   modules/                 业务模块，每个目录自带 domain/postgres/httpapi[/adminapi/events/jobs]、
                            migrations + module.go
-    user/                  前台用户：登录（微信四个入口）、会话、重新验证、注销（发布
+    user/                  前台用户：登录（微信四个入口、手机号验证码）、会话、重新验证、注销（发布
                            user_deleted 事件），后台的用户管理，提供前台鉴权中间件
     staff/                 后台员工：账号、会话、角色权限、操作日志，提供后台鉴权
     billing/               计费：商品目录、订单、档位与功能开关、额度账本（周期发放、按量计价扣减、欠额），
@@ -214,7 +215,7 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 |---|---|
 | 模块化结构、架构测试、注册完整性测试、删除演练 | 已实现 |
 | 前台会话鉴权中间件（JWT 验签 + 按 sid 查会话）/ 网关鉴权（OpenResty 调校验端点换 ES256 身份断言）、Argon2id（后台员工密码） | 已实现 |
-| 前台登录与会话：微信四个入口、服务端会话、refresh 轮换、重新验证、绑定/解绑、注销 | 已实现；第三方登录的通用链路（PKCE、nonce、表单回调、原生 id_token）已就绪，手机号、邮箱、密码和 GitHub/Google/Apple 等 provider 未实现 |
+| 前台登录与会话：微信四个入口、手机号验证码（登录、换绑、重新验证）、服务端会话、refresh 轮换、重新验证、绑定/解绑、注销 | 已实现；短信服务商内置阿里云、按配置启用，人机验证由业务项目经 `SetCaptchaVerifier` 接入；第三方登录的通用链路（PKCE、nonce、表单回调、原生 id_token）已就绪，邮箱、密码和 GitHub/Google/Apple 等 provider 未实现 |
 | 缓存工具（`RedisCache[T]` / `NoopCache[T]`，事务提交后删缓存） | 已提供，模块按需接入；singleflight 防击穿未实现，有热点时再加 |
 | 全局限流（Redis 共享 / 内存） | 已实现 |
 | river 队列、事务内入队、幂等消费、永久失败收口 | 已实现 |

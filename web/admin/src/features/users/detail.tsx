@@ -77,7 +77,7 @@ export function UserDetailPage({ id }: { id: string }) {
             <TableHeader>
               <TableRow>
                 <TableHead>登录方式</TableHead>
-                <TableHead>第三方唯一 ID</TableHead>
+                <TableHead>账号标识</TableHead>
                 <TableHead>最近登录</TableHead>
                 <TableHead>绑定时间</TableHead>
               </TableRow>

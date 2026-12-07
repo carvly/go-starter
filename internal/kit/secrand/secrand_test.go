@@ -22,3 +22,22 @@ func TestRandomAndHash(t *testing.T) {
 		t.Fatalf("Hash = %q", got)
 	}
 }
+
+func TestDigits(t *testing.T) {
+	seen := map[byte]bool{}
+	for range 200 {
+		v := secrand.Digits(6)
+		if len(v) != 6 {
+			t.Fatalf("Digits(6) = %q", v)
+		}
+		for i := range len(v) {
+			if v[i] < '0' || v[i] > '9' {
+				t.Fatalf("Digits(6) = %q，含非数字", v)
+			}
+			seen[v[i]] = true
+		}
+	}
+	if len(seen) != 10 {
+		t.Errorf("1200 位里只出现了 %d 种数字", len(seen))
+	}
+}

@@ -1,13 +1,13 @@
 # user 模块：前台用户
 
-事实来源：`internal/modules/user/`、`internal/platform/oauth/`
+事实来源：`internal/modules/user/`、`internal/platform/oauth/`、`internal/platform/sms/`
 
 改 `internal/modules/user/` 或 `internal/platform/oauth/` 之前读这篇；跨模块的鉴权机制（前台鉴权的两种模式、给操作加
 鉴权、安全性质）见 `docs/agents/auth.md`。本文随模块一起删除。
 
 ## 职责与规则
 
-`internal/modules/user/` 管前台用户：账号的后台管理、登录（微信四个入口，按需启用）、
+`internal/modules/user/` 管前台用户：账号的后台管理、登录（微信四个入口、手机号验证码，按需启用）、
 会话、重新验证、绑定/解绑、注销，以及供其它模块挂载的前台鉴权中间件。
 
 - **用户的后台管理**：`users` 表和后台的列表、详情、停用 / 启用（`user:read`、
@@ -21,7 +21,7 @@
   （`user_sessions`），会话校验每次都查库，停用立即生效。吊销不能和改状态写进同一条语句（数据修改的 CTE），
   原因见 `docs/agents/transactions.md` 的例子。
 - **登录方式**：`user_identities` 表，`(provider, subject)` 唯一定位，每种 provider
-  每个账号最多一个，绑定新的就替换旧的。现在只有微信（`subject` 是 unionid）；
+  每个账号最多一个，绑定新的就替换旧的。现在有微信（`subject` 是 unionid）和手机号（`phone`，`subject` 是 E.164 号码）；
   邮箱/手机号只能由验证码流程创建，第三方声明的邮箱不落库也不成为登录方式。微信各入口的 openid 单独存 `wechat_openids`（支付、模板消息用），
   换绑成另一个 unionid 时先删该账号全部 openid 再写入。
 - **登录入口**：网站应用扫码、服务号网页授权走浏览器 OAuth 流程
@@ -76,8 +76,8 @@
   它与小程序、App 是同一个 unionid、同一个账号；抖音是另一套身份体系，接入时是新的 provider，不并进 `wechat`。
 - **登录与停用、注销并发**：`ResolveLogin` 以 `Repository.TouchLogin` 的条件 UPDATE（`status = 'active'`）判断
   账号状态，不先读再判断；这条 UPDATE 同时锁住用户行，同一账号的并发登录在登录事务里排队。
-- **登录接口的防护**：`/v1/auth/*` 的操作（发起授权、回调、兑换、原生登录、签发原生 nonce、刷新、登出）在
-  全局限流之外再按 IP 限流，每秒 5 次（`module.go` 的常量 `authRatePerSecond`，不可配置），配了
+- **登录接口的防护**：`/v1/auth/*` 的操作（发起授权、回调、兑换、原生登录、签发原生 nonce、验证码发送与登录、刷新、登出）
+  和已登录的验证码操作（绑定、重新验证的发码与提交）在全局限流之外再按 IP 限流，每秒 5 次（`module.go` 的常量 `authRatePerSecond`，不可配置），配了
   Redis 时多实例共享计数；带请求体的操作只接受 `application/json`，表单等其它类型返回
   415（`httpapi/json_only.go`，挂在哪些操作上见 `httpapi/routes.go`），跨站页面不触发
   预检的表单请求到不了 handler。唯一的例外是表单 POST 回调（`oauthCallbackForm`）：第三方本来就用跨站
@@ -92,8 +92,9 @@
   `GET /v1/me/identities` 按 cursor 分页，按创建时间倒序（`PageByUser`）；后台用户详情页
   的两个列表和账号内部逻辑用全量的 `ListByUser`。
 - **重新验证**：† 操作要求 `auth_time` 在 `USER_REAUTH_WINDOW`（默认 10 分钟）内，
-  由 `RequireRecentAuth` 中间件检查（见 `docs/agents/auth.md` 的"给操作加鉴权"）。现在账号只有微信登录
-  方式，重新验证只能走微信（小程序入口静默完成，客户端在注销/换绑前自己弹确认框）。
+  由 `RequireRecentAuth` 中间件检查（见 `docs/agents/auth.md` 的"给操作加鉴权"）。账号有手机号时只能用短信验证码重新验证；
+  没有手机号的账号用微信（小程序入口静默完成，客户端在注销/换绑前自己弹确认框）。强度规则在 `Service.Reauthenticate`
+  共用的 `checkReauthStrength` 里，浏览器回调、原生、验证码三条路径都经过它；中间件只看时间，不另外检查 amr。
 - **注销**：`DELETE /v1/me`（†）在一个事务里置 `status=deleted`、清空昵称头像、
   吊销全部会话、删除全部登录方式和 openid，并发布 `user_deleted` 事件
   （worker 在 user 的 `jobs/` 里，清理器在组合根通过 `userM.AddDataCleaner(...)` 登记，
@@ -105,17 +106,23 @@
   订阅 tombstone 和财务事实，迟到交易不重建权益。`users.last_login_at` 在每次登录时更新，`users.signup_client`
   记录建号时的客户端；后台列表可以按最近登录时间排序和筛选。
 - **过期行清理**：`user_cleanup` 定时任务（user 的 `PeriodicJobs()`，每小时 +
-  启动时一次）删除 `oauth_states` 过期行、`user_sessions` 过期行和吊销超过 7 天的行。
+  启动时一次）删除 `oauth_states`、`verification_codes`、`verification_counters` 的过期行，`user_sessions` 过期行和
+  吊销超过 7 天的行（`domain.PurgeResult`）。
+- **绑定、解绑与停用、注销串行**：`ResolveBind`（所有绑定路径）和 `UnbindIdentity` 在事务里先用
+  `Repository.LockActive`（`SELECT ... FOR UPDATE`，只锁 active 账号）锁住用户行，锁顺序和停用、注销一样是 users →
+  identities / sessions。绑定先拿到锁时，随后的注销能看到新绑定的登录方式并删除；注销先拿到锁时，绑定等锁后读不到 active
+  账号而失败。同一账号并发解绑两种登录方式时，后到的看到只剩一种，返回 `last_identity`。
 - **换绑是账号所有权的变更**：同一种 provider 换成新的 subject 时，吊销用旧登录方式建立的其它
   会话，当前会话的 `login_identity_id` 改指向新的登录方式（`ResolveBind`）。以后即使改成原地更新
   `subject`，也必须吊销。同一个 unionid 从别的入口进来只 upsert 本入口的 openid；换成另一个
   unionid 才清空全部 openid。
 - **解绑**：不能解绑最后一种登录方式（`ErrLastIdentity`）；解绑时吊销用它登录的其它会话。以后加
   密码时，解绑最后一个邮箱或手机号要同时清空密码（密码只能配合邮箱或手机号使用）。
-- **重新验证必须属于当前账号**：第三方返回的 `(provider, subject)` 不属于当前账号就拒绝
-  （`ErrReauthWrongAccount`）。第三方的重新验证强度弱（已授权过的会自动同意），以后有了密码或
-  验证码，第三方重新验证只作为没有其它凭据的账号的兜底。
-- **建号时的昵称和头像**：取第三方的昵称，为空时（小程序入口）用"微信用户"；昵称按字符截到 64，
+- **重新验证必须属于当前账号**：返回的 `(provider, subject)` 不属于当前账号就拒绝
+  （`ErrReauthWrongAccount`）。第三方的重新验证强度弱（已授权过的会自动同意），只作为没有手机号的账号的兜底：账号有手机号
+  时第三方重新验证返回 403 `reauth_method_unavailable`（浏览器回调跳回同名 result）。以后加密码、邮箱时扩展
+  `checkReauthStrength` 的强凭据判断。
+- **建号时的昵称和头像**：取第三方的昵称，为空时（手机号、小程序入口）用"用户"；昵称按字符截到 64，
   头像超过 1024 不存；原始值照常进 `profile`。
 - **`return_to` 和 `redirect_uri`**：`return_to` 只接受以单个 `/` 开头的站内路径，整串不能有
   反斜杠和控制字符，解析后不能有 scheme 和 host（`ValidReturnTo`；浏览器会去掉制表符、把 `\` 当 `/`，只看前缀
@@ -131,11 +138,11 @@
 ## 客户端接入：注册、登录与授权信息保存
 
 接口字段以 `api/openapi.yaml` 为准；所有端都要携带的 `X-Client-*` 请求头、429 和 5xx 的处理见
-`docs/agents/http.md`。当前只实现微信登录，没有手机号、邮箱或用户名密码注册。
+`docs/agents/http.md`。登录方式有微信和手机号验证码，没有邮箱或用户名密码注册。
 
 ### 注册与登录是同一个流程
 
-没有独立的注册接口，客户端也不要先查询账号是否存在。同一个微信身份第一次登录成功时服务端自动建号，之后登录同一账号；
+没有独立的注册接口，客户端也不要先查询账号是否存在。同一个微信身份或手机号第一次登录成功时服务端自动建号，之后登录同一账号；
 客户端始终走下面各端的登录流程。服务端只保存自己的会话，不下发也不要求客户端保存微信的 access token、session_key 等凭据。
 
 登录和刷新成功都返回 `TokenResponse`：
@@ -202,6 +209,17 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 请求头按通用约定发送 `X-Client-Platform: wechat-miniprogram`、`X-Client-OS`、`X-Client-Version` 和
 `X-Installation-Id`。预期响应为 `refresh_delivery=body`：access token 放运行时变量，refresh token 用
 `wx.setStorageSync` 等 API 存入当前小程序的本地缓存；冷启动读取 refresh token 并刷新，不依赖微信是否自动携带 Cookie。
+
+### 手机号验证码
+
+所有端都可以用，调用步骤和错误处理写在 `api/openapi.yaml` 的 user 标签说明（"手机号验证码登录""绑定和换绑手机号"
+"重新验证身份"）。要点：
+
+- 号码由客户端的国家码选择器拼成 E.164（`+8613800000000`）提交，服务端只校验格式，不猜测国家码；
+- 每次发码前做一次人机验证，把凭证放进 `captcha_token`；按响应的 `resend_after` 显示倒计时；
+- 登录请求带 `X-Client-Platform`（`web`、`android`、`ios`、`harmonyos`、`wechat-miniprogram`），App 另带 `device_class`；
+  令牌的交付和保存与微信登录相同（按 Origin 决定 cookie 还是响应体）；
+- 账号有手机号后，† 操作前的重新验证只能用短信验证码。
 
 ### 刷新、登出和失效
 
@@ -291,7 +309,48 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 5. `api/admin.yaml` 的登录方式枚举（已预留 email、phone、github、google、apple）补上显示名，
    `make generate`。
 
-手机号、邮箱、密码登录和 GitHub、Google、Apple 等 provider 还没有实现。
+邮箱、密码登录和 GitHub、Google、Apple 等 provider 还没有实现；手机号验证码不走这套 provider 链路，见下一节。
+
+## 手机号验证码
+
+短信验证码登录（注册就是首次登录）、绑定 / 换绑手机号、重新验证，实现在 `domain/otp.go`、`httpapi/otp.go`、
+`postgres/verification.go`。账号模型不变：手机号只是 `user_identities` 的 `phone` provider，三个入口验码通过后分别进入
+现有的 `Service.Login`、`Service.BindIdentity`、`Service.Reauthenticate`，会话策略、换绑吊销、解绑保护全部沿用。
+
+- **启用**：`USER_OTP_HMAC_KEY`（至少 32 字节）、`USER_SMS_DAILY_BUDGET`（全站每个 UTC 日的短信条数）和一个短信服务商同时
+  配置，并在组合根用一行 `userM.SetCaptchaVerifier(v)` 登记人机验证（`user.CaptchaVerifier`）。任一项只配了一部分、或配了服务商
+  却没启用验证码，启动失败；启用了没登记人机验证时 `RegisterHTTP` panic；都不配时六个接口返回 503 `otp_unavailable`。
+- **短信服务商**：按"能力和启用分开"内置在 `internal/platform/sms/`，只做协议、不认识用户，由 `user` 的 `configuredSMSSender`
+  按配置装配成 `domain.CodeSender`。目前只有阿里云（`internal/platform/sms/aliyun`：V3 签名 `ACS3-HMAC-SHA256`、`SendSms`，
+  `ALIYUN_SMS_*`，见 `configs/.env.example`）：号码去掉 `+` 提交（国内带 86、国际带国家码，短信服务都接受），模板变量名固定为
+  `code`，登录、绑定、重新验证共用一个验证码模板；业务错误只保留 Code 和 RequestId（Message 可能回显号码），流控、号码不合法
+  在出站指标里单独计数。新增服务商时在 `internal/platform/sms/` 加实现，在 `Config` 加凭证（外部系统命名）和"只能配一个"的
+  校验，`configuredSMSSender` 按配置选择。人机验证还没有内置实现：业务项目在 `internal/app/adapters_*.go` 里把供应商客户端
+  （出站用 `internal/platform/httpclient`）适配成 `user.CaptchaVerifier`，实现不能记录凭证。
+- **固定规则**（`domain/otp.go` 的常量，不开放配置）：6 位数字（`secrand.Digits`，crypto/rand），5 分钟有效，同一个 challenge
+  60 秒内只能发一次，每个码最多提交 5 次；每个号码每个 UTC 日 10 条、每个 IP 每小时 20 条、全站每日 `USER_SMS_DAILY_BUDGET` 条。
+  超限返回 429 `otp_send_limited` 带 `retry_after`；全站预算用完返回 503 `otp_unavailable` 并记错误日志（可能是攻击，也可能
+  预算配小了）。
+- **challenge**：`(user_id, channel, target, purpose)` 定位一组码，只有最新一行有效，发新码作废旧码。login 的 `user_id` 为空；
+  bind、reauth 是签发时的账号，只有它能消费。库里只存 `HMAC-SHA256(USER_OTP_HMAC_KEY, channel|target|purpose|user_id|code)`，
+  换号码、换用途、换账号都对不上；轮换密钥会让未使用的码失效。
+- **发码**：冷却预检 → 人机验证 → 一个事务里 challenge advisory lock（`pg_advisory_xact_lock`）、锁内复核冷却、依次扣号码 / IP /
+  全站配额（`verification_counters` 的原子 upsert，任一超限整个事务回滚）、作废旧码并写新码 → 提交后在请求内调用 `SendCode`。
+  预检让冷却中的请求不消耗人机验证凭证和配额。发送失败返回 503 `otp_send_failed`，码和配额都不回滚：超时不能证明短信没发出，
+  退配额等于让失败响应绕过预算。不入队、不自动重试供应商。配额只用严格的 Postgres 计数，不用 Redis 限流（Redis 故障放行会
+  产生短信费）；号码在计数项里只存摘要。冷却、过期都按数据库时钟判断。
+- **验码**：`ConsumeLatest` 一条 UPDATE 完成"选最新一行 → 仍有效 → attempts 加一 → 正确时标记消费"，不回退到旧码。验码独立
+  提交，之后才进入登录 / 绑定 / 重新验证的事务：正确的码在后续失败（账号停用、号码被占用、进程崩溃）后也不能再用，答错次数
+  不会因回滚撤销；代价是这些情况下用户要重新收一次码。
+- **三个入口**：登录码不对一律 401 `login_failed`；绑定、重新验证码不对返回 400 `otp_invalid`。登录不提供"号码是否注册"，
+  绑定发码不检查号码占用（验证码通过后才可能返回 409 `identity_bound`）。重新验证不接受客户端传号码：发码和提交时各从
+  账号的 phone 登录方式得出一次，没有手机号返回 404 `identity_not_found`，拿到别人会话的人不能把码发到自己的号码上。
+- **会话记录**：验证码登录的客户端取 `X-Client-Platform`（自报，只用于展示和会话策略），只接受 `web`、`android`、`ios`、
+  `harmonyos`、`wechat-miniprogram`，App 要求 `device_class`；在消费验证码之前检查，客户端修正后可以用同一个码重试。
+  会话 amr 记 `otp_sms`（`domain.AMROTPSMS`，`ExternalIdentity.AMR`），provider 仍是 `phone`。
+- **日志**：只记 channel、purpose、脱敏号码（`+86138****0001`）和错误，不记完整号码、验证码、HMAC、人机验证凭证和供应商原始响应。
+- **没做的**：邮箱验证码、小程序手机号快速验证、一键登录、账号安全通知、号码二次放号的检查。二次放号的风险验证码本身消除
+  不了，它只证明当下持有号码；需要账号恢复或更高保证时单独设计，不能放宽重新验证或换绑规则。
 
 ## 业务怎么扩展用户
 
@@ -325,4 +384,9 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
   整个会话；按 `refresh_family` 定位，只知道 `sid` 吊销不了别人的会话；
 - 浏览器授权流程的一次性 state + 绑定 cookie 防登录 CSRF：没有绑定 cookie、或 cookie 摘要
   和流程行里登记的不一致，直接拒绝；
-- 第三方登录失败（unionid 缺失、快照页、40226 等）对客户端统一返回"登录失败"，细节只进日志。
+- 第三方登录失败（unionid 缺失、快照页、40226 等）对客户端统一返回"登录失败"，细节只进日志；
+- 验证码只存 HMAC，只能成功消费一次，最多提交 5 次，只有 challenge 的最新一行有效；login、bind、reauth 的码不能互用，
+  bind / reauth 的码只能由签发时的账号消费；
+- 发码配额（号码、IP、全站预算）严格计数，和建码在同一个事务里，多实例一致；短信发送和人机验证都在事务之外；
+- 账号有手机号后，第三方重新验证不能刷新 `auth_time`；
+- 绑定、解绑与停用、注销经同一把用户行锁串行，已注销账号下不会留下登录方式。

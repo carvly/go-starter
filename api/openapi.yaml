@@ -55,7 +55,132 @@ tags:
   - name: user
     summary: 用户：登录与会话
     description: |
-      前台用户的登录（微信各入口）、会话和账号。没有独立的注册接口：同一个微信身份第一次登录成功时自动建号，之后登录同一账号。
+      前台用户的登录（微信各入口、手机号验证码）、会话和账号。没有独立的注册接口：同一个微信身份或手机号第一次登录成功时
+      自动建号，之后登录同一账号。一个账号可以同时有微信和手机号两种登录方式，各最多一个。
+
+      ## 手机号验证码登录
+
+      所有端都可以用。号码第一次登录时自动建号，不需要先查询号码是否注册（也没有这样的接口）。
+
+      **前置条件**
+
+      接入了人机验证组件，每次发送验证码前取一次 `captcha_token`；请求头按通用约定带 `X-Client-Platform`，App 另带
+      `device_class`。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          participant SMS as 短信
+          C->>C: 人机验证，取得 captcha_token
+          C->>API: POST /auth/otp/send
+          API->>SMS: 发送验证码
+          API-->>C: 200 expires_in + resend_after
+          SMS-->>C: 用户收到 6 位验证码
+          C->>API: POST /auth/otp/login
+          API-->>C: 200 access_token + refresh_token
+      ```
+
+      **调用步骤**
+
+      1. 用户输入手机号，客户端用国家码选择器拼成 E.164（如 `+8613800000000`）；
+      2. 完成人机验证后调用 [发送登录验证码](#/user/sendloginotp)，请求体 `{"channel":"sms","target":"<手机号>","captcha_token":"<凭证>"}`，
+         按响应的 `resend_after` 显示重新发送的倒计时；
+      3. 用户输入验证码后调用 [手机号验证码登录](#/user/loginotp)，请求体带 `channel`、`target`、`code`，App 另带
+         `device_class`、可选 `device_name`；
+      4. 令牌的保存方式和微信登录相同：Web 预期 `refresh_delivery=cookie`，App、小程序预期 `body`。
+
+      **客户端状态**
+
+      - 验证码 5 分钟有效、只能用一次，重新发送后旧码作废；
+      - 令牌按各端的约定保存，见 [冷启动与刷新会话](#/user/冷启动与刷新会话)。
+
+      **异常与恢复**
+
+      - 发送返回 400 `captcha_invalid`：人机验证没通过，重新做一次人机验证再发送；
+      - 发送返回 429 `otp_send_limited`：同一号码 60 秒内只能发一次，另有每个号码、每个 IP 的次数上限，按 `retry_after` 等待；
+      - 发送返回 503（`otp_send_failed`、`captcha_unavailable`、`otp_unavailable`）：稍后重试；`otp_send_failed` 时短信可能
+        已经发出，先让用户留意短信；
+      - 登录返回 400 `client_platform_invalid`、`device_class_invalid`：请求头或请求体不合法，此时验证码还没有被使用，修正后
+        可以用同一个码重试；
+      - 登录返回 401 `login_failed`：验证码不对、过期或已用过，同一个码最多试 5 次，之后要重新发送；
+      - 登录返回 403 `account_unavailable`：账号已被停用。
+
+      ## 绑定和换绑手机号
+
+      已登录的账号绑定手机号，或把已绑定的号码换成新号码。绑定、换绑是 † 操作，要求最近重新验证过身份。
+
+      **前置条件**
+
+      已登录；最近 10 分钟内重新验证过身份，否则先按 [重新验证身份](#/user/重新验证身份) 完成验证。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          C->>API: POST /me/identities/otp/send（新号码）
+          API-->>C: 200 expires_in + resend_after
+          C->>API: PUT /me/identities/phone
+          API-->>C: 200 绑定后的登录方式
+      ```
+
+      **调用步骤**
+
+      1. 完成人机验证后调用 [发送绑定手机号的验证码](#/user/sendbindotp)，`target` 是要绑定的新号码；
+      2. 用户输入验证码后调用 [绑定或换绑手机号](#/user/bindphone)，请求体 `{"target":"<新号码>","code":"<验证码>"}`。
+
+      **客户端状态**
+
+      换绑后用旧号码登录的其它设备被登出，当前设备的会话保留。
+
+      **异常与恢复**
+
+      - 403 `recent_auth_required`：先重新验证身份，再从第 1 步开始；
+      - 400 `otp_invalid`：验证码不对、过期或已用过，重新输入或重新发送；
+      - 409 `identity_bound`：新号码已绑定其它账号，换一个号码，或用该号码登录后在那个账号里处理；
+      - 发送验证码的其它错误同 [手机号验证码登录](#/user/手机号验证码登录)。
+
+      ## 重新验证身份
+
+      注销账号、绑定和换绑登录方式等 † 操作要求最近 10 分钟内重新验证过身份，否则返回 403 `recent_auth_required`。账号绑定了
+      手机号时只能用手机验证码重新验证；没有手机号的账号用微信重新验证。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          C->>API: † 操作
+          API-->>C: 403 recent_auth_required
+          C->>API: POST /me/reauthenticate/otp/send
+          API-->>C: 200 expires_in + resend_after
+          C->>API: POST /me/reauthenticate/otp
+          API-->>C: 204
+          C->>API: 重试 † 操作
+      ```
+
+      **调用步骤**
+
+      1. 查 [当前账号的登录方式](#/user/listmyidentities)，有 `phone` 时完成人机验证后调用
+         [发送重新验证的验证码](#/user/sendreauthotp)，验证码发到账号已绑定的号码，客户端不传号码；
+      2. 用户输入验证码后调用 [用手机验证码重新验证](#/user/reauthenticateotp)，请求体 `{"code":"<验证码>"}`；
+      3. 没有 `phone` 的账号用微信重新验证：浏览器调 [发起浏览器重新验证](#/user/reauthenticateoauth)，App、小程序调
+         [原生 SDK 重新验证](#/user/reauthenticatenative)；
+      4. 成功后 10 分钟内重试 † 操作。
+
+      **异常与恢复**
+
+      - 400 `otp_invalid`：验证码不对、过期或已用过，重新输入或重新发送；
+      - 403 `reauth_method_unavailable`：账号有手机号时不能用微信重新验证，改用手机验证码；
+      - 发送验证码的其它错误同 [手机号验证码登录](#/user/手机号验证码登录)。
 
       ## 微信小程序登录
 
@@ -221,7 +346,7 @@ tags:
       **调用步骤**
 
       1. 冷启动或页面刷新时读取本地 refresh token，没有时走登录（[微信小程序登录](#/user/微信小程序登录)、
-         [微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)）；
+         [微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)、[手机号验证码登录](#/user/手机号验证码登录)）；
       2. 调用 [轮换 refresh token](#/user/refreshsession)：App、小程序的请求体为 `{"refresh_token":"<当前值>"}`；Web 的请求体为
          `{}`，带 `credentials: "include"`，refresh token 随 Cookie 发送；
       3. 成功后立即替换 access token；App、小程序同时持久化新的 refresh token，旧值作废；
@@ -539,6 +664,76 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
+  /auth/otp/send:
+    post:
+      operationId: sendLoginOTP
+      tags: [user]
+      summary: 发送登录验证码
+      description: |
+        向手机号发送 6 位登录验证码，5 分钟有效，新码发出后旧码作废。不论号码是否注册过都走同一流程、返回同样的结果，
+        不能用它探测号码是否注册。每次发送都要先通过人机验证（captcha_token）；同一号码 60 秒内只能发一次，
+        另有每个号码、每个 IP 的发送次数上限，超过时返回 429 `otp_send_limited` 和 `retry_after`。
+        接入步骤见 [手机号验证码登录](#/user/手机号验证码登录)。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendLoginOTPRequest"
+      responses:
+        "200":
+          description: 已发送
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OTPSendResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /auth/otp/login:
+    post:
+      operationId: loginOTP
+      tags: [user]
+      summary: 手机号验证码登录
+      description: |
+        用登录验证码登录，号码第一次登录时自动建号。验证码只能用一次，同一个码最多试 5 次。验证码不对、过期或已用过一律
+        返回 401 `login_failed`。客户端信息按 `X-Client-Platform` 记录：取 web、android、ios、harmonyos 或
+        wechat-miniprogram，App（android、ios、harmonyos）还必须带 `device_class`。这两项不合法时返回 400，此时验证码
+        还没有被使用，修正后可以用同一个码重试。接入步骤见 [手机号验证码登录](#/user/手机号验证码登录)。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/XClientPlatform"
+        - $ref: "#/components/parameters/XClientOS"
+        - $ref: "#/components/parameters/XClientVersion"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OTPLoginRequest"
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TokenResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /auth/session/refresh:
     post:
       operationId: refreshSession
@@ -734,12 +929,82 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /me/identities/otp/send:
+    post:
+      operationId: sendBindOTP
+      tags: [user]
+      summary: 发送绑定手机号的验证码
+      description: |
+        要求最近重新验证过身份（†）。向要绑定的新号码发送验证码，规则同 [发送登录验证码](#/user/sendloginotp)；
+        发送时不检查号码是否已被其它账号绑定，提交验证码时才会返回 409 `identity_bound`。
+        接入步骤见 [绑定和换绑手机号](#/user/绑定和换绑手机号)。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendBindOTPRequest"
+      responses:
+        "200":
+          description: 已发送
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OTPSendResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /me/identities/phone:
+    put:
+      operationId: bindPhone
+      tags: [user]
+      summary: 绑定或换绑手机号
+      description: |
+        要求最近重新验证过身份（†）。用绑定验证码把号码绑定到当前账号；账号已有手机号时换成新号码（换绑），吊销用旧号码
+        登录的其它会话，当前会话保留。验证码不对、过期或已用过返回 400 `otp_invalid`；号码已绑定其它账号返回 409
+        `identity_bound`。接入步骤见 [绑定和换绑手机号](#/user/绑定和换绑手机号)。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BindPhoneRequest"
+      responses:
+        "200":
+          description: 绑定后的登录方式
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Identity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
   /me/identities/{id}:
     delete:
       operationId: unbindIdentity
       tags: [user]
       summary: 解绑登录方式
-      description: 拒绝解绑最后一种登录方式；解绑微信时同时删除该账号的全部微信 openid。
+      description: |
+        拒绝解绑最后一种登录方式（409 `last_identity`）；解绑微信时同时删除该账号的全部微信 openid。用被解绑的方式登录的
+        其它会话随之吊销。
       parameters:
         - $ref: "#/components/parameters/ID"
       responses:
@@ -751,14 +1016,77 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /me/reauthenticate/otp/send:
+    post:
+      operationId: sendReauthOTP
+      tags: [user]
+      summary: 发送重新验证的验证码
+      description: |
+        向当前账号已绑定的手机号发送重新验证用的验证码，不能指定号码；账号没有手机号时返回 404 `identity_not_found`。
+        其余规则同 [发送登录验证码](#/user/sendloginotp)。接入步骤见 [重新验证身份](#/user/重新验证身份)。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SendReauthOTPRequest"
+      responses:
+        "200":
+          description: 已发送
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OTPSendResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /me/reauthenticate/otp:
+    post:
+      operationId: reauthenticateOTP
+      tags: [user]
+      summary: 用手机验证码重新验证
+      description: |
+        提交重新验证的验证码，成功后更新当前会话的 auth_time，之后 10 分钟内可以做 † 操作。验证码不对、过期或已用过
+        返回 400 `otp_invalid`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReauthenticateOTPRequest"
+      responses:
+        "204":
+          description: 已更新 auth_time
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
 
   /me/reauthenticate/oauth/{provider}:
     post:
       operationId: reauthenticateOAuth
       tags: [user]
       summary: 发起浏览器重新验证
-      description: 返回 authorize_url；回调完成验证后更新会话的 auth_time。仅当账号没有
-        密码、邮箱、手机号等更强凭据时可用（目前账号只有微信登录方式）。
+      description: |
+        返回 authorize_url；回调完成验证后更新会话的 auth_time。第三方重新验证只是没有更强凭据的账号的兜底：账号绑定了
+        手机号时，回调跳回 `result=reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/reauthenticateotp)。
       parameters:
         - name: provider
           in: path
@@ -781,7 +1109,9 @@ paths:
       operationId: reauthenticateNative
       tags: [user]
       summary: 原生 SDK 重新验证
-      description: 校验凭证必须返回当前账号自己的 (provider, subject)，成功后更新会话的 auth_time。
+      description: |
+        校验凭证必须返回当前账号自己的 (provider, subject)，成功后更新会话的 auth_time。账号绑定了手机号时返回 403
+        `reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/reauthenticateotp)。
       parameters:
         - name: provider
           in: path
@@ -800,6 +1130,8 @@ paths:
           description: 已更新 auth_time
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
   /me/sessions:
     get:
@@ -1466,6 +1798,123 @@ components:
           description: 先调 POST /v1/auth/native/{provider}/nonce 取得的一次性 nonce（要求 nonce 的 provider 才需要）。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,min=1,max=128"
+
+    SendLoginOTPRequest:
+      type: object
+      required: [channel, target, captcha_token]
+      properties:
+        channel:
+          $ref: "#/components/schemas/OTPChannel"
+        target:
+          $ref: "#/components/schemas/PhoneNumber"
+        captcha_token:
+          $ref: "#/components/schemas/CaptchaToken"
+
+    SendBindOTPRequest:
+      type: object
+      required: [channel, target, captcha_token]
+      properties:
+        channel:
+          $ref: "#/components/schemas/OTPChannel"
+        target:
+          $ref: "#/components/schemas/PhoneNumber"
+        captcha_token:
+          $ref: "#/components/schemas/CaptchaToken"
+
+    SendReauthOTPRequest:
+      type: object
+      required: [captcha_token]
+      properties:
+        captcha_token:
+          $ref: "#/components/schemas/CaptchaToken"
+
+    OTPLoginRequest:
+      type: object
+      required: [channel, target, code]
+      properties:
+        channel:
+          $ref: "#/components/schemas/OTPChannel"
+        target:
+          $ref: "#/components/schemas/PhoneNumber"
+        code:
+          $ref: "#/components/schemas/OTPCode"
+        device_class:
+          examples: ["phone"]
+          type: string
+          enum: [phone, tablet]
+          description: 设备形态，App（android、ios、harmonyos）必填，判断方法同原生登录；其它端不使用，但取值仍须合法。
+          x-oapi-codegen-extra-tags:
+            validate: "omitempty,oneof=phone tablet"
+        device_name:
+          examples: ["iPhone 16"]
+          type: string
+          maxLength: 128
+          x-oapi-codegen-extra-tags:
+            validate: "omitempty,max=128"
+
+    BindPhoneRequest:
+      type: object
+      required: [target, code]
+      properties:
+        target:
+          $ref: "#/components/schemas/PhoneNumber"
+        code:
+          $ref: "#/components/schemas/OTPCode"
+
+    ReauthenticateOTPRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          $ref: "#/components/schemas/OTPCode"
+
+    OTPSendResponse:
+      type: object
+      required: [expires_in, resend_after]
+      properties:
+        expires_in:
+          examples: [300]
+          type: integer
+          format: int64
+          description: 验证码的有效秒数。
+        resend_after:
+          examples: [60]
+          type: integer
+          format: int64
+          description: 多少秒之后可以重新发送，客户端据此显示倒计时。
+
+    OTPChannel:
+      examples: ["sms"]
+      type: string
+      enum: [sms]
+      description: 验证码的发送方式，目前只有短信。
+      x-oapi-codegen-extra-tags:
+        validate: "required,oneof=sms"
+
+    PhoneNumber:
+      examples: ["+8613800000000"]
+      type: string
+      pattern: "^\\+[1-9][0-9]{7,14}$"
+      description: E.164 格式的手机号：`+`、国家码和号码，不带空格和连字符。由客户端的国家码选择器拼好，服务端不猜测国家码。
+      x-oapi-codegen-extra-tags:
+        validate: "required,e164"
+
+    OTPCode:
+      examples: ["123456"]
+      type: string
+      pattern: "^[0-9]{6}$"
+      description: 短信里的 6 位数字验证码。
+      x-oapi-codegen-extra-tags:
+        validate: "required,len=6,numeric"
+
+    CaptchaToken:
+      examples: ["captcha-ticket"]
+      type: string
+      minLength: 1
+      maxLength: 4096
+      description: 人机验证组件返回的凭证，只能用一次；每次发送验证码都要重新做一次人机验证。
+      x-oapi-codegen-extra-tags:
+        validate: "required,max=4096"
 
     RefreshRequest:
       type: object

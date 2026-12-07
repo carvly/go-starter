@@ -34,6 +34,11 @@ type Config struct {
 	// 0 表示不启用。
 	SessionSlotLimit int32        `yaml:"session_slot_limit"`
 	WeChat           WeChatConfig `yaml:"wechat"`
+	// OTPHMACKey、SMSDailyBudget 同时有值才启用验证码，此时必须配好一个短信服务商（目前是 AliyunSMS），组合根还要用
+	// SetCaptchaVerifier 登记人机验证：前者是验证码摘要的密钥，后者是全站每个 UTC 日最多发出的短信条数。
+	OTPHMACKey     string          `yaml:"-"`
+	SMSDailyBudget int64           `yaml:"sms_daily_budget"`
+	AliyunSMS      AliyunSMSConfig `yaml:"aliyun_sms"`
 
 	// gatewayPublicKeys 是 LoadConfig 读到的 GATEWAY_ASSERTION_PUBLIC_KEYS（基础设施配置），只用于 Validate 里的
 	// 交叉检查，见 validateGateway。
@@ -53,6 +58,24 @@ type WeChatAppCredentials struct {
 }
 
 func (c WeChatAppCredentials) Enabled() bool { return c.AppID != "" && c.Secret != "" }
+
+// AliyunSMSConfig 是阿里云短信的凭证（ALIYUN_SMS_*，外部系统的凭证按外部系统命名）。Endpoint 为空时用中国站。
+type AliyunSMSConfig struct {
+	AccessKeyID     string `yaml:"-"`
+	AccessKeySecret string `yaml:"-"`
+	SignName        string `yaml:"-"`
+	TemplateCode    string `yaml:"-"`
+	Endpoint        string `yaml:"-"`
+}
+
+// Enabled 报告凭证是否配齐；Endpoint 可选，不算在内。
+func (c AliyunSMSConfig) Enabled() bool {
+	return c.AccessKeyID != "" && c.AccessKeySecret != "" && c.SignName != "" && c.TemplateCode != ""
+}
+
+func (c AliyunSMSConfig) any() bool {
+	return c.AccessKeyID != "" || c.AccessKeySecret != "" || c.SignName != "" || c.TemplateCode != "" || c.Endpoint != ""
+}
 
 func DefaultConfig() Config {
 	return Config{
@@ -102,6 +125,13 @@ func LoadConfig(src *config.Source) (Config, error) {
 		{"USER_REFRESH_GRACE_PERIOD", &cfg.RefreshGracePeriod},
 		{"USER_REAUTH_WINDOW", &cfg.ReauthWindow},
 		{"USER_SESSION_SLOT_LIMIT", &cfg.SessionSlotLimit},
+		{"USER_OTP_HMAC_KEY", &cfg.OTPHMACKey},
+		{"USER_SMS_DAILY_BUDGET", &cfg.SMSDailyBudget},
+		{"ALIYUN_SMS_ACCESS_KEY_ID", &cfg.AliyunSMS.AccessKeyID},
+		{"ALIYUN_SMS_ACCESS_KEY_SECRET", &cfg.AliyunSMS.AccessKeySecret},
+		{"ALIYUN_SMS_SIGN_NAME", &cfg.AliyunSMS.SignName},
+		{"ALIYUN_SMS_TEMPLATE_CODE", &cfg.AliyunSMS.TemplateCode},
+		{"ALIYUN_SMS_ENDPOINT", &cfg.AliyunSMS.Endpoint},
 	} {
 		if err := src.Env(item.name, item.out); err != nil {
 			return Config{}, fmt.Errorf("user config: %w", err)
@@ -167,6 +197,12 @@ func (c Config) Validate() error {
 			return fmt.Errorf("user config: %s_APP_ID and %s_SECRET must be set together", app.name, app.name)
 		}
 	}
+	if err := c.validateOTP(); err != nil {
+		return err
+	}
+	if err := c.validateSMS(); err != nil {
+		return err
+	}
 	if !config.IsCanonicalOrigin(c.PublicBaseURL) {
 		return fmt.Errorf("user config: USER_PUBLIC_BASE_URL must be a canonical origin, got %q", c.PublicBaseURL)
 	}
@@ -180,19 +216,63 @@ func (c Config) Validate() error {
 
 func (c Config) Redacted() map[string]any {
 	return map[string]any{
-		"jwt_signing_key":         "***",
-		"jwt_key_id":              c.JWTKeyID,
-		"public_base_url":         c.PublicBaseURL,
-		"cookie_delivery_origins": c.CookieDeliveryOrigin,
-		"auth_mode":               c.AuthMode,
-		"assertion_signing_key":   redactedIfSet(c.AssertionSigningKey),
-		"assertion_signing_kid":   c.AssertionSigningKID,
-		"session_slot_limit":      c.SessionSlotLimit,
-		"wechat_web_app_id":       c.WeChat.Web.AppID,
-		"wechat_mp_app_id":        c.WeChat.MP.AppID,
-		"wechat_mini_app_id":      c.WeChat.Mini.AppID,
-		"wechat_app_app_id":       c.WeChat.App.AppID,
+		"jwt_signing_key":          "***",
+		"jwt_key_id":               c.JWTKeyID,
+		"public_base_url":          c.PublicBaseURL,
+		"cookie_delivery_origins":  c.CookieDeliveryOrigin,
+		"auth_mode":                c.AuthMode,
+		"assertion_signing_key":    redactedIfSet(c.AssertionSigningKey),
+		"assertion_signing_kid":    c.AssertionSigningKID,
+		"session_slot_limit":       c.SessionSlotLimit,
+		"wechat_web_app_id":        c.WeChat.Web.AppID,
+		"wechat_mp_app_id":         c.WeChat.MP.AppID,
+		"wechat_mini_app_id":       c.WeChat.Mini.AppID,
+		"wechat_app_app_id":        c.WeChat.App.AppID,
+		"otp_hmac_key":             redactedIfSet(c.OTPHMACKey),
+		"sms_daily_budget":         c.SMSDailyBudget,
+		"aliyun_sms_access_key_id": c.AliyunSMS.AccessKeyID,
+		"aliyun_sms_sign_name":     c.AliyunSMS.SignName,
+		"aliyun_sms_template_code": c.AliyunSMS.TemplateCode,
+		"aliyun_sms_endpoint":      c.AliyunSMS.Endpoint,
 	}
+}
+
+// OTPEnabled 报告配置是否启用了验证码。
+func (c Config) OTPEnabled() bool { return c.OTPHMACKey != "" }
+
+// minOTPHMACKeyBytes 和 JWT 密钥同一个理由：库泄露时 6 位码的摘要可以离线穷举，只有密钥不泄露才挡得住。
+const minOTPHMACKeyBytes = 32
+
+func (c Config) validateOTP() error {
+	if (c.OTPHMACKey == "") != (c.SMSDailyBudget == 0) {
+		return errors.New("user config: USER_OTP_HMAC_KEY and USER_SMS_DAILY_BUDGET must be set together")
+	}
+	if c.OTPHMACKey == "" {
+		return nil
+	}
+	if len(c.OTPHMACKey) < minOTPHMACKeyBytes {
+		return fmt.Errorf("user config: USER_OTP_HMAC_KEY must be at least %d bytes (e.g. openssl rand -base64 32)", minOTPHMACKeyBytes)
+	}
+	if c.SMSDailyBudget < 0 {
+		return fmt.Errorf("user config: USER_SMS_DAILY_BUDGET must be > 0, got %d", c.SMSDailyBudget)
+	}
+	return nil
+}
+
+// validateSMS 检查短信服务商：凭证只配一部分启动失败；验证码启用时必须有一个服务商，没启用验证码时配了服务商也启动失败
+// （配了却用不上，多半是漏了 USER_OTP_HMAC_KEY）。
+func (c Config) validateSMS() error {
+	if c.AliyunSMS.any() && !c.AliyunSMS.Enabled() {
+		return errors.New("user config: ALIYUN_SMS_ACCESS_KEY_ID, ALIYUN_SMS_ACCESS_KEY_SECRET, ALIYUN_SMS_SIGN_NAME and " +
+			"ALIYUN_SMS_TEMPLATE_CODE must be set together")
+	}
+	switch {
+	case c.OTPEnabled() && !c.AliyunSMS.Enabled():
+		return errors.New("user config: USER_OTP_HMAC_KEY is set but no SMS provider is configured (ALIYUN_SMS_*)")
+	case !c.OTPEnabled() && c.AliyunSMS.Enabled():
+		return errors.New("user config: ALIYUN_SMS_* is set but verification codes are disabled: set USER_OTP_HMAC_KEY and USER_SMS_DAILY_BUDGET")
+	}
+	return nil
 }
 
 // minJWTKeyBytes 是 HS256 密钥的最小长度：HMAC-SHA256 的输出长度。任何人拿到一个 access token 都能离线

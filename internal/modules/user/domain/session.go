@@ -203,17 +203,23 @@ func (s *Service) KickSession(ctx context.Context, userID, sid string) error {
 // session_replaced（列表只列有效会话），超过后由 user_cleanup 删除。
 const revokedSessionRetention = 7 * 24 * time.Hour
 
-// PurgeExpired 删除 oauth_states 的过期行、user_sessions 的过期行和吊销超过
-// revokedSessionRetention 的行。由 user_cleanup 定时任务调用。
-func (s *Service) PurgeExpired(ctx context.Context) (int64, int64, error) {
+// PurgeExpired 删除 oauth_states、verification_codes、verification_counters 的过期行，user_sessions 的过期行和
+// 吊销超过 revokedSessionRetention 的行。由 user_cleanup 定时任务调用。
+func (s *Service) PurgeExpired(ctx context.Context) (PurgeResult, error) {
 	now := time.Now()
-	states, err := s.states.PurgeExpired(ctx, now)
-	if err != nil {
-		return 0, 0, fmt.Errorf("purge expired: %w", err)
+	var r PurgeResult
+	var err error
+	if r.OAuthStates, err = s.states.PurgeExpired(ctx, now); err != nil {
+		return r, fmt.Errorf("purge expired: %w", err)
 	}
-	sessions, err := s.sessions.PurgeExpired(ctx, now, revokedSessionRetention)
-	if err != nil {
-		return 0, 0, fmt.Errorf("purge expired: %w", err)
+	if r.Sessions, err = s.sessions.PurgeExpired(ctx, now, revokedSessionRetention); err != nil {
+		return r, fmt.Errorf("purge expired: %w", err)
 	}
-	return states, sessions, nil
+	if r.VerificationCodes, err = s.codes.PurgeExpired(ctx, now); err != nil {
+		return r, fmt.Errorf("purge expired: %w", err)
+	}
+	if r.VerificationCounters, err = s.counters.PurgeExpired(ctx, now); err != nil {
+		return r, fmt.Errorf("purge expired: %w", err)
+	}
+	return r, nil
 }

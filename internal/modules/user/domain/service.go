@@ -12,6 +12,8 @@ type Service struct {
 	openIDs    WeChatOpenIDRepository
 	sessions   SessionRepository
 	states     OAuthStateRepository
+	codes      VerificationCodeRepository
+	counters   VerificationCounterRepository
 	publisher  Publisher
 	issuer     AccessTokenIssuer
 	uow        uow.UnitOfWork
@@ -20,6 +22,8 @@ type Service struct {
 	policy     SessionPolicy
 	// guards 是注销前置检查，启动时登记完，之后只读。
 	guards []DeletionGuard
+	// otp 为 nil 时验证码不可用（没有登记 EnableOTP）；启动时登记完，之后只读。
+	otp *OTP
 }
 
 func NewService(d Deps) *Service {
@@ -29,6 +33,8 @@ func NewService(d Deps) *Service {
 		openIDs:    d.OpenIDs,
 		sessions:   d.Sessions,
 		states:     d.States,
+		codes:      d.Codes,
+		counters:   d.Counters,
 		publisher:  d.Publisher,
 		issuer:     d.Issuer,
 		uow:        d.UoW,

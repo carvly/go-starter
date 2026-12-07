@@ -19,6 +19,8 @@ type Fakes struct {
 	OpenIDs    *WeChatOpenIDRepository
 	Sessions   *SessionRepository
 	States     *OAuthStateRepository
+	Codes      *VerificationCodeRepository
+	Counters   *VerificationCounterRepository
 	Publisher  *Publisher
 }
 
@@ -29,6 +31,8 @@ func NewFakes() *Fakes {
 		OpenIDs:    NewWeChatOpenIDRepository(),
 		Sessions:   NewSessionRepository(),
 		States:     NewOAuthStateRepository(),
+		Codes:      NewVerificationCodeRepository(),
+		Counters:   NewVerificationCounterRepository(),
 		Publisher:  &Publisher{},
 	}
 }
@@ -41,6 +45,8 @@ func (f *Fakes) Deps() domain.Deps {
 		OpenIDs:    f.OpenIDs,
 		Sessions:   f.Sessions,
 		States:     f.States,
+		Codes:      f.Codes,
+		Counters:   f.Counters,
 		Publisher:  f.Publisher,
 	}
 }

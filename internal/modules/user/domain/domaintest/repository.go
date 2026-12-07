@@ -225,6 +225,17 @@ func (f *Repository) MarkDeleted(_ context.Context, id string) error {
 	return nil
 }
 
+// LockActive 在内存里只检查状态：fake 不模拟行锁的生命周期，锁的并发语义由 Postgres 集成测试验收。
+func (f *Repository) LockActive(_ context.Context, id string) (*domain.User, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cur, ok := f.byID[id]
+	if !ok || cur.Status != domain.UserStatusActive {
+		return nil, domain.ErrNotFound
+	}
+	return new(*cur), nil
+}
+
 var _ domain.Repository = (*Repository)(nil)
 
 // UsersList 返回全部用户，测试断言用。

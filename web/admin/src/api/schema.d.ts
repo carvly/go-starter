@@ -1685,7 +1685,7 @@ export interface components {
             items: components["schemas"]["User"][];
         };
         /**
-         * @description 登录方式；目前只有微信
+         * @description 登录方式：微信或手机号
          * @enum {string}
          */
         IdentityProvider: "email" | "phone" | "github" | "google" | "apple" | "wechat";
@@ -1698,8 +1698,8 @@ export interface components {
             /** 登录方式 */
             provider: components["schemas"]["IdentityProvider"];
             /**
-             * 第三方唯一 ID
-             * @description 该 provider 下稳定的唯一 ID：微信是 unionid
+             * 账号标识
+             * @description 该登录方式下稳定的唯一标识：微信是 unionid，手机号是带国家码的号码（如 +8613800000000）
              */
             subject?: string;
             /**

@@ -269,7 +269,7 @@
 
 - 实现放在 `internal/modules/<m>/postgres/`，接口在 `domain/ports.go`。一个聚合一个文件：
   只有一个 Repository 的模块写在 `repository.go`；user 按聚合拆成 `repository.go`（users）、
-  `identity.go`、`session.go`、`openid.go`、`state.go`。
+  `identity.go`、`session.go`、`openid.go`、`state.go`、`verification.go`（验证码和发码计数）。
 - 一律经 `handle.Resolve(ctx)` 取连接（需要具体 `pgx.Tx` 时用 `ResolveTx`），不持有
   `*pgxpool.Pool`：`dbtx.Handle` 把 pool 做成私有字段，在编译期保证 Repository
   不会绕过调用方的事务。
@@ -306,7 +306,8 @@
 
 每个 Repository 接口一套契约用例，定义在模块的 `domain/domaintest/`：只有一个 Repository
 的模块是 `contract.go` 的 `RunRepositoryContract`；user 另有 `contract_login.go` 的
-`RunIdentityRepositoryContract`、`RunSessionRepositoryContract`、`RunOAuthStateRepositoryContract`。
+`RunIdentityRepositoryContract`、`RunSessionRepositoryContract`、`RunOAuthStateRepositoryContract`，
+`contract_verification.go` 的 `RunVerificationCodeRepositoryContract`、`RunVerificationCounterRepositoryContract`。
 同一套用例跑两遍：
 
 - `domain/domaintest/contract_test.go` 跑内存 fake（`go test ./...`）；

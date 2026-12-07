@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/labstack/echo/v5"
@@ -117,4 +118,52 @@ func TestSetSessionPolicy_ConflictsWithConfiguredPolicy(t *testing.T) {
 		}
 	}()
 	m.SetSessionPolicy(domain.NewSlotLimit(2))
+}
+
+type nopCaptcha struct{}
+
+func (nopCaptcha) Verify(context.Context, string, string) (bool, error) { return true, nil }
+
+func otpModule(t *testing.T, enabled bool) *Module {
+	t.Helper()
+	cfg := Config{JWTSigningKey: "k", JWTKeyID: "kid"}
+	if enabled {
+		cfg.OTPHMACKey, cfg.SMSDailyBudget = strings.Repeat("k", 32), 10
+		cfg.AliyunSMS = AliyunSMSConfig{AccessKeyID: "ak", AccessKeySecret: "s", SignName: "签名", TemplateCode: "SMS_1"}
+	}
+	return New(Deps{Config: cfg})
+}
+
+func mustPanic(t *testing.T, want string, f func()) {
+	t.Helper()
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatalf("应该 panic（%s）", want)
+		}
+		if msg, _ := r.(string); !strings.Contains(msg, want) {
+			t.Fatalf("panic = %v, want 包含 %q", r, want)
+		}
+	}()
+	f()
+}
+
+// 验证码的装配错误在启动时暴露：配置启用了就必须登记人机验证，不能出现接口看似可用、调用时才失败。
+func TestSetCaptchaVerifier_StartupChecks(t *testing.T) {
+	mustPanic(t, "disabled", func() { otpModule(t, false).SetCaptchaVerifier(nopCaptcha{}) })
+	mustPanic(t, "required", func() { otpModule(t, true).SetCaptchaVerifier(nil) })
+	mustPanic(t, "already", func() {
+		m := otpModule(t, true)
+		m.SetCaptchaVerifier(nopCaptcha{})
+		m.SetCaptchaVerifier(nopCaptcha{})
+	})
+	mustPanic(t, "SetCaptchaVerifier was not called", func() { otpModule(t, true).checkOTP() })
+
+	otpModule(t, false).checkOTP()
+	m := otpModule(t, true)
+	if _, ok := m.smsSender.(aliyunSender); !ok {
+		t.Fatalf("配置了阿里云短信，发送方 = %T", m.smsSender)
+	}
+	m.SetCaptchaVerifier(nopCaptcha{})
+	m.checkOTP()
 }

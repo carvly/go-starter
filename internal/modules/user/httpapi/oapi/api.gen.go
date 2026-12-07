@@ -62,6 +62,39 @@ func (e NativeLoginRequestDeviceClass) Valid() bool {
 	}
 }
 
+// Defines values for OTPChannel.
+const (
+	Sms OTPChannel = "sms"
+)
+
+// Valid indicates whether the value is a known member of the OTPChannel enum.
+func (e OTPChannel) Valid() bool {
+	switch e {
+	case Sms:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OTPLoginRequestDeviceClass.
+const (
+	OTPLoginRequestDeviceClassPhone  OTPLoginRequestDeviceClass = "phone"
+	OTPLoginRequestDeviceClassTablet OTPLoginRequestDeviceClass = "tablet"
+)
+
+// Valid indicates whether the value is a known member of the OTPLoginRequestDeviceClass enum.
+func (e OTPLoginRequestDeviceClass) Valid() bool {
+	switch e {
+	case OTPLoginRequestDeviceClassPhone:
+		return true
+	case OTPLoginRequestDeviceClassTablet:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SessionClient.
 const (
 	SessionClientAndroid           SessionClient = "android"
@@ -233,6 +266,24 @@ func (e ReauthenticateOAuthParamsProvider) Valid() bool {
 	}
 }
 
+// BindPhoneRequest defines model for BindPhoneRequest.
+type BindPhoneRequest struct {
+	// Code 短信里的 6 位数字验证码。
+	//
+	// Examples: 123456
+	Code OTPCode `json:"code" validate:"required,len=6,numeric"`
+
+	// Target E.164 格式的手机号：`+`、国家码和号码，不带空格和连字符。由客户端的国家码选择器拼好，服务端不猜测国家码。
+	//
+	// Examples: +8613800000000
+	Target PhoneNumber `json:"target" validate:"required,e164"`
+}
+
+// CaptchaToken 人机验证组件返回的凭证，只能用一次；每次发送验证码都要重新做一次人机验证。
+//
+// Examples: captcha-ticket
+type CaptchaToken = string
+
 // DeletionBlocker defines model for DeletionBlocker.
 type DeletionBlocker struct {
 	// Acknowledgeable true 表示用户确认后可以注销；false 表示要先处理掉（如先取消商店里的自动续费）。
@@ -393,12 +444,123 @@ type OAuthStartResponse struct {
 	AuthorizeUrl string `json:"authorize_url"`
 }
 
+// OTPChannel 验证码的发送方式，目前只有短信。
+//
+// Examples: sms
+type OTPChannel string
+
+// OTPCode 短信里的 6 位数字验证码。
+//
+// Examples: 123456
+type OTPCode = string
+
+// OTPLoginRequest defines model for OTPLoginRequest.
+type OTPLoginRequest struct {
+	// Channel 验证码的发送方式，目前只有短信。
+	//
+	// Examples: sms
+	Channel OTPChannel `json:"channel" validate:"required,oneof=sms"`
+
+	// Code 短信里的 6 位数字验证码。
+	//
+	// Examples: 123456
+	Code OTPCode `json:"code" validate:"required,len=6,numeric"`
+
+	// DeviceClass 设备形态，App（android、ios、harmonyos）必填，判断方法同原生登录；其它端不使用，但取值仍须合法。
+	//
+	// Examples: phone
+	DeviceClass *OTPLoginRequestDeviceClass `json:"device_class,omitempty" validate:"omitempty,oneof=phone tablet"`
+
+	// DeviceName Examples: iPhone 16
+	DeviceName *string `json:"device_name,omitempty" validate:"omitempty,max=128"`
+
+	// Target E.164 格式的手机号：`+`、国家码和号码，不带空格和连字符。由客户端的国家码选择器拼好，服务端不猜测国家码。
+	//
+	// Examples: +8613800000000
+	Target PhoneNumber `json:"target" validate:"required,e164"`
+}
+
+// OTPLoginRequestDeviceClass 设备形态，App（android、ios、harmonyos）必填，判断方法同原生登录；其它端不使用，但取值仍须合法。
+//
+// Examples: phone
+type OTPLoginRequestDeviceClass string
+
+// OTPSendResponse defines model for OTPSendResponse.
+type OTPSendResponse struct {
+	// ExpiresIn 验证码的有效秒数。
+	//
+	// Examples: 300
+	ExpiresIn int64 `json:"expires_in"`
+
+	// ResendAfter 多少秒之后可以重新发送，客户端据此显示倒计时。
+	//
+	// Examples: 60
+	ResendAfter int64 `json:"resend_after"`
+}
+
+// PhoneNumber E.164 格式的手机号：`+`、国家码和号码，不带空格和连字符。由客户端的国家码选择器拼好，服务端不猜测国家码。
+//
+// Examples: +8613800000000
+type PhoneNumber = string
+
+// ReauthenticateOTPRequest defines model for ReauthenticateOTPRequest.
+type ReauthenticateOTPRequest struct {
+	// Code 短信里的 6 位数字验证码。
+	//
+	// Examples: 123456
+	Code OTPCode `json:"code" validate:"required,len=6,numeric"`
+}
+
 // RefreshRequest defines model for RefreshRequest.
 type RefreshRequest struct {
 	// RefreshToken Origin 不在 cookie 交付名单内的客户端（App、小程序）从请求体出示 refresh token。
 	//
 	// Examples: f4m1ly.r4nd0m
 	RefreshToken *string `json:"refresh_token,omitempty"`
+}
+
+// SendBindOTPRequest defines model for SendBindOTPRequest.
+type SendBindOTPRequest struct {
+	// CaptchaToken 人机验证组件返回的凭证，只能用一次；每次发送验证码都要重新做一次人机验证。
+	//
+	// Examples: captcha-ticket
+	CaptchaToken CaptchaToken `json:"captcha_token" validate:"required,max=4096"`
+
+	// Channel 验证码的发送方式，目前只有短信。
+	//
+	// Examples: sms
+	Channel OTPChannel `json:"channel" validate:"required,oneof=sms"`
+
+	// Target E.164 格式的手机号：`+`、国家码和号码，不带空格和连字符。由客户端的国家码选择器拼好，服务端不猜测国家码。
+	//
+	// Examples: +8613800000000
+	Target PhoneNumber `json:"target" validate:"required,e164"`
+}
+
+// SendLoginOTPRequest defines model for SendLoginOTPRequest.
+type SendLoginOTPRequest struct {
+	// CaptchaToken 人机验证组件返回的凭证，只能用一次；每次发送验证码都要重新做一次人机验证。
+	//
+	// Examples: captcha-ticket
+	CaptchaToken CaptchaToken `json:"captcha_token" validate:"required,max=4096"`
+
+	// Channel 验证码的发送方式，目前只有短信。
+	//
+	// Examples: sms
+	Channel OTPChannel `json:"channel" validate:"required,oneof=sms"`
+
+	// Target E.164 格式的手机号：`+`、国家码和号码，不带空格和连字符。由客户端的国家码选择器拼好，服务端不猜测国家码。
+	//
+	// Examples: +8613800000000
+	Target PhoneNumber `json:"target" validate:"required,e164"`
+}
+
+// SendReauthOTPRequest defines model for SendReauthOTPRequest.
+type SendReauthOTPRequest struct {
+	// CaptchaToken 人机验证组件返回的凭证，只能用一次；每次发送验证码都要重新做一次人机验证。
+	//
+	// Examples: captcha-ticket
+	CaptchaToken CaptchaToken `json:"captcha_token" validate:"required,max=4096"`
 }
 
 // Session defines model for Session.
@@ -556,6 +718,9 @@ type Forbidden = Error
 // NotFound defines model for NotFound.
 type NotFound = Error
 
+// ServiceUnavailable defines model for ServiceUnavailable.
+type ServiceUnavailable = Error
+
 // TooManyRequests defines model for TooManyRequests.
 type TooManyRequests = Error
 
@@ -598,6 +763,19 @@ type OauthCallbackParams struct {
 	Code           *string `form:"code,omitempty" json:"code,omitempty"`
 	State          string  `form:"state" json:"state"`
 	IsSnapshotuser *string `form:"is_snapshotuser,omitempty" json:"is_snapshotuser,omitempty"`
+}
+
+// LoginOTPParams defines parameters for LoginOTP.
+type LoginOTPParams struct {
+	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
+	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
+	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
+
+	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
+
+	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
+	XClientVersion *XClientVersion `json:"X-Client-Version,omitempty"`
 }
 
 // DeleteMeParams defines parameters for DeleteMe.
@@ -645,6 +823,12 @@ type ExchangeOAuthJSONRequestBody = ExchangeRequest
 // OauthCallbackFormFormdataRequestBody defines body for OauthCallbackForm for application/x-www-form-urlencoded ContentType.
 type OauthCallbackFormFormdataRequestBody = OAuthCallbackForm
 
+// LoginOTPJSONRequestBody defines body for LoginOTP for application/json ContentType.
+type LoginOTPJSONRequestBody = OTPLoginRequest
+
+// SendLoginOTPJSONRequestBody defines body for SendLoginOTP for application/json ContentType.
+type SendLoginOTPJSONRequestBody = SendLoginOTPRequest
+
 // LogoutJSONRequestBody defines body for Logout for application/json ContentType.
 type LogoutJSONRequestBody = LogoutRequest
 
@@ -657,8 +841,20 @@ type UpdateMeJSONRequestBody = UpdateMeRequest
 // BindIdentityNativeJSONRequestBody defines body for BindIdentityNative for application/json ContentType.
 type BindIdentityNativeJSONRequestBody = NativeBindRequest
 
+// SendBindOTPJSONRequestBody defines body for SendBindOTP for application/json ContentType.
+type SendBindOTPJSONRequestBody = SendBindOTPRequest
+
+// BindPhoneJSONRequestBody defines body for BindPhone for application/json ContentType.
+type BindPhoneJSONRequestBody = BindPhoneRequest
+
 // ReauthenticateNativeJSONRequestBody defines body for ReauthenticateNative for application/json ContentType.
 type ReauthenticateNativeJSONRequestBody = NativeBindRequest
+
+// ReauthenticateOTPJSONRequestBody defines body for ReauthenticateOTP for application/json ContentType.
+type ReauthenticateOTPJSONRequestBody = ReauthenticateOTPRequest
+
+// SendReauthOTPJSONRequestBody defines body for SendReauthOTP for application/json ContentType.
+type SendReauthOTPJSONRequestBody = SendReauthOTPRequest
 
 // Getter for additional properties for OAuthCallbackForm. Returns the specified
 // element and whether it was found
@@ -761,6 +957,12 @@ type ServerInterface interface {
 	// OauthCallbackForm 第三方授权回调（表单 POST）
 	// (POST /auth/oauth/{provider}/callback)
 	OauthCallbackForm(ctx *echo.Context, provider string) error
+	// LoginOTP 手机号验证码登录
+	// (POST /auth/otp/login)
+	LoginOTP(ctx *echo.Context, params LoginOTPParams) error
+	// SendLoginOTP 发送登录验证码
+	// (POST /auth/otp/send)
+	SendLoginOTP(ctx *echo.Context) error
 	// Logout 登出（吊销会话）
 	// (POST /auth/session/logout)
 	Logout(ctx *echo.Context) error
@@ -785,6 +987,12 @@ type ServerInterface interface {
 	// BindIdentityOAuth 发起浏览器绑定第三方登录方式
 	// (POST /me/identities/oauth/{provider})
 	BindIdentityOAuth(ctx *echo.Context, provider BindIdentityOAuthParamsProvider) error
+	// SendBindOTP 发送绑定手机号的验证码
+	// (POST /me/identities/otp/send)
+	SendBindOTP(ctx *echo.Context) error
+	// BindPhone 绑定或换绑手机号
+	// (PUT /me/identities/phone)
+	BindPhone(ctx *echo.Context) error
 	// UnbindIdentity 解绑登录方式
 	// (DELETE /me/identities/{id})
 	UnbindIdentity(ctx *echo.Context, id ID) error
@@ -794,6 +1002,12 @@ type ServerInterface interface {
 	// ReauthenticateOAuth 发起浏览器重新验证
 	// (POST /me/reauthenticate/oauth/{provider})
 	ReauthenticateOAuth(ctx *echo.Context, provider ReauthenticateOAuthParamsProvider) error
+	// ReauthenticateOTP 用手机验证码重新验证
+	// (POST /me/reauthenticate/otp)
+	ReauthenticateOTP(ctx *echo.Context) error
+	// SendReauthOTP 发送重新验证的验证码
+	// (POST /me/reauthenticate/otp/send)
+	SendReauthOTP(ctx *echo.Context) error
 	// ListMySessions 列出当前账号的登录会话（设备列表）
 	// (GET /me/sessions)
 	ListMySessions(ctx *echo.Context, params ListMySessionsParams) error
@@ -998,6 +1212,74 @@ func (w *ServerInterfaceWrapper) OauthCallbackForm(ctx *echo.Context) error {
 	return err
 }
 
+// LoginOTP converts echo context to params.
+func (w *ServerInterfaceWrapper) LoginOTP(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LoginOTPParams
+
+	headers := ctx.Request().Header
+	// ------------- Optional header parameter "X-Client-Platform" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-Platform")]; found {
+		var XClientPlatform XClientPlatform
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-Platform, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-Platform", valueList[0], &XClientPlatform, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-Platform: %s", err))
+		}
+
+		params.XClientPlatform = &XClientPlatform
+	}
+	// ------------- Optional header parameter "X-Client-OS" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-OS")]; found {
+		var XClientOS XClientOS
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-OS, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-OS", valueList[0], &XClientOS, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-OS: %s", err))
+		}
+
+		params.XClientOS = &XClientOS
+	}
+	// ------------- Optional header parameter "X-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-Version")]; found {
+		var XClientVersion XClientVersion
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-Version, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-Version", valueList[0], &XClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-Version: %s", err))
+		}
+
+		params.XClientVersion = &XClientVersion
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.LoginOTP(ctx, params)
+	return err
+}
+
+// SendLoginOTP converts echo context to params.
+func (w *ServerInterfaceWrapper) SendLoginOTP(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.SendLoginOTP(ctx)
+	return err
+}
+
 // Logout converts echo context to params.
 func (w *ServerInterfaceWrapper) Logout(ctx *echo.Context) error {
 	var err error
@@ -1109,6 +1391,24 @@ func (w *ServerInterfaceWrapper) BindIdentityOAuth(ctx *echo.Context) error {
 	return err
 }
 
+// SendBindOTP converts echo context to params.
+func (w *ServerInterfaceWrapper) SendBindOTP(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.SendBindOTP(ctx)
+	return err
+}
+
+// BindPhone converts echo context to params.
+func (w *ServerInterfaceWrapper) BindPhone(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.BindPhone(ctx)
+	return err
+}
+
 // UnbindIdentity converts echo context to params.
 func (w *ServerInterfaceWrapper) UnbindIdentity(ctx *echo.Context) error {
 	var err error
@@ -1154,6 +1454,24 @@ func (w *ServerInterfaceWrapper) ReauthenticateOAuth(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.ReauthenticateOAuth(ctx, provider)
+	return err
+}
+
+// ReauthenticateOTP converts echo context to params.
+func (w *ServerInterfaceWrapper) ReauthenticateOTP(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ReauthenticateOTP(ctx)
+	return err
+}
+
+// SendReauthOTP converts echo context to params.
+func (w *ServerInterfaceWrapper) SendReauthOTP(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.SendReauthOTP(ctx)
 	return err
 }
 
@@ -1251,6 +1569,8 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/auth/oauth/exchange", wrapper.ExchangeOAuth, options.OperationMiddlewares["exchangeOAuth"]...)
 	router.POST(options.BaseURL+"/auth/native/:provider/nonce", wrapper.IssueNativeNonce, options.OperationMiddlewares["issueNativeNonce"]...)
 	router.POST(options.BaseURL+"/auth/native/:provider/login", wrapper.NativeLogin, options.OperationMiddlewares["nativeLogin"]...)
+	router.POST(options.BaseURL+"/auth/otp/send", wrapper.SendLoginOTP, options.OperationMiddlewares["sendLoginOTP"]...)
+	router.POST(options.BaseURL+"/auth/otp/login", wrapper.LoginOTP, options.OperationMiddlewares["loginOTP"]...)
 	router.POST(options.BaseURL+"/auth/session/refresh", wrapper.RefreshSession, options.OperationMiddlewares["refreshSession"]...)
 	router.POST(options.BaseURL+"/auth/session/logout", wrapper.Logout, options.OperationMiddlewares["logout"]...)
 	router.DELETE(options.BaseURL+"/me", wrapper.DeleteMe, options.OperationMiddlewares["deleteMe"]...)
@@ -1259,7 +1579,11 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/me/identities", wrapper.ListMyIdentities, options.OperationMiddlewares["listMyIdentities"]...)
 	router.POST(options.BaseURL+"/me/identities/oauth/:provider", wrapper.BindIdentityOAuth, options.OperationMiddlewares["bindIdentityOAuth"]...)
 	router.POST(options.BaseURL+"/me/identities/native/:provider", wrapper.BindIdentityNative, options.OperationMiddlewares["bindIdentityNative"]...)
+	router.POST(options.BaseURL+"/me/identities/otp/send", wrapper.SendBindOTP, options.OperationMiddlewares["sendBindOTP"]...)
+	router.PUT(options.BaseURL+"/me/identities/phone", wrapper.BindPhone, options.OperationMiddlewares["bindPhone"]...)
 	router.DELETE(options.BaseURL+"/me/identities/:id", wrapper.UnbindIdentity, options.OperationMiddlewares["unbindIdentity"]...)
+	router.POST(options.BaseURL+"/me/reauthenticate/otp/send", wrapper.SendReauthOTP, options.OperationMiddlewares["sendReauthOTP"]...)
+	router.POST(options.BaseURL+"/me/reauthenticate/otp", wrapper.ReauthenticateOTP, options.OperationMiddlewares["reauthenticateOTP"]...)
 	router.POST(options.BaseURL+"/me/reauthenticate/oauth/:provider", wrapper.ReauthenticateOAuth, options.OperationMiddlewares["reauthenticateOAuth"]...)
 	router.POST(options.BaseURL+"/me/reauthenticate/native/:provider", wrapper.ReauthenticateNative, options.OperationMiddlewares["reauthenticateNative"]...)
 	router.GET(options.BaseURL+"/me/sessions", wrapper.ListMySessions, options.OperationMiddlewares["listMySessions"]...)

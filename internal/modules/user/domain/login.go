@@ -87,7 +87,7 @@ func (s *Service) Login(ctx context.Context, lc LoginClient, ext ExternalIdentit
 		if err := s.admitSession(ctx, prep, user.ID, created, lc); err != nil {
 			return err
 		}
-		sess, refreshRandom, err = s.newSession(ctx, user.ID, &idn.ID, lc, ext.Provider)
+		sess, refreshRandom, err = s.newSession(ctx, user.ID, &idn.ID, lc, ext.method())
 		return err
 	})
 	if err != nil {
@@ -175,7 +175,8 @@ func (lc LoginClient) candidate(userID string) SessionCandidate {
 	return SessionCandidate{UserID: userID, Client: lc.Client, DeviceClass: lc.DeviceClass, DeviceName: lc.DeviceName}
 }
 
-// Reauthenticate 校验第三方身份属于当前账号，成功后更新会话的 auth_time 和 amr。
+// Reauthenticate 校验身份属于当前账号、验证方式够强（checkReauthStrength），成功后更新会话的 auth_time 和 amr。
+// 第三方、验证码的重新验证都经过这里。
 func (s *Service) Reauthenticate(ctx context.Context, sid string, ext ExternalIdentity) error {
 	return s.uow.Run(ctx, func(ctx context.Context) error {
 		sess, err := s.validSession(ctx, sid)
@@ -192,6 +193,9 @@ func (s *Service) Reauthenticate(ctx context.Context, sid string, ext ExternalId
 		if idn.UserID != sess.UserID {
 			return fmt.Errorf("reauthenticate: %w", ErrReauthWrongAccount)
 		}
-		return s.sessions.UpdateAuthTime(ctx, sid, time.Now(), ext.Provider)
+		if err := s.checkReauthStrength(ctx, sess.UserID, ext); err != nil {
+			return fmt.Errorf("reauthenticate: %w", err)
+		}
+		return s.sessions.UpdateAuthTime(ctx, sid, time.Now(), ext.method())
 	})
 }

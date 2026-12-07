@@ -75,6 +75,9 @@ func RunIdentityRepositoryContract(t *testing.T, newRepo func(t *testing.T) doma
 	t.Run("TouchLogin 更新 last_login_at 和 profile；Delete 后查不到", func(t *testing.T) {
 		repo := newRepo(t)
 		v := ValidIdentity()
+		// 从一个很早的时间开始：TouchLogin 写的是数据库的 now()，不和宿主机时间比较（容器时钟可能慢一两秒）。
+		old := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+		v.LastLoginAt = &old
 		if err := repo.Create(ctx, v); err != nil {
 			t.Fatal(err)
 		}
@@ -88,7 +91,7 @@ func RunIdentityRepositoryContract(t *testing.T, newRepo func(t *testing.T) doma
 		if got.Profile["name"] != "新昵称" {
 			t.Errorf("profile = %v", got.Profile)
 		}
-		if got.LastLoginAt == nil || !got.LastLoginAt.After(v.LastLoginAt.Add(-time.Second)) {
+		if got.LastLoginAt == nil || !got.LastLoginAt.After(old) {
 			t.Errorf("last_login_at = %v", got.LastLoginAt)
 		}
 		if err := repo.Delete(ctx, v.ID); err != nil {

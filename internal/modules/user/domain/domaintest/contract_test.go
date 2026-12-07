@@ -26,3 +26,15 @@ func TestFakeSessionRepository_Contract(t *testing.T) {
 func TestFakeOAuthStateRepository_Contract(t *testing.T) {
 	domaintest.RunOAuthStateRepositoryContract(t, func(*testing.T) domain.OAuthStateRepository { return domaintest.NewOAuthStateRepository() })
 }
+
+func TestFakeVerificationCodeRepository_Contract(t *testing.T) {
+	domaintest.RunVerificationCodeRepositoryContract(t, func(*testing.T) domain.VerificationCodeRepository {
+		return domaintest.NewVerificationCodeRepository()
+	})
+}
+
+func TestFakeVerificationCounterRepository_Contract(t *testing.T) {
+	domaintest.RunVerificationCounterRepositoryContract(t, func(*testing.T) domain.VerificationCounterRepository {
+		return domaintest.NewVerificationCounterRepository()
+	})
+}

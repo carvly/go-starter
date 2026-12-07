@@ -188,7 +188,7 @@ http_server_request_duration_seconds{server, method, route, status}
 http_client_request_duration_seconds{peer, operation, status, error_type}
 ```
 
-- `peer` 是外部服务名（`httpclient.Config.Service`，如 `wechat`、`wechatpay`、`alipay`、`appstore`），不叫 `server`、`service`：这两个
+- `peer` 是外部服务名（`httpclient.Config.Service`，如 `wechat`、`wechatpay`、`alipay`、`appstore`、`aliyun_sms`），不叫 `server`、`service`：这两个
   名字已经表示我方的端口和进程；`operation` 与 span 名里的操作名相同（如 `query`、`alipay.trade.close`、
   `GET /sns/jscode2session`），同一个服务的不同接口能分开告警；`status` 是 HTTP 状态码，没有应答时为空；`error_type` 与 span
   的 `error.type` 同值（状态码、`timeout`、`canceled`、`transport`、`response_too_large`、`handle` 等），成功时为空。

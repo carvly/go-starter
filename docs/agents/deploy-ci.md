@@ -101,7 +101,7 @@
   `WECHAT_*` 环境变量（见 `internal/modules/user/docs/user.md` 和 `configs/.env.example`）。其中
   `USER_PUBLIC_BASE_URL` 是必需项，缺了 api 和 worker 都起不来；`WECHAT_*` 四个入口按产品
   需要组合，每个入口的 `_APP_ID` / `_SECRET` 成对配置才启用，只配一半启动失败；其余 `USER_*`
-  时长有默认值，`USER_COOKIE_DELIVERY_ORIGINS`、`USER_AUTH_MODE` 与断言密钥（网关鉴权，见下文"网关鉴权"）、`USER_SESSION_SLOT_LIMIT`（按设备类别互踢，默认不启用，见 user.md 的"会话策略"）可选。`HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、`HTTP_REQUEST_TIMEOUT`、
+  时长有默认值，`USER_COOKIE_DELIVERY_ORIGINS`、`USER_AUTH_MODE` 与断言密钥（网关鉴权，见下文"网关鉴权"）、`USER_SESSION_SLOT_LIMIT`（按设备类别互踢，默认不启用，见 user.md 的"会话策略"）可选；`USER_OTP_HMAC_KEY`、`USER_SMS_DAILY_BUDGET` 和一个短信服务商（`ALIYUN_SMS_*`）启用手机号验证码（默认不启用）：三者要么都配、要么都不配，阿里云凭证只配一部分也启动失败；启用后组合根没有用 `SetCaptchaVerifier` 登记人机验证时 api 启动失败（见 user.md 的"手机号验证码"）。`HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、`HTTP_REQUEST_TIMEOUT`、
   `HTTP_BODY_LIMIT_BYTES` 必须为正数，否则启动失败；默认值只在 `internal/config` 一处。计费的 `BILLING_*` 都有默认值
   （见 `internal/modules/billing/docs/billing.md`），`BILLING_TIMEZONE` 不是合法时区、`BILLING_DEFAULT_CHANNELS` 写了没有实现的渠道时启动失败。支付渠道的凭证按外部系统
   命名（如 `WECHATPAY_*`，见 `configs/.env.example`）：全部不配时渠道不启用，只配了一部分或格式不对时启动失败。

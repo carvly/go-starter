@@ -89,8 +89,8 @@ river 只在选出的 leader 上调度，不会重复入队。例子：
 
 - `internal/modules/staff/module.go` 的 `PeriodicJobs()`：每天清理超过保留期的操作日志，
   worker 在 `internal/modules/staff/jobs/`；
-- `internal/modules/user/module.go` 的 `PeriodicJobs()`：每小时清理过期的 `oauth_states`
-  和 `user_sessions`，worker 在 `internal/modules/user/jobs/cleanup.go`。
+- `internal/modules/user/module.go` 的 `PeriodicJobs()`：每小时清理过期的 `oauth_states`、
+  `verification_codes`、`verification_counters` 和 `user_sessions`，worker 在 `internal/modules/user/jobs/cleanup.go`。
 
 两者都设了 `RunOnStart`。
 

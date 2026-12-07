@@ -29,6 +29,9 @@ type Repository interface {
 	UpdateProfile(ctx context.Context, id string, displayName, avatarURL *string) (*User, error)
 	// MarkDeleted 是注销：状态改为 deleted 并清空昵称、头像（密码第二期再加 password_hash）。
 	MarkDeleted(ctx context.Context, id string) error
+	// LockActive 在当前事务里锁住 active 账号的行（SELECT ... FOR UPDATE）；账号不存在或不是 active 返回 ErrNotFound。
+	// 绑定、解绑用它和停用、注销串行：锁顺序都是 users → identities / sessions。只能在事务里调用。
+	LockActive(ctx context.Context, id string) (*User, error)
 }
 
 // IdentityRepository 管 user_identities 表。
@@ -104,6 +107,43 @@ type OAuthStateRepository interface {
 	PurgeExpired(ctx context.Context, now time.Time) (int64, error)
 }
 
+// VerificationCodeRepository 管 verification_codes 表。同一个 CodeChallenge 只有最新一行有效。
+type VerificationCodeRepository interface {
+	// Lock 在当前事务里串行化同一个 challenge 的发码，锁持续到事务结束。只能在事务里调用。
+	Lock(ctx context.Context, c CodeChallenge) error
+	// ResendAfter 返回 challenge 最新一行距离发出满 interval 还差多久；没有码或已经满了返回 0。
+	ResendAfter(ctx context.Context, c CodeChallenge, interval time.Duration) (time.Duration, error)
+	// Replace 让 challenge 下未消费的旧码立即过期，再写入新码（ttl 后过期），回填 CreatedAt、ExpiresAt。调用方必须在
+	// 同一个事务里先 Lock，否则并发发码可能留下两条有效码。
+	Replace(ctx context.Context, v *VerificationCode, ttl time.Duration) error
+	// ConsumeLatest 对 challenge 的最新一行原子地提交一次：它未消费、未过期且 attempts < maxAttempts 时 attempts 加一，
+	// codeHMAC 一致时同时标记已消费并返回 true；其它情况返回 false。最新一行失效时不回退到更旧的码。
+	ConsumeLatest(ctx context.Context, c CodeChallenge, codeHMAC string, maxAttempts int) (bool, error)
+	// PurgeExpired 物理删除已过期的行，返回删除数量。
+	PurgeExpired(ctx context.Context, now time.Time) (int64, error)
+}
+
+// VerificationCounterRepository 管 verification_counters 表：会产生短信费的发码配额，多实例共享、严格计数。
+type VerificationCounterRepository interface {
+	// Allow 给 key 在 [windowStart, windowStart+window) 这个窗口的计数加一；加之前已达 limit 时不加、返回 false。
+	// 和发码在同一个事务里调用，事务回滚时计数一起回滚。
+	Allow(ctx context.Context, key string, windowStart time.Time, window time.Duration, limit int64) (bool, error)
+	// PurgeExpired 物理删除窗口已结束的行，返回删除数量。
+	PurgeExpired(ctx context.Context, now time.Time) (int64, error)
+}
+
+// CodeSender 把验证码发给用户（短信等），由 user 模块按配置装配（目前是阿里云短信，见 internal/platform/sms/）。
+// 在数据库事务之外调用；返回错误时码可能已经发出，调用方不重试也不回滚配额。实现不能记录 msg.Code。
+type CodeSender interface {
+	SendCode(ctx context.Context, msg CodeMessage) error
+}
+
+// CaptchaVerifier 校验人机验证凭证，和 CodeSender 一起登记。valid=false、err=nil 是凭证没通过；err 非 nil 是供应商
+// 不可用。两种情况都不发码。
+type CaptchaVerifier interface {
+	Verify(ctx context.Context, token, ip string) (valid bool, err error)
+}
+
 // Publisher 发布账号级事件；实现用 queue.Inserter，必须和账号写操作在同一事务里调用。
 type Publisher interface {
 	PublishUserDeleted(ctx context.Context, evt events.UserDeleted) error
@@ -122,6 +162,8 @@ type Deps struct {
 	OpenIDs    WeChatOpenIDRepository
 	Sessions   SessionRepository
 	States     OAuthStateRepository
+	Codes      VerificationCodeRepository
+	Counters   VerificationCounterRepository
 	Publisher  Publisher
 	Issuer     AccessTokenIssuer
 	UoW        uow.UnitOfWork
