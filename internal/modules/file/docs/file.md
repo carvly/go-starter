@@ -136,7 +136,7 @@ CDN 回源改到新 Bucket），再改配置重启；暂存区和 pending 的申
 |---|---|---|
 | 阿里云 OSS | 支持（`ALIYUN_OSS_*`） | `x-oss-forbid-overwrite` 在从未开启版本控制的 Bucket 上生效 |
 | AWS S3 | 支持（`S3_*`） | CopyObject 自 2025 年 10 月起支持目标 `If-None-Match: *`（已存在返回 412） |
-| MinIO 社区版 | 不支持 | 最后一个版本 `RELEASE.2025-09-07` 实测在 CopyObject 上忽略 `If-None-Match`，直接覆盖目标；启动检查会拒绝 |
+| MinIO 社区版 | 不支持 | 官方最后一个版本 `RELEASE.2025-09-07` 和社区分支 `pgsty/minio` `RELEASE.2026-08-04` 实测都在 CopyObject 上忽略 `If-None-Match`，直接覆盖目标；启动检查会拒绝 |
 | Cloudflare R2 | 不支持 | 不支持 POST 表单上传，没有 GetBucketVersioning |
 | 腾讯云 COS | 未核对通过 | 官方文档没有 SigV4 的 POST 表单；目标禁止覆盖只有原生头 `x-cos-forbid-overwrite`。要用需按下面的 `s3live` 实测 |
 
@@ -182,7 +182,7 @@ AWS S3：
 - `aliyunoss`：V4 签名由 `signer_test.go` 里摘自官方 Go SDK v2 的用例固定；`aliyunosstest` 是假服务器，独立重算签名、
   校验 policy，实现源 ETag 条件、禁止覆盖和可设置的版本控制状态，file 的单元测试用它跑整条链路；
 - `s3`：SigV4 由 `signer_test.go` 里摘自 AWS 文档的用例固定；集成测试（`make test-integration`）在 MinIO 容器
-  （`s3test`）上验证直传与 policy 拒绝、带条件的读、源 ETag 条件、删除、版本控制，以及 file 经 `S3_*` 的整条链路和
+  （`s3test`，社区分支 `pgsty/minio`：官方镜像已不能公开拉取）上验证直传与 policy 拒绝、带条件的读、源 ETag 条件、删除、版本控制，以及 file 经 `S3_*` 的整条链路和
   启动检查拒绝 MinIO。412 后区分"已存在"和 200 里带错误用桩测；
 - 真实服务测试不进 CI，发版前、服务商协议变更时、核对一家新的服务商时手动跑：
   `go test -tags osslive ./internal/platform/objectstore/aliyunoss/...`（`ALIYUN_OSS_TEST_*`）、

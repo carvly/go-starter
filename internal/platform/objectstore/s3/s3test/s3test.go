@@ -15,9 +15,9 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// Image 固定为 MinIO 社区版最后一个发布的镜像：社区版此后不再发布二进制和镜像。拉不到 quay.io 时从镜像站拉取后
-// docker tag 成这个名字（见 docs/agents/known-friction.md）。
-const Image = "quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z"
+// Image 是 MinIO 社区分支（github.com/pgsty/minio）的固定版本：官方社区版已停止发布镜像，Docker Hub 和 quay.io 上的
+// 官方镜像都不能公开拉取。只用于测试。
+const Image = "pgsty/minio:RELEASE.2026-08-04T00-00-00Z"
 
 const (
 	AccessKeyID     = "s3test-access-key"
