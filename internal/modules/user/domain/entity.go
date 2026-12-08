@@ -22,9 +22,12 @@ func (v UserStatus) Valid() bool {
 
 // User 是用户：前台用户。账号由登录创建，后台只能查看、停用和启用。
 type User struct {
-	ID           string
-	DisplayName  string     // 昵称
-	AvatarUrl    string     // 头像
+	ID          string
+	DisplayName string // 昵称
+	AvatarUrl   string // 头像
+	// AvatarFileID 是用户上传的头像（file 模块的 file_id），空串表示没有；有值时读出的头像地址由它解析，解析不到时退回
+	// AvatarUrl。
+	AvatarFileID string
 	Status       UserStatus // 状态
 	LastLoginAt  time.Time
 	SignupClient string

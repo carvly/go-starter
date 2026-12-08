@@ -448,6 +448,54 @@ tags:
 
       同一个 Key、同样的参数（包括解析后的支付场景）重复下单返回已建的订单，不会重复预下单。
 
+  - name: file
+    summary: 文件：上传
+    description: |
+      客户端把文件直传到对象存储，服务端不经手文件字节：申请上传拿到表单，直传后确认，确认通过后文件才发布、才能被业务接口
+      使用。上传和业务使用是分开的：上传完成拿到 `file_id`，再调用业务接口（如 [修改昵称和头像](#/user/updateme) 的
+      `avatar_file_id`）写进业务数据。
+
+      ## 上传一个文件
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          participant OSS as 对象存储
+          C->>API: POST /files/uploads
+          API-->>C: 201 file_id + upload.url + upload.fields
+          C->>OSS: multipart POST 到 upload.url（fields 原样放入，file 最后）
+          OSS-->>C: 204
+          C->>API: POST /files/{id}/complete
+          API-->>C: 200 文件（status=ready，公开文件带 url）
+          C->>API: 业务接口带 file_id（如 PATCH /me avatar_file_id）
+      ```
+
+      **调用步骤**
+
+      1. 调用 [申请上传](#/file/createfileupload)，`purpose` 是业务约定的用途（头像是 `user_avatar`），`content_type`、
+         `size` 是文件的实际类型和字节数（小程序用 `getFileInfo` 取大小）；
+      2. 把 `upload.fields` 逐个放进 multipart 表单，文件放在**最后一个**字段 `file`，POST 到 `upload.url`，成功是 204。
+         小程序用 `wx.uploadFile({url, filePath, name: "file", formData: fields})`；网页用 `FormData`，先 `append` 全部
+         fields，最后 `append("file", blob)`；App 用原生 multipart。这一步不带会话、不带 cookie；
+      3. 调用 [确认上传](#/file/completefileupload)，返回 `status=ready` 后再把 `id` 交给业务接口。
+
+      **错误处理**
+
+      - 凭证 10 分钟过期（`expires_at`），过期了重新申请，不要用同一份 fields 重试；
+      - 确认返回 409 `file_not_uploaded`：直传还没成功，先完成直传；`file_content_changed`：检查时文件被替换，重新确认；
+        `file_upload_expired`、`file_complete_attempts_exceeded`：重新申请上传；
+      - 确认返回 400 `file_content_rejected`：文件的实际类型或大小与申请时声明的不符，这次上传作废，重新申请；
+      - 503 `file_storage_unavailable`：服务没有配置对象存储，隐藏上传入口。
+
+      **端上要配的**
+
+      - 小程序：把 `upload.url` 的域名加进 uploadFile 合法域名，把公开文件 `url` 的域名加进 downloadFile 合法域名；
+      - 网页：对象存储要允许网页来源的跨域 POST（部署时配置）。
+
 security:
   - bearerAuth: []
 
@@ -803,6 +851,10 @@ paths:
                 $ref: "#/components/schemas/User"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
     delete:
       operationId: deleteMe
       tags: [user]
@@ -1503,6 +1555,71 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /files/uploads:
+    post:
+      operationId: createFileUpload
+      tags: [file]
+      summary: 申请上传
+      description: |
+        按用途校验类型和大小、计入每日配额，返回直传对象存储的表单。表单只能写这一个文件、大小锁死为 `size`，
+        10 分钟内有效。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateFileUploadRequest"
+      responses:
+        "201":
+          description: 已申请
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileUpload"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /files/{id}/complete:
+    post:
+      operationId: completeFileUpload
+      tags: [file]
+      summary: 确认上传
+      description: |
+        检查直传的文件（类型、大小与申请时一致）并发布。幂等：已发布的文件再次确认返回同样的结果。发布后的内容不可变，
+        之后无论怎样使用上传表单都改变不了它。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 已发布的文件
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/File"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1713,6 +1830,17 @@ components:
           maxLength: 1024
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=1024,url"
+        avatar_file_id:
+          examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
+          type: string
+          format: uuid
+          x-go-type: string
+          description: |
+            用自己上传并已确认的文件做头像（用途 `user_avatar`，见 [上传一个文件](#/file)）。与 `avatar_url` 不能同时传；
+            传 `avatar_url`（包括空串）会改用外链头像。文件不可用时返回 400 `avatar_file_invalid`，服务没有启用上传时
+            返回 400 `avatar_upload_unavailable`。
+          x-oapi-codegen-extra-tags:
+            validate: "omitempty,uuid"
 
     ExchangeRequest:
       type: object
@@ -2725,3 +2853,102 @@ components:
           examples: ["MTc2MjQxMjQwMDAwMDAwMDAwMHwwMTkzNmYzZS04YTJiLTdjNGQtOWU1Zi0wYTFiMmMzZDRlNWY"]
           type: string
           description: 为空表示没有下一页。
+
+    CreateFileUploadRequest:
+      type: object
+      required: [purpose, content_type, size]
+      properties:
+        purpose:
+          examples: ["user_avatar"]
+          type: string
+          description: 业务约定的用途，决定允许的类型、大小上限和是否公开。
+          minLength: 1
+          maxLength: 64
+          x-oapi-codegen-extra-tags:
+            validate: "required,min=1,max=64"
+        content_type:
+          examples: ["image/png"]
+          type: string
+          description: 文件的 MIME 类型，确认时实际类型必须与它一致。
+          minLength: 1
+          maxLength: 128
+          x-oapi-codegen-extra-tags:
+            validate: "required,min=1,max=128"
+        size:
+          examples: [204800]
+          type: integer
+          format: int64
+          description: 文件的字节数，直传的大小锁死为它。
+          minimum: 1
+          x-oapi-codegen-extra-tags:
+            validate: "required,gte=1"
+        filename:
+          examples: ["avatar.png"]
+          type: string
+          description: 原始文件名，只用于私有文件下载时还原文件名。
+          maxLength: 255
+          x-oapi-codegen-extra-tags:
+            validate: "omitempty,max=255"
+
+    FileUpload:
+      type: object
+      required: [file_id, upload, expires_at]
+      properties:
+        file_id:
+          examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
+          type: string
+          format: uuid
+          x-go-type: string
+        upload:
+          $ref: "#/components/schemas/FileUploadForm"
+        expires_at:
+          examples: ["2026-12-08T08:10:00Z"]
+          type: string
+          format: date-time
+          description: 表单的过期时间。
+
+    FileUploadForm:
+      type: object
+      required: [url, fields]
+      properties:
+        url:
+          examples: ["https://example-private.oss-cn-hangzhou.aliyuncs.com"]
+          type: string
+          description: 直传的地址（multipart POST）。
+        fields:
+          type: object
+          description: 原样放进 multipart 表单的字段，文件放在它们之后的字段 file。
+          additionalProperties:
+            type: string
+          examples:
+            - key: "staging/01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"
+              policy: "eyJleHBpcmF0aW9uIjoi..."
+              x-oss-signature-version: "OSS4-HMAC-SHA256"
+
+    File:
+      type: object
+      required: [id, purpose, status, mime, size]
+      properties:
+        id:
+          examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
+          type: string
+          format: uuid
+          x-go-type: string
+        purpose:
+          examples: ["user_avatar"]
+          type: string
+        status:
+          examples: ["ready"]
+          type: string
+          description: 确认成功后是 ready。
+        mime:
+          examples: ["image/png"]
+          type: string
+        size:
+          examples: [204800]
+          type: integer
+          format: int64
+        url:
+          examples: ["https://files.example.com/user_avatar/2026/12/01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f.png"]
+          type: string
+          description: 公开文件的地址；私有文件没有这个字段。

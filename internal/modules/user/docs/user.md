@@ -247,11 +247,28 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
   带，所以换完 token、userinfo 返回、回调参数三处都检查；`state` 只能是 `[a-zA-Z0-9]`、不超过 128 字节，所以用 hex；授权链接的参数按官方顺序拼
   （现在 `url.Values.Encode` 按字母排序恰好一致，加参数时要核对）。
 - **小程序**：`code2session` 返回 40226 是高风险用户被拦截，按登录失败处理；`session_key` 不下发也不
-  保存；`wx.getUserProfile` 已回收，昵称头像由用户用"头像昵称填写能力"提交 `PATCH /v1/me`。
+  保存；`wx.getUserProfile` 已回收，昵称头像由用户用"头像昵称填写能力"提交 `PATCH /v1/me`（头像拿到的是本地临时
+  路径，要先上传，见下文"头像"）。
 - **移动应用**：未上架的应用每天只能登录 100 次（10060），各平台要分别设为已上架。服务端同一个入口
   支持 Android、iOS、鸿蒙；iOS 上架前按当时的 App Store 审核指南 4.8 核对登录方式的要求。
 - **协议不标准**：出错时 HTTP 200 + `errcode`，所以手写实现，不用聚合多家登录的库。
 - 部署相关的约束（IP 白名单、回调域名）见 `docs/agents/deploy-ci.md` 的"前台登录的部署约束"。
+
+## 头像
+
+头像有两种来源：外链（`users.avatar_url`，建号时取第三方的头像，或客户端 `PATCH /v1/me` 传 `avatar_url`）和用户上传的
+文件（`users.avatar_file_id`，文件模块的 `file_id`，用途 `user_avatar`，见 [file.md](../../file/docs/file.md)）。
+
+- 写入：`PATCH /v1/me` 的 `avatar_url` 和 `avatar_file_id` 不能同时传。传 `avatar_file_id` 时先经组合根登记的文件能力
+  （`domain.AvatarFiles`）校验是本人上传、用途是头像、已发布，不满足返回 `avatar_file_invalid`；传 `avatar_url`（包括
+  空串）同时清掉上传的头像。写库带 `status = 'active'` 条件（`UpdateProfile`），与注销串行，注销提交之后不会把
+  资料写回已匿名化的行；
+- 读取：有 `avatar_file_id` 时，对外的 `avatar_url`（前台、后台、`GetPublicProfiles`）批量解析成公开地址；解析不到（文件已
+  删除、没有登记文件能力）时退回外链。不把拼好的地址存进 `users`：换公开域名时存量地址就全错了；
+- 小程序的"头像昵称填写能力"给的是本地临时路径（`http://tmp/...`），不能当外链保存，要按上传流程传上来再写
+  `avatar_file_id`；组件侧的内容安全检测只在客户端，不是服务端保证；
+- 注销时清空 `avatar_file_id`，文件模块经注销清理器删除文件；
+- 没有登记文件能力（删除了文件模块）时，带 `avatar_file_id` 返回 `avatar_upload_unavailable`。
 
 ## 会话策略（按设备类别互踢）
 

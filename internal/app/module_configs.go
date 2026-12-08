@@ -5,6 +5,7 @@ import (
 
 	"app.local/internal/config"
 	"app.local/internal/modules/billing"
+	"app.local/internal/modules/file"
 	"app.local/internal/modules/staff"
 	"app.local/internal/modules/user"
 )
@@ -15,6 +16,7 @@ type moduleConfigs struct {
 	User    user.Config
 	Staff   staff.Config
 	Billing billing.Config
+	File    file.Config
 }
 
 // loadModuleConfigs 一次报出所有模块的配置错误，再检查配置文件里有没有不认识的段。
@@ -24,6 +26,7 @@ func loadModuleConfigs(src *config.Source) (moduleConfigs, error) {
 		loadInto(&c.User, user.LoadConfig, src),
 		loadInto(&c.Staff, staff.LoadConfig, src),
 		loadInto(&c.Billing, billing.LoadConfig, src),
+		loadInto(&c.File, file.LoadConfig, src),
 	); err != nil {
 		return moduleConfigs{}, err
 	}
@@ -49,6 +52,7 @@ func (c moduleConfigs) Redacted(infra *config.Config) map[string]any {
 		c.User.Redacted(),
 		c.Staff.Redacted(),
 		c.Billing.Redacted(),
+		c.File.Redacted(),
 	} {
 		config.MergeRedacted(out, m)
 	}

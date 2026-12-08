@@ -5,6 +5,7 @@ import (
 
 	"app.local/internal/config"
 	"app.local/internal/modules/billing"
+	"app.local/internal/modules/file"
 	"app.local/internal/modules/staff"
 	"app.local/internal/modules/user"
 	"app.local/internal/platform/migrate"
@@ -15,6 +16,7 @@ func migrationSources() []migrate.Source {
 	return []migrate.Source{
 		queue.Migrations,
 		billing.Migrations,
+		file.Migrations,
 		staff.Migrations,
 		user.Migrations,
 	}

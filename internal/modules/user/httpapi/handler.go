@@ -5,6 +5,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -261,7 +262,15 @@ func (h *Handler) UpdateMe(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
-	user, err := h.service.UpdateMe(c.Request().Context(), s.UserID, body.DisplayName, body.AvatarUrl)
+	if body.AvatarUrl != nil && body.AvatarFileId != nil {
+		return errAvatarBothSet
+	}
+	var fileID *string
+	if body.AvatarFileId != nil {
+		v := strings.ToLower(*body.AvatarFileId)
+		fileID = &v
+	}
+	user, err := h.service.UpdateMe(c.Request().Context(), s.UserID, body.DisplayName, body.AvatarUrl, fileID)
 	if err != nil {
 		return err
 	}

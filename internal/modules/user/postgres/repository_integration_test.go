@@ -3,6 +3,7 @@
 package postgres_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -142,5 +143,44 @@ func TestService_DisableRevokesSessions(t *testing.T) {
 	}
 	if seen != 5 {
 		t.Errorf("读到 %d 个会话，want 5", seen)
+	}
+}
+
+// 注销前已通过鉴权的 PATCH /v1/me 等注销的行锁：注销先提交后，更新按新版本重新判断 status，不能把昵称、头像写回
+// 已匿名化的行。
+func TestRepository_UpdateProfileAfterConcurrentDeleteKeepsRowAnonymized(t *testing.T) {
+	handle := pgtest.Handle(t, user.Migrations)
+	repo := postgres.NewRepository(handle)
+	v := domaintest.ValidUser()
+	v.Status = domain.UserStatusActive
+	if err := repo.Create(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+
+	name, avatar := "注销后写回的昵称", "https://example.com/after-delete.png"
+	updated := make(chan error, 1)
+	err := handle.Run(t.Context(), func(ctx context.Context) error {
+		if err := repo.MarkDeleted(ctx, v.ID); err != nil {
+			return err
+		}
+		go func() {
+			_, err := repo.UpdateProfile(context.Background(), v.ID, domain.ProfileUpdate{DisplayName: &name, AvatarURL: &avatar})
+			updated <- err
+		}()
+		waitForLockWait(t, handle)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-updated; !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("注销提交后更新 error = %v, want ErrNotFound", err)
+	}
+	got, err := repo.GetByID(t.Context(), v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DisplayName != "" || got.AvatarUrl != "" || got.AvatarFileID != "" {
+		t.Errorf("注销后的行被写回资料：%q %q %q", got.DisplayName, got.AvatarUrl, got.AvatarFileID)
 	}
 }

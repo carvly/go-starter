@@ -10,6 +10,23 @@ import (
 	"app.local/internal/modules/user/events"
 )
 
+// ProfileUpdate 是 PATCH /v1/me 要改的资料，nil 表示不改。AvatarURL 和 AvatarFileID 最多一个非 nil：改外链头像时清掉上传
+// 的头像。
+type ProfileUpdate struct {
+	DisplayName  *string
+	AvatarURL    *string
+	AvatarFileID *string
+}
+
+// AvatarFiles 是上传头像用到的文件能力，由组合根用 file 模块实现、经 Module.SetFiles 登记；没有登记时上传头像不可用，
+// 已有的上传头像解析不到、退回外链。只读，不在事务里调用。
+type AvatarFiles interface {
+	// UsableAvatar 校验文件由该用户上传、用途是头像且已发布，不满足返回 ErrAvatarFileInvalid。
+	UsableAvatar(ctx context.Context, userID, fileID string) error
+	// AvatarURLs 批量解析头像地址，解析不到（不存在、未发布、已删除）的不在结果里。
+	AvatarURLs(ctx context.Context, fileIDs []string) (map[string]string, error)
+}
+
 // Repository 由本模块的 postgres 子包实现，管 users 表。
 type Repository interface {
 	Create(ctx context.Context, v *User) error
@@ -25,8 +42,9 @@ type Repository interface {
 	// Disable 是动作"停用"：状态从 active 改为 disabled；不存在返回 ErrNotFound，状态不是 active 返回
 	// ErrInvalidState。吊销会话由 Service 在同一个事务里随后执行（见 Service.Disable）。
 	Disable(ctx context.Context, id string) (*User, error)
-	// UpdateProfile 是 PATCH /v1/me：nil 表示不改该字段。
-	UpdateProfile(ctx context.Context, id string, displayName, avatarURL *string) (*User, error)
+	// UpdateProfile 是 PATCH /v1/me：nil 表示不改该字段；改 AvatarURL 时清掉 AvatarFileID。只改 active 账号，否则返回
+	// ErrNotFound。
+	UpdateProfile(ctx context.Context, id string, u ProfileUpdate) (*User, error)
 	// MarkDeleted 是注销：状态改为 deleted 并清空昵称、头像（密码第二期再加 password_hash）。
 	MarkDeleted(ctx context.Context, id string) error
 	// LockActive 在当前事务里锁住 active 账号的行（SELECT ... FOR UPDATE）；账号不存在或不是 active 返回 ErrNotFound。

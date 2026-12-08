@@ -118,6 +118,36 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) domain.Repos
 		}
 	})
 
+	t.Run("UpdateProfile 只改 active 账号，停用或注销的行保持原样", func(t *testing.T) {
+		repo := newRepo(t)
+		name, avatar := "新昵称", "https://example.com/new.png"
+		v := ValidUser()
+		v.Status = domain.UserStatusActive
+		create(t, repo, v)
+		got, err := repo.UpdateProfile(ctx, v.ID, domain.ProfileUpdate{DisplayName: &name, AvatarURL: &avatar})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.DisplayName != name || got.AvatarUrl != avatar {
+			t.Errorf("active 账号更新后 = %q %q", got.DisplayName, got.AvatarUrl)
+		}
+		for _, s := range []domain.UserStatus{domain.UserStatusDisabled, domain.UserStatusDeleted} {
+			w := ValidUser()
+			w.Status = s
+			create(t, repo, w)
+			if _, err := repo.UpdateProfile(ctx, w.ID, domain.ProfileUpdate{DisplayName: &name, AvatarURL: &avatar}); !errors.Is(err, domain.ErrNotFound) {
+				t.Fatalf("状态是 %v 时 error = %v, want ErrNotFound", s, err)
+			}
+			after, err := repo.GetByID(ctx, w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.DisplayName != w.DisplayName || after.AvatarUrl != w.AvatarUrl {
+				t.Errorf("状态是 %v 时资料被改成 %q %q", s, after.DisplayName, after.AvatarUrl)
+			}
+		}
+	})
+
 	t.Run("动作停用", func(t *testing.T) { runDisableContract(t, newRepo) })
 
 	t.Run("动作启用", func(t *testing.T) {

@@ -663,6 +663,14 @@ type TokenResponseRefreshDelivery string
 
 // UpdateMeRequest defines model for UpdateMeRequest.
 type UpdateMeRequest struct {
+	// AvatarFileId 用自己上传并已确认的文件做头像（用途 `user_avatar`，见 [上传一个文件](#/file)）。与 `avatar_url` 不能同时传；
+	// 传 `avatar_url`（包括空串）会改用外链头像。文件不可用时返回 400 `avatar_file_invalid`，服务没有启用上传时
+	// 返回 400 `avatar_upload_unavailable`。
+	//
+	//
+	// Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
+	AvatarFileId *string `json:"avatar_file_id,omitempty" validate:"omitempty,uuid"`
+
 	// AvatarUrl Examples: https://example.com/avatar.png
 	AvatarUrl *string `json:"avatar_url,omitempty" validate:"omitempty,max=1024,url"`
 

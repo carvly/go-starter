@@ -24,7 +24,12 @@ type Service struct {
 	guards []DeletionGuard
 	// otp 为 nil 时验证码不可用（没有登记 EnableOTP）；启动时登记完，之后只读。
 	otp *OTP
+	// files 为 nil 时上传头像不可用（没有登记 SetAvatarFiles）；启动时登记完，之后只读。
+	files AvatarFiles
 }
+
+// SetAvatarFiles 登记上传头像用到的文件能力，只在启动时调用。
+func (s *Service) SetAvatarFiles(f AvatarFiles) { s.files = f }
 
 func NewService(d Deps) *Service {
 	return &Service{

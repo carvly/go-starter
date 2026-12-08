@@ -61,12 +61,18 @@ func (s *Service) List(ctx context.Context, f UserFilter, sort page.Sort, p page
 	if err != nil {
 		return page.Result[*User]{}, fmt.Errorf("list users: %w", err)
 	}
+	if err := s.resolveAvatars(ctx, r.Items...); err != nil {
+		return page.Result[*User]{}, fmt.Errorf("list users: %w", err)
+	}
 	return r, nil
 }
 
 func (s *Service) Get(ctx context.Context, id string) (*User, error) {
 	v, err := s.users.GetByID(ctx, id)
 	if err != nil {
+		return nil, fmt.Errorf("get user: %w", err)
+	}
+	if err := s.resolveAvatars(ctx, v); err != nil {
 		return nil, fmt.Errorf("get user: %w", err)
 	}
 	return v, nil
@@ -88,6 +94,9 @@ func (s *Service) Disable(ctx context.Context, id string) (*User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("disable user: %w", err)
 	}
+	if err := s.resolveAvatars(ctx, v); err != nil {
+		return nil, fmt.Errorf("disable user: %w", err)
+	}
 	return v, nil
 }
 
@@ -96,27 +105,71 @@ func (s *Service) Enable(ctx context.Context, id string) (*User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("enable user: %w", err)
 	}
+	if err := s.resolveAvatars(ctx, v); err != nil {
+		return nil, fmt.Errorf("enable user: %w", err)
+	}
 	return v, nil
 }
 
-func (s *Service) UpdateMe(ctx context.Context, id string, displayName, avatarURL *string) (*User, error) {
-	if displayName == nil && avatarURL == nil {
+// UpdateMe 是 PATCH /v1/me。上传的头像在写库之前经文件能力校验（归属、用途、已发布）；写库带 status = 'active'
+// 条件，与注销串行，注销之后不会把头像写回。avatarURL 和 avatarFileID 最多一个非 nil（由接入层保证）。
+func (s *Service) UpdateMe(ctx context.Context, id string, displayName, avatarURL, avatarFileID *string) (*User, error) {
+	if displayName == nil && avatarURL == nil && avatarFileID == nil {
 		return nil, fmt.Errorf("update me: %w", ErrNothingToUpdate)
 	}
-	var name, avatar *string
+	var u ProfileUpdate
 	if displayName != nil {
 		v := normalizeDisplayName(*displayName)
-		name = &v
+		u.DisplayName = &v
 	}
 	if avatarURL != nil {
 		v := normalizeAvatarURL(*avatarURL)
-		avatar = &v
+		u.AvatarURL = &v
 	}
-	v, err := s.users.UpdateProfile(ctx, id, name, avatar)
+	if avatarFileID != nil {
+		if s.files == nil {
+			return nil, fmt.Errorf("update me: %w", ErrAvatarUploadUnavailable)
+		}
+		if err := s.files.UsableAvatar(ctx, id, *avatarFileID); err != nil {
+			return nil, fmt.Errorf("update me: %w", err)
+		}
+		u.AvatarFileID = avatarFileID
+	}
+	v, err := s.users.UpdateProfile(ctx, id, u)
 	if err != nil {
 		return nil, fmt.Errorf("update me: %w", err)
 	}
+	if err := s.resolveAvatars(ctx, v); err != nil {
+		return nil, fmt.Errorf("update me: %w", err)
+	}
 	return v, nil
+}
+
+// resolveAvatars 把有上传头像的用户的 AvatarUrl 换成上传头像的地址；解析不到（文件已删除、没有登记文件能力）时保留外链。
+// 不把拼好的地址存进 users：换公开域名时存量地址就全错了。
+func (s *Service) resolveAvatars(ctx context.Context, users ...*User) error {
+	if s.files == nil {
+		return nil
+	}
+	var ids []string
+	for _, v := range users {
+		if v != nil && v.AvatarFileID != "" {
+			ids = append(ids, v.AvatarFileID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	urls, err := s.files.AvatarURLs(ctx, ids)
+	if err != nil {
+		return fmt.Errorf("resolve avatars: %w", err)
+	}
+	for _, v := range users {
+		if u, ok := urls[v.AvatarFileID]; ok && v.AvatarFileID != "" {
+			v.AvatarUrl = u
+		}
+	}
+	return nil
 }
 
 // DeleteMe 是账号注销（†，auth_time 已由中间件检查）：先做注销前置检查（checkDeletion，acknowledged 是用户确认过的

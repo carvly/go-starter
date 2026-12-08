@@ -151,6 +151,9 @@ internal/
                            下单、查单、关单、退款；alipay：支付宝开放平台的签名、验签、支付串、查单、关单、退款；
                            appstore：App Store Server API JWT、Status、History 和通知；storejws：x5c 证书链与 ES256 验签；
                            wechatpaytest、alipaytest 是测试用的假服务器）
+    objectstore/           对象存储的公共约定（Client 接口、哨兵错误）与各服务商的协议实现（出站经 httpclient），只做协议、不认识文件和
+                           用途（aliyunoss：阿里云 OSS 的 V4 签名；s3：S3 兼容服务的 SigV4；都实现 PostObject 表单、HEAD、带条件的
+                           Range GET 与 CopyObject、删除、查询版本控制；aliyunosstest 是假服务器，s3test 在集成测试里起 MinIO）
     httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、错误渲染、网关身份中间件、HTTP 指标、健康检查、API 文档、排空与关停
     systemd/               socket activation（继承 systemd 绑定的监听 socket）与就绪通知 sd_notify，只用标准库
     logger/                slog 构造：根 Handler 从 ctx 补关联字段和 trace_id、span_id
@@ -167,6 +170,8 @@ internal/
     staff/                 后台员工：账号、会话、角色权限、操作日志，提供后台鉴权
     billing/               计费：商品目录、订单、档位与功能开关、额度账本（周期发放、按量计价扣减、欠额），
                            消费入站的用量事件、发布权益变化，完整的运营后台接口和页面
+    file/                  文件：客户端直传对象存储、服务端检查后发布成不可变的正式对象，业务模块按 file_id 引用；
+                           用途由业务模块声明，注销用户的文件即时清理加每日清扫
   archtest/                架构测试：依赖方向、表归属、接入包的写入口、出站 HTTP 只经 httpclient
   config/                  配置加载
 api/openapi.yaml           前台接口唯一真相源，operation 用 tag 归属到模块
@@ -199,6 +204,15 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
   就要自己保证领取、租约、死信的正确性；
 - 接口 spec-first（oapi-codegen）：spec 是唯一真相源，路由和 spec 的一致性由测试检查，不从代码注释生成
   spec；
+- 第三方平台（短信、支付、对象存储）内置协议实现、不引入厂商 SDK：签名和请求都是纯计算，用到的接口很少，手写
+  的部分由摘自官方 SDK 或文档的用例固定（如 `internal/platform/objectstore/aliyunoss/signer_test.go`、
+  `internal/platform/objectstore/s3/signer_test.go`）；SDK 自带的
+  HTTP 客户端、重试和日志接不进 `httpclient` 的 span、指标、应答上限和错误约定，而对象存储最关键的表单直传 policy
+  签名新版 OSS SDK 也不提供。需要分片上传、断点续传这类大块协议时再评估 SDK，并先说明怎么接入 `httpclient`；
+- 文件上传是客户端直传、服务端事后检查再发布：客户端只能写私有暂存区，确认时服务端按源 ETag 复制到申请时确定的正式
+  key 并禁止覆盖，检查过的内容才公开、发布后不可变。禁止覆盖是正确性的前提，有的 S3 兼容服务接受条件头却静默覆盖，
+  所以启动时实测而不是按名单信任；不依赖对象存储的上传回调（要公网可达、要验回调签名，S3 没有
+  等价物）。上传和业务使用分开，file 不保存引用关系，不按引用自动回收（见 [`file.md`](../internal/modules/file/docs/file.md)）；
 - 配置以环境变量为主，`CONFIG_FILE` 可选 YAML 覆盖非敏感默认值，不用 Viper：不需要多格式、远程配置中心；
 - 显式构造函数注入，不用 wire/fx：依赖关系靠"跳转到定义"就能追到底；
 - 裸机发布用 systemd socket activation：两个 api 实例轮流继承 systemd 持有的同一个监听 socket，切换对网关透明，
@@ -222,6 +236,7 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 | 后台接入面（独立 server、`api/admin.yaml`、`adminapi/` 约定） | 已实现 |
 | 后台员工：账号、服务端会话、登录退避、角色与权限码、操作日志、CLI 创建管理员 | 已实现（`staff` 模块） |
 | 后台前端：登录、强制改密、员工、角色、操作日志、个人设置、计费运营，嵌入二进制 | 已实现（`web/admin/`）；TOTP、文件上传、任务面板等未实现，按需扩展 |
+| 文件上传：客户端直传对象存储、检查后发布不可变对象、用途声明、配额、注销清理与每日清扫，用户头像是第一个使用者 | 已实现（`file` 模块，对象存储内置阿里云 OSS 和 S3 兼容服务（实测可用的是 AWS S3）、按配置启用）；后台员工上传、私有文件下载地址、CDN 刷新、按引用自动回收未实现 |
 | 定时任务、模块子命令 | 已实现（模块的 `PeriodicJobs()` / `Commands()`），staff 是第一个使用者 |
 | 计费：商品与上架项、订单（幂等、入账即发放、查单与关单、渠道通知收件箱）、档位与功能开关、额度账本、计量计价、权益变化事件、退款与权益收回、待处理记录、不经支付的授予（含业务模块请求的发放）与免费试用、兑换码、优惠与优惠码、注销前检查、运营后台 | 已实现（`billing` 模块）；支付渠道已接微信支付、支付宝（含商户退款）和 Apple 自动续费订阅（渠道退款 / 反转，不提供商户主动退款） |
 | 集成测试（Repository 契约、dbtx、入队） | 已实现，需要 Docker |

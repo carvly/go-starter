@@ -32,3 +32,9 @@
   会被当作块标量之外，其中以 `#` 开头的行又会被当成注释，生成器插入位置和删除模块的范围随之错位。两份 spec 目前没有这种
   写法。影响：将来有人写 `|2` 时，生成器或删除模块的结果错位，到 diff 里才发现。建议的反哺去向：`specmap` 解析块标量头部
   的缩进指示符，`tools/internal/specmap/specmap_test.go` 补用例；或在 `http.md` 写明 spec 里不用显式缩进指示符。
+- **S3 集成测试的 MinIO 镜像在部分网络里拉不到**（2026-12-08，信号：环境问题卡住了检查）。MinIO 社区版已停止发布镜像，
+  Docker Hub 上的 `minio/minio` 已不可拉取，`s3test.Image` 固定为 quay.io 上最后一个版本；国内网络访问 quay.io 常返回
+  401。影响：`make test-integration` 卡在拉镜像，看起来像 Docker 故障。当前的绕法：从镜像站拉取后打成同名标签，
+  `docker pull quay.nju.edu.cn/minio/minio:RELEASE.2025-09-07T16-13-09Z && docker tag quay.nju.edu.cn/minio/minio:RELEASE.2025-09-07T16-13-09Z quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z`。
+  建议的反哺去向：`scripts/test-integration.sh` 在镜像不存在且 quay.io 不可达时提示这条命令；quay.io 也下架时，换成仍在
+  维护的 S3 兼容测试服务（要能跑 POST policy 和带条件的复制），并同步 `file.md` 的"协议实现与测试"。

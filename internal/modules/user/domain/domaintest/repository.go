@@ -185,20 +185,23 @@ func (f *Repository) Disable(_ context.Context, id string) (*domain.User, error)
 	return new(next), nil
 }
 
-// UpdateProfile 模拟 COALESCE：nil 保持原值。
-func (f *Repository) UpdateProfile(_ context.Context, id string, displayName, avatarURL *string) (*domain.User, error) {
+// UpdateProfile 模拟 COALESCE：nil 保持原值，改外链头像时清掉上传的头像；只改 active 账号。
+func (f *Repository) UpdateProfile(_ context.Context, id string, u domain.ProfileUpdate) (*domain.User, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	cur, ok := f.byID[id]
-	if !ok {
+	if !ok || cur.Status != domain.UserStatusActive {
 		return nil, domain.ErrNotFound
 	}
 	next := *cur
-	if displayName != nil {
-		next.DisplayName = *displayName
+	if u.DisplayName != nil {
+		next.DisplayName = *u.DisplayName
 	}
-	if avatarURL != nil {
-		next.AvatarUrl = *avatarURL
+	if u.AvatarURL != nil {
+		next.AvatarUrl, next.AvatarFileID = *u.AvatarURL, ""
+	}
+	if u.AvatarFileID != nil {
+		next.AvatarFileID = *u.AvatarFileID
 	}
 	next.UpdatedAt = time.Now()
 	f.byID[id] = &next
@@ -220,6 +223,7 @@ func (f *Repository) MarkDeleted(_ context.Context, id string) error {
 	next.Status = domain.UserStatusDeleted
 	next.DisplayName = ""
 	next.AvatarUrl = ""
+	next.AvatarFileID = ""
 	next.UpdatedAt = time.Now()
 	f.byID[id] = &next
 	return nil

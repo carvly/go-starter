@@ -22,11 +22,11 @@ func NewRepository(handle *dbtx.Handle) *Repository {
 	return &Repository{handle: handle}
 }
 
-const columns = `id, display_name, avatar_url, status, last_login_at, signup_client, created_at, updated_at`
+const columns = `id, display_name, avatar_url, COALESCE(avatar_file_id::text, '') AS avatar_file_id, status, last_login_at, signup_client, created_at, updated_at`
 
 func scan(row pgx.CollectableRow) (*domain.User, error) {
 	var v domain.User
-	err := row.Scan(&v.ID, &v.DisplayName, &v.AvatarUrl, &v.Status, &v.LastLoginAt, &v.SignupClient, &v.CreatedAt, &v.UpdatedAt)
+	err := row.Scan(&v.ID, &v.DisplayName, &v.AvatarUrl, &v.AvatarFileID, &v.Status, &v.LastLoginAt, &v.SignupClient, &v.CreatedAt, &v.UpdatedAt)
 	return &v, err
 }
 
@@ -37,10 +37,10 @@ func mapErr(op string, err error) error {
 
 func (r *Repository) Create(ctx context.Context, v *domain.User) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO users (id, display_name, avatar_url, status, last_login_at, signup_client, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, now(), now())
+		INSERT INTO users (id, display_name, avatar_url, avatar_file_id, status, last_login_at, signup_client, created_at, updated_at)
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, now(), now())
 		RETURNING created_at, updated_at
-	`, v.ID, v.DisplayName, v.AvatarUrl, v.Status, v.LastLoginAt, v.SignupClient).Scan(&v.CreatedAt, &v.UpdatedAt)
+	`, v.ID, v.DisplayName, v.AvatarUrl, v.AvatarFileID, v.Status, v.LastLoginAt, v.SignupClient).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if err != nil {
 		return mapErr("create", err)
 	}
@@ -169,11 +169,14 @@ func (r *Repository) exists(ctx context.Context, id string) (bool, error) {
 	return ok, nil
 }
 
-// UpdateProfile 是 PATCH /v1/me：nil 的字段用 COALESCE 保持原值。
-func (r *Repository) UpdateProfile(ctx context.Context, id string, displayName, avatarURL *string) (*domain.User, error) {
+// UpdateProfile 是 PATCH /v1/me：nil 的字段用 COALESCE 保持原值；改外链头像时清掉上传的头像。只改 active 账号：与注销
+// 并发时，注销先提交后 UPDATE 按新版本重新判断 status，不会把资料写回已匿名化的行。
+func (r *Repository) UpdateProfile(ctx context.Context, id string, u domain.ProfileUpdate) (*domain.User, error) {
 	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		UPDATE users SET display_name = COALESCE($2, display_name), avatar_url = COALESCE($3, avatar_url), updated_at = now()
-		WHERE id = $1 RETURNING `+columns, id, displayName, avatarURL)
+		UPDATE users SET display_name = COALESCE($2, display_name), avatar_url = COALESCE($3, avatar_url),
+			avatar_file_id = CASE WHEN $4::text IS NOT NULL THEN $4::uuid WHEN $3::text IS NOT NULL THEN NULL ELSE avatar_file_id END,
+			updated_at = now()
+		WHERE id = $1 AND status = $5 RETURNING `+columns, id, u.DisplayName, u.AvatarURL, u.AvatarFileID, domain.UserStatusActive)
 	if err != nil {
 		return nil, mapErr("update profile", err)
 	}
@@ -190,7 +193,7 @@ func (r *Repository) UpdateProfile(ctx context.Context, id string, displayName, 
 // MarkDeleted 是注销：状态置 deleted 并清空昵称、头像（个人信息保护法要求的最小化保留）。
 func (r *Repository) MarkDeleted(ctx context.Context, id string) error {
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
-		UPDATE users SET status = $2, display_name = '', avatar_url = '', updated_at = now()
+		UPDATE users SET status = $2, display_name = '', avatar_url = '', avatar_file_id = NULL, updated_at = now()
 		WHERE id = $1 AND status <> $2`, id, domain.UserStatusDeleted)
 	if err != nil {
 		return mapErr("mark deleted", err)

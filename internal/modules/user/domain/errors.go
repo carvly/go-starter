@@ -27,7 +27,10 @@ var (
 	ErrLastIdentity       = errs.New(errs.KindConflict, "last_identity", "不能解绑唯一的登录方式")
 	ErrReauthWrongAccount = errs.New(errs.KindUnauthorized, "reauth_wrong_account", "重新验证失败：该登录方式不属于当前账号")
 	ErrNothingToUpdate    = errs.New(errs.KindInvalid, "invalid_request", "没有要修改的字段")
-	ErrInvalidCursor      = errs.New(errs.KindInvalid, "invalid_cursor", "分页参数不合法，请从第一页重新加载")
+	// 上传头像。没有登记文件能力（服务没有启用上传）时返回 ErrAvatarUploadUnavailable。
+	ErrAvatarFileInvalid       = errs.New(errs.KindInvalid, "avatar_file_invalid", "头像文件不可用，请重新上传")
+	ErrAvatarUploadUnavailable = errs.New(errs.KindInvalid, "avatar_upload_unavailable", "暂不支持上传头像")
+	ErrInvalidCursor           = errs.New(errs.KindInvalid, "invalid_cursor", "分页参数不合法，请从第一页重新加载")
 	// ErrReauthMethodUnavailable 是账号有更强的凭据（手机号）时用第三方重新验证。
 	ErrReauthMethodUnavailable = errs.New(errs.KindForbidden, "reauth_method_unavailable", "账号已绑定手机号，请用手机验证码重新验证")
 

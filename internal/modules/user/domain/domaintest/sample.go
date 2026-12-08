@@ -21,6 +21,7 @@ func ValidUser() *domain.User {
 		ID:           uuid.NewV7().String(),
 		DisplayName:  Text(n*100+0, 8),
 		AvatarUrl:    Text(n*100+1, 8),
+		AvatarFileID: uuid.NewV7().String(),
 		Status:       domain.UserStatusDeleted,
 		LastLoginAt:  time.Now().Truncate(time.Microsecond), // Postgres 存微秒，读回来要相等
 		SignupClient: "web",

@@ -18,6 +18,8 @@ var (
 	// errOTPClientPlatformInvalid 和 errClientPlatformInvalid 是同一个 code：验证码登录接受的端更多，文案不同。
 	errOTPClientPlatformInvalid = errs.New(errs.KindInvalid, "client_platform_invalid",
 		"验证码登录必须带请求头 X-Client-Platform，取值 web、android、ios、harmonyos 或 wechat-miniprogram")
+	// errAvatarBothSet 是 PATCH /v1/me 同时带了外链头像和上传的头像。
+	errAvatarBothSet = errs.New(errs.KindInvalid, "invalid_request", "avatar_url 和 avatar_file_id 不能同时传")
 )
 
 func errUnknownProvider(provider string) error {

@@ -11,6 +11,9 @@ func (s *Service) GetPublicProfiles(ctx context.Context, ids []string) (map[stri
 	if err != nil {
 		return nil, fmt.Errorf("get public profiles: %w", err)
 	}
+	if err := s.resolveAvatars(ctx, users...); err != nil {
+		return nil, fmt.Errorf("get public profiles: %w", err)
+	}
 	out := make(map[string]PublicProfile, len(users))
 	for _, v := range users {
 		out[v.ID] = PublicProfile{
