@@ -15,9 +15,9 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// Image 是 MinIO 社区分支（github.com/pgsty/minio）的固定版本：官方社区版已停止发布镜像，Docker Hub 和 quay.io 上的
-// 官方镜像都不能公开拉取。只用于测试。
-const Image = "pgsty/minio:RELEASE.2026-08-04T00-00-00Z"
+// Image 是 MinIO 社区分支 SILO（github.com/pgsty/silo，原名 pgsty/minio）的固定版本：官方社区版已停止发布镜像，Docker Hub
+// 和 quay.io 上的官方镜像都不能公开拉取。只用于测试。
+const Image = "pgsty/silo:RELEASE.2026-12-07T07-00-00Z"
 
 const (
 	AccessKeyID     = "s3test-access-key"
