@@ -159,8 +159,10 @@ S3 的 412 不区分"源 ETag 不符"和"目标已存在"，`s3.Client.Copy` 收
 
 - 新建的 Bucket 默认"阻止公共访问"，公开 Bucket 要显式关闭；默认域名访问部分类型会强制下载；
 - **RAM 最小权限**：私有 Bucket 的 `oss:PutObject`（表单直传以签名者身份写入；复制写私有正式对象；启动探测）、
-  `oss:GetObject`、`oss:DeleteObject`；公开 Bucket 的 `oss:PutObject`、`oss:DeleteObject`；两个 Bucket 的
-  `oss:GetBucketVersioning`。不给 `ListObjects`，不给其它 Bucket 管理权限（尤其是 `PutBucketVersioning`）。
+  `oss:GetObject`、`oss:DeleteObject`；公开 Bucket 的 `oss:PutObject`、`oss:GetObject`（确认时 HEAD 正式 key）、
+  `oss:DeleteObject`；两个 Bucket 的 `oss:GetBucketVersioning`。不给 `ListObjects`（没有它时 HEAD 不存在的对象仍返回
+  404，实测），不给其它 Bucket 管理权限（尤其是 `PutBucketVersioning`）；
+- 公开 Bucket 的 ACL 保持私有，用 Bucket 策略只给匿名 `oss:GetObject`（`<bucket>/*`）：对象能匿名读，目录不能匿名列。
 
 AWS S3：
 
