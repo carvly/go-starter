@@ -3,6 +3,64 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.9.0 — 2026-12-08
+
+前台用户支持手机号验证码登录、绑定与重新验证，内置阿里云短信；新增文件模块：客户端直传对象存储、服务端检查后发布不可变
+对象，内置阿里云 OSS 与 S3 兼容服务，用户头像接入。billing 新增业务能力登记与总览，移除月卡升级补差价；裸机部署新增
+`release.sh`、`install.sh`，网关配置按项目自成一体；明文 HTTP 的测试环境可以登录。
+
+### 新增
+
+- 手机号验证码：发码与登录、绑定 / 换绑、重新验证六个接口；验证码只存 HMAC，号码、IP、全站三项配额与建码同一事务严格计数；
+  短信服务商在 `internal/platform/sms/`，阿里云为第一个实现。账号有手机号后只能用短信验证码重新验证，第三方重新验证返回
+  403 `reauth_method_unavailable`。绑定、解绑先锁 active 的用户行，修复并发解绑可能让账号没有登录方式的问题。
+- 文件模块 `file`：`POST /v1/files/uploads` 申请、表单直传到私有 Bucket 的暂存区、`POST /v1/files/{id}/complete` 确认；
+  确认时核对大小和真实类型，锁定源 ETag、禁止覆盖地复制到固定的正式 key。用途由业务模块声明，有每人每日和全站配额；
+  注销即时清理、每日清扫兜底。对象存储的协议在 `internal/platform/objectstore/`（`aliyunoss`、`s3`），启动和每日实测
+  "复制时禁止覆盖"，不满足的服务商启动失败（MinIO 社区版实测不满足）；支持哪几家见 `internal/modules/file/docs/file.md`。
+- 用户头像：`users.avatar_file_id`，`PATCH /v1/me` 接受 `avatar_file_id`（与 `avatar_url` 互斥），读取时解析为公开地址。
+  修复注销与改资料并发时已匿名化的行被写回昵称和头像。
+- billing：组合根登记业务使用的档位组、功能、额度、计量项和资格规则，商品、优惠、计量项只能引用登记过的名字，后台新增
+  业务能力总览；上架项可见范围、购买资格、试用和优惠共用 `Conditions`；支持业务模块请求的授予发放；后台计费页面向运营
+  重写说明，新增渠道能力、商品选项等只读接口。
+- 接口文档按模块展示接入场景与 Mermaid 时序图（写在两份 spec 的 tag 描述里）。
+- 裸机部署：`deploy/baremetal/release.sh` 本机构建上传，`--install` 调目标机器上可重复执行的 `install.sh`；网关每个项目只有
+  `<项目>.conf` 和 `<项目>_auth.lua`，新增整机一份的 `00-default.conf` 拒绝不认识的 Host；`render.sh --no-tls` 只开 HTTP。
+- 会话 cookie 是否带 Secure 跟下发它的 origin 走：明文 `http://` origin 必须登记在 `HTTP_INSECURE_ORIGINS`，否则启动失败。
+
+### 移除
+
+- billing 的月卡升级补差价：`order_upgrades` 表、订单类型 `upgrade`、问题类型 `upgrade_invalid` 及相关接口和后台页面。
+
+### 升级说明
+
+#### 合并前
+
+- billing 的 `0001_create_billing`、`0002_create_subscriptions` 是**原地改写**的（删除升级补差价的表、调整约束和列），
+  不是新增迁移。已经执行过 v0.8.0 迁移的数据库不会随升级变更：开发库删卷重建（`docker compose down -v` 后重新迁移）；
+  有要保留的 billing 数据时先停下，按两版迁移文件的差异手工写一次性 SQL，不要对已执行的版本号做 down。
+- 项目改过 `api/openapi.yaml`、`api/admin.yaml` 时保留自己的操作，合入新增的 paths、schemas 和改写过的 tag 描述（场景
+  指南），再运行 `go generate ./...` 与 `cd web/admin && pnpm gen:api && pnpm gen:routes`，不要覆盖整份 spec。
+- 用了月卡升级补差价的项目先改业务代码，不再依赖它。
+- 不需要文件上传的项目在升级前把 `file` 写进 `starter-removed.yaml`，合并后不会建 `files` 表。
+
+#### 合并后迁移前
+
+- 正常执行新增迁移：user 的 `0004_create_verification_tables`、`0005_add_users_avatar_file_id`，file 的 `0001_create_files`；
+  都是新建表或加可空列，不需要停机。
+- 新增环境变量见 `configs/.env.example`，都可选、成组配置，只配一部分时启动失败：手机号验证码（`USER_OTP_HMAC_KEY`、
+  `USER_SMS_DAILY_BUDGET`、`ALIYUN_SMS_*`；启用后必须经 `SetCaptchaVerifier` 登记人机验证，否则 api 启动失败），文件上传
+  （`ALIYUN_OSS_*` 或 `S3_*` 二选一，`FILE_*`；Bucket 的建法和最小权限见 `file.md` 的"部署"，建好后先跑 `osslive` /
+  `s3live`）。
+- 用明文 `http://` 的 `USER_PUBLIC_BASE_URL`、`HTTP_ADMIN_ORIGIN` 的测试环境，把这两个 origin 写进 `HTTP_INSECURE_ORIGINS`，
+  生产环境不设。
+
+#### 部署后
+
+- 已用 v0.8.0 的裸机布局部署过的机器：用新的 `render.sh` 重新渲染，`release.sh --install` 装上项目自己的网关文件（共用、
+  由别人维护的网关加 `--skip-gateway`，手工同步）；同机所有项目都换到新布局后，再删掉旧的全机共用 `http.conf`、
+  `snippets/proxy.conf`，先 `openresty -t` 再 reload。
+
 ## v0.8.0 — 2026-12-02
 
 billing 接入 Apple 自动续费订阅：App Store Server API、签名交易与通知验签、Status / History 对齐、续费与换档、宽限期、
