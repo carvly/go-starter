@@ -4,6 +4,9 @@
 .env.prod
 *.local.yaml
 
+# 裸机部署 render.sh 的输出（含项目的域名、端口和部署参数），不入库
+/rendered-*/
+
 # 生成器的描述文件和快照（docs/agents/generator.md），不入库
 /.gen/
 
