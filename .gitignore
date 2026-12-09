@@ -1,5 +1,7 @@
 /bin/
 .env
+.env.test
+.env.prod
 *.local.yaml
 
 # 生成器的描述文件和快照（docs/agents/generator.md），不入库
