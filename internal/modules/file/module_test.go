@@ -2,18 +2,27 @@ package file
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/labstack/echo/v5"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"app.local/internal/config"
 	"app.local/internal/kit/uow/uowtest"
 	"app.local/internal/modules/file/domain"
 	"app.local/internal/modules/file/domain/domaintest"
+	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/objectstore/aliyunoss"
 	"app.local/internal/platform/objectstore/aliyunosstest"
+	"app.local/internal/platform/tracing"
 )
 
 var avatarPurpose = Purpose{Name: "user_avatar", Uploader: OwnerUser, Public: true, MaxBytes: 1 << 20, MIME: []string{"image/png"}}
@@ -177,5 +186,61 @@ func TestConfigValidate(t *testing.T) {
 	}
 	if r := ok.Redacted(); r["aliyun_oss_access_key_secret"] != "***" {
 		t.Errorf("密钥没有脱敏: %v", r["aliyun_oss_access_key_secret"])
+	}
+}
+
+// 员工上传经后台接口走完整条链路：后台 server 的会话里取员工，用途的权限码由 Service 检查。
+func TestAdminHTTP_StaffUpload(t *testing.T) {
+	srv, _, m := newE2E(t)
+	const editorID, otherID = "0193c3a0-0000-7000-8000-0000000000e1", "0193c3a0-0000-7000-8000-0000000000e2"
+	m.AddPurposes("cms", Purpose{Name: "cms_picture", Uploader: OwnerStaff, Public: true, MaxBytes: 1 << 10, MIME: []string{"image/png"}})
+	staffID := editorID
+	session := func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			httpserver.SetStaffSession(c, httpserver.StaffSession{StaffID: staffID})
+			return next(c)
+		}
+	}
+	e, err := httpserver.NewAdmin(httpserver.AdminDeps{
+		Tracer: tracing.Disabled(), Logger: slog.New(slog.DiscardHandler),
+		HTTP:   config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+		Origin: "https://admin.example.com", Auth: []echo.MiddlewareFunc{session}, Routes: []func(*echo.Group){m.RegisterAdminHTTP},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(path, body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+
+	data := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{7}, 100)...)
+	body := fmt.Sprintf(`{"purpose":"cms_picture","content_type":"image/png","size":%d,"filename":"banner.png"}`, len(data))
+	code, up := post("/admin/v1/files/uploads", body)
+	if code != http.StatusCreated {
+		t.Fatalf("申请上传 = %d %v", code, up)
+	}
+	form := up["upload"].(map[string]any)
+	fields := map[string]string{}
+	for k, v := range form["fields"].(map[string]any) {
+		fields[k] = v.(string)
+	}
+	if status, err := srv.Upload(t.Context(), form["url"].(string), fields, "image/png", data); err != nil || status != http.StatusNoContent {
+		t.Fatalf("直传 = %d %v", status, err)
+	}
+	code, f := post("/admin/v1/files/"+up["file_id"].(string)+"/complete", "")
+	if code != http.StatusOK || f["status"] != "ready" || !strings.HasPrefix(f["url"].(string), "https://files.example-cdn.com/cms_picture/") {
+		t.Fatalf("确认上传 = %d %v", code, f)
+	}
+
+	staffID = otherID
+	if code, out := post("/admin/v1/files/"+up["file_id"].(string)+"/complete", ""); code != http.StatusNotFound {
+		t.Errorf("别人的上传确认 = %d %v", code, out)
 	}
 }

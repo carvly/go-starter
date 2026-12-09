@@ -185,6 +185,35 @@ func TestAdmin_CSPAndNoCORS(t *testing.T) {
 	}
 }
 
+// 模块登记的外部来源只加进 connect-src、img-src，去重；不是 origin 的来源让 NewAdmin 失败。
+func TestAdmin_CSPContentSources(t *testing.T) {
+	e := newAdminServer(t, httpserver.AdminDeps{ContentSources: []httpserver.ContentSources{
+		{Connect: []string{"https://up.example.com"}, Img: []string{"https://files.example-cdn.com"}},
+		{Connect: []string{"https://up.example.com", "http://127.0.0.1:9000"}},
+	}})
+	csp := do(e, http.MethodGet, "/admin/v1/things", nil).Header().Get(echo.HeaderContentSecurityPolicy)
+	for _, want := range []string{
+		"connect-src 'self' https://up.example.com http://127.0.0.1:9000;",
+		"img-src 'self' data: https://files.example-cdn.com;",
+		"script-src 'self';",
+		"default-src 'self';",
+	} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP = %q, want containing %q", csp, want)
+		}
+	}
+	for _, bad := range []string{"https://a.example.com/path", "https://a.example.com; script-src *", "*", "data:", "https://*.example.com", "a.example.com"} {
+		_, err := httpserver.NewAdmin(httpserver.AdminDeps{
+			Logger: discardLogger(), Tracer: tracing.Disabled(), Origin: adminOrigin,
+			HTTP:           config.HTTPConfig{BodyLimitBytes: 1024, RequestTimeout: time.Second, GlobalRateLimitPerSecond: 1},
+			ContentSources: []httpserver.ContentSources{{Img: []string{bad}}},
+		})
+		if err == nil {
+			t.Errorf("来源 %q 没有被拒绝", bad)
+		}
+	}
+}
+
 func TestAdmin_SPA(t *testing.T) {
 	static := fstest.MapFS{
 		"index.html":        {Data: []byte("<html>admin</html>")},

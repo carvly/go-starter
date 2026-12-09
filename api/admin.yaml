@@ -166,6 +166,16 @@ tags:
   - name: billing
     summary: 计费
     description: 商品、订单、权益、额度、优惠与兑换码的运营管理
+  - name: file
+    summary: 文件
+    description: |
+      员工上传图片等业务内容，流程与前台的上传相同：申请上传拿到表单，浏览器直传对象存储，再确认发布，拿到 `file_id`
+      后交给业务接口写进内容。需要权限 `file:upload`；能上传哪些类型、多大由业务模块声明的员工用途决定，图片写进内容时
+      还要有那个业务接口自己的权限。
+
+      员工上传的文件是业务内容，不随员工账号删除，被换掉的旧图也不会自动删除。
+
+      对象存储的私有 Bucket 要允许后台来源（`HTTP_ADMIN_ORIGIN`）的跨域 POST。
 
 security:
   - staffSession: []
@@ -1871,6 +1881,49 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
 
+  /files/uploads:
+    post:
+      operationId: createFileUpload
+      tags: [file]
+      summary: 申请上传
+      description: |
+        按用途校验类型和大小，计入每日配额，返回直传对象存储的表单。表单只能写这一个文件、大小锁死为 `size`，
+        10 分钟内有效。没有配置对象存储时返回 503 `file_storage_unavailable`。
+      x-permission: file:upload
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/FileCreateUploadRequest" } } }
+      responses:
+        "201":
+          description: 已申请
+          content: { application/json: { schema: { $ref: "#/components/schemas/FileUpload" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
+  /files/{id}/complete:
+    post:
+      operationId: completeFileUpload
+      tags: [file]
+      summary: 确认上传
+      description: |
+        检查直传的文件（类型、大小与申请时一致）并发布，幂等。错误码与前台的确认上传相同。
+      x-permission: file:upload
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: 已发布的文件
+          content: { application/json: { schema: { $ref: "#/components/schemas/File" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "503": { $ref: "#/components/responses/ServiceUnavailable" }
+
 components:
   securitySchemes:
     staffSession:
@@ -1969,6 +2022,13 @@ components:
           description: 多少秒之后可以再试
           schema:
             type: integer
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+
+    ServiceUnavailable:
+      description: 服务暂时不可用（如没有配置对象存储），稍后再试
       content:
         application/json:
           schema:
@@ -3920,3 +3980,42 @@ components:
       properties:
         revoke: { title: 同时收回已兑换的授予, type: boolean }
         reason: { title: 作废原因, type: string, maxLength: 1000, x-field: text, x-oapi-codegen-extra-tags: { validate: "required,max=1000" } }
+
+    FileCreateUploadRequest:
+      type: object
+      required: [purpose, content_type, size]
+      properties:
+        purpose: { title: 用途, type: string, minLength: 1, maxLength: 64, x-oapi-codegen-extra-tags: { validate: "required,min=1,max=64" } }
+        content_type: { title: 文件类型, type: string, minLength: 1, maxLength: 128, x-oapi-codegen-extra-tags: { validate: "required,min=1,max=128" } }
+        size: { title: 文件大小, type: integer, format: int64, minimum: 1, x-oapi-codegen-extra-tags: { validate: "required,gte=1" } }
+        filename: { title: 文件名, type: string, maxLength: 255, x-oapi-codegen-extra-tags: { validate: "omitempty,max=255" } }
+
+    FileUpload:
+      type: object
+      required: [file_id, upload, expires_at]
+      properties:
+        file_id: { title: 文件 ID, type: string, format: uuid, x-go-type: string }
+        upload: { title: 直传表单, $ref: "#/components/schemas/FileUploadForm" }
+        expires_at: { title: 表单过期时间, type: string, format: date-time }
+
+    FileUploadForm:
+      type: object
+      required: [url, fields]
+      properties:
+        url: { title: 直传地址, type: string, description: multipart POST 的地址 }
+        fields:
+          title: 表单字段
+          description: 原样放进 multipart 表单的字段，文件放在它们之后的字段 file
+          type: object
+          additionalProperties: { type: string }
+
+    File:
+      type: object
+      required: [id, purpose, status, mime, size]
+      properties:
+        id: { title: 文件 ID, type: string, format: uuid, x-go-type: string }
+        purpose: { title: 用途, type: string }
+        status: { title: 状态, type: string }
+        mime: { title: 文件类型, type: string }
+        size: { title: 文件大小, type: integer, format: int64 }
+        url: { title: 公开地址, type: string, description: 公开文件的地址；私有文件没有这个字段 }

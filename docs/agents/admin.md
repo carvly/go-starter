@@ -189,6 +189,7 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | 从固定项里多选 | `ChecklistField`（`options` 带名称和说明，不能输入列表外的值；`empty` 是没有可选项时的提示；已选但不在列表里的值仍列出，可以取消；名称短、没有说明时加 `inline` 排成一行） | 字符串数组，空表示不限；`<form.AppField mode="array">` | 标量数组 |
 | 选服务端的对象（如商品） | `PickerField`（`useSource` 是一个 hook：按搜索框的关键字返回结果，把已选的 ID 换成名称；同一字段一直传同一个，如 billing 的 `usePublishedProductSource`；`multiple` 时多选） | 单选是字符串（ID），多选是字符串数组 | `textInput` / 标量数组 |
 | 时间点 | `DateTimeField`（浏览器时区选日期和时分） | RFC 3339 | `dateTimeInput({ title, required })` |
+| 图片 | `ImageField`（`src/features/file/image-field.tsx`，属于 file 模块、随它删除，所以不在 `f.Xxx` 里，在 `<form.AppField>` 里直接写 `<ImageField purpose="…" url={已有图片地址} />`；选中即上传，失败原因显示在字段下面，见 [file.md](../../internal/modules/file/docs/file.md) 的"员工上传"） | 字符串（`file_id`），空表示没有图片 | `textInput` |
 
 这些 zod 规则在 `src/lib/field-schemas.ts`（`required: true` 时输出类型不含 `undefined`）：输入框里的内容原样存成字符串，
 提交时才校验和转换，所以能提示"库存要填整数"，金额也不经过浮点数；提示文字按字段的 `title` 和

@@ -1261,6 +1261,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/files/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 申请上传
+         * @description 按用途校验类型和大小，计入每日配额，返回直传对象存储的表单。表单只能写这一个文件、大小锁死为 `size`，
+         *     10 分钟内有效。没有配置对象存储时返回 503 `file_storage_unavailable`。
+         */
+        post: operations["createFileUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认上传
+         * @description 检查直传的文件（类型、大小与申请时一致）并发布，幂等。错误码与前台的确认上传相同。
+         */
+        post: operations["completeFileUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3548,6 +3589,70 @@ export interface components {
             /** 作废原因 */
             reason: string;
         };
+        FileCreateUploadRequest: {
+            /** 用途 */
+            purpose: string;
+            /** 文件类型 */
+            content_type: string;
+            /**
+             * 文件大小
+             * Format: int64
+             */
+            size: number;
+            /** 文件名 */
+            filename?: string;
+        };
+        FileUpload: {
+            /**
+             * 文件 ID
+             * Format: uuid
+             */
+            file_id: string;
+            /** 直传表单 */
+            upload: components["schemas"]["FileUploadForm"];
+            /**
+             * 表单过期时间
+             * Format: date-time
+             */
+            expires_at: string;
+        };
+        FileUploadForm: {
+            /**
+             * 直传地址
+             * @description multipart POST 的地址
+             */
+            url: string;
+            /**
+             * 表单字段
+             * @description 原样放进 multipart 表单的字段，文件放在它们之后的字段 file
+             */
+            fields: {
+                [key: string]: string;
+            };
+        };
+        File: {
+            /**
+             * 文件 ID
+             * Format: uuid
+             */
+            id: string;
+            /** 用途 */
+            purpose: string;
+            /** 状态 */
+            status: string;
+            /** 文件类型 */
+            mime: string;
+            /**
+             * 文件大小
+             * Format: int64
+             */
+            size: number;
+            /**
+             * 公开地址
+             * @description 公开文件的地址；私有文件没有这个字段
+             */
+            url?: string;
+        };
     };
     responses: {
         /** @description 请求参数不合法 */
@@ -3603,6 +3708,15 @@ export interface components {
             headers: {
                 /** @description 多少秒之后可以再试 */
                 "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description 服务暂时不可用（如没有配置对象存储），稍后再试 */
+        ServiceUnavailable: {
+            headers: {
                 [name: string]: unknown;
             };
             content: {
@@ -5734,6 +5848,63 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    createFileUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileCreateUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description 已申请 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileUpload"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    completeFileUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已发布的文件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["File"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
         };
     };
 }

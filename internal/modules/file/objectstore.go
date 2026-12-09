@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
+	"time"
 
 	"app.local/internal/modules/file/domain"
 	"app.local/internal/platform/httpclient"
@@ -48,6 +50,26 @@ func newClient(cfg Config, metrics *httpclient.Metrics) objectstore.Client {
 		panic("file: object storage config passed LoadConfig but does not build a client: " + err.Error())
 	}
 	return c
+}
+
+// postOrigin 是表单直传地址的 origin：PresignPost 是纯计算，直接用它算出地址，与签发给客户端的一致。
+func postOrigin(c objectstore.Client, cfg Config) string {
+	_, private, _ := cfg.storage()
+	u, _, err := c.PresignPost(objectstore.PostPolicy{Bucket: private, Key: domain.StagingKey("origin"), ContentType: "image/png", Size: 1,
+		Expires: time.Now().Add(time.Minute)})
+	if err != nil {
+		panic("file: object storage config passed LoadConfig but cannot presign an upload: " + err.Error())
+	}
+	return origin(u)
+}
+
+// origin 是地址的 scheme://host[:port]，解析不了或为空时返回空串。
+func origin(s string) string {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func newStore(c objectstore.Client, cfg Config) *store {

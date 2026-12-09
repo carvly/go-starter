@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"app.local/internal/platform/cli"
+	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/queue"
 )
 
@@ -172,5 +173,22 @@ func TestInternalRegistrars_EveryProviderRegistered(t *testing.T) {
 	}
 	if got := len(mods.internalRegistrars()); got != len(providers) {
 		t.Errorf("实现了 RegisterInternalHTTP 的模块 %v，internalRegistrars 登记了 %d 个：在 modules.go 的 internalRegistrars 里各加一行", providers, got)
+	}
+}
+
+func TestAdminContentSources_EveryProviderRegistered(t *testing.T) {
+	mods := buildModules(newZeroInfra(), testModuleConfigs(t))
+	type sourceProvider interface {
+		AdminContentSources() httpserver.ContentSources
+	}
+	var providers []string
+	v := reflect.ValueOf(mods).Elem()
+	for i := range v.NumField() {
+		if _, ok := v.Field(i).Interface().(sourceProvider); ok {
+			providers = append(providers, v.Type().Field(i).Name)
+		}
+	}
+	if got := len(mods.adminContentSources()); got != len(providers) {
+		t.Errorf("实现了 AdminContentSources 的模块 %v，adminContentSources 登记了 %d 个：在 modules.go 的 adminContentSources 里各加一行", providers, got)
 	}
 }

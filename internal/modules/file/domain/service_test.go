@@ -700,3 +700,58 @@ func TestPurposes_AddRejectsBadDeclarations(t *testing.T) {
 		(&domain.Purposes{}).Add("user", avatar, avatar)
 	})
 }
+
+var (
+	editor     = domain.Owner{Kind: domain.OwnerStaff, ID: "0193c3a0-0000-7000-8000-0000000000e1"}
+	cmsPicture = domain.Purpose{Name: "cms_picture", Uploader: domain.OwnerStaff, Public: true, MaxBytes: 1024, MIME: []string{"image/png"}}
+)
+
+func newStaffHarness(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t)
+	purposes := &domain.Purposes{}
+	purposes.Add("user", avatar)
+	purposes.Add("cms", cmsPicture)
+	h.svc = domain.NewService(domain.Deps{
+		Files: h.repo, Counters: domaintest.NewCounters(h.clock), Store: h.store, Owners: h.owners, Publisher: h.pub,
+		UoW: uowtest.Immediate{}, Purposes: purposes, Config: domain.DefaultConfig(), Now: h.clock.Now,
+	})
+	return h
+}
+
+// 用途的上传者类型把员工和用户隔开：员工只能用员工的用途，用户只能用用户的用途。
+func TestStaffUpload_PurposeUploaderKind(t *testing.T) {
+	h := newStaffHarness(t)
+	f := h.upload(t, editor, "cms_picture", "image/png", pngData)
+	if f.Owner != editor || f.Visibility != domain.VisibilityPublic {
+		t.Fatalf("file = %+v", f)
+	}
+	h.complete(t, editor, f.ID)
+	h.assertPublished(t, f.ID, pngData)
+	for name, tc := range map[string]struct {
+		owner   domain.Owner
+		purpose string
+	}{
+		"员工不能用用户的用途": {editor, "user_avatar"},
+		"用户不能用员工的用途": {alice, "cms_picture"},
+	} {
+		_, err := h.svc.CreateUpload(t.Context(), domain.UploadRequest{Owner: tc.owner, Purpose: tc.purpose, ContentType: "image/png", Size: int64(len(pngData))})
+		if !errors.Is(err, domain.ErrPurposeInvalid) {
+			t.Errorf("%s: error = %v, want ErrPurposeInvalid", name, err)
+		}
+	}
+}
+
+// 员工上传的文件是业务内容：不随员工账号删除，user 的注销清理和每日清扫都不碰它。
+func TestStaffUpload_NotPurgedWithUsers(t *testing.T) {
+	h := newStaffHarness(t)
+	f := h.upload(t, editor, "cms_picture", "image/png", pngData)
+	h.complete(t, editor, f.ID)
+	if err := h.svc.PurgeOwner(t.Context(), domain.Owner{Kind: domain.OwnerUser, ID: editor.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.SweepDeletedOwners(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	h.assertPublished(t, f.ID, pngData)
+}

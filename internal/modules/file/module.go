@@ -15,12 +15,14 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/riverqueue/river"
 
+	"app.local/internal/modules/file/adminapi"
 	"app.local/internal/modules/file/domain"
 	"app.local/internal/modules/file/httpapi"
 	"app.local/internal/modules/file/jobs"
 	"app.local/internal/modules/file/postgres"
 	"app.local/internal/platform/dbtx"
 	"app.local/internal/platform/httpclient"
+	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/queue"
 	"app.local/internal/platform/ratelimit"
 )
@@ -48,8 +50,11 @@ type Deps struct {
 // Purpose 是业务模块的上传用途声明（组合根翻译后登记，见 AddPurposes）。
 type Purpose = domain.Purpose
 
-// OwnerUser 是前台用户上传者。
-const OwnerUser = domain.OwnerUser
+// OwnerUser 是前台用户上传者，OwnerStaff 是后台员工上传者。
+const (
+	OwnerUser  = domain.OwnerUser
+	OwnerStaff = domain.OwnerStaff
+)
 
 type Module struct {
 	Service     *domain.Service
@@ -59,8 +64,10 @@ type Module struct {
 	logger      *slog.Logger
 	auth        echo.MiddlewareFunc
 	pageOrigins []string
-	storageOK   prometheus.Gauge
-	checkOnce   sync.Once
+	// uploadOrigin 是浏览器直传的地址（scheme://host[:port]），没配服务商时为空。
+	uploadOrigin string
+	storageOK    prometheus.Gauge
+	checkOnce    sync.Once
 }
 
 func New(d Deps) *Module {
@@ -80,12 +87,15 @@ func New(d Deps) *Module {
 		Config:    cfg,
 		Logger:    d.Logger,
 	}
+	uploadOrigin := ""
 	if d.Config.StorageConfigured() {
-		deps.Store = newStore(newClient(d.Config, d.HTTPClientMetrics), d.Config)
+		c := newClient(d.Config, d.HTTPClientMetrics)
+		deps.Store = newStore(c, d.Config)
+		uploadOrigin = postOrigin(c, d.Config)
 	}
 	m := &Module{
 		Service: domain.NewService(deps), cfg: d.Config, purposes: purposes, redis: d.Redis, logger: d.Logger, auth: d.Auth,
-		pageOrigins: d.PageOrigins,
+		pageOrigins: d.PageOrigins, uploadOrigin: uploadOrigin,
 		storageOK: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "file_storage_precondition_ok",
 			Help: "对象存储的前提（Bucket 从未开启版本控制、复制时禁止覆盖生效）最近一次检查是否通过：1 通过，0 不通过或查询失败。",
@@ -115,6 +125,25 @@ func (m *Module) RegisterHTTP(g *echo.Group) {
 			Store: ratelimit.NewStore(m.redis, "file", ratelimit.PerSecond(uploadRatePerSecond), m.logger),
 		}),
 	})
+}
+
+// RegisterAdminHTTP 挂载 api/admin.yaml 中 tag=file 的全部操作（员工上传，权限码 file:upload）。
+func (m *Module) RegisterAdminHTTP(g *echo.Group) {
+	m.checkStartup()
+	adminapi.Register(g, adminapi.NewHandler(m.Service))
+}
+
+// AdminContentSources 是后台页面上传要直接访问的来源，由组合根加进后台的 CSP：浏览器直传私有 Bucket（connect-src），
+// 显示公开文件（img-src）。没配服务商时为空。
+func (m *Module) AdminContentSources() httpserver.ContentSources {
+	var out httpserver.ContentSources
+	if m.uploadOrigin != "" {
+		out.Connect = []string{m.uploadOrigin}
+	}
+	if o := origin(m.cfg.PublicBaseURL); o != "" {
+		out.Img = []string{o}
+	}
+	return out
 }
 
 // uploadRatePerSecond 是申请、确认上传按 IP 限流的默认值（全局限流之外的一道）。

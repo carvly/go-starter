@@ -1,1 +1,2 @@
-web_paths: []
+web_paths:
+  - web/admin/src/features/file

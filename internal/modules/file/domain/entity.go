@@ -17,7 +17,11 @@ const (
 // OwnerKind 是上传者的类型。
 type OwnerKind string
 
-const OwnerUser OwnerKind = "user"
+const (
+	OwnerUser OwnerKind = "user"
+	// OwnerStaff 是后台员工。员工上传的是业务内容，不随员工账号删除；能否上传由后台接口的权限码 file:upload 决定。
+	OwnerStaff OwnerKind = "staff"
+)
 
 // Owner 是上传者，也是业务使用文件时校验的归属。
 type Owner struct {

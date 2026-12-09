@@ -110,7 +110,8 @@
   `x-field: money`（整数，单位：分），用多行输入框的长文本写 `x-field: text`；密码写
   `format: password`（表单不去掉首尾空格）；请求体里的字符串放进 `required` 表示不能为空。缺了
   `go test ./tools/gen/...` 失败并写明位置和改法；
-- 中间件链与前台相同，但不开 CORS（同源部署），带 CSP，指标的 `server` 标签是
+- 中间件链与前台相同，但不开 CORS（同源部署），带 CSP（页面要直接访问的外部来源，如浏览器直传对象存储，由模块的
+  `AdminContentSources` 经 `modules.go` 的 `adminContentSources` 加进 connect-src、img-src，只接受 `scheme://host[:port]`），指标的 `server` 标签是
   `admin`（后台端口有自己的 Registry，不输出运行时指标，见 [observability.md](observability.md) 的"指标"）；`/admin/v1` 分组上先校验写请求的 `Origin` / `Sec-Fetch-Site`
   （会话用 cookie，防跨站请求伪造，必须等于 `HTTP_ADMIN_ORIGIN`），再执行 `AdminDeps.Auth`
   （会话与权限检查，由组合根的 `adminAuth()` 提供，可以有多个、按顺序执行），最后是 `AdminDeps.Middlewares`（如操作

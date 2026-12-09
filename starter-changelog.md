@@ -3,10 +3,10 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
-## v0.9.0 — 2026-12-08
+## v0.9.0 — 2026-12-09
 
 前台用户支持手机号验证码登录、绑定与重新验证，内置阿里云短信；新增文件模块：客户端直传对象存储、服务端检查后发布不可变
-对象，内置阿里云 OSS 与 S3 兼容服务，用户头像接入。billing 新增业务能力登记与总览，移除月卡升级补差价；裸机部署新增
+对象，内置阿里云 OSS 与 S3 兼容服务，用户头像接入，后台员工可上传业务内容。billing 新增业务能力登记与总览，移除月卡升级补差价；裸机部署新增
 `release.sh`、`install.sh`，网关配置按项目自成一体；明文 HTTP 的测试环境可以登录。
 
 ### 新增
@@ -18,6 +18,10 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
   确认时核对大小和真实类型，锁定源 ETag、禁止覆盖地复制到固定的正式 key。用途由业务模块声明，有每人每日和全站配额；
   注销即时清理、每日清扫兜底。对象存储的协议在 `internal/platform/objectstore/`（`aliyunoss`、`s3`），启动和每日实测
   "复制时禁止覆盖"，不满足的服务商启动失败（MinIO 社区版实测不满足）；支持哪几家见 `internal/modules/file/docs/file.md`。
+- 后台员工上传：`api/admin.yaml` 的 `POST /admin/v1/files/uploads`、`/files/{id}/complete`（权限码 `file:upload`），业务模块
+  声明 `Uploader: file.OwnerStaff` 的用途；员工上传的文件不随账号删除。后台前端提供 `ImageField`
+  （`web/admin/src/features/file/`），后台 CSP 按对象存储配置放行直传地址和公开域名（`httpserver.AdminDeps.ContentSources`）。
+  starter 没有登记员工上传用途，业务模块声明后即可使用；私有 Bucket 的 CORS 要加上 `HTTP_ADMIN_ORIGIN`。
 - 用户头像：`users.avatar_file_id`，`PATCH /v1/me` 接受 `avatar_file_id`（与 `avatar_url` 互斥），读取时解析为公开地址。
   修复注销与改资料并发时已匿名化的行被写回昵称和头像。
 - billing：组合根登记业务使用的档位组、功能、额度、计量项和资格规则，商品、优惠、计量项只能引用登记过的名字，后台新增

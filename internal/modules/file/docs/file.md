@@ -1,6 +1,6 @@
 # 文件：直传、检查与发布
 
-事实来源：`internal/modules/file/`、`internal/platform/objectstore/`、`internal/app/adapters_file_user.go`、`internal/app/adapters_user_file.go`
+事实来源：`internal/modules/file/`、`internal/platform/objectstore/`、`internal/app/adapters_file_user.go`、`internal/app/adapters_user_file.go`、`web/admin/src/features/file/`
 
 新增一个上传用途、改上传流程或清理、接新的对象存储服务商之前读这篇。
 
@@ -8,9 +8,10 @@
 
 客户端把文件直传到对象存储，服务端不经手文件字节：只签发上传表单、事后检查、发布对象、拼公开地址。上传和业务使用分开：
 file 只负责"把一个文件安全地放上去并发布"，不知道谁在用它；业务模块拿到 `file_id` 后在自己的接口、自己的表里写入。
-file 不保存引用关系，也不按引用回收：被换掉的旧头像、上传了却没被用上的文件，保留到上传者注销。
+file 不保存引用关系，也不按引用回收：被换掉的旧头像、上传了却没被用上的文件，保留到上传者注销；员工上传的文件永久保留。
 
-客户端的调用方式写在 `api/openapi.yaml` 的 `file` tag 描述里（"上传一个文件"），这里只写服务端的规则。
+上传者有两类：前台用户（`POST /v1/files/...`）和后台员工（`POST /admin/v1/files/...`，见下面的"员工上传"），流程和规则
+相同。客户端的调用方式写在 `api/openapi.yaml` 和 `api/admin.yaml` 的 `file` tag 描述里，这里只写服务端的规则。
 
 ## 不变量
 
@@ -57,10 +58,27 @@ fileM.AddPurposes("user", fileUserPurposes(userM)...)
 userM.SetFiles(userFiles{fileM.Service})
 ```
 
+- `Uploader` 是上传者类型：`file.OwnerUser`（前台用户）或 `file.OwnerStaff`（后台员工），各自只能用自己类型的用途；
 - 名字以声明它的模块名加下划线开头（`user_avatar`），进正式 key 前缀和 `files.purpose`，发布后不能改名；
 - MIME 只能取 `domain.Purposes` 允许的表（jpeg、png、webp、gif），可执行类型（SVG、HTML）登记不了；新增类型时同时确认
   `http.DetectContentType` 能识别它；
 - 重复、前缀不符、类型不允许时 `AddPurposes` panic。
+
+## 员工上传
+
+后台的图片等业务内容（CMS 配图之类）由员工上传，接口是 `api/admin.yaml` 的 `createFileUpload`、`completeFileUpload`
+（`internal/modules/file/adminapi/`），权限码 `file:upload`，和其它后台操作一样由后台 server 统一检查会话和权限。
+
+- **用途**：业务模块声明 `Uploader: file.OwnerStaff` 的用途，决定类型、大小和公开与否。用途不带权限码：上传本身改不了
+  内容，图片要经业务接口写进内容，那个接口有自己的权限码；多传的文件只占存储，由配额兜底；
+- **配额**：和前台用户一样按上传者计数（`staff:<id>`），共用 `FILE_USER_DAILY_*` 和全站预算；
+- **归属**：业务接口经只读端口校验时，`Owner` 是 `{staff, 员工 ID}`：只能写自己上传的文件；
+- **保留**：员工上传的文件是业务内容，不随员工账号删除（注销清理和每日清扫只处理 `owner_kind = 'user'`），被换掉的旧图
+  也不删除，存储会随内容更新一直增长。需要回收时做"按引用回收"（见"没有实现的"）；
+- **前端**：`web/admin/src/features/file/image-field.tsx` 的 `ImageField` 在表单里上传图片，字段的值是 `file_id`，预览
+  跟着字段的值走（表单重置后显示已保存的图片）；三步调用在 `upload.ts`。浏览器直传对象存储，所以后台页面的 CSP 要放行
+  直传地址和公开域名：file 的 `AdminContentSources` 按配置算出这两个来源，组合根经 `adminContentSources` 加进后台
+  server 的 CSP（`httpserver.AdminDeps.ContentSources`）；私有 Bucket 的 CORS 还要允许后台来源（见"部署"）。
 
 删除 file 模块时 `userM.SetFiles(...)` 那一行随之删除：user 没有文件能力时，`PATCH /v1/me` 带 `avatar_file_id` 返回
 `avatar_upload_unavailable`，已有的上传头像退回外链。
@@ -88,7 +106,7 @@ userM.SetFiles(userFiles{fileM.Service})
 - `file_purge` **不用 river 唯一任务**：唯一状态必须包含 `running`，运行中的任务会挡住它自己续入的下一批。重复入队、
   并发执行都是幂等的；
 - `ready` 文件的暂存对象不由应用删除，交给私有 Bucket 的 `staging/` 生命周期规则（1 天）；
-- 只清理 `owner_kind = 'user'` 的文件：其它上传者类型（将来的后台员工上传）的文件属于业务内容，不随账号删除。
+- 只清理 `owner_kind = 'user'` 的文件：员工上传的文件属于业务内容，不随账号删除。
 
 ## 删除多久后读不到
 
@@ -149,7 +167,7 @@ S3 的 412 不区分"源 ETag 不符"和"目标已存在"，`s3.Client.Copy` 收
 
 - **两个 Bucket 同账号同地域**（复制要求），都必须**从未开启过版本控制**：开启或暂停都会让禁止覆盖失效，删除也只加删除
   标记、旧版本仍在。开启后只能暂停、回不到未启用，所以开过版本控制的 Bucket 永远不能用，只能新建；
-- **私有 Bucket**：私有读写；CORS 允许网页的来源、`POST` 方法；生命周期规则 `staging/` 前缀 1 天过期（也清掉删除失败
+- **私有 Bucket**：私有读写；CORS 允许网页的来源（有员工上传时加上 `HTTP_ADMIN_ORIGIN`）、`POST` 方法；生命周期规则 `staging/` 前缀 1 天过期（也清掉删除失败
   遗留的探测对象）；
 - **公开 Bucket**：公共读、关闭列举；绑定自定义域名或 CDN 并开 HTTPS，CDN 缓存遵循源站 `Cache-Control`；公开地址一律走
   `FILE_PUBLIC_BASE_URL`；
@@ -192,9 +210,8 @@ AWS S3：
 
 ## 没有实现的
 
-- 后台员工上传（`admin.yaml` 的上传接口、权限码、前端组件）：上传者类型加 `staff`，用途带权限码，表结构不用改；
 - 私有文件的下载地址（预签名 GET）、CDN 刷新、后台文件列表；
-- 按引用自动回收：要回收"没人用"的文件，需要业务模块在写入 `file_id` 时带截止时间条件，并用 `transaction_timeout` 给
+- 按引用自动回收（被换掉的旧头像、员工换下的旧图都永久保留）：要回收"没人用"的文件，需要业务模块在写入 `file_id` 时带截止时间条件，并用 `transaction_timeout` 给
   "写入到提交"设上限，否则会删掉即将被引用的文件。有存储成本压力时再做；
 - 分片上传（PostObject 单文件上限 5 GB）、服务端代理上传、图片处理、内容安全审核。小程序"头像昵称填写"组件的检测只在
   客户端，不是服务端保证，需要时在服务端接微信的内容安全接口。

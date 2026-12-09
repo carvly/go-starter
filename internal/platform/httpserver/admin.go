@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -24,9 +25,48 @@ import (
 const AdminAPIPrefix = "/admin/v1"
 
 // adminCSP 用于后台前端：脚本只来自同源构建产物；UI 库运行时注入样式，
-// style-src 需要 'unsafe-inline'；frame-ancestors 'none' 防点击劫持。
-const adminCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
-	"font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+// style-src 需要 'unsafe-inline'；frame-ancestors 'none' 防点击劫持。connect-src、img-src 另外允许模块登记的外部来源
+// （AdminDeps.ContentSources）。
+func adminCSP(src ContentSources) string {
+	join := func(base string, extra []string) string { return strings.Join(append([]string{base}, extra...), " ") }
+	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src " + join("'self' data:", src.Img) + "; " +
+		"font-src 'self' data:; connect-src " + join("'self'", src.Connect) + "; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+}
+
+// ContentSources 是后台页面要直接访问的外部来源（scheme://host[:port]），如浏览器直传对象存储（Connect）、显示公开
+// 文件的图片（Img）。
+type ContentSources struct {
+	Connect []string
+	Img     []string
+}
+
+// mergeContentSources 合并各模块登记的来源，去重；不是 scheme://host[:port] 的来源返回错误：CSP 用空格和分号分隔，
+// 任意字符串可能放宽或破坏整条策略。
+func mergeContentSources(all []ContentSources) (ContentSources, error) {
+	var out ContentSources
+	add := func(dst *[]string, srcs []string) error {
+		for _, s := range srcs {
+			u, err := url.Parse(s)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
+				u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(s, " ;,'*") {
+				return fmt.Errorf("content source %q is not scheme://host[:port]", s)
+			}
+			if !slices.Contains(*dst, s) {
+				*dst = append(*dst, s)
+			}
+		}
+		return nil
+	}
+	for _, c := range all {
+		if err := add(&out.Connect, c.Connect); err != nil {
+			return ContentSources{}, err
+		}
+		if err := add(&out.Img, c.Img); err != nil {
+			return ContentSources{}, err
+		}
+	}
+	return out, nil
+}
 
 type AdminDeps struct {
 	Logger *slog.Logger
@@ -47,6 +87,9 @@ type AdminDeps struct {
 	// Middlewares 排在 Auth 之后（如操作日志）。Echo 先匹配路由再执行分组中间件，
 	// 中间件里 c.Path() 是路由模板。
 	Middlewares []echo.MiddlewareFunc
+
+	// ContentSources 是各模块登记的外部来源，加进后台页面 CSP 的 connect-src、img-src。
+	ContentSources []ContentSources
 
 	// Static 是后台前端的构建产物（index.html + assets/）；为 nil 时不托管前端。
 	Static fs.FS
@@ -69,11 +112,15 @@ func NewAdmin(deps AdminDeps) (*echo.Echo, error) {
 	if len(deps.Routes) > 0 && len(deps.Auth) == 0 {
 		return nil, errors.New("configure admin server: admin routes registered without Auth (session/permission) middleware")
 	}
+	sources, err := mergeContentSources(deps.ContentSources)
+	if err != nil {
+		return nil, fmt.Errorf("configure admin server: %w", err)
+	}
 	e, registry, err := newServer(common{
 		Logger:         deps.Logger,
 		HTTP:           deps.HTTP,
 		RateLimitStore: deps.RateLimitStore,
-		CSP:            adminCSP,
+		CSP:            adminCSP(sources),
 		Name:           "admin",
 		Metrics:        deps.Metrics,
 		Tracer:         deps.Tracer,

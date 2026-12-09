@@ -42,7 +42,7 @@ func (p *Purposes) Add(module string, ps ...Purpose) {
 		if _, dup := p.byName[v.Name]; dup {
 			panic(fmt.Sprintf("file: purpose %q registered twice", v.Name))
 		}
-		if v.Uploader != OwnerUser {
+		if v.Uploader != OwnerUser && v.Uploader != OwnerStaff {
 			panic(fmt.Sprintf("file: purpose %q: unsupported uploader %q", v.Name, v.Uploader))
 		}
 		if v.MaxBytes <= 0 {

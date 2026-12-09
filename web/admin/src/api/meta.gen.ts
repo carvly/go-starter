@@ -1580,6 +1580,47 @@ export const billingRedeemVoidRequestMeta = {
   }),
 } as const;
 
+export const fileCreateUploadRequestMeta = {
+  fields: {
+    purpose: { title: "用途", min: 1, max: 64 },
+    content_type: { title: "文件类型", min: 1, max: 128 },
+    size: { title: "文件大小", min: 1 },
+    filename: { title: "文件名", max: 255 },
+  },
+  form: z.object({
+    purpose: textInput({ title: "用途", required: true, min: 1, max: 64 }),
+    content_type: textInput({ title: "文件类型", required: true, min: 1, max: 128 }),
+    size: intInput({ title: "文件大小", required: true, min: 1 }),
+    filename: textInput({ title: "文件名", max: 255 }),
+  }),
+} as const;
+
+export const fileUploadMeta = {
+  fields: {
+    file_id: { title: "文件 ID" },
+    upload: { title: "直传表单" },
+    expires_at: { title: "表单过期时间" },
+  },
+} as const;
+
+export const fileUploadFormMeta = {
+  fields: {
+    url: { title: "直传地址" },
+    fields: { title: "表单字段" },
+  },
+} as const;
+
+export const fileMeta = {
+  fields: {
+    id: { title: "文件 ID" },
+    purpose: { title: "用途" },
+    status: { title: "状态" },
+    mime: { title: "文件类型" },
+    size: { title: "文件大小" },
+    url: { title: "公开地址" },
+  },
+} as const;
+
 export const listAuditLogsMeta = {
   search: z.object({
     staff_id: uuidSearch,

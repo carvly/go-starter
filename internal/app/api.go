@@ -172,11 +172,20 @@ func adminServerDeps(in *Infra, mods *Modules) httpserver.AdminDeps {
 		RateLimitStore: ratelimit.NewStore(in.Redis, "admin", globalRate(in), in.Logger),
 		Routes:         mods.adminRegistrars(),
 		Auth:           mods.adminAuth(),
+		ContentSources: contentSources(mods.adminContentSources()),
 		Static:         adminStatic,
 		Metrics:        metrics.NewRegistry(in.Identity),
 		Tracer:         in.Tracer,
 		Pingers:        in.Pingers,
 	}
+}
+
+func contentSources(fns []func() httpserver.ContentSources) []httpserver.ContentSources {
+	out := make([]httpserver.ContentSources, 0, len(fns))
+	for _, f := range fns {
+		out = append(out, f())
+	}
+	return out
 }
 
 // adminStatic 是后台前端的构建产物，由 admin_ui.go 设置；没有那个文件时为 nil，不托管前端。

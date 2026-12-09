@@ -8,6 +8,7 @@ import (
 	"app.local/internal/modules/staff"
 	"app.local/internal/modules/user"
 	"app.local/internal/platform/cli"
+	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/queue"
 )
 
@@ -65,8 +66,16 @@ func (m *Modules) internalRegistrars() []func(*echo.Group) {
 func (m *Modules) adminRegistrars() []func(*echo.Group) {
 	return []func(*echo.Group){
 		m.Billing.RegisterAdminHTTP,
+		m.File.RegisterAdminHTTP,
 		m.Staff.RegisterAdminHTTP,
 		m.User.RegisterAdminHTTP,
+	}
+}
+
+// adminContentSources 是后台页面要直接访问的外部来源（加进后台的 CSP），由需要的模块提供。
+func (m *Modules) adminContentSources() []func() httpserver.ContentSources {
+	return []func() httpserver.ContentSources{
+		m.File.AdminContentSources,
 	}
 }
 
