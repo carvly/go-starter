@@ -256,10 +256,10 @@ func TestWeChatPayNotification(t *testing.T) {
 	if _, err := c.ParseNotification(ctx, domain.RawNotification{Header: h, Body: body}); !errors.Is(err, domain.ErrNotificationInvalid) {
 		t.Errorf("不是本商户的通知：%v", err)
 	}
-	if a := c.Ack(true); a.Status != http.StatusNoContent || len(a.Body) != 0 {
+	if a := c.Reply(domain.RawNotification{}, nil, true); a.Status != http.StatusNoContent || len(a.Body) != 0 {
 		t.Errorf("接受：%+v", a)
 	}
-	if a := c.Ack(false); a.Status != http.StatusInternalServerError || !strings.Contains(string(a.Body), `"code":"FAIL"`) {
+	if a := c.Reply(domain.RawNotification{}, nil, false); a.Status != http.StatusInternalServerError || !strings.Contains(string(a.Body), `"code":"FAIL"`) {
 		t.Errorf("失败：%+v", a)
 	}
 }
@@ -313,8 +313,14 @@ func TestWeChatPay_EndToEnd(t *testing.T) {
 
 	unpaid := order("k2")
 	clock = clock.Add(31 * time.Minute)
+	before := len(pub.OrderSyncs)
 	if n, err := svc.CloseExpiredOrders(ctx); err != nil || n != 1 {
 		t.Fatalf("关单扫描：%d %v", n, err)
+	}
+	for _, id := range pub.OrderSyncs[before:] { // worker 执行扫描入队的对齐任务
+		if err := svc.SyncOrder(ctx, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if o, _ := svc.Order(ctx, "u1", unpaid.ID); o.Status != domain.OrderClosed || !srv.Closed(unpaid.Number()) {
 		t.Fatalf("过期未付的在微信支付关单后关闭：%+v", o)

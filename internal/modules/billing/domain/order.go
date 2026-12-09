@@ -15,6 +15,18 @@ const (
 	OrderClosed  OrderStatus = "closed"
 )
 
+// Fulfillment 是订单入账时的发放结果。
+type Fulfillment string
+
+const (
+	// FulfillmentNone 是还没入账，或是不经入账发放的商店订阅订单。
+	FulfillmentNone Fulfillment = ""
+	// FulfillmentDelivered 是入账时发放了权益。
+	FulfillmentDelivered Fulfillment = "delivered"
+	// FulfillmentUndeliverable 是入账时已不满足购买资格、没有发放，已发起全额退款（渠道不能退款时记了待处理）。
+	FulfillmentUndeliverable Fulfillment = "undeliverable"
+)
+
 // OrderKind 是订单的类型。
 type OrderKind string
 
@@ -41,8 +53,13 @@ type Order struct {
 	PeriodStart    *time.Time
 	PeriodEnd      *time.Time
 	Ownership      Ownership
-	Sandbox        bool
-	AmountKnown    bool
+	// Sandbox 是这笔订单走的是不是渠道的测试环境：商店交易按交易本身写，我方发起的支付按渠道预下单时给出的写（Invocation）；
+	// 查单、确认发货都用它，不按当前配置猜。
+	Sandbox     bool
+	AmountKnown bool
+	// Payer 是渠道预下单时核对过的付款人标识（如小程序的 openid），渠道查单、确认发货用它，不再向用户模块查询；不需要付款人的
+	// 渠道为空。
+	Payer string
 	// Quantity 是件数：加油包、充值可以多件；月卡是几个计费周期。
 	Quantity int64
 	// ListAmountCents 是原价 × 件数；AmountCents 是下单金额（我方定价时由服务端算出）= 原价 × 件数 − DiscountCents。
@@ -57,6 +74,15 @@ type Order struct {
 	RefundedCents int64
 	Currency      string
 	Status        OrderStatus
+	// Fulfillment 是入账时是否发放了权益，与 paid 同一次写入。
+	Fulfillment Fulfillment
+	// DeliveryConfirmedAt 是核实渠道不再等待发货的时刻（已发货，或已转入退款），只对要求确认发货的渠道
+	// （DeliveryConfirmer）有值。
+	DeliveryConfirmedAt *time.Time
+	// CheckAttempts、NextCheckAt 是定时任务取出这笔订单向渠道核对（过期关单、确认发货）的次数和下次可再取的时刻：
+	// 对不齐的订单退避，不挡住后面的订单。入账时清零。
+	CheckAttempts int
+	NextCheckAt   *time.Time
 	// ChannelTxnID 是渠道交易号，(Channel, ChannelTxnID) 唯一，支付成功时写入。
 	ChannelTxnID string
 	// PaymentScene 是下单时解析出的支付场景（Checkout.ResolveScene），参与幂等比较；没有场景之分的渠道为空。

@@ -1421,20 +1421,71 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
 
   /billing/notify/{channel}:
+    get:
+      operationId: verifyBillingNotificationEndpoint
+      tags: [billing]
+      summary: 校验支付渠道的通知地址
+      description: |
+        支付渠道服务器调用，不是给客户端的接口：配置通知地址时渠道先发一次 GET 校验（微信小程序消息推送），签名对时
+        原样回写 echostr。渠道没有启用或不需要校验时返回 400 channel_unknown。
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/NotifyChannel"
+        - $ref: "#/components/parameters/NotifySignature"
+        - $ref: "#/components/parameters/NotifyTimestamp"
+        - $ref: "#/components/parameters/NotifyNonce"
+        - name: echostr
+          in: query
+          required: false
+          description: 微信小程序虚拟支付使用：校验通过时原样回写的随机串
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 校验通过，内容是 echostr
+          content:
+            text/plain:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: 签名不对
     post:
       operationId: receiveBillingNotification
       tags: [billing]
       summary: 接收支付渠道的通知
       description: |
-        支付渠道服务器调用，不是给客户端的接口。请求体按渠道的格式原样读取（微信支付是 JSON，支付宝是表单），
-        按渠道验签；验签通过后先写进收件箱再应答，由 worker 与订单对齐。应答的状态码和内容按渠道的要求：
-        接受时是 2xx，验签失败或暂时存不下时返回渠道认作失败的应答，渠道会重发。
+        支付渠道服务器调用，不是给客户端的接口。请求体按渠道的格式原样读取（微信支付是 JSON，支付宝是表单，微信小程序
+        虚拟支付是安全模式的 JSON），按渠道验签（签名可能在请求头或查询参数里）。按通知的类型处理后应答：
+        - 支付、退款的结果：先写进收件箱再应答，由 worker 与订单对齐；
+        - 要当场处理的（微信小程序虚拟支付的发货推送）：当场查单入账，发放了权益才应答成功（渠道据此记为已发货）；
+        - 渠道的问询（iOS 退款问询）：由渠道作答；本渠道不处理的事件：应答成功。
+
+        应答的状态码和内容按渠道的要求：接受时是 2xx，验签失败、暂时存不下或处理失败时返回渠道认作失败的应答，渠道会
+        重发（微信小程序消息推送要求始终是 HTTP 200，失败写在应答内容里）。
       security: []
       parameters:
-        - name: channel
-          in: path
-          required: true
-          description: 渠道编码，如 wechatpay、alipay
+        - $ref: "#/components/parameters/NotifyChannel"
+        - $ref: "#/components/parameters/NotifySignature"
+        - $ref: "#/components/parameters/NotifyTimestamp"
+        - $ref: "#/components/parameters/NotifyNonce"
+        - name: msg_signature
+          in: query
+          required: false
+          description: 微信小程序虚拟支付使用：安全模式下消息体的签名
+          schema:
+            type: string
+        - name: encrypt_type
+          in: query
+          required: false
+          description: 微信小程序虚拟支付使用：安全模式为 aes，其它值拒绝
+          schema:
+            type: string
+        - name: openid
+          in: query
+          required: false
+          description: 微信小程序虚拟支付使用：推送相关用户的 openid，不参与处理
           schema:
             type: string
       requestBody:
@@ -1446,11 +1497,18 @@ paths:
               format: binary
       responses:
         "200":
-          description: 已接受（按渠道要求的应答内容，如支付宝的 success）
+          description: |
+            按渠道要求的应答内容：支付宝的 success；微信小程序虚拟支付始终是 200，成功、失败和问询的答复都在加密的 JSON
+            应答里（不处理的事件回 success）
           content:
             text/plain:
               schema:
                 type: string
+            application/json:
+              schema:
+                type: object
+                description: 微信小程序虚拟支付的安全模式应答：Encrypt、MsgSignature、TimeStamp、Nonce
+                additionalProperties: true
         "204":
           description: 已接受
         "400":
@@ -1678,6 +1736,34 @@ components:
       bearerFormat: JWT
 
   parameters:
+    NotifyChannel:
+      name: channel
+      in: path
+      required: true
+      description: 渠道编码，如 wechatpay、alipay、wechatxpay
+      schema:
+        type: string
+    NotifySignature:
+      name: signature
+      in: query
+      required: false
+      description: 微信小程序虚拟支付使用：请求签名
+      schema:
+        type: string
+    NotifyTimestamp:
+      name: timestamp
+      in: query
+      required: false
+      description: 微信小程序虚拟支付使用：签名用的时间戳
+      schema:
+        type: string
+    NotifyNonce:
+      name: nonce
+      in: query
+      required: false
+      description: 微信小程序虚拟支付使用：签名用的随机串，加密应答时回填
+      schema:
+        type: string
     ID:
       name: id
       in: path
@@ -2509,10 +2595,21 @@ components:
           description: |
             支付场景，取值由渠道定义；不传时按端选默认的。微信支付：native（电脑网页扫码，web 的默认）、h5（手机浏览器）、
             jsapi（微信内打开的网页，要求用户用服务号登录过）、app（App 支付，android 的默认）。支付宝：page（电脑网站支付，
-            web 的默认）、wap（手机网站支付）、app（App 支付，android 的默认）。渠道不支持或没有配置时返回 400
-            payment_scene_unavailable。
+            web 的默认）、wap（手机网站支付）、app（App 支付，android 的默认）。微信小程序虚拟支付：miniprogram_ios、miniprogram_other，
+            不传时按 X-Client-OS（iOS 走 Apple 支付，单价最低 1 元，低于时返回 400 payment_amount_too_low）。渠道不支持或没有配置时
+            返回 400 payment_scene_unavailable。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=32"
+        wechat_login_code:
+          examples: ["0a3xYz000abcde1Fg2000hIjkl3xYz0q"]
+          type: string
+          maxLength: 128
+          description: |
+            微信小程序虚拟支付必填：下单前在小程序里调用 wx.login 得到的 code，只用一次，服务端用它核对付款人并签名，
+            不保存。缺少、过期或不是当前登录用户的小程序账号时返回 409 payer_identity_required；之后重新 wx.login 并
+            用新的 Idempotency-Key 下单。
+          x-oapi-codegen-extra-tags:
+            validate: "omitempty,max=128"
         promotion_code:
           examples: ["LIVE10"]
           type: string

@@ -124,7 +124,7 @@ func TestPromotion_TotalLimitReleasedOnClose(t *testing.T) {
 	wantIs(t, err, domain.ErrPromotionExhausted)
 
 	e.advance(time.Hour)
-	if _, err := e.svc.CloseExpiredOrders(ctx); err != nil {
+	if _, err := e.runOrderSweep(); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := e.svc.GetPromotion(ctx, promo.ID); got.Used != 0 {
@@ -153,7 +153,7 @@ func TestPromotion_PaidAfterClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.advance(time.Hour)
-	if _, err := e.svc.CloseExpiredOrders(ctx); err != nil {
+	if _, err := e.runOrderSweep(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.orderWith(newUser(), l, 1, "ONLY1"); err != nil {

@@ -45,8 +45,8 @@ func (f *fakeStore) ParseNotification(context.Context, domain.RawNotification) (
 	n := f.notification
 	return &n, nil
 }
-func (*fakeStore) Ack(accepted bool) domain.NotificationAck {
-	if accepted {
+func (*fakeStore) Reply(_ domain.RawNotification, _ *domain.Notification, ok bool) domain.NotificationAck {
+	if ok {
 		return domain.NotificationAck{Status: http.StatusOK}
 	}
 	return domain.NotificationAck{Status: http.StatusInternalServerError}
@@ -1095,13 +1095,13 @@ func TestChannelOptions_FollowListingRules(t *testing.T) {
 		t.Fatalf("Options 按登记顺序 = %+v", got)
 	}
 	w, a := got[0], got[1]
-	if !w.Enabled || w.PriceSource != domain.PriceMerchant || w.RequiresApp || len(w.RefKeys) != 0 ||
+	if !w.Enabled || w.PriceSource != domain.PriceMerchant || w.RequiresApp || len(w.RefKeys) != 0 || !w.MerchantRefund ||
 		!slices.Equal(w.Currencies, pay.Currencies()) ||
 		!slices.Equal(w.ProductKinds, []domain.ProductKind{domain.ProductNonRenewing, domain.ProductConsumable, domain.ProductNonConsumable}) {
 		t.Errorf("我方发起支付的渠道 = %+v", w)
 	}
 	if a.Enabled || a.PriceSource != domain.PriceChannel || !a.RequiresApp || len(a.Currencies) != 0 ||
-		!slices.Equal(a.RefKeys, []string{domain.StoreProductRefKey}) ||
+		!slices.Equal(a.RefKeys, []domain.RefKey{{Key: domain.StoreProductRefKey}}) ||
 		!slices.Equal(a.ProductKinds, []domain.ProductKind{domain.ProductSubscription}) {
 		t.Errorf("商店渠道 = %+v", a)
 	}

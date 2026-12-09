@@ -910,8 +910,9 @@ type CreateBillingOrderRequest struct {
 
 	// PaymentScene 支付场景，取值由渠道定义；不传时按端选默认的。微信支付：native（电脑网页扫码，web 的默认）、h5（手机浏览器）、
 	// jsapi（微信内打开的网页，要求用户用服务号登录过）、app（App 支付，android 的默认）。支付宝：page（电脑网站支付，
-	// web 的默认）、wap（手机网站支付）、app（App 支付，android 的默认）。渠道不支持或没有配置时返回 400
-	// payment_scene_unavailable。
+	// web 的默认）、wap（手机网站支付）、app（App 支付，android 的默认）。微信小程序虚拟支付：miniprogram_ios、miniprogram_other，
+	// 不传时按 X-Client-OS（iOS 走 Apple 支付，单价最低 1 元，低于时返回 400 payment_amount_too_low）。渠道不支持或没有配置时
+	// 返回 400 payment_scene_unavailable。
 	//
 	//
 	// Examples: native
@@ -929,6 +930,14 @@ type CreateBillingOrderRequest struct {
 	//
 	// Examples: 1
 	Quantity *int64 `json:"quantity,omitempty" validate:"omitempty,min=1,max=100"`
+
+	// WechatLoginCode 微信小程序虚拟支付必填：下单前在小程序里调用 wx.login 得到的 code，只用一次，服务端用它核对付款人并签名，
+	// 不保存。缺少、过期或不是当前登录用户的小程序账号时返回 409 payer_identity_required；之后重新 wx.login 并
+	// 用新的 Idempotency-Key 下单。
+	//
+	//
+	// Examples: 0a3xYz000abcde1Fg2000hIjkl3xYz0q
+	WechatLoginCode *string `json:"wechat_login_code,omitempty" validate:"omitempty,max=128"`
 }
 
 // Error defines model for Error.
@@ -987,6 +996,18 @@ type IdempotencyKey = string
 // Limit defines model for Limit.
 type Limit = int
 
+// NotifyChannel defines model for NotifyChannel.
+type NotifyChannel = string
+
+// NotifyNonce defines model for NotifyNonce.
+type NotifyNonce = string
+
+// NotifySignature defines model for NotifySignature.
+type NotifySignature = string
+
+// NotifyTimestamp defines model for NotifyTimestamp.
+type NotifyTimestamp = string
+
 // XClientOS Examples: ios
 type XClientOS = string
 
@@ -1031,6 +1052,42 @@ type GetBillingCatalogParams struct {
 
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
 	XClientVersion *XClientVersion `json:"X-Client-Version,omitempty"`
+}
+
+// VerifyBillingNotificationEndpointParams defines parameters for VerifyBillingNotificationEndpoint.
+type VerifyBillingNotificationEndpointParams struct {
+	// Signature 微信小程序虚拟支付使用：请求签名
+	Signature *NotifySignature `form:"signature,omitempty" json:"signature,omitempty"`
+
+	// Timestamp 微信小程序虚拟支付使用：签名用的时间戳
+	Timestamp *NotifyTimestamp `form:"timestamp,omitempty" json:"timestamp,omitempty"`
+
+	// Nonce 微信小程序虚拟支付使用：签名用的随机串，加密应答时回填
+	Nonce *NotifyNonce `form:"nonce,omitempty" json:"nonce,omitempty"`
+
+	// Echostr 微信小程序虚拟支付使用：校验通过时原样回写的随机串
+	Echostr *string `form:"echostr,omitempty" json:"echostr,omitempty"`
+}
+
+// ReceiveBillingNotificationParams defines parameters for ReceiveBillingNotification.
+type ReceiveBillingNotificationParams struct {
+	// Signature 微信小程序虚拟支付使用：请求签名
+	Signature *NotifySignature `form:"signature,omitempty" json:"signature,omitempty"`
+
+	// Timestamp 微信小程序虚拟支付使用：签名用的时间戳
+	Timestamp *NotifyTimestamp `form:"timestamp,omitempty" json:"timestamp,omitempty"`
+
+	// Nonce 微信小程序虚拟支付使用：签名用的随机串，加密应答时回填
+	Nonce *NotifyNonce `form:"nonce,omitempty" json:"nonce,omitempty"`
+
+	// MsgSignature 微信小程序虚拟支付使用：安全模式下消息体的签名
+	MsgSignature *string `form:"msg_signature,omitempty" json:"msg_signature,omitempty"`
+
+	// EncryptType 微信小程序虚拟支付使用：安全模式为 aes，其它值拒绝
+	EncryptType *string `form:"encrypt_type,omitempty" json:"encrypt_type,omitempty"`
+
+	// Openid 微信小程序虚拟支付使用：推送相关用户的 openid，不参与处理
+	Openid *string `form:"openid,omitempty" json:"openid,omitempty"`
 }
 
 // ListBillingOrdersParams defines parameters for ListBillingOrders.
@@ -1139,9 +1196,12 @@ type ServerInterface interface {
 	// ListBillingEntitlements 当前权益
 	// (GET /billing/entitlements)
 	ListBillingEntitlements(ctx *echo.Context) error
+	// VerifyBillingNotificationEndpoint 校验支付渠道的通知地址
+	// (GET /billing/notify/{channel})
+	VerifyBillingNotificationEndpoint(ctx *echo.Context, channel NotifyChannel, params VerifyBillingNotificationEndpointParams) error
 	// ReceiveBillingNotification 接收支付渠道的通知
 	// (POST /billing/notify/{channel})
-	ReceiveBillingNotification(ctx *echo.Context, channel string) error
+	ReceiveBillingNotification(ctx *echo.Context, channel NotifyChannel, params ReceiveBillingNotificationParams) error
 	// ListBillingOrders 我的订单
 	// (GET /billing/orders)
 	ListBillingOrders(ctx *echo.Context, params ListBillingOrdersParams) error
@@ -1259,19 +1319,109 @@ func (w *ServerInterfaceWrapper) ListBillingEntitlements(ctx *echo.Context) erro
 	return err
 }
 
-// ReceiveBillingNotification converts echo context to params.
-func (w *ServerInterfaceWrapper) ReceiveBillingNotification(ctx *echo.Context) error {
+// VerifyBillingNotificationEndpoint converts echo context to params.
+func (w *ServerInterfaceWrapper) VerifyBillingNotificationEndpoint(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "channel" -------------
-	var channel string
+	var channel NotifyChannel
 
 	err = runtime.BindStyledParameterWithOptions("simple", "channel", ctx.Param("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter channel: %s", err))
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params VerifyBillingNotificationEndpointParams
+	// ------------- Optional query parameter "signature" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "signature", ctx.QueryParams(), &params.Signature, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter signature: %s", err))
+	}
+
+	// ------------- Optional query parameter "timestamp" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "timestamp", ctx.QueryParams(), &params.Timestamp, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter timestamp: %s", err))
+	}
+
+	// ------------- Optional query parameter "nonce" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "nonce", ctx.QueryParams(), &params.Nonce, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter nonce: %s", err))
+	}
+
+	// ------------- Optional query parameter "echostr" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "echostr", ctx.QueryParams(), &params.Echostr, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter echostr: %s", err))
+	}
+
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ReceiveBillingNotification(ctx, channel)
+	err = w.Handler.VerifyBillingNotificationEndpoint(ctx, channel, params)
+	return err
+}
+
+// ReceiveBillingNotification converts echo context to params.
+func (w *ServerInterfaceWrapper) ReceiveBillingNotification(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "channel" -------------
+	var channel NotifyChannel
+
+	err = runtime.BindStyledParameterWithOptions("simple", "channel", ctx.Param("channel"), &channel, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter channel: %s", err))
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReceiveBillingNotificationParams
+	// ------------- Optional query parameter "signature" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "signature", ctx.QueryParams(), &params.Signature, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter signature: %s", err))
+	}
+
+	// ------------- Optional query parameter "timestamp" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "timestamp", ctx.QueryParams(), &params.Timestamp, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter timestamp: %s", err))
+	}
+
+	// ------------- Optional query parameter "nonce" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "nonce", ctx.QueryParams(), &params.Nonce, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter nonce: %s", err))
+	}
+
+	// ------------- Optional query parameter "msg_signature" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "msg_signature", ctx.QueryParams(), &params.MsgSignature, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter msg_signature: %s", err))
+	}
+
+	// ------------- Optional query parameter "encrypt_type" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "encrypt_type", ctx.QueryParams(), &params.EncryptType, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter encrypt_type: %s", err))
+	}
+
+	// ------------- Optional query parameter "openid" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "openid", ctx.QueryParams(), &params.Openid, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter openid: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ReceiveBillingNotification(ctx, channel, params)
 	return err
 }
 
@@ -1731,6 +1881,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/billing/purchases/:channel", wrapper.SubmitBillingPurchase, options.OperationMiddlewares["submitBillingPurchase"]...)
 	router.GET(options.BaseURL+"/billing/subscriptions", wrapper.ListBillingSubscriptions, options.OperationMiddlewares["listBillingSubscriptions"]...)
 	router.GET(options.BaseURL+"/billing/subscriptions/:id", wrapper.GetBillingSubscription, options.OperationMiddlewares["getBillingSubscription"]...)
+	router.GET(options.BaseURL+"/billing/notify/:channel", wrapper.VerifyBillingNotificationEndpoint, options.OperationMiddlewares["verifyBillingNotificationEndpoint"]...)
 	router.POST(options.BaseURL+"/billing/notify/:channel", wrapper.ReceiveBillingNotification, options.OperationMiddlewares["receiveBillingNotification"]...)
 	router.GET(options.BaseURL+"/billing/trials", wrapper.ListBillingTrials, options.OperationMiddlewares["listBillingTrials"]...)
 	router.POST(options.BaseURL+"/billing/trials", wrapper.StartBillingTrial, options.OperationMiddlewares["startBillingTrial"]...)

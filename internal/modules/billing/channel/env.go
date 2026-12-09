@@ -15,6 +15,14 @@ type envVar[C any] struct {
 	secret bool
 }
 
+func envNames[C any](vars []envVar[C]) []string {
+	names := make([]string, len(vars))
+	for i, e := range vars {
+		names[i] = e.name
+	}
+	return names
+}
+
 func loadEnv[C any](src *config.Source, vars []envVar[C], cfg *C) error {
 	for _, e := range vars {
 		if err := src.Env(e.name, e.field(cfg)); err != nil {

@@ -236,6 +236,98 @@ func (s *Service) applyRefund(ctx context.Context, id string, st ChannelRefund) 
 	return s.refunds.SaveRefund(ctx, r)
 }
 
+// reportsChannelRefunds 报告渠道是否通知在渠道里发起的退款（ChannelRefundReporter）。
+func (s *Service) reportsChannelRefunds(channel string) bool {
+	ch, ok := s.channels.get(channel)
+	if !ok {
+		return false
+	}
+	_, ok = ch.(ChannelRefundReporter)
+	return ok
+}
+
+// applyChannelRefund 记一笔在渠道里发起的退款（商户在渠道后台退款、用户向 Apple 申请退款），由退款通知在通知的事务里调用：
+// 成功的退款新建一笔 initiator = channel、已成功的退款单，累加订单的已退金额并收回权益；不成功的只记日志（钱没有退出去）。
+// 渠道退款单号只记一次（同一个单号重放时核对订单与金额）。订单还没有、或还没在本地入账（退款通知可能比入账先到：渠道里已经
+// 退款的订单查单仍是"已支付"，之后照常入账发放）时返回错误交给队列重试，入账后再记账收回；超过 NotificationOrphanTimeout
+// 仍对不上才记待处理。不是本渠道的、金额超过已成功退款之外的余额（不扣我方未完成退款的预留：钱已经退了），都不写退款单，
+// 返回 reason 记待处理。
+func (s *Service) applyChannelRefund(ctx context.Context, ev *ChannelNotification) (string, error) {
+	n := ev.Notification
+	cr := n.Refund
+	if cr == nil || cr.ChannelRefundID == "" {
+		return "channel refund notification has no channel refund id", nil
+	}
+	if cr.State != ChannelRefundSucceeded {
+		s.log().InfoContext(ctx, "billing: channel-initiated refund not succeeded, nothing to record", slog.String("channel", ev.Channel),
+			slog.String("channel_refund_id", cr.ChannelRefundID), slog.String("state", string(cr.State)), slog.String("reason", cr.Reason))
+		return "", nil
+	}
+	desc := fmt.Sprintf("channel refund %s of %d on order %s", cr.ChannelRefundID, cr.AmountCents, n.OrderNumber)
+	orderID, ok := ParseOrderNumber(n.OrderNumber)
+	if !ok {
+		return desc + ": order number is malformed", nil
+	}
+	// notYet 是订单还对不上（没有、或还没入账）：先重试，等入账；超时才记待处理。
+	notYet := func(why string) (string, error) {
+		if s.now().Sub(ev.ReceivedAt) < NotificationOrphanTimeout {
+			return "", fmt.Errorf("billing: %s: %s, retrying until it is paid locally", desc, why)
+		}
+		return desc + ": " + why, nil
+	}
+	owner, err := s.orders.Get(ctx, orderID)
+	if errors.Is(err, ErrOrderNotFound) {
+		return notYet("order not found")
+	}
+	if err != nil {
+		return "", err
+	}
+	// 锁的顺序统一是先用户、再订单（见 applyRefund）。
+	if err := s.entitlements.LockUser(ctx, owner.UserID); err != nil {
+		return "", err
+	}
+	o, err := s.orders.Lock(ctx, orderID)
+	if err != nil {
+		return "", err
+	}
+	existing, err := s.refunds.RefundByChannelRefundID(ctx, ev.Channel, cr.ChannelRefundID)
+	switch {
+	case err == nil:
+		if existing.OrderID != o.ID || existing.AmountCents != cr.AmountCents {
+			return fmt.Sprintf("%s: already recorded as refund %s of %d on order %s", desc, existing.ID, existing.AmountCents,
+				OrderNumber(existing.OrderID)), nil
+		}
+		return "", nil
+	case !errors.Is(err, ErrRefundNotFound):
+		return "", err
+	}
+	outstanding := o.AmountCents - o.RefundedCents
+	switch {
+	case o.Channel != ev.Channel:
+		return desc + ": order belongs to channel " + o.Channel, nil
+	case o.Status != OrderPaid:
+		return notYet("order is " + string(o.Status))
+	case cr.AmountCents <= 0 || cr.AmountCents > outstanding:
+		return fmt.Sprintf("%s: amount is not within the %d not yet refunded", desc, outstanding), nil
+	}
+	at := s.now()
+	if cr.SucceededAt != nil {
+		at = *cr.SucceededAt
+	}
+	r := &Refund{
+		ID: newID(), OrderID: o.ID, UserID: o.UserID, Channel: o.Channel, AmountCents: cr.AmountCents, Currency: o.Currency,
+		Status: RefundSucceeded, Initiator: RefundByChannel, IdempotencyKey: "channel:" + cr.ChannelRefundID,
+		ChannelRefundID: cr.ChannelRefundID, AmountKnown: true, SucceededAt: &at,
+	}
+	if err := s.refunds.CreateRefund(ctx, r); err != nil {
+		return "", err
+	}
+	if err := s.orders.AddRefunded(ctx, o.ID, r.AmountCents); err != nil {
+		return "", err
+	}
+	return "", s.reclaim(ctx, o, Reclaim{AmountCents: r.AmountCents, OutstandingCents: outstanding, PaidCents: o.AmountCents}, r.ID)
+}
+
 func (s *Service) refundIssue(ctx context.Context, r *Refund, kind IssueKind) error {
 	return s.recordIssue(ctx, &Issue{
 		Kind: kind, DedupeKey: string(kind) + ":" + r.ID, UserID: r.UserID, OrderID: r.OrderID, RefundID: r.ID,

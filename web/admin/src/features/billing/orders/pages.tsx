@@ -4,6 +4,7 @@ import { ArrowLeft, CircleAlert } from "lucide-react";
 import { useRef } from "react";
 
 import {
+  billingOrderFulfillmentMeta,
   billingOrderKindMeta,
   billingOrderOriginMeta,
   billingOrderStatusMeta,
@@ -28,7 +29,7 @@ import { useCan } from "@/lib/session";
 import { billingOrderQuery, billingOrdersQuery, type Order, type OrderFilters, useCreateRefund, useSyncOrder } from "../queries";
 import { useDefinitions } from "../shared/definitions";
 import { ProductName } from "../shared/products";
-import { ChannelFilter, paymentSceneText, ProductRef, RelatedIssues, UserRef, useChannelTitle } from "../shared/display";
+import { ChannelFilter, paymentSceneText, ProductRef, RelatedIssues, UserRef, useChannel, useChannelTitle } from "../shared/display";
 import { QuotaCard, SegmentsCard } from "../shared/grants";
 import { BillingPageHeader } from "../shared/guides";
 import { ReclaimLogs } from "../shared/reclaim";
@@ -38,7 +39,12 @@ const orderTips = {
   amount: "用户实际付的钱。Apple 等渠道有时不告诉我们实付金额，这时显示“渠道未提供”，不代表免费。",
   origin: "客户端：用户在 App 或网页里下的单；渠道补录：用户直接在渠道（如 App Store）完成的交易，系统收到渠道消息后自动补的订单。",
   txn: "支付渠道那边这笔付款的编号，到渠道商户后台查账、退款时用它搜索。",
-  sync: "向支付渠道重新查询这笔订单的付款状态。用户说已付款但这里还显示待支付时用。",
+  sync: "向支付渠道重新查询这笔订单的付款状态：已付款的入账，已过支付截止时间还没付的关闭；需要确认发货的渠道（如小程序虚拟支付）还会补做确认。用户说已付款但这里还显示待支付时用。",
+  fulfillment:
+    "付款到账时有没有把买到的东西给用户。未发放：付款时用户已不满足购买条件（如已买了更高档位），系统已自动退款，或在“待处理”里提示到渠道后台退款。",
+  deliveryConfirmed:
+    "有的渠道（如小程序虚拟支付）要求告诉它“已发货”，否则会认为交易没完成。系统会自动通知并向渠道核实，这里是核实到渠道已记为发货（或订单已转入退款）的时间。",
+  payer: "付款人在渠道里的账号标识（如小程序的 openid），到渠道后台查单时用。",
   sandbox: "测试环境（沙盒）产生的订单，没有真实扣款，不计收入。",
 };
 
@@ -222,7 +228,8 @@ export function OrderDetailPage({ id }: { id: string }) {
   const canOperate = useCan("billing_order:operate");
   const canRefund = useCan("billing_refund:write");
   const refundable = o.amount_cents - d.refunds.filter((r) => occupying.has(r.status)).reduce((sum, r) => sum + r.amount_cents, 0);
-  const merchantRefund = o.channel !== "apple";
+  const channel = useChannel(o.channel);
+  const merchantRefund = channel?.merchant_refund ?? false;
   return (
     <div className="flex flex-col gap-4">
       <Link to="/billing/orders" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -263,8 +270,8 @@ export function OrderDetailPage({ id }: { id: string }) {
               )}
             </div>
           </div>
-          {canRefund && o.status === "paid" && !merchantRefund && (
-            <p className="text-sm text-muted-foreground">{channelTitle(o.channel)}的订单不能在后台退款，用户需要自己向 Apple 申请。</p>
+          {canRefund && o.status === "paid" && channel && !merchantRefund && (
+            <p className="text-sm text-muted-foreground">{channel.refund_guide ?? `${channel.title}的订单不能在后台退款。`}</p>
           )}
         </CardHeader>
         <CardContent>
@@ -295,6 +302,16 @@ export function OrderDetailPage({ id }: { id: string }) {
                 "渠道未提供"
               )}
             </DescriptionItem>
+            {o.fulfillment && (
+              <DescriptionItem label={<TitleWithTip tip={orderTips.fulfillment}>发放结果</TitleWithTip>}>
+                <EnumCell value={o.fulfillment} labels={billingOrderFulfillmentMeta.labels} />
+              </DescriptionItem>
+            )}
+            {o.delivery_confirmed_at && (
+              <DescriptionItem label={<TitleWithTip tip={orderTips.deliveryConfirmed}>渠道确认发货</TitleWithTip>}>
+                <DateTimeCell value={o.delivery_confirmed_at} />
+              </DescriptionItem>
+            )}
             <DescriptionItem label="已退款">
               {o.amount_known ? <MoneyCell cents={o.refunded_cents} currency={o.currency} /> : "渠道未提供"}
             </DescriptionItem>
@@ -302,6 +319,11 @@ export function OrderDetailPage({ id }: { id: string }) {
               <span className="font-mono text-xs">{o.channel_txn_id || "—"}</span>
             </DescriptionItem>
             <DescriptionItem label="支付方式">{paymentSceneText(o.payment_scene)}</DescriptionItem>
+            {o.payer && (
+              <DescriptionItem label={<TitleWithTip tip={orderTips.payer}>付款人</TitleWithTip>}>
+                <span className="font-mono text-xs">{o.payer}</span>
+              </DescriptionItem>
+            )}
             <DescriptionItem label={<TitleWithTip tip={orderTips.origin}>来源</TitleWithTip>}>
               <EnumCell value={o.origin} labels={billingOrderOriginMeta.labels} />
             </DescriptionItem>

@@ -108,7 +108,7 @@ COMMENT ON COLUMN orders.period_start IS '商店订阅交易的计费周期开�
 COMMENT ON COLUMN orders.period_end IS '商店订阅交易的计费周期结束；非商店订阅订单为 NULL';
 COMMENT ON COLUMN orders.origin IS '来源：client（客户端下单或提交购买）、channel（商店交易历史补建）';
 COMMENT ON COLUMN orders.ownership IS '归属方式：purchased、family_shared';
-COMMENT ON COLUMN orders.sandbox IS '是否 Sandbox 交易；Sandbox 不计收入';
+COMMENT ON COLUMN orders.sandbox IS '是否渠道测试环境的交易（商店 Sandbox、小程序虚拟支付沙箱），查单按它选环境；不计收入';
 COMMENT ON COLUMN orders.amount_known IS '金额是否已知；false 时 amount_cents=0、currency 为空，表示渠道未提供而非免费';
 COMMENT ON COLUMN orders.kind IS '类型：purchase（首购或档位变化）、renewal（同商品订阅续费）';
 COMMENT ON COLUMN orders.amount_cents IS '订单金额，最小货币单位；amount_known=false 时固定为 0，表示未知而非免费';

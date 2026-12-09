@@ -6,6 +6,7 @@ import (
 	"app.local/internal/kit/uow/uowtest"
 	billingdomain "app.local/internal/modules/billing/domain"
 	billingtest "app.local/internal/modules/billing/domain/domaintest"
+	"app.local/internal/modules/user"
 	userdomain "app.local/internal/modules/user/domain"
 	usertest "app.local/internal/modules/user/domain/domaintest"
 )
@@ -49,5 +50,16 @@ func TestBillingUsers_WeChatOpenID(t *testing.T) {
 	}
 	if got, err := a.WeChatOpenID(t.Context(), u.ID, "wxother"); err != nil || got != "" {
 		t.Fatalf("没有 openid 时返回空串：%q %v", got, err)
+	}
+}
+
+// 小程序能力与登录共用 WECHAT_MINI_*：没配小程序时为 nil（启用小程序虚拟支付会拒绝启动），配了时 AppID 与登录一致。
+func TestBillingWeChatMini(t *testing.T) {
+	if billingWeChatMini(user.WeChatAppCredentials{}, nil) != nil {
+		t.Fatal("没配小程序时为 nil")
+	}
+	m := billingWeChatMini(user.WeChatAppCredentials{AppID: "wxmini", Secret: "s"}, nil)
+	if m == nil || m.AppID() != "wxmini" {
+		t.Fatalf("与登录同一个小程序：%v", m)
 	}
 }

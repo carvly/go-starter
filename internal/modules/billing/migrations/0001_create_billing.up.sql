@@ -133,8 +133,13 @@ CREATE TABLE orders (
     refunded_cents BIGINT NOT NULL DEFAULT 0,
     currency TEXT NOT NULL,
     status TEXT NOT NULL,
+    fulfillment TEXT NOT NULL DEFAULT '',
+    delivery_confirmed_at TIMESTAMPTZ,
     channel_txn_id TEXT NOT NULL DEFAULT '',
     payment_scene TEXT NOT NULL DEFAULT '',
+    payer TEXT NOT NULL DEFAULT '',
+    check_attempts INT NOT NULL DEFAULT 0,
+    next_check_at TIMESTAMPTZ,
     client_payload JSONB,
     client_payload_expires_at TIMESTAMPTZ,
     idempotency_key TEXT NOT NULL,
@@ -150,7 +155,9 @@ CREATE TABLE orders (
     CONSTRAINT ck_orders_quantity CHECK (quantity > 0),
     CONSTRAINT ck_orders_amount_cents CHECK (amount_cents >= 0),
     CONSTRAINT ck_orders_discount_cents CHECK (discount_cents >= 0 AND (discount_cents = 0 OR discount_cents < list_amount_cents)),
-    CONSTRAINT ck_orders_refunded_cents CHECK (refunded_cents >= 0 AND refunded_cents <= amount_cents)
+    CONSTRAINT ck_orders_refunded_cents CHECK (refunded_cents >= 0 AND refunded_cents <= amount_cents),
+    CONSTRAINT ck_orders_fulfillment CHECK (fulfillment IN ('', 'delivered', 'undeliverable') AND (fulfillment = '' OR status = 'paid')),
+    CONSTRAINT ck_orders_delivery_confirmed_at CHECK (delivery_confirmed_at IS NULL OR fulfillment = 'delivered')
 );
 
 -- 渠道交易只能入账到一笔订单；支付前没有交易号（空串），不受约束。
@@ -159,6 +166,7 @@ CREATE UNIQUE INDEX uk_orders_channel_txn_id ON orders (channel, channel_txn_id)
 CREATE INDEX idx_orders_user_id_created_at_id ON orders (user_id, created_at DESC, id DESC);
 -- 关单扫描：WHERE status = 'pending' AND expires_at <= $1 ORDER BY expires_at, id。
 CREATE INDEX idx_orders_expires_at_id ON orders (expires_at, id) WHERE status = 'pending';
+CREATE INDEX idx_orders_channel_paid_at_unconfirmed ON orders (channel, paid_at, id) WHERE fulfillment = 'delivered' AND delivery_confirmed_at IS NULL;
 
 COMMENT ON TABLE orders IS '订单：一单一渠道一个商品；变为 paid 的同一事务里发放权益。财务记录，用户注销后保留';
 COMMENT ON COLUMN orders.id IS '订单 ID，应用层生成的 UUIDv7；对外订单号是它的 Crockford Base32 写法';
@@ -178,6 +186,11 @@ COMMENT ON COLUMN orders.promotion_code IS '下单时输入的优惠码（大写
 COMMENT ON COLUMN orders.refunded_cents IS '已成功退款的累计金额，退款成功的同一事务里累加';
 COMMENT ON COLUMN orders.currency IS 'ISO 4217 币种代码';
 COMMENT ON COLUMN orders.status IS '状态：pending（待支付）、paid（已支付）、closed（已关闭）';
+COMMENT ON COLUMN orders.fulfillment IS '入账时的发放结果，与 paid 同一次写入：delivered（已发放）、undeliverable（不满足资格未发放，已发起退款或记待处理）；未入账和商店订阅订单为空串';
+COMMENT ON COLUMN orders.delivery_confirmed_at IS '查单核实渠道已记为发货的时刻，只对要求确认发货的渠道（如小程序虚拟支付）有值';
+COMMENT ON COLUMN orders.check_attempts IS '定时任务取出这笔订单入队向渠道核对（过期关单、确认发货）的次数，入账时清零';
+COMMENT ON COLUMN orders.next_check_at IS '下次可再被定时任务取出的时刻（按次数退避）；为空表示到期就处理';
+COMMENT ON COLUMN orders.payer IS '渠道预下单时核对过的付款人标识（如小程序 openid），查单、确认发货用；不需要的渠道为空串';
 COMMENT ON COLUMN orders.channel_txn_id IS '渠道交易号，支付成功时写入；未支付为空串';
 COMMENT ON COLUMN orders.payment_scene IS '下单时解析出的支付场景（如微信支付的 native、h5、jsapi、app），参与幂等比较；没有场景之分的渠道为空串';
 COMMENT ON COLUMN orders.client_payload IS '给客户端调起支付的参数；NULL 表示还没有预下单成功';
@@ -261,7 +274,7 @@ CREATE INDEX idx_payment_issues_order_id ON payment_issues (order_id);
 
 COMMENT ON TABLE payment_issues IS '待处理记录：钱收了但不该发放、退款没有成功等要人工处理的情况，后台列出、处理后标记';
 COMMENT ON COLUMN payment_issues.id IS '记录 ID，应用层生成的 UUIDv7';
-COMMENT ON COLUMN payment_issues.kind IS '种类：notification_failed（通知处理失败：金额不符、重复支付、找不到订单等）、payment_mismatch（查单或关单扫描查到金额不符）、duplicate_payment（订单已被另一笔交易支付）、ineligible_payment（入账时不满足购买资格，已自动退款）、refund_failed、refund_blocked（商户在渠道的余额不足，补足后自动用原单号重试）、refund_abnormal、refund_unavailable（要退款但渠道不能退）';
+COMMENT ON COLUMN payment_issues.kind IS '种类：notification_failed（通知处理失败：金额不符、重复支付、找不到订单等）、payment_mismatch（查单或关单扫描查到金额不符）、duplicate_payment（订单已被另一笔交易支付）、ineligible_payment（入账时不满足购买资格，已自动退款）、refund_failed、refund_blocked（商户在渠道的余额不足，补足后自动用原单号重试）、refund_abnormal、refund_unavailable（要退款但渠道不能退）、order_check_failed（定时任务多次取出核对订单仍没对齐，仍在退避重试）';
 COMMENT ON COLUMN payment_issues.dedupe_key IS '去重键（种类 + 对象），同一个问题只记一条';
 COMMENT ON COLUMN payment_issues.user_id IS '相关用户（users.id），无外键；不知道时为 NULL';
 COMMENT ON COLUMN payment_issues.order_id IS '相关订单（orders.id），无外键';

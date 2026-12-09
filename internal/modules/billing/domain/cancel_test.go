@@ -346,7 +346,7 @@ func TestCloseExpiredOrders_PaidMismatchClosesLocally(t *testing.T) {
 	wrong.AmountCents = 1
 	e.pay.Pay(o.Number(), wrong)
 	e.advance(31 * time.Minute)
-	if n, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || n != 1 {
+	if n, err := e.runOrderSweep(); err != nil || n != 1 {
 		t.Fatalf("处理一笔：%d %v", n, err)
 	}
 	if queries != 1 || len(e.pay.Closed) != 0 || e.orderStatus(o) != domain.OrderClosed {
@@ -410,7 +410,7 @@ type writesPayloadBeforeClose struct {
 }
 
 func (w writesPayloadBeforeClose) MarkClosed(ctx context.Context, id string, at time.Time) (bool, error) {
-	ok, err := w.SetClientPayload(ctx, id, map[string]any{"prepay_id": "late"}, at.Add(time.Hour))
+	ok, err := w.SetInvocation(ctx, id, domain.Invocation{Payload: map[string]any{"prepay_id": "late"}, ExpiresAt: at.Add(time.Hour)}, at)
 	if err != nil {
 		return false, err
 	}

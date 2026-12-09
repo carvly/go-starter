@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 )
@@ -26,19 +27,60 @@ type Checkout interface {
 	// Currencies 是渠道能收的币种（ISO 4217，大写）；上架项的价格只能用这些币种，建上架项时校验。
 	Currencies() []string
 	// CreatePayment 在渠道预下单，返回给客户端调起支付的参数和它们的有效期。在事务外调用；订单还能支付、调起参数过期时
-	// 会用同样的订单再调一次，渠道要给出新的参数。请求本身不合适时返回 ErrPayerIdentityRequired（原样返回给客户端）；
-	// 离订单过期太近、或渠道不再接受这个订单号时返回 ErrPaymentWindowClosed；其它错误按渠道暂时不可用处理。
+	// 会用同样的订单再调一次，渠道要给出新的参数。请求本身不合适（缺付款人身份、付款人凭据无效或不是这个用户的）时返回
+	// ErrPayerIdentityRequired（原样返回给客户端）；离订单过期太近、或渠道不再接受这个订单号时返回 ErrPaymentWindowClosed；
+	// 其它错误按渠道暂时不可用处理。
 	CreatePayment(ctx context.Context, req PaymentRequest) (*Invocation, error)
 	// QueryPayment 查单，返回渠道里这笔订单现在的状态。
 	QueryPayment(ctx context.Context, q PaymentQuery) (PaymentStatus, error)
 }
 
-// Invocation 是给客户端调起支付的参数。
+// Invocation 是给客户端调起支付的参数，连同预下单时确定、之后查单要用的订单事实。
 type Invocation struct {
 	Payload map[string]any
 	// ExpiresAt 是渠道给出的参数本身的有效期（如微信 h5_url 5 分钟），已经扣掉余量；截到订单的有效期由 domain 负责，
 	// 渠道不用管。
 	ExpiresAt time.Time
+	// Payer 是渠道核对过的付款人标识（如小程序的 openid），写进 Order.Payer；不需要的渠道为空。
+	Payer string
+	// Sandbox 是这笔支付走渠道的测试环境，写进 Order.Sandbox。
+	Sandbox bool
+}
+
+// RefKey 是上架项要写的一个渠道商品标识（external_ref 的一个 key）。
+type RefKey struct {
+	Key string
+	// Title、Hint 是后台表单里这个字段的名字和说明，由渠道给出（同一个 key 在不同渠道含义不同）。
+	Title string
+	Hint  string
+}
+
+// ProductRefs 是上架项要写渠道商品标识的渠道（Apple 的产品 ID、小程序虚拟支付的道具 ID）：返回 external_ref 里必须有的
+// key。不实现的我方定价渠道上架项不写商品标识。
+type ProductRefs interface {
+	Channel
+	ProductRefKeys() []RefKey
+}
+
+// RefundGuide 是不能由商户在后台发起退款（不实现 Refunder）的渠道给管理员的退款说明：到哪里退、退款后系统怎么处理。
+type RefundGuide interface {
+	Channel
+	RefundGuide() string
+}
+
+// AmountFloor 是有最低支付金额的 Checkout 渠道（如小程序虚拟支付在 iOS 上走 Apple 支付，最低 1 元）：在建订单之前校验，
+// 单价低于下限时下单返回 ErrPaymentAmountTooLow，不建一笔付不了的订单、不占优惠。
+type AmountFloor interface {
+	Checkout
+	// MinUnitAmountCents 是这个场景、币种下实付单价的下限，没有下限时返回 0。
+	MinUnitAmountCents(scene, currency string) int64
+}
+
+// DeliveryConfirmer 是要求商户确认发货的渠道（如小程序虚拟支付）：发放了权益的订单要向渠道确认，渠道才算交易完成。
+type DeliveryConfirmer interface {
+	Checkout
+	// ConfirmDelivery 向渠道确认一笔订单已发货：先查渠道状态，只在待发货时确认，已确认过的直接返回 nil，重复调用安全。
+	ConfirmDelivery(ctx context.Context, q PaymentQuery) error
 }
 
 // PaymentState 是渠道里一笔订单的状态。
@@ -134,11 +176,14 @@ type ChannelRefund struct {
 // RefundNumber 是退款 ID 对外的写法（发给渠道的商户退款单号）。
 func RefundNumber(id string) string { return OrderNumber(id) }
 
-// PaymentQuery 指明渠道里的一笔订单。
+// PaymentQuery 指明渠道里的一笔订单，事实都来自订单本身。
 type PaymentQuery struct {
 	OrderID     string
 	OrderNumber string
 	ChannelApp  string
+	// Payer、Sandbox 是预下单时写进订单的付款人和环境（Invocation）。
+	Payer   string
+	Sandbox bool
 }
 
 // NotificationParser 是会主动通知我方的渠道。
@@ -147,26 +192,62 @@ type NotificationParser interface {
 	// ParseNotification 验签、解密并归一化一条通知；验签失败返回 ErrNotificationInvalid。通知里的商户号、应用与配置
 	// 不一致也按验签失败处理。
 	ParseNotification(ctx context.Context, n RawNotification) (*Notification, error)
-	// Ack 是给渠道的应答：accepted 为 false 时渠道会重发。
-	Ack(accepted bool) NotificationAck
+	// Reply 是给渠道的应答。raw 是原始请求，n 是解析结果（解析失败时为 nil），ok 为 false 时渠道会重发：渠道按需用 raw
+	// 回填（如加密应答要用请求里的 nonce），NotificationAnswered 的通知由渠道按 n.Answer 作答。
+	Reply(raw RawNotification, n *Notification, ok bool) NotificationAck
+}
+
+// EndpointVerifier 是配置通知地址时要先校验地址的渠道（如微信消息推送的 GET 校验）。
+type EndpointVerifier interface {
+	NotificationParser
+	// VerifyEndpoint 校验并应答；签名不对时返回 ErrNotificationInvalid。
+	VerifyEndpoint(raw RawNotification) (NotificationAck, error)
+}
+
+// ChannelRefundReporter 是会通知在渠道里发起的退款（商户在渠道后台退款、用户向 Apple 申请退款）的渠道：通知里退款单号对不上
+// 我方退款时，按渠道发起的退款记账并收回权益（Service.applyChannelRefund）。不实现的渠道，对不上的退款通知按找不到退款单处理。
+type ChannelRefundReporter interface {
+	NotificationParser
+	ReportsChannelRefunds()
 }
 
 // RawNotification 是渠道发来的原始请求，验签要用未经解析的请求体。
 type RawNotification struct {
 	Header http.Header
-	Body   []byte
+	// Query 是 URL 的查询参数（如微信消息推送的签名参数）。
+	Query url.Values
+	Body  []byte
 }
+
+// NotificationKind 是一条通知怎么处理。
+type NotificationKind string
+
+const (
+	// NotificationResult 是渠道告知的结果（支付、退款）：验签后写进收件箱，应答后异步处理。零值。
+	NotificationResult NotificationKind = ""
+	// NotificationSignal 是要当场处理、按处理结果应答的通知（如小程序虚拟支付的发货推送：应答成功即视为已发货）：不进收件箱，
+	// 收到时对齐订单，只在订单发放了权益时应答成功。
+	NotificationSignal NotificationKind = "signal"
+	// NotificationAnswered 是渠道要我方作答的问询（如 iOS 退款问询），答复在 Answer 里，由 Reply 写回；不进收件箱。
+	NotificationAnswered NotificationKind = "answered"
+	// NotificationIgnored 是本渠道不处理的事件：应答成功，不入库。
+	NotificationIgnored NotificationKind = "ignored"
+)
 
 // Notification 是归一化后的通知。只记录渠道现在说的状态，处理时与本地状态对齐，所以乱序和重复都不影响结果。
 type Notification struct {
+	Kind NotificationKind
+	// Answer 是 NotificationAnswered 的答复内容，由渠道解释，不入库。
+	Answer []byte `json:"-"`
 	// NotificationID 是渠道给这条通知的唯一标识，(渠道, NotificationID) 去重。
 	NotificationID string
 	// OrderNumber 是我方的对外订单号（PaymentRequest.OrderNumber）。
 	OrderNumber string
 	// Payment 是支付成功的结果；通知的是其它状态时为 nil，处理时什么也不做。
 	Payment *PaymentResult
-	// RefundNumber 非空表示这是一条退款通知（我方的商户退款单号，RefundRequest.RefundNumber），此时 Payment 为 nil。
-	// Refund 是通知里（验过签的）退款状态；渠道的通知里没有完整的退款状态时为 nil，处理时向渠道查询。
+	// RefundNumber 非空或 Refund 非空表示这是一条退款通知，此时 Payment 为 nil。RefundNumber 是我方的商户退款单号
+	// （RefundRequest.RefundNumber），渠道发起的退款可能没有。Refund 是通知里（验过签的）退款状态；渠道的通知里没有完整的
+	// 退款状态时为 nil，处理时向渠道查询。ChannelRefundReporter 渠道的退款通知必须带 Refund 和 Refund.ChannelRefundID。
 	RefundNumber string
 	Refund       *ChannelRefund
 	// StoreEvent 是验签后的商店交易事件；普通支付通知为 nil。
@@ -186,17 +267,24 @@ type NotificationAck struct {
 // PaymentRequest 是预下单的参数，金额和币种只来自服务端。
 type PaymentRequest struct {
 	OrderID string
-	// UserID 是下单用户：需要付款人身份的渠道（如微信 JSAPI 要 openid）据此查询。
+	// UserID 是下单用户：需要付款人身份的渠道（如微信 JSAPI 要 openid）据此查询或核对。
 	UserID string
+	// PayerCredential 是客户端随下单提交的一次性付款人凭据（如小程序 wx.login 的 code），渠道用它换出并核对付款人。
+	PayerCredential string
 	// OrderNumber 是对外订单号（Crockford Base32，26 位），作为渠道的商户订单号。
 	OrderNumber string
 	// ChannelApp 是订单上记的渠道应用（ResolveScene 给出的，或上架项的），重新预下单时与第一次相同。
-	ChannelApp  string
-	Title       string
-	AmountCents int64
-	Currency    string
-	ExpiresAt   time.Time
-	Client      ClientContext
+	ChannelApp string
+	Title      string
+	// ExternalRef 是上架项的渠道商品标识（ProductRefs 渠道才有）。
+	ExternalRef map[string]string
+	// Quantity 是件数；ListAmountCents 是原价 × 件数，AmountCents 是实付（减去优惠后）。
+	Quantity        int64
+	ListAmountCents int64
+	AmountCents     int64
+	Currency        string
+	ExpiresAt       time.Time
+	Client          ClientContext
 	// Scene 是 ResolveScene 解析出的支付场景（订单上存的那个）。
 	Scene string
 	// ClientIP 是用户终端的 IP，部分渠道（如微信 H5）要求上送。
@@ -214,6 +302,12 @@ type Channels struct {
 func NewChannels(all []Channel, enabled []string) Channels {
 	c := Channels{all: map[string]Channel{}}
 	for _, ch := range all {
+		_, refunds := ch.(Refunder)
+		if _, reports := ch.(ChannelRefundReporter); refunds && reports {
+			// 两种退款的余额口径不同（我方发起时预留未完成的退款，渠道发起时只扣已成功的），同时声明会让我方退款成功时超出
+			// 实付；接入这样的渠道时先统一口径再放开。
+			panic("billing: channel " + ch.Name() + " cannot be both a Refunder and a ChannelRefundReporter")
+		}
 		c.all[ch.Name()] = ch
 		c.order = append(c.order, ch.Name())
 	}
@@ -245,8 +339,12 @@ type ChannelOption struct {
 	Currencies []string
 	// RequiresApp 表示上架项必须写渠道应用（如 Apple 的 bundle ID）。
 	RequiresApp bool
-	// RefKeys 是上架项必须写的渠道商品标识的名字（external_ref 的 key）。
-	RefKeys []string
+	// RefKeys 是上架项必须写的渠道商品标识（external_ref 的 key），由 ProductRefs 声明；没声明的商店渠道是
+	// StoreProductRefKey。
+	RefKeys []RefKey
+	// MerchantRefund 表示能在后台发起退款（Refunder）；不能时 RefundGuide 是给管理员的退款说明。
+	MerchantRefund bool
+	RefundGuide    string
 }
 
 // Options 按登记顺序返回全部已实现渠道的能力。
@@ -255,8 +353,13 @@ func (c Channels) Options() []ChannelOption {
 	for _, name := range c.order {
 		ch := c.all[name]
 		o := ChannelOption{Name: name, Title: ch.Title(), Enabled: slices.Contains(c.enabled, name)}
+		o.RefKeys = refKeys(ch)
+		_, o.MerchantRefund = ch.(Refunder)
+		if g, ok := ch.(RefundGuide); ok && !o.MerchantRefund {
+			o.RefundGuide = g.RefundGuide()
+		}
 		if _, ok := ch.(Store); ok {
-			o.PriceSource, o.RequiresApp, o.RefKeys = PriceChannel, true, []string{StoreProductRefKey}
+			o.PriceSource, o.RequiresApp = PriceChannel, true
 			o.ProductKinds = []ProductKind{ProductSubscription}
 		} else {
 			o.PriceSource = PriceMerchant
@@ -270,6 +373,17 @@ func (c Channels) Options() []ChannelOption {
 		out = append(out, o)
 	}
 	return out
+}
+
+// refKeys 是渠道的上架项必须写的渠道商品标识，后台表单（ChannelOption.RefKeys）和 prepareListing 的校验都用它。
+func refKeys(ch Channel) []RefKey {
+	if r, ok := ch.(ProductRefs); ok {
+		return r.ProductRefKeys()
+	}
+	if _, ok := ch.(Store); ok {
+		return []RefKey{{Key: StoreProductRefKey}}
+	}
+	return nil
 }
 
 func (c Channels) enabledChannel(name string) (Channel, bool) {

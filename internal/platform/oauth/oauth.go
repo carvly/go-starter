@@ -36,6 +36,8 @@ type WeChatIDs struct {
 var (
 	// ErrMissingCredential：原生凭证缺少该 provider 需要的字段（如只给了 id_token 没给 code）。
 	ErrMissingCredential = errors.New("oauth: missing credential")
+	// ErrCodeRejected 是微信拒绝了客户端提交的 code（无效、过期或已用过）：客户端重新取一个即可，与网络、服务端故障区分。
+	ErrCodeRejected = errors.New("wechat: code rejected")
 	// ErrNoUnionID：应用没绑定到开放平台或没获得 userinfo 授权时拿不到 unionid，
 	// 登录失败并报警，不退化成用 openid。
 	ErrNoUnionID = errors.New("wechat: unionid missing")

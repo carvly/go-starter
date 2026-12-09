@@ -19,6 +19,12 @@ export function useChannelTitle() {
   return (name: string) => data?.items.find((c) => c.name === name)?.title ?? name;
 }
 
+// useChannel 是渠道的定义（能不能在后台退款、退款说明等），渠道列表还没取到或不认识时为 undefined。
+export function useChannel(name: string) {
+  const { data } = useQuery(billingChannelsQuery());
+  return data?.items.find((c) => c.name === name);
+}
+
 export function ChannelFilter({ value, onChange }: { value: string | undefined; onChange: (v: string | undefined) => void }) {
   const { data } = useQuery(billingChannelsQuery());
   const options = (data?.items ?? []).map((c) => ({ value: c.name, label: c.title }));
@@ -54,6 +60,8 @@ const paymentScenes: Record<string, string> = {
   app: "App 内支付",
   page: "电脑网页支付",
   wap: "手机网页支付",
+  miniprogram_ios: "小程序（iPhone，经 Apple 支付）",
+  miniprogram_other: "小程序",
 };
 
 export function paymentSceneText(scene: string | undefined): string {
@@ -129,7 +137,10 @@ export const issueHelp: Record<IssueKind, ReactNode> = {
   refund_failed: "渠道退款失败。打开退款单查看失败原因，在渠道后台处理或重新发起退款。",
   refund_blocked: "退款暂时发不出去，通常是商户在渠道的余额不足。补足余额后系统会自动重试，不需要重新发起。",
   refund_abnormal: "渠道退款异常（如用户的银行卡已注销），需要在渠道的商户平台人工处理，处理后退款单状态会自动更新。",
-  refund_unavailable: "需要自动退款，但这个渠道不支持退款或已停用。需要通过渠道后台或线下方式退还给用户。",
+  refund_unavailable:
+    "需要退款，但这个渠道不能在后台退款或已停用。打开订单，按页面上的退款说明到渠道后台退款，退完把这条标记为已处理。渠道会通知退款结果的（如小程序虚拟支付），系统会自动记一笔退款并收回权益，但这条提醒仍要手动标记。",
+  order_check_failed:
+    "系统定时向支付渠道核对这笔订单（过期关单、向渠道确认发货）已经多次没有结果，还在自动重试，但间隔越来越长。打开订单点“同步订单”看是否恢复；一直失败时联系技术人员检查渠道配置。恢复后标记已处理。",
   duplicate_subscription:
     "同一个用户在同一组订阅里有重复订阅，可能被重复扣费。联系用户在 App Store 取消其中一个，必要时引导用户向 Apple 申请退款。",
   store_product_unmapped:

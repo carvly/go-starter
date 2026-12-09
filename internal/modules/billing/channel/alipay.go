@@ -81,6 +81,8 @@ type Alipay struct{}
 
 func (Alipay) Name() string { return AlipayName }
 
+func (Alipay) EnvVars() []string { return envNames(alipayEnv) }
+
 // Load 读 ALIPAY_* 环境变量：全部没配时渠道不启用，配了任何一项就要求配齐。
 func (d Alipay) Load(src *config.Source) (Settings, error) {
 	var cfg AlipayConfig
@@ -390,8 +392,8 @@ func (c *alipayChannel) ParseNotification(_ context.Context, raw domain.RawNotif
 }
 
 // Ack：接受时返回 success，支付宝停止重发；否则返回 failure，支付宝按 4m、10m、10m、1h、2h、6h、15h 重发。
-func (*alipayChannel) Ack(accepted bool) domain.NotificationAck {
-	if accepted {
+func (*alipayChannel) Reply(_ domain.RawNotification, _ *domain.Notification, ok bool) domain.NotificationAck {
+	if ok {
 		return domain.NotificationAck{Status: http.StatusOK, ContentType: "text/plain; charset=utf-8", Body: []byte("success")}
 	}
 	return domain.NotificationAck{Status: http.StatusInternalServerError, ContentType: "text/plain; charset=utf-8", Body: []byte("failure")}

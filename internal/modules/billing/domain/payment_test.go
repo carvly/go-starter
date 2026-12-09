@@ -229,7 +229,7 @@ func TestCloseExpiredOrders(t *testing.T) {
 	e.advance(31 * time.Minute)
 	fresh := e.order(user, l, 4)
 
-	n, err := e.svc.CloseExpiredOrders(t.Context())
+	n, err := e.runOrderSweep()
 	if err != nil || n != 3 {
 		t.Fatalf("处理三笔过期订单：%d %v", n, err)
 	}
@@ -254,7 +254,7 @@ func TestCloseExpiredOrders_SkipsOrdersUnknownToChannel(t *testing.T) {
 	wantIs(t, err, domain.ErrPaymentFailed)
 	e.pay.Err = nil
 	e.advance(31 * time.Minute)
-	if n, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || n != 1 || len(e.pay.Closed) != 0 || e.pay.Queries != 1 {
+	if n, err := e.runOrderSweep(); err != nil || n != 1 || len(e.pay.Closed) != 0 || e.pay.Queries != 1 {
 		t.Fatalf("查一次单，不调关单：%d %v %v，查单 %d 次", n, err, e.pay.Closed, e.pay.Queries)
 	}
 }
@@ -265,10 +265,11 @@ func TestCloseExpiredOrders_PaidWhileClosing(t *testing.T) {
 	o := e.order(user, e.listing(e.product(topup100()), 100), 1)
 	e.pay.PayDuringClose = new(e.paidBy(o, "t-late"))
 	e.advance(31 * time.Minute)
-	if n, err := e.svc.CloseExpiredOrders(t.Context()); err == nil || n != 0 || e.orderStatus(o) != domain.OrderPending {
+	if n, err := e.runOrderSweep(); err == nil || n != 0 || e.orderStatus(o) != domain.OrderPending {
 		t.Fatalf("关单失败时这一轮不关本地订单：%d %v", n, err)
 	}
-	if n, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || n != 1 {
+	e.advance(time.Minute)
+	if n, err := e.runOrderSweep(); err != nil || n != 1 {
 		t.Fatalf("下一轮：%d %v", n, err)
 	}
 	if e.orderStatus(o) != domain.OrderPaid || e.balance(user, "credits").Total != 100 {
@@ -282,13 +283,41 @@ func TestCloseExpiredOrders_SkipsFailures(t *testing.T) {
 	o := e.order(newUser(), l, 1)
 	e.pay.QueryErr = errors.New("timeout")
 	e.advance(31 * time.Minute)
-	n, err := e.svc.CloseExpiredOrders(t.Context())
+	n, err := e.runOrderSweep()
 	if err == nil || n != 0 || e.orderStatus(o) != domain.OrderPending {
 		t.Fatalf("查单失败时不关单，留给下一轮：%d %v", n, err)
 	}
 	e.pay.QueryErr = nil
-	if n, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || n != 1 || e.orderStatus(o) != domain.OrderClosed {
+	if n, err := e.runOrderSweep(); err != nil || n != 0 {
+		t.Fatalf("失败的订单退避，一分钟内不再取：%d %v", n, err)
+	}
+	e.advance(time.Minute)
+	if n, err := e.runOrderSweep(); err != nil || n != 1 || e.orderStatus(o) != domain.OrderClosed {
 		t.Fatalf("下一轮关单：%d %v", n, err)
+	}
+}
+
+// 一直核对失败的订单按次数退避、连续失败多次记一条待处理，不再每一轮占着批次挡住后面的订单。
+func TestCloseExpiredOrders_PersistentFailureBacksOff(t *testing.T) {
+	e := newEnv(t)
+	l := e.listing(e.product(topup100()), 100)
+	o := e.order(newUser(), l, 1)
+	e.pay.QueryErr = errors.New("rejected")
+	e.advance(31 * time.Minute)
+	rounds := 0
+	for range 245 {
+		before := e.pay.Queries
+		_, _ = e.runOrderSweep()
+		if e.pay.Queries > before {
+			rounds++
+		}
+		e.advance(time.Minute)
+	}
+	if rounds != 10 || !slices.Equal(e.issueKinds(), []domain.IssueKind{domain.IssueOrderCheckFailed}) {
+		t.Fatalf("按 1、2、4…分钟（最长 1 小时）退避，约 4 小时只查 10 次，第 10 次失败记待处理：%d %v", rounds, e.issueKinds())
+	}
+	if got, _ := e.svc.Order(t.Context(), o.UserID, o.ID); got.Status != domain.OrderPending || got.CheckAttempts != 10 {
+		t.Fatalf("仍在重试：%+v", got)
 	}
 }
 
@@ -365,7 +394,7 @@ func TestQueryPayment_PaidWithoutResultIsAnError(t *testing.T) {
 		t.Fatal("查单任务报错")
 	}
 	e.advance(31 * time.Minute)
-	if _, err := e.svc.CloseExpiredOrders(t.Context()); err == nil || e.orderStatus(o) != domain.OrderPending || len(e.pay.Closed) != 0 {
+	if _, err := e.runOrderSweep(); err == nil || e.orderStatus(o) != domain.OrderPending || len(e.pay.Closed) != 0 {
 		t.Fatalf("关单扫描不关：%v %v", err, e.pay.Closed)
 	}
 }
@@ -376,7 +405,7 @@ func TestNotification_PaysClosedOrder(t *testing.T) {
 	user := newUser()
 	o := e.order(user, e.listing(e.product(topup100()), 100), 1)
 	e.advance(31 * time.Minute)
-	if _, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || e.orderStatus(o) != domain.OrderClosed {
+	if _, err := e.runOrderSweep(); err != nil || e.orderStatus(o) != domain.OrderClosed {
 		t.Fatalf("先关单：%v", err)
 	}
 	e.notify("evt-late", o, e.paidBy(o, "t-late"))
@@ -414,7 +443,7 @@ func TestCloseExpiredOrders_DisabledChannel(t *testing.T) {
 	o := e.order(newUser(), e.listing(e.product(topup100()), 100), 1)
 	e.withChannels(domain.NewChannels([]domain.Channel{e.pay}, nil))
 	e.advance(31 * time.Minute)
-	if n, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || n != 1 || e.orderStatus(o) != domain.OrderClosed || len(e.pay.Closed) != 0 {
+	if n, err := e.runOrderSweep(); err != nil || n != 1 || e.orderStatus(o) != domain.OrderClosed || len(e.pay.Closed) != 0 {
 		t.Fatalf("只关本地订单：%d %v %v", n, err, e.pay.Closed)
 	}
 }

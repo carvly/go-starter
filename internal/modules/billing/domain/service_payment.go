@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"time"
 )
 
@@ -56,23 +57,110 @@ func queryPayment(ctx context.Context, c Checkout, o *Order) (PaymentStatus, err
 }
 
 func paymentQuery(o *Order) PaymentQuery {
-	return PaymentQuery{OrderID: o.ID, OrderNumber: o.Number(), ChannelApp: o.ChannelApp}
+	return PaymentQuery{OrderID: o.ID, OrderNumber: o.Number(), ChannelApp: o.ChannelApp, Payer: o.Payer, Sandbox: o.Sandbox}
 }
 
-// SyncOrder 对 pending 或 closed 订单查一次单，已支付就入账。关单后收到的支付也按现有入账规则处理。
+// SyncOrder 把一笔订单向渠道对齐，是查单任务（客户端轮询、两个定时扫描、后台"同步订单"都经它）的唯一入口：已过期的
+// pending 订单按 closeExpired 关单；其余 pending 或 closed 订单查一次单，已支付就入账（关单后收到的支付也按现有入账规则
+// 处理）；发放了权益、渠道要求确认发货而还没确认的，向渠道确认发货。
 func (s *Service) SyncOrder(ctx context.Context, orderID string) error {
 	o, err := s.orders.Get(ctx, orderID)
 	if err != nil {
 		return err
 	}
-	if o.Status != OrderPending && o.Status != OrderClosed {
+	if o.Status != OrderPending && o.Status != OrderClosed && o.Status != OrderPaid {
 		return nil
+	}
+	if o.Status == OrderPending && !s.now().Before(o.ExpiresAt) {
+		return s.closeExpired(ctx, o)
 	}
 	c, err := s.orderCheckout(o)
 	if err != nil || c == nil {
 		return err
 	}
-	_, err = s.alignPayment(ctx, c, o)
+	if o.Status != OrderPaid {
+		st, err := s.alignPayment(ctx, c, o)
+		if err != nil || st.State != PaymentPaid {
+			return err
+		}
+		if o, err = s.orders.Get(ctx, orderID); err != nil {
+			return err
+		}
+	}
+	return s.confirmDelivery(ctx, c, o)
+}
+
+// confirmDelivery 对发放了权益、还没确认发货的订单向渠道确认发货（渠道要求时），渠道确认后才记下时刻：记录只来自渠道的
+// 事实，推送应答成功（渠道说应答即发货）也由这里查单核实后再记。
+func (s *Service) confirmDelivery(ctx context.Context, c Checkout, o *Order) error {
+	dc, ok := c.(DeliveryConfirmer)
+	if !ok || o.Fulfillment != FulfillmentDelivered || o.DeliveryConfirmedAt != nil {
+		return nil
+	}
+	if err := dc.ConfirmDelivery(ctx, paymentQuery(o)); err != nil {
+		return &ChannelCallError{Err: err}
+	}
+	return s.orders.MarkDeliveryConfirmed(ctx, o.ID, s.now())
+}
+
+const (
+	// deliveryConfirmAfter 是入账多久后还没确认发货的订单由定时任务补做：留出推送应答（渠道据此记为已发货）的时间。
+	deliveryConfirmAfter = time.Minute
+)
+
+// ConfirmDueDeliveries 把入账超过 deliveryConfirmAfter、发放了权益却还没向渠道确认发货的订单逐个入队对齐（billing_order_sync
+// → SyncOrder），由定时任务调用：推送应答丢失、入账来自查单（没有推送应答）、确认失败的，都由它补上。返回入队的条数。
+func (s *Service) ConfirmDueDeliveries(ctx context.Context) (int, error) {
+	var names []string
+	for _, name := range s.channels.enabled {
+		if _, ok := s.channels.all[name].(DeliveryConfirmer); ok {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return 0, nil
+	}
+	now := s.now()
+	due, err := s.orders.UnconfirmedDeliveries(ctx, names, now.Add(-deliveryConfirmAfter), now, dueBatch)
+	if err != nil {
+		return 0, err
+	}
+	return sweep(ctx, due, s.scheduleCheck)
+}
+
+// 定时任务核对订单（过期关单、确认发货）的节奏：扫描只选出到期的订单、记一次取出并入队 billing_order_sync，外部调用都在
+// 每笔订单自己的任务里（各有任务时限和重试），扫描本身不受渠道快慢影响。第 n 次取出后隔 checkBackoffBase × 2^(n-1)
+// （最长 checkBackoffMax）才会再取：对齐成功的订单离开待核对的集合，一直对不齐的不会每一轮都占着批次。连续取出
+// checkIssueAfter 次（约 4 小时）仍没对齐时记一条待处理，之后继续按最长间隔重试。
+const (
+	checkBackoffBase = time.Minute
+	checkBackoffMax  = time.Hour
+	checkIssueAfter  = 10
+)
+
+// scheduleCheck 在一个事务里记下这次取出（次数加 1、按次数退避下次再取的时刻）、入队对齐任务，到 checkIssueAfter 次时记
+// 待处理。失败时写日志并返回错误，订单仍在待核对的集合里，下一轮会再取到它。
+func (s *Service) scheduleCheck(ctx context.Context, o *Order) error {
+	backoff := checkBackoffMax
+	if o.CheckAttempts < 6 {
+		backoff = min(checkBackoffBase<<o.CheckAttempts, checkBackoffMax)
+	}
+	err := s.uow.Run(ctx, func(ctx context.Context) error {
+		n, err := s.orders.ScheduleCheck(ctx, o.ID, s.now().Add(backoff))
+		if err != nil {
+			return err
+		}
+		if err := s.publisher.EnqueueOrderSync(ctx, o.ID); err != nil || n != checkIssueAfter {
+			return err
+		}
+		return s.recordIssue(ctx, &Issue{
+			Kind: IssueOrderCheckFailed, DedupeKey: string(IssueOrderCheckFailed) + ":" + o.ID, UserID: o.UserID, OrderID: o.ID,
+			Detail: fmt.Sprintf("order on channel %s is still not aligned after %d scheduled checks (status %s), still retrying", o.Channel, n, o.Status),
+		})
+	})
+	if err != nil {
+		s.log().ErrorContext(ctx, "billing: schedule order check failed", slog.String("order_id", o.ID), slog.Any("error", err))
+	}
 	return err
 }
 
@@ -113,22 +201,14 @@ func paymentIssueKind(err error) IssueKind {
 	return ""
 }
 
-// CloseExpiredOrders 处理过期的 pending 订单，由定时任务调用：先查单，已支付就入账；渠道里待支付的先在渠道关单（关单后
-// 用户不能再付），再把订单改为 closed；关单失败的留给下一轮重新查单。渠道没有启用的（凭证已撤下）只关本地订单。每个订单
-// 单独处理，按 sweep 的做法跳过失败的订单。返回成功处理的订单数。
+// CloseExpiredOrders 把过期的 pending 订单逐个入队对齐（billing_order_sync → SyncOrder → closeExpired：先查单，已支付就入账；
+// 渠道里待支付的先在渠道关单，再把订单改为 closed），由定时任务调用。返回入队的条数。
 func (s *Service) CloseExpiredOrders(ctx context.Context) (int, error) {
 	due, err := s.orders.DueOrders(ctx, s.now(), dueBatch)
 	if err != nil {
 		return 0, err
 	}
-	return sweep(ctx, due, func(ctx context.Context, o *Order) error {
-		err := s.closeExpired(ctx, o)
-		if err != nil {
-			s.log().ErrorContext(ctx, "billing: close expired order failed", slog.String("order_id", o.ID),
-				slog.String("channel", o.Channel), slog.Any("error", err))
-		}
-		return err
-	})
+	return sweep(ctx, due, s.scheduleCheck)
 }
 
 func (s *Service) closeExpired(ctx context.Context, o *Order) error {
@@ -245,22 +325,68 @@ func (s *Service) closeLocally(ctx context.Context, o *Order) error {
 	})
 }
 
-// ReceiveNotification 接收一条渠道通知：验签、解密、归一化后写进收件箱并入队，再按渠道要求应答。验签失败不落库；
-// 落库失败应答失败，由渠道重发。同一条通知重复到达只入库一次。渠道没有启用或不发通知时返回 ErrUnknownChannel，
-// 其它情况都返回渠道要求的应答。
-func (s *Service) ReceiveNotification(ctx context.Context, channel string, raw RawNotification) (NotificationAck, error) {
+// signalDeadline 是当场处理一条 NotificationSignal 的总时限：微信要求 5 秒内应答，超时按失败应答，由渠道重推。
+const signalDeadline = 4 * time.Second
+
+func (s *Service) notificationParser(channel string) (NotificationParser, error) {
 	ch, ok := s.channels.enabledChannel(channel)
 	if !ok {
-		return NotificationAck{}, ErrUnknownChannel
+		return nil, ErrUnknownChannel
 	}
 	parser, ok := ch.(NotificationParser)
 	if !ok {
+		return nil, ErrUnknownChannel
+	}
+	return parser, nil
+}
+
+// VerifyNotificationEndpoint 处理渠道配置通知地址时的校验请求（EndpointVerifier）。渠道没有启用或不需要校验时返回
+// ErrUnknownChannel；签名不对时应答 403。
+func (s *Service) VerifyNotificationEndpoint(ctx context.Context, channel string, raw RawNotification) (NotificationAck, error) {
+	parser, err := s.notificationParser(channel)
+	if err != nil {
+		return NotificationAck{}, err
+	}
+	v, ok := parser.(EndpointVerifier)
+	if !ok {
 		return NotificationAck{}, ErrUnknownChannel
+	}
+	ack, err := v.VerifyEndpoint(raw)
+	if err != nil {
+		s.log().WarnContext(ctx, "billing: rejected notification endpoint verification", slog.String("channel", channel), slog.Any("error", err))
+		return NotificationAck{Status: http.StatusForbidden}, nil
+	}
+	return ack, nil
+}
+
+// ReceiveNotification 接收一条渠道通知，按通知的类型处理后按渠道要求应答：
+//   - 结果（NotificationResult）：写进收件箱并入队，异步对齐；落库失败应答失败，由渠道重发；同一条通知重复到达只入库一次；
+//   - 信号（NotificationSignal）：当场对齐订单（handleSignal），在 signalDeadline 内处理完且订单发放了权益才应答成功；
+//   - 问询（NotificationAnswered）、不处理的事件（NotificationIgnored）：不入库，由渠道作答或应答成功。
+//
+// 验签失败不落库、应答失败。渠道没有启用或不发通知时返回 ErrUnknownChannel，其它情况都返回渠道要求的应答。
+func (s *Service) ReceiveNotification(ctx context.Context, channel string, raw RawNotification) (NotificationAck, error) {
+	parser, err := s.notificationParser(channel)
+	if err != nil {
+		return NotificationAck{}, err
 	}
 	n, err := parser.ParseNotification(ctx, raw)
 	if err != nil {
 		s.log().WarnContext(ctx, "billing: rejected channel notification", slog.String("channel", channel), slog.Any("error", err))
-		return parser.Ack(false), nil
+		return parser.Reply(raw, nil, false), nil
+	}
+	switch n.Kind {
+	case NotificationIgnored, NotificationAnswered:
+		return parser.Reply(raw, n, true), nil
+	case NotificationSignal:
+		ctx, cancel := context.WithTimeout(ctx, signalDeadline)
+		defer cancel()
+		err := s.handleSignal(ctx, channel, n)
+		if err != nil {
+			s.log().WarnContext(ctx, "billing: channel signal not accepted", slog.String("channel", channel),
+				slog.String("order_number", n.OrderNumber), slog.Any("error", err))
+		}
+		return parser.Reply(raw, n, err == nil), nil
 	}
 	ev := &ChannelNotification{ID: newID(), Channel: channel, Notification: *n, Status: NotificationPending, ReceivedAt: s.now()}
 	err = s.uow.Run(ctx, func(ctx context.Context) error {
@@ -272,9 +398,47 @@ func (s *Service) ReceiveNotification(ctx context.Context, channel string, raw R
 	})
 	if err != nil {
 		s.log().ErrorContext(ctx, "billing: store channel notification failed", slog.String("channel", channel), slog.Any("error", err))
-		return parser.Ack(false), nil
+		return parser.Reply(raw, n, false), nil
 	}
-	return parser.Ack(true), nil
+	return parser.Reply(raw, n, true), nil
+}
+
+// errNotDelivered 是信号对应的订单没有发放权益（还没支付到账、或入账时不满足资格）：应答失败，绝不让渠道当作已发货。
+var errNotDelivered = errors.New("billing: order is not delivered")
+
+// handleSignal 当场把信号对应的订单向渠道对齐（查单，已支付就入账），返回 nil 表示订单已支付且发放了权益、可以应答成功。
+// 应答成功由渠道记为已发货，本地的确认时刻不在这里写，由 confirmDelivery 查单核实后再记。
+func (s *Service) handleSignal(ctx context.Context, channel string, n *Notification) error {
+	orderID, ok := ParseOrderNumber(n.OrderNumber)
+	if !ok {
+		return fmt.Errorf("order number %q is malformed", n.OrderNumber)
+	}
+	o, err := s.orders.Get(ctx, orderID)
+	if err != nil {
+		return err
+	}
+	if o.Channel != channel {
+		return fmt.Errorf("order %s belongs to channel %s", o.ID, o.Channel)
+	}
+	c, err := s.orderCheckout(o)
+	if err != nil {
+		return err
+	}
+	if c == nil {
+		return ErrChannelUnavailable
+	}
+	if o.Status != OrderPaid {
+		if _, err := s.alignPayment(ctx, c, o); err != nil {
+			return err
+		}
+		if o, err = s.orders.Get(ctx, orderID); err != nil {
+			return err
+		}
+	}
+	if o.Status != OrderPaid || o.Fulfillment != FulfillmentDelivered {
+		return fmt.Errorf("%w: order %s is %s, fulfillment %q", errNotDelivered, o.ID, o.Status, o.Fulfillment)
+	}
+	return nil
 }
 
 // HandleChannelNotification 处理收件箱里的一条通知，由队列调用：支付成功的通知入账，其它状态什么也不做。入账和通知的状态在
@@ -344,7 +508,7 @@ func (s *Service) failNotification(ctx context.Context, n *ChannelNotification, 
 // applyNotification 把通知对齐到本地状态。返回非空的 reason 表示需要人工处理（kind 是待处理的种类）；返回错误表示稍后重试。
 func (s *Service) applyNotification(ctx context.Context, ev *ChannelNotification) (string, IssueKind, error) {
 	n := ev.Notification
-	if n.RefundNumber != "" {
+	if n.RefundNumber != "" || n.Refund != nil {
 		reason, err := s.applyRefundNotification(ctx, ev)
 		return reason, IssueNotificationFailed, err
 	}
@@ -377,10 +541,17 @@ func (s *Service) applyNotification(ctx context.Context, ev *ChannelNotification
 func (s *Service) applyRefundNotification(ctx context.Context, ev *ChannelNotification) (string, error) {
 	n := ev.Notification
 	id, ok := ParseOrderNumber(n.RefundNumber)
+	var r *Refund
+	var err error = ErrRefundNotFound
+	if ok {
+		r, err = s.refunds.GetRefund(ctx, id)
+	}
+	if errors.Is(err, ErrRefundNotFound) && s.reportsChannelRefunds(ev.Channel) {
+		return s.applyChannelRefund(ctx, ev)
+	}
 	if !ok {
 		return "refund number " + n.RefundNumber + " is malformed", nil
 	}
-	r, err := s.refunds.GetRefund(ctx, id)
 	switch {
 	case errors.Is(err, ErrRefundNotFound):
 		if s.now().Sub(ev.ReceivedAt) < NotificationOrphanTimeout {

@@ -360,6 +360,12 @@ func cloneOrder(v *domain.Order) *domain.Order {
 	if v.ClientPayloadExpiresAt != nil {
 		c.ClientPayloadExpiresAt = clone(v.ClientPayloadExpiresAt)
 	}
+	if v.DeliveryConfirmedAt != nil {
+		c.DeliveryConfirmedAt = clone(v.DeliveryConfirmedAt)
+	}
+	if v.NextCheckAt != nil {
+		c.NextCheckAt = clone(v.NextCheckAt)
+	}
 	return c
 }
 
@@ -400,21 +406,61 @@ func (f *Store) GetByIdempotencyKey(_ context.Context, userID, key string) (*dom
 	return nil, domain.ErrOrderNotFound
 }
 
-func (f *Store) SetClientPayload(_ context.Context, id string, payload map[string]any, expiresAt time.Time) (bool, error) {
+func (f *Store) SetInvocation(_ context.Context, id string, inv domain.Invocation, usableAfter time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	o, ok := f.orders[id]
 	if !ok {
 		return false, domain.ErrOrderNotFound
 	}
-	if o.Status != domain.OrderPending {
+	if o.Status != domain.OrderPending || !o.ExpiresAt.After(usableAfter) || !inv.ExpiresAt.After(usableAfter) {
 		return false, nil
 	}
-	o.ClientPayload, o.ClientPayloadExpiresAt, o.UpdatedAt = maps.Clone(payload), &expiresAt, f.now()
+	o.ClientPayload, o.ClientPayloadExpiresAt, o.UpdatedAt = maps.Clone(inv.Payload), &inv.ExpiresAt, f.now()
+	o.Payer, o.Sandbox = inv.Payer, inv.Sandbox
 	return true, nil
 }
 
-func (f *Store) MarkPaid(_ context.Context, id, txnID string, paidAt time.Time) error {
+func (f *Store) MarkDeliveryConfirmed(_ context.Context, id string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if o, ok := f.orders[id]; ok && o.Fulfillment == domain.FulfillmentDelivered && o.DeliveryConfirmedAt == nil {
+		o.DeliveryConfirmedAt = &at
+	}
+	return nil
+}
+
+func (f *Store) UnconfirmedDeliveries(_ context.Context, channels []string, paidBefore, now time.Time, limit int) ([]*domain.Order, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var due []*domain.Order
+	for _, o := range f.orders {
+		if slices.Contains(channels, o.Channel) && o.Fulfillment == domain.FulfillmentDelivered && o.DeliveryConfirmedAt == nil &&
+			o.PaidAt != nil && !o.PaidAt.After(paidBefore) && (o.NextCheckAt == nil || !o.NextCheckAt.After(now)) {
+			due = append(due, o)
+		}
+	}
+	slices.SortFunc(due, func(a, b *domain.Order) int { return cmp.Or(a.PaidAt.Compare(*b.PaidAt), cmp.Compare(a.ID, b.ID)) })
+	out := make([]*domain.Order, 0, len(due))
+	for _, o := range due[:min(limit, len(due))] {
+		out = append(out, cloneOrder(o))
+	}
+	return out, nil
+}
+
+func (f *Store) ScheduleCheck(_ context.Context, id string, next time.Time) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	o, ok := f.orders[id]
+	if !ok {
+		return 0, domain.ErrOrderNotFound
+	}
+	o.CheckAttempts++
+	o.NextCheckAt = &next
+	return o.CheckAttempts, nil
+}
+
+func (f *Store) MarkPaid(_ context.Context, id, txnID string, paidAt time.Time, ff domain.Fulfillment) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	o, ok := f.orders[id]
@@ -429,7 +475,8 @@ func (f *Store) MarkPaid(_ context.Context, id, txnID string, paidAt time.Time) 
 			return domain.ErrChannelTxnTaken
 		}
 	}
-	o.Status, o.ChannelTxnID, o.PaidAt, o.UpdatedAt = domain.OrderPaid, txnID, &paidAt, f.now()
+	o.Status, o.ChannelTxnID, o.PaidAt, o.Fulfillment, o.UpdatedAt = domain.OrderPaid, txnID, &paidAt, ff, f.now()
+	o.CheckAttempts, o.NextCheckAt = 0, nil
 	return nil
 }
 
@@ -449,7 +496,7 @@ func (f *Store) DueOrders(_ context.Context, now time.Time, limit int) ([]*domai
 	defer f.mu.Unlock()
 	var out []*domain.Order
 	for _, o := range f.orders {
-		if o.Status == domain.OrderPending && !o.ExpiresAt.After(now) {
+		if o.Status == domain.OrderPending && !o.ExpiresAt.After(now) && (o.NextCheckAt == nil || !o.NextCheckAt.After(now)) {
 			out = append(out, cloneOrder(o))
 		}
 	}
@@ -487,7 +534,8 @@ func (f *Store) CreateRefund(_ context.Context, v *domain.Refund) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, r := range f.refunds {
-		if r.OrderID == v.OrderID && r.IdempotencyKey == v.IdempotencyKey {
+		if r.OrderID == v.OrderID && r.IdempotencyKey == v.IdempotencyKey ||
+			v.ChannelRefundID != "" && r.Channel == v.Channel && r.ChannelRefundID == v.ChannelRefundID {
 			return domain.ErrRefundKeyTaken
 		}
 	}
@@ -509,6 +557,17 @@ func (f *Store) GetRefund(_ context.Context, id string) (*domain.Refund, error) 
 
 func (f *Store) LockRefund(ctx context.Context, id string) (*domain.Refund, error) {
 	return f.GetRefund(ctx, id)
+}
+
+func (f *Store) RefundByChannelRefundID(_ context.Context, channel, channelRefundID string) (*domain.Refund, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.refunds {
+		if r.Channel == channel && r.ChannelRefundID == channelRefundID {
+			return cloneRefund(r), nil
+		}
+	}
+	return nil, domain.ErrRefundNotFound
 }
 
 func (f *Store) RefundByKey(_ context.Context, orderID, key string) (*domain.Refund, error) {
@@ -1496,8 +1555,8 @@ func (c *Checkout) ParseNotification(_ context.Context, raw domain.RawNotificati
 	return &n, nil
 }
 
-func (c *Checkout) Ack(accepted bool) domain.NotificationAck {
-	if accepted {
+func (c *Checkout) Reply(_ domain.RawNotification, _ *domain.Notification, ok bool) domain.NotificationAck {
+	if ok {
 		return domain.NotificationAck{Status: http.StatusNoContent}
 	}
 	return domain.NotificationAck{Status: http.StatusInternalServerError, ContentType: "application/json", Body: []byte(`{"code":"FAIL"}`)}

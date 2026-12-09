@@ -75,17 +75,26 @@ type OrderRepository interface {
 	OrdersBySubscription(ctx context.Context, subscriptionID string) ([]*Order, error)
 	// GetByIdempotencyKey 不存在返回 ErrOrderNotFound。
 	GetByIdempotencyKey(ctx context.Context, userID, key string) (*Order, error)
-	// SetClientPayload 保存调起参数和它的有效期，只对 pending 订单生效，返回是否写入：订单已经不是 pending（预下单期间被
-	// 取消、关单或入账）时不写，返回 false，调用方不能再把这份参数交给客户端。订单不存在返回 ErrOrderNotFound。
-	SetClientPayload(ctx context.Context, id string, payload map[string]any, expiresAt time.Time) (bool, error)
+	// SetInvocation 保存预下单的结果：调起参数和它的有效期（inv.ExpiresAt，调用方已截到订单有效期）、付款人、环境。只在
+	// 订单是 pending、订单有效期和参数有效期都晚于 usableAfter 时生效（同一条写入里判断），返回是否写入：不满足时不写，
+	// 返回 false，调用方不能再把这份参数交给客户端。订单不存在返回 ErrOrderNotFound。
+	SetInvocation(ctx context.Context, id string, inv Invocation, usableAfter time.Time) (bool, error)
 	// Lock 读出订单并加行锁，必须在事务里调用。
 	Lock(ctx context.Context, id string) (*Order, error)
-	// MarkPaid 把 pending 或 closed 订单改为 paid；已经是 paid 时什么也不做（不检查交易号）；渠道交易号已入账到别的订单
-	// 返回 ErrChannelTxnTaken。
-	MarkPaid(ctx context.Context, id, channelTxnID string, paidAt time.Time) error
+	// MarkPaid 把 pending 或 closed 订单改为 paid，同时写入发放结果、清零核对失败的记录；已经是 paid 时什么也不做（不检查
+	// 交易号）；渠道交易号已入账到别的订单返回 ErrChannelTxnTaken。
+	MarkPaid(ctx context.Context, id, channelTxnID string, paidAt time.Time, f Fulfillment) error
+	// MarkDeliveryConfirmed 记下向渠道确认发货的时刻：只对发放了权益、还没记过的订单生效，已记过的不改。
+	MarkDeliveryConfirmed(ctx context.Context, id string, at time.Time) error
+	// UnconfirmedDeliveries 是这些渠道上发放了权益、还没向渠道确认发货、入账不晚于 paidBefore、核对没有在退避中（NextCheckAt
+	// 为空或不晚于 now）的订单，按入账时间排序，最多 limit 个。
+	UnconfirmedDeliveries(ctx context.Context, channels []string, paidBefore, now time.Time, limit int) ([]*Order, error)
+	// ScheduleCheck 记一次定时任务取出核对：次数加 1、下次可再取的时刻改为 next，返回加 1 后的次数。
+	ScheduleCheck(ctx context.Context, id string, next time.Time) (int, error)
 	// MarkClosed 把 pending 订单改为 closed，订单已不是 pending 时返回 false。
 	MarkClosed(ctx context.Context, id string, closedAt time.Time) (bool, error)
-	// DueOrders 是 ExpiresAt 已到的 pending 订单，按 ExpiresAt 排序，最多 limit 条。
+	// DueOrders 是 ExpiresAt 已到、核对没有在退避中（NextCheckAt 为空或不晚于 now）的 pending 订单，按 ExpiresAt 排序，
+	// 最多 limit 条。
 	DueOrders(ctx context.Context, now time.Time, limit int) ([]*Order, error)
 	// AddRefunded 把退款成功的金额累加到订单的已退金额。
 	AddRefunded(ctx context.Context, id string, cents int64) error
@@ -102,6 +111,8 @@ type RefundRepository interface {
 	GetRefund(ctx context.Context, id string) (*Refund, error)
 	// LockRefund 读出退款并加行锁，必须在事务里调用；不存在返回 ErrRefundNotFound。
 	LockRefund(ctx context.Context, id string) (*Refund, error)
+	// RefundByChannelRefundID 按渠道的退款单号查找；不存在返回 ErrRefundNotFound。
+	RefundByChannelRefundID(ctx context.Context, channel, channelRefundID string) (*Refund, error)
 	// RefundByKey 不存在返回 ErrRefundNotFound。
 	RefundByKey(ctx context.Context, orderID, key string) (*Refund, error)
 	// RefundsByOrder 是订单的全部退款，按创建先后排序。

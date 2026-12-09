@@ -73,6 +73,8 @@ type WeChatPay struct{}
 
 func (WeChatPay) Name() string { return WeChatPayName }
 
+func (WeChatPay) EnvVars() []string { return envNames(weChatPayEnv) }
+
 // Load 读 WECHATPAY_* 环境变量：全部没配时渠道不启用，配了任何一项就要求全部配齐。
 func (d WeChatPay) Load(src *config.Source) (Settings, error) {
 	var cfg WeChatPayConfig
@@ -438,8 +440,8 @@ func (c *weChatPay) refundNotification(n *wechatpay.Notification, out *domain.No
 }
 
 // Ack：接受时 204 无应答体；否则 500 和 {"code":"FAIL"}，微信支付会重发。
-func (*weChatPay) Ack(accepted bool) domain.NotificationAck {
-	if accepted {
+func (*weChatPay) Reply(_ domain.RawNotification, _ *domain.Notification, ok bool) domain.NotificationAck {
+	if ok {
 		return domain.NotificationAck{Status: http.StatusNoContent}
 	}
 	return domain.NotificationAck{Status: http.StatusInternalServerError, ContentType: "application/json",

@@ -29,6 +29,7 @@ type Ledger interface {
 	PurgeChannelNotifications(ctx context.Context) (int, error)
 	ProcessRefund(ctx context.Context, id string) error
 	SyncDueRefunds(ctx context.Context) (int, error)
+	ConfirmDueDeliveries(ctx context.Context) (int, error)
 	SyncSubscription(ctx context.Context, subscriptionID string) error
 	SyncDueSubscriptions(ctx context.Context) (int, error)
 	RevokeAwardFromBatch(ctx context.Context, awardID, batchID, staffID, reason string) error
@@ -205,6 +206,27 @@ func (w *OrderSweepWorker) Work(ctx context.Context, _ *river.Job[OrderSweepArgs
 	n, err := w.ledger.CloseExpiredOrders(ctx)
 	if n > 0 {
 		logctx.From(ctx).InfoContext(ctx, "billing: settled expired orders", slog.Int("orders", n))
+	}
+	return err
+}
+
+// DeliverySweepArgs 每 5 分钟向渠道补做确认发货：发放了权益、渠道要求确认发货而还没确认的订单（推送应答丢失、入账来自
+// 查单、确认失败）。
+type DeliverySweepArgs struct{}
+
+func (DeliverySweepArgs) Kind() string { return "billing_delivery_sweep" }
+
+type DeliverySweepWorker struct {
+	river.WorkerDefaults[DeliverySweepArgs]
+	ledger Ledger
+}
+
+func NewDeliverySweepWorker(l Ledger) *DeliverySweepWorker { return &DeliverySweepWorker{ledger: l} }
+
+func (w *DeliverySweepWorker) Work(ctx context.Context, _ *river.Job[DeliverySweepArgs]) error {
+	n, err := w.ledger.ConfirmDueDeliveries(ctx)
+	if n > 0 {
+		logctx.From(ctx).InfoContext(ctx, "billing: confirmed deliveries to channels", slog.Int("orders", n))
 	}
 	return err
 }

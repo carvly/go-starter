@@ -306,3 +306,22 @@ func TestWeChat_FailedCallMarksSpanError(t *testing.T) {
 		})
 	}
 }
+
+func TestWeChatMiniSessions_Session(t *testing.T) {
+	srv, _ := wechatAPI(t, map[string]string{
+		"/sns/jscode2session": `{"openid":"om","session_key":"sk","unionid":"UNION-MINI"}`,
+	})
+	s := oauth.NewWeChatMiniSessions(oauth.WeChatApp{AppID: "mini-appid", Secret: "s"}, oauth.WeChatOptions{APIBase: srv.URL})
+	got, err := s.Session(t.Context(), "code-1")
+	if err != nil || got != (oauth.WeChatMiniSession{OpenID: "om", UnionID: "UNION-MINI", SessionKey: "sk"}) {
+		t.Fatalf("会话 = %+v %v", got, err)
+	}
+	if _, err := s.Session(t.Context(), ""); !errors.Is(err, oauth.ErrMissingCredential) {
+		t.Fatalf("没有 code：%v", err)
+	}
+	bad, _ := wechatAPI(t, map[string]string{"/sns/jscode2session": `{"errcode":40029,"errmsg":"invalid code"}`})
+	s = oauth.NewWeChatMiniSessions(oauth.WeChatApp{AppID: "mini-appid", Secret: "s"}, oauth.WeChatOptions{APIBase: bad.URL})
+	if _, err := s.Session(t.Context(), "used"); !errors.Is(err, oauth.ErrCodeRejected) {
+		t.Fatalf("微信拒绝的 code 与故障区分：%v", err)
+	}
+}

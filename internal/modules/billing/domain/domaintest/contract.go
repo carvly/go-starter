@@ -108,6 +108,7 @@ func RunContract(t *testing.T, newStores func(t *testing.T) Stores) {
 	t.Run("订单", func(t *testing.T) { orderContract(t, newStores(t)) })
 	t.Run("关单", func(t *testing.T) { closeContract(t, newStores(t)) })
 	t.Run("边界语义", func(t *testing.T) { edgeContract(t, newStores(t)) })
+	t.Run("确认发货", func(t *testing.T) { deliveryContract(t, newStores(t)) })
 	t.Run("渠道通知收件箱", func(t *testing.T) { channelNotificationContract(t, newStores(t)) })
 	t.Run("商店订阅与交易存储", func(t *testing.T) { subscriptionContract(t, newStores(t)); storeRepositoryContract(t, newStores(t)) })
 	t.Run("权益时段与快照", func(t *testing.T) { entitlementContract(t, newStores(t)) })
@@ -385,13 +386,15 @@ func orderContract(t *testing.T, s Stores) {
 	if got.ClientPayload != nil || got.ClientPayloadExpiresAt != nil {
 		t.Fatalf("没有预下单的订单没有调起参数：%+v", got)
 	}
-	if written, err := s.Orders.SetClientPayload(ctx, noPayload.ID, map[string]any{"a": "b"}, base.Add(5*time.Minute)); err != nil || !written {
+	if written, err := s.Orders.SetInvocation(ctx, noPayload.ID, domain.Invocation{Payload: map[string]any{"a": "b"},
+		ExpiresAt: base.Add(5 * time.Minute), Payer: "openid-1", Sandbox: true}, base); err != nil || !written {
 		t.Fatalf("pending 订单写入调起参数：%v %v", written, err)
 	}
 	got, err = s.Orders.Get(ctx, noPayload.ID)
 	check(t, err)
-	if got.ClientPayload["a"] != "b" || got.ClientPayloadExpiresAt == nil || !got.ClientPayloadExpiresAt.Equal(base.Add(5*time.Minute)) {
-		t.Fatalf("SetClientPayload：%+v", got)
+	if got.ClientPayload["a"] != "b" || got.ClientPayloadExpiresAt == nil || !got.ClientPayloadExpiresAt.Equal(base.Add(5*time.Minute)) ||
+		got.Payer != "openid-1" || !got.Sandbox {
+		t.Fatalf("SetInvocation 写入调起参数、付款人和环境：%+v", got)
 	}
 
 	paidAt := base.Add(time.Minute)
@@ -399,22 +402,34 @@ func orderContract(t *testing.T, s Stores) {
 		if _, err := s.Orders.Lock(ctx, o.ID); err != nil {
 			return err
 		}
-		return s.Orders.MarkPaid(ctx, o.ID, "txn-1", paidAt)
+		return s.Orders.MarkPaid(ctx, o.ID, "txn-1", paidAt, domain.FulfillmentDelivered)
 	}))
 	got, err = s.Orders.Get(ctx, o.ID)
 	check(t, err)
-	if got.Status != domain.OrderPaid || got.ChannelTxnID != "txn-1" || !got.PaidAt.Equal(paidAt) {
-		t.Fatalf("MarkPaid：%+v", got)
+	if got.Status != domain.OrderPaid || got.ChannelTxnID != "txn-1" || !got.PaidAt.Equal(paidAt) ||
+		got.Fulfillment != domain.FulfillmentDelivered || got.DeliveryConfirmedAt != nil {
+		t.Fatalf("MarkPaid 同时写入发放结果：%+v", got)
 	}
-	if written, err := s.Orders.SetClientPayload(ctx, o.ID, map[string]any{"late": true}, base.Add(time.Hour)); err != nil || written {
+	if written, err := s.Orders.SetInvocation(ctx, o.ID, domain.Invocation{Payload: map[string]any{"late": true}, ExpiresAt: base.Add(time.Hour)}, base); err != nil || written {
 		t.Fatalf("不是 pending 的订单不写，返回 false：%v %v", written, err)
+	}
+	tooLate := validOrder(id())
+	tooLate.ClientPayload, tooLate.ClientPayloadExpiresAt = nil, nil
+	check(t, s.Orders.Create(ctx, tooLate))
+	if written, err := s.Orders.SetInvocation(ctx, tooLate.ID, domain.Invocation{Payload: map[string]any{"a": "b"}, ExpiresAt: tooLate.ExpiresAt},
+		tooLate.ExpiresAt); err != nil || written {
+		t.Fatalf("订单剩下的有效期不够时不写：%v %v", written, err)
+	}
+	if written, err := s.Orders.SetInvocation(ctx, tooLate.ID, domain.Invocation{Payload: map[string]any{"a": "b"}, ExpiresAt: base.Add(time.Minute)},
+		base.Add(2*time.Minute)); err != nil || written {
+		t.Fatalf("订单还够、参数自己剩下的有效期不够时也不写：%v %v", written, err)
 	}
 	if got, _ = s.Orders.Get(ctx, o.ID); got.ClientPayload["late"] != nil {
 		t.Fatal("SetClientPayload 只对 pending 订单生效")
 	}
 
-	wantErr(t, s.Orders.MarkPaid(ctx, noPayload.ID, "txn-1", paidAt), domain.ErrChannelTxnTaken)
-	wantErr(t, s.Orders.MarkPaid(ctx, id(), "txn-2", paidAt), domain.ErrOrderNotFound)
+	wantErr(t, s.Orders.MarkPaid(ctx, noPayload.ID, "txn-1", paidAt, domain.FulfillmentDelivered), domain.ErrChannelTxnTaken)
+	wantErr(t, s.Orders.MarkPaid(ctx, id(), "txn-2", paidAt, domain.FulfillmentDelivered), domain.ErrOrderNotFound)
 
 	for range 3 {
 		check(t, s.Orders.Create(ctx, validOrder(user)))
@@ -461,7 +476,7 @@ func edgeContract(t *testing.T, s Stores) {
 	}
 
 	// SetClientPayload：订单不存在返回 ErrOrderNotFound。
-	_, missingErr := s.Orders.SetClientPayload(ctx, id(), map[string]any{"a": 1}, base)
+	_, missingErr := s.Orders.SetInvocation(ctx, id(), domain.Invocation{Payload: map[string]any{"a": 1}, ExpiresAt: base}, base)
 	wantErr(t, missingErr, domain.ErrOrderNotFound)
 
 	// InsertDebt：同一笔用量只有一条欠额，重复插入报错。
@@ -478,11 +493,86 @@ func edgeContract(t *testing.T, s Stores) {
 	a, b := validOrder(user), validOrder(user)
 	check(t, s.Orders.Create(ctx, a))
 	check(t, s.Orders.Create(ctx, b))
-	check(t, s.Orders.MarkPaid(ctx, a.ID, "txn-a", base))
-	check(t, s.Orders.MarkPaid(ctx, b.ID, "txn-b", base))
-	check(t, s.Orders.MarkPaid(ctx, b.ID, "txn-a", base))
+	check(t, s.Orders.MarkPaid(ctx, a.ID, "txn-a", base, domain.FulfillmentDelivered))
+	check(t, s.Orders.MarkPaid(ctx, b.ID, "txn-b", base, domain.FulfillmentDelivered))
+	check(t, s.Orders.MarkPaid(ctx, b.ID, "txn-a", base, domain.FulfillmentDelivered))
 	if got, _ := s.Orders.Get(ctx, b.ID); got.ChannelTxnID != "txn-b" {
 		t.Errorf("已支付的订单不改交易号：%s", got.ChannelTxnID)
+	}
+}
+
+// deliveryContract 是发放结果和向渠道确认发货的记录。
+func deliveryContract(t *testing.T, s Stores) {
+	ctx := t.Context()
+	user := id()
+	early, late, undeliverable, other, pending := validOrder(user), validOrder(user), validOrder(user), validOrder(user), validOrder(user)
+	for _, o := range []*domain.Order{early, late, undeliverable, pending} {
+		o.Channel = "wechatxpay"
+	}
+	for _, o := range []*domain.Order{early, late, undeliverable, other, pending} {
+		check(t, s.Orders.Create(ctx, o))
+	}
+	check(t, s.Orders.MarkPaid(ctx, late.ID, "txn-late", base.Add(time.Minute), domain.FulfillmentDelivered))
+	check(t, s.Orders.MarkPaid(ctx, early.ID, "txn-early", base, domain.FulfillmentDelivered))
+	check(t, s.Orders.MarkPaid(ctx, undeliverable.ID, "txn-x", base, domain.FulfillmentUndeliverable))
+	check(t, s.Orders.MarkPaid(ctx, other.ID, "txn-other", base, domain.FulfillmentDelivered))
+
+	ids, err := s.Orders.UnconfirmedDeliveries(ctx, []string{"wechatxpay"}, base.Add(time.Minute), base.Add(time.Hour), 10)
+	check(t, err)
+	if len(ids) != 2 || ids[0].ID != early.ID || ids[1].ID != late.ID {
+		t.Fatalf("只取本渠道发放了、没确认、入账不晚于时限的订单，按入账时间排序：%v", ids)
+	}
+	if ids, _ = s.Orders.UnconfirmedDeliveries(ctx, []string{"wechatxpay"}, base.Add(time.Minute), base.Add(time.Hour), 1); len(ids) != 1 {
+		t.Fatal("UnconfirmedDeliveries 遵守 limit")
+	}
+	if ids, _ = s.Orders.UnconfirmedDeliveries(ctx, []string{"wechatxpay"}, base.Add(-time.Second), base.Add(time.Hour), 10); len(ids) != 0 {
+		t.Fatal("入账晚于时限的不取")
+	}
+
+	at := base.Add(2 * time.Minute)
+	check(t, s.Orders.MarkDeliveryConfirmed(ctx, early.ID, at))
+	check(t, s.Orders.MarkDeliveryConfirmed(ctx, early.ID, at.Add(time.Hour)))
+	check(t, s.Orders.MarkDeliveryConfirmed(ctx, undeliverable.ID, at))
+	check(t, s.Orders.MarkDeliveryConfirmed(ctx, pending.ID, at))
+	if got, _ := s.Orders.Get(ctx, early.ID); got.DeliveryConfirmedAt == nil || !got.DeliveryConfirmedAt.Equal(at) {
+		t.Fatalf("记下确认时刻，已记过的不改：%+v", got.DeliveryConfirmedAt)
+	}
+	for _, o := range []*domain.Order{undeliverable, pending} {
+		if got, _ := s.Orders.Get(ctx, o.ID); got.DeliveryConfirmedAt != nil {
+			t.Fatalf("没发放的订单不记确认发货：%s %q", got.Status, got.Fulfillment)
+		}
+	}
+	if ids, _ = s.Orders.UnconfirmedDeliveries(ctx, []string{"wechatxpay"}, base.Add(time.Hour), base.Add(time.Hour), 10); len(ids) != 1 || ids[0].ID != late.ID {
+		t.Fatalf("确认过的不再取：%v", ids)
+	}
+
+	// 核对失败退避：次数累加，退避中的不取，入账时清零。
+	if n, err := s.Orders.ScheduleCheck(ctx, late.ID, base.Add(3*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("ScheduleCheck 第一次：%d %v", n, err)
+	}
+	if n, err := s.Orders.ScheduleCheck(ctx, late.ID, base.Add(2*time.Hour)); err != nil || n != 2 {
+		t.Fatalf("ScheduleCheck 累加次数：%d %v", n, err)
+	}
+	if ids, _ = s.Orders.UnconfirmedDeliveries(ctx, []string{"wechatxpay"}, base.Add(time.Hour), base.Add(time.Hour), 10); len(ids) != 0 {
+		t.Fatalf("退避中的不取：%v", ids)
+	}
+	if ids, _ = s.Orders.UnconfirmedDeliveries(ctx, []string{"wechatxpay"}, base.Add(time.Hour), base.Add(2*time.Hour), 10); len(ids) != 1 {
+		t.Fatalf("到了再试的时刻再取：%v", ids)
+	}
+	if got, _ := s.Orders.Get(ctx, late.ID); got.CheckAttempts != 2 || got.NextCheckAt == nil || !got.NextCheckAt.Equal(base.Add(2*time.Hour)) {
+		t.Fatalf("记下次数和下次时刻：%+v", got)
+	}
+	_, missing := s.Orders.ScheduleCheck(ctx, id(), base)
+	wantErr(t, missing, domain.ErrOrderNotFound)
+	if _, err := s.Orders.ScheduleCheck(ctx, pending.ID, base.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if due, _ := s.Orders.DueOrders(ctx, base.Add(time.Hour-time.Second), 10); slices.ContainsFunc(due, func(o *domain.Order) bool { return o.ID == pending.ID }) {
+		t.Fatal("DueOrders 不取退避中的订单")
+	}
+	check(t, s.Orders.MarkPaid(ctx, pending.ID, "txn-pending", base, domain.FulfillmentDelivered))
+	if got, _ := s.Orders.Get(ctx, pending.ID); got.CheckAttempts != 0 || got.NextCheckAt != nil {
+		t.Fatalf("入账时清零：%+v", got)
 	}
 }
 
@@ -494,7 +584,7 @@ func closeContract(t *testing.T, s Stores) {
 	for _, o := range []*domain.Order{late, early, paid} {
 		check(t, s.Orders.Create(ctx, o))
 	}
-	check(t, s.Orders.MarkPaid(ctx, paid.ID, "txn-paid", base))
+	check(t, s.Orders.MarkPaid(ctx, paid.ID, "txn-paid", base, domain.FulfillmentDelivered))
 
 	due, err := s.Orders.DueOrders(ctx, base.Add(time.Hour), 10)
 	check(t, err)
@@ -522,7 +612,7 @@ func closeContract(t *testing.T, s Stores) {
 		t.Fatal("已关闭的再关返回 false")
 	}
 	// 关单后收到支付照常入账。
-	check(t, s.Orders.MarkPaid(ctx, early.ID, "txn-late", closedAt))
+	check(t, s.Orders.MarkPaid(ctx, early.ID, "txn-late", closedAt, domain.FulfillmentDelivered))
 	if got, _ = s.Orders.Get(ctx, early.ID); got.Status != domain.OrderPaid {
 		t.Fatalf("closed → paid：%+v", got)
 	}
@@ -1044,13 +1134,22 @@ func refundContract(t *testing.T, s Stores) {
 	byKey, err := s.Refunds.RefundByKey(ctx, o.ID, "k1")
 	check(t, err)
 	same(t, "退款", staff, byKey)
+	byChannel := &domain.Refund{ID: id(), OrderID: o.ID, UserID: user, Channel: "wechatpay", AmountCents: 100, Currency: "CNY",
+		Status: domain.RefundSucceeded, Initiator: domain.RefundByChannel, IdempotencyKey: "channel:wx-rf-1", ChannelRefundID: "wx-rf-1",
+		AmountKnown: true, SucceededAt: ptr(base)}
+	check(t, s.Refunds.CreateRefund(ctx, byChannel))
+	found, err := s.Refunds.RefundByChannelRefundID(ctx, "wechatpay", "wx-rf-1")
+	check(t, err)
+	same(t, "按渠道退款单号查", byChannel, found)
+	_, err = s.Refunds.RefundByChannelRefundID(ctx, "alipay", "wx-rf-1")
+	wantErr(t, err, domain.ErrRefundNotFound)
 	_, err = s.Refunds.RefundByKey(ctx, o.ID, "nope")
 	wantErr(t, err, domain.ErrRefundNotFound)
 	_, err = s.Refunds.GetRefund(ctx, id())
 	wantErr(t, err, domain.ErrRefundNotFound)
 	all, err := s.Refunds.RefundsByOrder(ctx, o.ID)
 	check(t, err)
-	if len(all) != 2 || all[0].ID != staff.ID || all[1].StaffID != "" {
+	if len(all) != 3 || all[0].ID != staff.ID || all[1].StaffID != "" || all[2].Initiator != domain.RefundByChannel {
 		t.Fatalf("RefundsByOrder 按发起先后，系统发起的没有员工：%+v", all)
 	}
 	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {

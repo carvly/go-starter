@@ -2112,9 +2112,27 @@ export interface components {
             requires_app: boolean;
             /**
              * 渠道商品标识
-             * @description 上架项必须填写的渠道商品标识的名字，如 Apple 的 productId。
+             * @description 上架项必须填写的渠道商品标识，如 Apple 的产品 ID、小程序虚拟支付的道具 ID；字段名和说明由渠道给出。
              */
-            ref_keys: string[];
+            ref_keys: components["schemas"]["BillingChannelRefKey"][];
+            /** 能在后台退款 */
+            merchant_refund: boolean;
+            /**
+             * 退款说明
+             * @description 不能在后台退款的渠道给管理员的说明：到哪里退款、退款后系统怎么处理。
+             */
+            refund_guide?: string;
+        };
+        BillingChannelRefKey: {
+            /**
+             * 标识的键
+             * @description external_ref 里的 key，如 productId。
+             */
+            key: string;
+            /** 字段名 */
+            title: string;
+            /** 说明 */
+            hint?: string;
         };
         BillingChannelList: {
             /** 渠道 */
@@ -2496,6 +2514,18 @@ export interface components {
             currency: string;
             /** 状态 */
             status: components["schemas"]["BillingOrderStatus"];
+            /** 发放结果 */
+            fulfillment?: components["schemas"]["BillingOrderFulfillment"];
+            /**
+             * 渠道确认发货时间
+             * Format: date-time
+             */
+            delivery_confirmed_at?: string;
+            /**
+             * 付款人
+             * @description 渠道核对过的付款人标识，如小程序的 openid。
+             */
+            payer?: string;
             /** 渠道交易号 */
             channel_txn_id: string;
             /** 支付场景 */
@@ -2553,6 +2583,8 @@ export interface components {
              */
             updated_at: string;
         };
+        /** @enum {string} */
+        BillingOrderFulfillment: "delivered" | "undeliverable";
         BillingOrderPage: components["schemas"]["PageTotal"] & {
             /** 订单 */
             items: components["schemas"]["BillingOrder"][];
@@ -2837,7 +2869,7 @@ export interface components {
             items: components["schemas"]["BillingRefund"][];
         };
         /** @enum {string} */
-        BillingIssueKind: "notification_failed" | "payment_mismatch" | "duplicate_payment" | "ineligible_payment" | "refund_failed" | "refund_blocked" | "refund_abnormal" | "refund_unavailable" | "duplicate_subscription" | "store_product_unmapped" | "ownership_conflict" | "subscription_sync_failed" | "deleted_user_transaction";
+        BillingIssueKind: "notification_failed" | "payment_mismatch" | "duplicate_payment" | "ineligible_payment" | "refund_failed" | "refund_blocked" | "refund_abnormal" | "refund_unavailable" | "order_check_failed" | "duplicate_subscription" | "store_product_unmapped" | "ownership_conflict" | "subscription_sync_failed" | "deleted_user_transaction";
         /** @enum {string} */
         BillingIssueStatus: "open" | "resolved";
         BillingIssue: {

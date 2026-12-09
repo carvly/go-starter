@@ -3047,7 +3047,7 @@ components:
 
     BillingChannel:
       type: object
-      required: [name, title, enabled, price_source, product_kinds, currencies, requires_app, ref_keys]
+      required: [name, title, enabled, price_source, product_kinds, currencies, requires_app, ref_keys, merchant_refund]
       properties:
         name: { title: 渠道编码, type: string }
         title: { title: 渠道, type: string }
@@ -3065,9 +3065,22 @@ components:
         requires_app: { title: 需要渠道应用, type: boolean }
         ref_keys:
           title: 渠道商品标识
-          description: 上架项必须填写的渠道商品标识的名字，如 Apple 的 productId。
+          description: 上架项必须填写的渠道商品标识，如 Apple 的产品 ID、小程序虚拟支付的道具 ID；字段名和说明由渠道给出。
           type: array
-          items: { type: string }
+          items: { $ref: "#/components/schemas/BillingChannelRefKey" }
+        merchant_refund: { title: 能在后台退款, type: boolean }
+        refund_guide:
+          title: 退款说明
+          type: string
+          description: 不能在后台退款的渠道给管理员的说明：到哪里退款、退款后系统怎么处理。
+
+    BillingChannelRefKey:
+      type: object
+      required: [key, title]
+      properties:
+        key: { title: 标识的键, type: string, description: external_ref 里的 key，如 productId。 }
+        title: { title: 字段名, type: string }
+        hint: { title: 说明, type: string }
 
     BillingChannelList:
       type: object
@@ -3348,6 +3361,9 @@ components:
         refunded_cents: { title: 已退款, type: integer, format: int64, x-field: money }
         currency: { title: 币种, type: string, format: currency }
         status: { title: 状态, $ref: "#/components/schemas/BillingOrderStatus" }
+        fulfillment: { title: 发放结果, $ref: "#/components/schemas/BillingOrderFulfillment" }
+        delivery_confirmed_at: { title: 渠道确认发货时间, type: string, format: date-time }
+        payer: { title: 付款人, type: string, description: 渠道核对过的付款人标识，如小程序的 openid。 }
         channel_txn_id: { title: 渠道交易号, type: string }
         payment_scene: { title: 支付场景, type: string }
         origin: { title: 来源, $ref: "#/components/schemas/BillingOrderOrigin" }
@@ -3364,6 +3380,11 @@ components:
         closed_at: { title: 关闭时间, type: string, format: date-time }
         created_at: { title: 创建时间, type: string, format: date-time }
         updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingOrderFulfillment:
+      type: string
+      enum: [delivered, undeliverable]
+      x-enum-labels: { delivered: 已发放, undeliverable: 未发放（不满足购买条件） }
 
     BillingOrderPage:
       allOf:
@@ -3514,7 +3535,7 @@ components:
 
     BillingIssueKind:
       type: string
-      enum: [notification_failed, payment_mismatch, duplicate_payment, ineligible_payment, refund_failed, refund_blocked, refund_abnormal, refund_unavailable, duplicate_subscription, store_product_unmapped, ownership_conflict, subscription_sync_failed, deleted_user_transaction]
+      enum: [notification_failed, payment_mismatch, duplicate_payment, ineligible_payment, refund_failed, refund_blocked, refund_abnormal, refund_unavailable, order_check_failed, duplicate_subscription, store_product_unmapped, ownership_conflict, subscription_sync_failed, deleted_user_transaction]
       x-enum-labels:
         notification_failed: 通知处理失败
         payment_mismatch: 支付信息不符
@@ -3524,6 +3545,7 @@ components:
         refund_blocked: 退款暂时受阻
         refund_abnormal: 退款异常
         refund_unavailable: 渠道不能退款
+        order_check_failed: 订单核对一直失败
         duplicate_subscription: 重复订阅
         store_product_unmapped: 商店商品未映射
         ownership_conflict: 交易归属冲突

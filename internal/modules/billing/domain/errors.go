@@ -32,6 +32,8 @@ var (
 	ErrIdempotencyKeyReused  = errs.New(errs.KindConflict, "idempotency_key_reused", "同一个 Idempotency-Key 不能用于不同的下单参数")
 	// ErrPaymentSceneUnavailable 是渠道不支持客户端声明的支付场景，或这个场景没有配置。
 	ErrPaymentSceneUnavailable = errs.New(errs.KindInvalid, "payment_scene_unavailable", "这个渠道不支持当前的支付场景")
+	// ErrPaymentAmountTooLow 是实付单价低于渠道在这个场景的最低支付金额（如 iOS 上的小程序虚拟支付最低 1 元）。
+	ErrPaymentAmountTooLow = errs.New(errs.KindInvalid, "payment_amount_too_low", "支付金额低于当前支付方式的最低金额")
 	// ErrPayerIdentityRequired 是渠道需要付款人在渠道里的身份（如微信 JSAPI 要用户在服务号下的 openid），而用户还没有。
 	ErrPayerIdentityRequired = errs.New(errs.KindConflict, "payer_identity_required", "请先用对应的微信账号登录，再在微信里支付")
 	// ErrOrderExpired 是订单已经不能支付（过期，或渠道不再接受这个订单），要换一个 Idempotency-Key 重新下单。

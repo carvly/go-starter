@@ -28,6 +28,7 @@ type harness struct {
 	svc     *domain.Service
 	listing *domain.Listing
 	pay     *domaintest.Checkout
+	xpay    *domaintest.ConfirmingCheckout
 	pub     *domaintest.Publisher
 }
 
@@ -37,8 +38,9 @@ func newServer(t *testing.T) *harness {
 	t.Helper()
 	store := domaintest.NewStore()
 	pay, pub := &domaintest.Checkout{ChannelName: "wechatpay"}, &domaintest.Publisher{}
+	xpay := &domaintest.ConfirmingCheckout{Inner: &domaintest.Checkout{ChannelName: "xpay"}}
 	d := store.Deps()
-	d.Publisher, d.Channels = pub, domain.NewChannels([]domain.Channel{pay}, []string{"wechatpay"})
+	d.Publisher, d.Channels = pub, domain.NewChannels([]domain.Channel{pay, xpay}, []string{"wechatpay", "xpay"})
 	d.Config = domain.Config{Location: time.UTC, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
 	svc := domain.NewService(d)
 	domaintest.Define(svc)
@@ -83,7 +85,7 @@ func newServer(t *testing.T) *harness {
 	if err := svc.CreateListing(ctx, l); err != nil {
 		t.Fatal(err)
 	}
-	return &harness{e: e, svc: svc, listing: l, pay: pay, pub: pub}
+	return &harness{e: e, svc: svc, listing: l, pay: pay, xpay: xpay, pub: pub}
 }
 
 func (h *harness) do(t *testing.T, method, path, body string, headers ...string) (int, map[string]any) {
@@ -278,6 +280,67 @@ func TestNotify(t *testing.T) {
 	}
 	if rec := send("alipay", true); rec.Code != http.StatusBadRequest {
 		t.Fatalf("没有启用的渠道：%d %q", rec.Code, rec.Body)
+	}
+}
+
+// 配置通知地址时的 GET 校验：查询参数原样交给渠道，签名对时回写 echostr；不需要校验的渠道不接受 GET。
+func TestNotify_VerifyEndpoint(t *testing.T) {
+	h := newServer(t)
+	get := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-Test-User", "-")
+		rec := httptest.NewRecorder()
+		h.e.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := get("/v1/billing/notify/xpay?signature=valid&timestamp=1&nonce=n&echostr=e1"); rec.Code != http.StatusOK || rec.Body.String() != "e1" {
+		t.Fatalf("校验通过：%d %q", rec.Code, rec.Body)
+	}
+	if rec := get("/v1/billing/notify/xpay?signature=bad&echostr=e1"); rec.Code != http.StatusForbidden {
+		t.Fatalf("签名不对：%d %q", rec.Code, rec.Body)
+	}
+	if rec := get("/v1/billing/notify/wechatpay?echostr=e1"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("不需要校验的渠道按 spec 返回 400：%d %q", rec.Code, rec.Body)
+	}
+}
+
+// 信号类推送按渠道的应答原样写回：HTTP 200，内容类型和内容由渠道决定（失败也在内容里）。
+func TestNotify_SignalReplyPassesThrough(t *testing.T) {
+	h := newServer(t)
+	raw := h.xpay.Inner.Notify(domain.Notification{Kind: domain.NotificationSignal, NotificationID: "d1",
+		OrderNumber: domain.OrderNumber(uuid.NewV7().String())}, true)
+	req := httptest.NewRequest(http.MethodPost, "/v1/billing/notify/xpay?nonce=n1", strings.NewReader(string(raw.Body)))
+	req.Header = raw.Header
+	req.Header.Set("X-Test-User", "-")
+	rec := httptest.NewRecorder()
+	h.e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get(echo.HeaderContentType) != "application/json" || rec.Body.String() != `{"ErrCode":1}` {
+		t.Fatalf("找不到订单的信号回失败，仍是 200：%d %q %q", rec.Code, rec.Header().Get(echo.HeaderContentType), rec.Body)
+	}
+}
+
+// wechat_login_code 作为付款人凭据交给渠道：没有或不是本人的时返回 409 payer_identity_required。
+func TestCreateOrder_WeChatLoginCode(t *testing.T) {
+	h := newServer(t)
+	ctx := t.Context()
+	p := &domain.Product{Code: "topup", Kind: domain.ProductConsumable, Title: "充值", Status: domain.ProductActive,
+		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 100, Kind: domain.BucketTopup}}}
+	if err := h.svc.CreateProduct(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	l := &domain.Listing{ProductID: p.ID, Channel: "xpay", ExternalRef: map[string]string{"productId": "item-1"},
+		PriceSource: domain.PriceMerchant, Status: domain.ListingActive, Prices: []domain.Price{{Currency: "CNY", AmountCents: 600}}}
+	if err := h.svc.CreateListing(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	code, body := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+l.ID+`"}`, "Idempotency-Key", "k1")
+	if code != http.StatusConflict || body["code"] != "payer_identity_required" {
+		t.Fatalf("没有 wx.login code：%d %v", code, body)
+	}
+	code, body = h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+l.ID+`","wechat_login_code":" code-`+alice+` "}`,
+		"Idempotency-Key", "k2")
+	if code != http.StatusCreated || body["client_payload"] == nil {
+		t.Fatalf("本人的 code：%d %v", code, body)
 	}
 }
 

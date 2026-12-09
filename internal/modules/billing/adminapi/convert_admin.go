@@ -19,9 +19,18 @@ func toOrder(v *domain.Order) oapi.BillingOrder {
 		ChannelTxnId: v.ChannelTxnID, PaymentScene: v.PaymentScene, Origin: oapi.BillingOrderOrigin(v.Origin),
 		SubscriptionId: nonEmpty(v.SubscriptionID), PeriodStart: v.PeriodStart, PeriodEnd: v.PeriodEnd,
 		Ownership: oapi.BillingOwnership(v.Ownership), Sandbox: v.Sandbox, AmountKnown: v.AmountKnown,
+		Fulfillment: toFulfillment(v.Fulfillment), DeliveryConfirmedAt: v.DeliveryConfirmedAt, Payer: nonEmpty(v.Payer),
 		ClientPlatform: v.ClientPlatform, ClientVersion: v.ClientVersion,
 		ExpiresAt: v.ExpiresAt, PaidAt: v.PaidAt, ClosedAt: v.ClosedAt, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
 	}
+}
+
+func toFulfillment(f domain.Fulfillment) *oapi.BillingOrderFulfillment {
+	if f == domain.FulfillmentNone {
+		return nil
+	}
+	v := oapi.BillingOrderFulfillment(f)
+	return &v
 }
 
 func toRefund(v *domain.Refund) oapi.BillingRefund {

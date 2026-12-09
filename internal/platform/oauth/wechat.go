@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -262,7 +263,7 @@ func (w *wechatBrowser) Exchange(ctx context.Context, p ExchangeParams) (Identit
 }
 
 // wechatMiniprogram 是小程序的 wx.login 路径：code2session 直接换 openid + unionid。
-// session_key 不下发也不保存：不解密开放数据（手机号用 code 换号）。
+// 登录不用 session_key：不解密开放数据（手机号用 code 换号）；需要它的调用见 WeChatMiniSessions。
 type wechatMiniprogram struct {
 	app    WeChatApp
 	client *wechatClient
@@ -291,6 +292,41 @@ func (w *wechatMiniprogram) VerifyNative(ctx context.Context, cred NativeCredent
 		Subject:  s.UnionID,
 		WeChat:   &WeChatIDs{AppID: w.app.AppID, OpenID: s.OpenID},
 	}, nil
+}
+
+// WeChatMiniSession 是小程序 code2session 的结果。SessionKey 是用户当前的会话密钥（同一用户同一时刻只有一个有效，之后
+// 再 wx.login 就会失效）：只给需要用户态签名的调用（如小程序虚拟支付下单）现算现用，不下发、不保存。
+type WeChatMiniSession struct {
+	OpenID     string
+	UnionID    string
+	SessionKey string
+}
+
+// WeChatMiniSessions 用 wx.login 的 code 换小程序会话，与小程序登录（WeChatMiniprogram）是同一个 code2session。
+type WeChatMiniSessions struct {
+	app    WeChatApp
+	client *wechatClient
+}
+
+// NewWeChatMiniSessions 构造小程序会话的换取方。
+func NewWeChatMiniSessions(app WeChatApp, opts WeChatOptions) *WeChatMiniSessions {
+	return &WeChatMiniSessions{app: app, client: newWeChatClient(opts)}
+}
+
+// Session 换一次会话；code 只能用一次。
+func (s *WeChatMiniSessions) Session(ctx context.Context, code string) (WeChatMiniSession, error) {
+	if code == "" {
+		return WeChatMiniSession{}, ErrMissingCredential
+	}
+	r, err := s.client.code2Session(ctx, s.app, code)
+	var rejected *errcodeError
+	if errors.As(err, &rejected) {
+		return WeChatMiniSession{}, fmt.Errorf("%w: %w", ErrCodeRejected, err)
+	}
+	if err != nil {
+		return WeChatMiniSession{}, err
+	}
+	return WeChatMiniSession{OpenID: r.OpenID, UnionID: r.UnionID, SessionKey: r.SessionKey}, nil
 }
 
 // wechatAppNative 是移动应用 SDK 授权（scope snsapi_userinfo）后的服务端校验，

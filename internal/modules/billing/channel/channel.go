@@ -18,6 +18,8 @@ type Def interface {
 	// Load 读渠道自己的配置（环境变量按外部系统命名，如 WECHATPAY_*）并校验。凭证没配时返回 Enabled=false：渠道仍然登记
 	// （后台可以配置它的上架项），只是不出现在商品列表、不能下单；只配了一半或格式不对返回错误，拒绝启动。
 	Load(src *config.Source) (Settings, error)
+	// EnvVars 是渠道读的全部环境变量名：部署文件（如 deploy/docker-compose.yml）要把它们都传给 api 和 worker。
+	EnvVars() []string
 }
 
 // Settings 是读完配置的渠道。配置在启动时读（LoadConfig），渠道在 billing.New 里用运行期依赖构造。
@@ -33,6 +35,8 @@ type Settings struct {
 type Deps struct {
 	// WeChatOpenIDs 查用户在某个微信应用下的 openid（微信 JSAPI 支付用），由组合根用 user 模块适配。
 	WeChatOpenIDs WeChatOpenIDs
+	// WeChatMini 是小程序的服务端能力（小程序虚拟支付用），由组合根用小程序登录的配置构造；没配小程序时为 nil。
+	WeChatMini WeChatMini
 	// HTTPClientMetrics 是出站调用的指标，进程里一份，由组合根构造；为 nil 时不记。
 	HTTPClientMetrics *httpclient.Metrics
 }
@@ -43,7 +47,7 @@ type WeChatOpenIDs interface {
 }
 
 // Defs 是已实现渠道的唯一清单，接入一个渠道就在这里加一项。
-var Defs = []Def{WeChatPay{}, Alipay{}, Apple{}}
+var Defs = []Def{WeChatPay{}, Alipay{}, Apple{}, WeChatXPay{}}
 
 // Names 是已实现渠道的编码。
 func Names() []string {

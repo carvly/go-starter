@@ -227,10 +227,10 @@ func TestAlipayNotification(t *testing.T) {
 	if _, err := c.ParseNotification(ctx, domain.RawNotification{Body: append(body, 'x')}); !errors.Is(err, domain.ErrNotificationInvalid) {
 		t.Errorf("请求体被改动：%v", err)
 	}
-	if a := c.Ack(true); a.Status != http.StatusOK || string(a.Body) != "success" {
+	if a := c.Reply(domain.RawNotification{}, nil, true); a.Status != http.StatusOK || string(a.Body) != "success" {
 		t.Errorf("接受：%+v", a)
 	}
-	if a := c.Ack(false); string(a.Body) == "success" {
+	if a := c.Reply(domain.RawNotification{}, nil, false); string(a.Body) == "success" {
 		t.Errorf("失败：%+v", a)
 	}
 }
@@ -287,8 +287,14 @@ func TestAlipay_EndToEnd(t *testing.T) {
 	neverOpened, opened := order("k2"), order("k3")
 	srv.Open(opened.Number(), 200)
 	clock = clock.Add(31 * time.Minute)
+	before := len(pub.OrderSyncs)
 	if n, err := svc.CloseExpiredOrders(ctx); err != nil || n != 2 {
 		t.Fatalf("关单扫描：%d %v", n, err)
+	}
+	for _, id := range pub.OrderSyncs[before:] { // worker 执行扫描入队的对齐任务
+		if err := svc.SyncOrder(ctx, id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, o := range []*domain.Order{neverOpened, opened} {
 		if got, _ := svc.Order(ctx, "u1", o.ID); got.Status != domain.OrderClosed {

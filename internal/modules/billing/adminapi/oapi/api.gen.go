@@ -212,6 +212,7 @@ const (
 	DuplicateSubscription  BillingIssueKind = "duplicate_subscription"
 	IneligiblePayment      BillingIssueKind = "ineligible_payment"
 	NotificationFailed     BillingIssueKind = "notification_failed"
+	OrderCheckFailed       BillingIssueKind = "order_check_failed"
 	OwnershipConflict      BillingIssueKind = "ownership_conflict"
 	PaymentMismatch        BillingIssueKind = "payment_mismatch"
 	RefundAbnormal         BillingIssueKind = "refund_abnormal"
@@ -234,6 +235,8 @@ func (e BillingIssueKind) Valid() bool {
 	case IneligiblePayment:
 		return true
 	case NotificationFailed:
+		return true
+	case OrderCheckFailed:
 		return true
 	case OwnershipConflict:
 		return true
@@ -313,6 +316,24 @@ func (e BillingNotificationStatus) Valid() bool {
 	case BillingNotificationStatusPending:
 		return true
 	case BillingNotificationStatusUnclaimed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingOrderFulfillment.
+const (
+	Delivered     BillingOrderFulfillment = "delivered"
+	Undeliverable BillingOrderFulfillment = "undeliverable"
+)
+
+// Valid indicates whether the value is a known member of the BillingOrderFulfillment enum.
+func (e BillingOrderFulfillment) Valid() bool {
+	switch e {
+	case Delivered:
+		return true
+	case Undeliverable:
 		return true
 	default:
 		return false
@@ -917,20 +938,33 @@ type BillingChannel struct {
 	Currencies []string `json:"currencies"`
 
 	// Enabled 配了凭证。没启用的渠道可以配置上架项，但用户看不到、不能下单。
-	Enabled      bool                 `json:"enabled"`
-	Name         string               `json:"name"`
-	PriceSource  BillingPriceSource   `json:"price_source"`
-	ProductKinds []BillingProductKind `json:"product_kinds"`
+	Enabled        bool                 `json:"enabled"`
+	MerchantRefund bool                 `json:"merchant_refund"`
+	Name           string               `json:"name"`
+	PriceSource    BillingPriceSource   `json:"price_source"`
+	ProductKinds   []BillingProductKind `json:"product_kinds"`
 
-	// RefKeys 上架项必须填写的渠道商品标识的名字，如 Apple 的 productId。
-	RefKeys     []string `json:"ref_keys"`
-	RequiresApp bool     `json:"requires_app"`
-	Title       string   `json:"title"`
+	// RefKeys 上架项必须填写的渠道商品标识，如 Apple 的产品 ID、小程序虚拟支付的道具 ID；字段名和说明由渠道给出。
+	RefKeys []BillingChannelRefKey `json:"ref_keys"`
+
+	// RefundGuide 不能在后台退款的渠道给管理员的说明：到哪里退款、退款后系统怎么处理。
+	RefundGuide *string `json:"refund_guide,omitempty"`
+	RequiresApp bool    `json:"requires_app"`
+	Title       string  `json:"title"`
 }
 
 // BillingChannelList defines model for BillingChannelList.
 type BillingChannelList struct {
 	Items []BillingChannel `json:"items"`
+}
+
+// BillingChannelRefKey defines model for BillingChannelRefKey.
+type BillingChannelRefKey struct {
+	Hint *string `json:"hint,omitempty"`
+
+	// Key external_ref 里的 key，如 productId。
+	Key   string `json:"key"`
+	Title string `json:"title"`
 }
 
 // BillingChannelRefund defines model for BillingChannelRefund.
@@ -1219,40 +1253,45 @@ type BillingNotificationStatus string
 
 // BillingOrder defines model for BillingOrder.
 type BillingOrder struct {
-	AmountCents     int64              `json:"amount_cents"`
-	AmountKnown     bool               `json:"amount_known"`
-	Channel         string             `json:"channel"`
-	ChannelApp      string             `json:"channel_app"`
-	ChannelTxnId    string             `json:"channel_txn_id"`
-	ClientPlatform  string             `json:"client_platform"`
-	ClientVersion   string             `json:"client_version"`
-	ClosedAt        *time.Time         `json:"closed_at,omitempty"`
-	CreatedAt       time.Time          `json:"created_at"`
-	Currency        string             `json:"currency"`
-	DiscountCents   int64              `json:"discount_cents"`
-	ExpiresAt       time.Time          `json:"expires_at"`
-	Id              string             `json:"id"`
-	Kind            BillingOrderKind   `json:"kind"`
-	ListAmountCents int64              `json:"list_amount_cents"`
-	ListingId       string             `json:"listing_id"`
-	Number          string             `json:"number"`
-	Origin          BillingOrderOrigin `json:"origin"`
-	Ownership       BillingOwnership   `json:"ownership"`
-	PaidAt          *time.Time         `json:"paid_at,omitempty"`
-	PaymentScene    string             `json:"payment_scene"`
-	PeriodEnd       *time.Time         `json:"period_end,omitempty"`
-	PeriodStart     *time.Time         `json:"period_start,omitempty"`
-	ProductCode     string             `json:"product_code"`
-	ProductId       string             `json:"product_id"`
-	PromotionCode   *string            `json:"promotion_code,omitempty"`
-	PromotionId     *string            `json:"promotion_id,omitempty"`
-	Quantity        int64              `json:"quantity"`
-	RefundedCents   int64              `json:"refunded_cents"`
-	Sandbox         bool               `json:"sandbox"`
-	Status          BillingOrderStatus `json:"status"`
-	SubscriptionId  *string            `json:"subscription_id,omitempty"`
-	UpdatedAt       time.Time          `json:"updated_at"`
-	UserId          string             `json:"user_id"`
+	AmountCents         int64                    `json:"amount_cents"`
+	AmountKnown         bool                     `json:"amount_known"`
+	Channel             string                   `json:"channel"`
+	ChannelApp          string                   `json:"channel_app"`
+	ChannelTxnId        string                   `json:"channel_txn_id"`
+	ClientPlatform      string                   `json:"client_platform"`
+	ClientVersion       string                   `json:"client_version"`
+	ClosedAt            *time.Time               `json:"closed_at,omitempty"`
+	CreatedAt           time.Time                `json:"created_at"`
+	Currency            string                   `json:"currency"`
+	DeliveryConfirmedAt *time.Time               `json:"delivery_confirmed_at,omitempty"`
+	DiscountCents       int64                    `json:"discount_cents"`
+	ExpiresAt           time.Time                `json:"expires_at"`
+	Fulfillment         *BillingOrderFulfillment `json:"fulfillment,omitempty"`
+	Id                  string                   `json:"id"`
+	Kind                BillingOrderKind         `json:"kind"`
+	ListAmountCents     int64                    `json:"list_amount_cents"`
+	ListingId           string                   `json:"listing_id"`
+	Number              string                   `json:"number"`
+	Origin              BillingOrderOrigin       `json:"origin"`
+	Ownership           BillingOwnership         `json:"ownership"`
+	PaidAt              *time.Time               `json:"paid_at,omitempty"`
+
+	// Payer 渠道核对过的付款人标识，如小程序的 openid。
+	Payer          *string            `json:"payer,omitempty"`
+	PaymentScene   string             `json:"payment_scene"`
+	PeriodEnd      *time.Time         `json:"period_end,omitempty"`
+	PeriodStart    *time.Time         `json:"period_start,omitempty"`
+	ProductCode    string             `json:"product_code"`
+	ProductId      string             `json:"product_id"`
+	PromotionCode  *string            `json:"promotion_code,omitempty"`
+	PromotionId    *string            `json:"promotion_id,omitempty"`
+	Quantity       int64              `json:"quantity"`
+	RefundedCents  int64              `json:"refunded_cents"`
+	Sandbox        bool               `json:"sandbox"`
+	Status         BillingOrderStatus `json:"status"`
+	SubscriptionId *string            `json:"subscription_id,omitempty"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+	UserId         string             `json:"user_id"`
 }
 
 // BillingOrderDetail defines model for BillingOrderDetail.
@@ -1266,6 +1305,9 @@ type BillingOrderDetail struct {
 	Refunds       []BillingRefund       `json:"refunds"`
 	Segments      []BillingSegment      `json:"segments"`
 }
+
+// BillingOrderFulfillment defines model for BillingOrderFulfillment.
+type BillingOrderFulfillment string
 
 // BillingOrderKind defines model for BillingOrderKind.
 type BillingOrderKind string

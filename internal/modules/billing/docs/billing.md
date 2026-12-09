@@ -116,21 +116,34 @@
   在一个事务里把订单改为 `paid`，满足购买资格时按商品发放权益；重复确认同一笔交易什么也不做；订单已被另一笔交易支付过返回
   `ErrPaidByAnotherTransaction`（重复支付，要退款）；金额或币种不一致时不入账，返回 `ErrPaymentMismatch`（告警）；
   关单后才确认的照常入账；确认方的渠道与订单不一致也按 `ErrPaymentMismatch` 处理。
-- **入账前重新校验**（`deliver`）：下单之后、付款之前情况可能变了。钱已经收了，不能拒绝入账，所以订单照常改为 `paid`，
-  但不发放、记一条待处理并由系统发起全额退款：档位商品的当前有效档位已经比它高（先下一笔 Pro 不付，买了 Max 再回来付），
-  买断商品已经拥有（两笔都付了）。校验和发放都在同一个用户锁（`LockUser`）里，同一用户的两笔订单并发入账时，后一笔看到
-  前一笔发放的结果。入账和退款成功都**先拿用户锁再锁订单**。
+- **入账前重新校验**（`ineligibility`）：下单之后、付款之前情况可能变了。钱已经收了，不能拒绝入账，所以订单照常改为 `paid`，
+  但不发放、记一条待处理并由系统发起全额退款（渠道不能退款时记 `refund_unavailable`）：档位商品的当前有效档位已经比它高
+  （先下一笔 Pro 不付，买了 Max 再回来付），买断商品已经拥有（两笔都付了）。校验在 `MarkPaid` 之前，发放结果
+  （`orders.fulfillment`：`delivered` / `undeliverable`）与 `paid` 一次写入，不会出现已支付却不知道发没发的订单；商店订阅订单
+  不经这一步，为空串。校验和发放都在同一个用户锁（`LockUser`）里，同一用户的两笔订单并发入账时，后一笔看到前一笔发放的
+  结果。入账和退款成功都**先拿用户锁再锁订单**。
 - **到账以渠道为准，本地向渠道对齐**（`internal/modules/billing/domain/service_payment.go`）：通知、查单、关单扫描三条路径
   都走 `ConfirmPayment`，谁先到、到几次都只入账一次。
-  - 通知：`POST /v1/billing/notify/{channel}` 读原始请求体交给渠道验签，验签失败不落库；通过的写进收件箱
-    `channel_notifications`（`(渠道, NotificationID)` 去重）并在同一事务里入队 `billing_channel_notification`，再按渠道要求应答。
+  - 通知：`POST /v1/billing/notify/{channel}` 读原始请求（请求头、查询参数、请求体）交给渠道验签，验签失败不落库、应答失败。
+    按渠道归一化后的类型（`domain.NotificationKind`）处理：结果（支付、退款，默认）写进收件箱
+    `channel_notifications`（`(渠道, NotificationID)` 去重）并在同一事务里入队 `billing_channel_notification`，再应答；信号
+    （小程序虚拟支付的发货推送）不进收件箱，在 4 秒总时限内当场查单入账，订单已支付且发放了权益才应答成功（应答成功渠道即
+    记为已发货），其余都应答失败让渠道重推；问询（iOS 退款问询）由渠道作答；本渠道不处理的事件应答成功、不入库。应答由渠道
+    的 `Reply(原始请求, 解析结果, 是否成功)` 生成（加密应答要回填请求里的 nonce）。配置通知地址时要先校验的渠道
+    （`domain.EndpointVerifier`）由 `GET /v1/billing/notify/{channel}` 处理。
     worker 锁住通知行入账，入账和通知状态一起提交；渠道、金额不符或重复支付记为 `failed`（人工处理，入账在 savepoint
     里回滚），找不到订单交给队列重试，超过 24 小时记为 `failed`；其它错误重试用完（15 次，按 river 默认退避约 35 小时，
     覆盖上面的 24 小时）时把最后的错误记为 `failed`，所以每条通知最终一定是 `done` 或 `failed`。处理完的（`done`）保留 180 天。
   - 查单：客户端轮询 `GET /v1/billing/orders/{id}` 时订单 pending 超过 10 秒，入队 `billing_order_sync`（同一订单 30 秒内
     只查一次）。
-  - 关单：`billing_order_sweep` 处理过期的 pending 订单：先查单，已付的入账；渠道里待支付的先在渠道关单（`Closer`），
-    再改为 `closed`。关单失败（包括查单和关单之间用户恰好付了款）时这一轮跳过，下一轮重新查单，查到已支付就入账。渠道里
+  - 定时扫描只入队、不调渠道：关单扫描和确认发货扫描（`scheduleCheck`）只选出到期的订单，在一个事务里记一次取出
+    （`orders.check_attempts` 加 1，按 1、2、4…分钟、最长 1 小时退避到 `next_check_at` 之前不再取）并入队
+    `billing_order_sync`；外部调用都在每笔订单自己的任务里（各有任务时限和重试），扫描不受渠道快慢影响。对齐成功的订单
+    离开待核对的集合；连续取出 10 次（约 4 小时）仍没对齐记一条 `order_check_failed` 待处理、继续按最长间隔重试；入账时
+    清零。一直对不齐的订单不会每一轮都占着批次（每批 500 笔）。`SyncOrder` 是所有查单任务的唯一入口：已过期的 pending
+    订单按下面的关单处理，其余查单入账，已发放的补做确认发货。
+  - 关单（`billing_order_sweep` 入队、`SyncOrder` → `closeExpired` 执行）：处理过期的 pending 订单：先查单，已付的入账；渠道里待支付的先在渠道关单（`Closer`），
+    再改为 `closed`。关单失败（包括查单和关单之间用户恰好付了款）时这次跳过，下次重新查单，查到已支付就入账。渠道里
     没有这笔订单、已关闭或渠道已经停用的只关本地订单（过期后渠道不会再收款）。查到已支付但与订单不符的记待处理后同样
     本地关单，不再被每一轮扫描取出来。
   - 取消：`POST /v1/billing/orders/{id}/cancel`（`Service.CancelOrder`，按用户限流，计数独立于兑换码）是用户放弃一笔
@@ -190,6 +203,15 @@
   重试（两家渠道的建议，不需要员工重新发起）；渠道退款异常的记为 `abnormal`（仍占用金额，要在渠道的商户平台人工处理，
   之后可能变为成功）。失败、余额不足、异常各记一条待处理。退款通知带着结果时在通知的事务里对齐，
   不带时入队查询；`billing_refund_sweep` 每 5 分钟把超过 5 分钟没有结果的退款再入队。
+- **渠道里发起的退款**（声明 `domain.ChannelRefundReporter` 的渠道，目前是小程序虚拟支付；其它渠道行为不变）：退款通知的
+  退款单号对不上本渠道的我方退款时，按渠道发起的退款处理（`applyChannelRefund`，在通知的事务里）：不成功的只记日志；成功的
+  按订单号找订单，新建一笔 `initiator = channel`、已成功的退款单（`channel_refund_id` 是渠道退款单号，按它只记一次，重放时
+  核对订单与金额），累加 `refunded_cents` 并收回权益。订单不存在、不是本渠道的、没支付、金额超过已成功退款之外的余额
+  （`amount_cents - refunded_cents`，不扣我方未完成退款的预留：钱已经退了）、同一个渠道退款单号记在别的订单上，都不写退款，
+  通知记为 `failed` 并记待处理。订单还没有、或还没在本地入账时（退款推送可能比入账先到：渠道里已退款的订单查单
+  仍是"已支付"）返回错误交给队列重试，订单入账后再记账收回，超过 24 小时仍对不上才记待处理，所以不会出现钱退了权益还在。
+  同时实现 `Refunder` 和 `ChannelRefundReporter` 的渠道登记时直接拒绝：两种退款的余额口径不同（我方发起时预留未完成的
+  退款，渠道发起时只扣已成功的），先统一口径再放开。渠道退款通知不带币种，记账用订单的币种（目前唯一的这类渠道只收人民币）。
 - **防重复退款**：
   - 发起时锁订单，按 `(订单, Idempotency-Key)` 去重（员工的重复提交返回同一笔，换金额返回 `idempotency_key_reused`；
     系统发起的 Key 由原因推出，同一个原因只退一次），金额不超过可退余额（实付减去没有失败的退款，正在退、异常的也占用），
@@ -409,17 +431,28 @@ billingM.AddMeter(billing.MeterDefinition{Definition: billing.Definition{Name: "
   注册表都从它推导。每个渠道两步：`Load` 在启动时读并校验自己的配置（环境变量按外部系统命名），`Settings.New` 在
   `billing.New` 里用运行期依赖（`channel.Deps`）构造。每个渠道都有编码 `Name` 和后台显示名 `Title`，再按能力实现 `domain.Checkout`（解析支付场景、预下单、查单）、
   `domain.Closer`（关单）、`domain.NotificationParser`（验签、归一化通知、按渠道要求应答）、`domain.Refunder`（按我方的退款单号
-  发起和查询退款）（`internal/modules/billing/domain/channel.go`），
+  发起和查询退款），以及可选的 `ProductRefs`（上架项要写的渠道商品标识，带后台表单的字段名和说明）、`AmountFloor`（场景的
+  最低单价，建订单前校验）、`DeliveryConfirmer`（要求确认发货）、`EndpointVerifier`（通知地址的 GET 校验）、
+  `ChannelRefundReporter`（通知渠道里发起的退款）、`RefundGuide`（不能在后台退款时给管理员的说明）
+  （`internal/modules/billing/domain/channel.go`）。新能力都由渠道声明才生效，不声明的渠道行为不变；
   外部协议放在 `internal/platform/payment/<渠道>`，只做协议、不认识订单。
 - **支付场景**：下单时在建订单之前由 `Checkout.ResolveScene` 解析（客户端没声明时渠道按端选默认的），不支持返回
   `payment_scene_unavailable`、不建订单。解析结果存在订单的 `payment_scene` 上，参与幂等比较：同一个 Idempotency-Key 换了
   场景返回 `idempotency_key_reused`，重新预下单时用订单上的场景。
-- **调起参数的有效期**：`CreatePayment` 返回参数和有效期（渠道扣掉余量），存在订单的 `client_payload_expires_at` 上。
+- **调起参数的有效期**：`CreatePayment` 返回参数和有效期（渠道扣掉余量），截到订单的有效期后存在订单的
+  `client_payload_expires_at` 上。交出的参数在真正写入时至少还能用 1 分钟（`minInvocationWindow`）：保存限定在 5 秒内
+  （`invocationWriteTimeout`，超时取消语句、不交出参数），同一条 UPDATE 要求订单和参数的有效期都晚于"开始保存 + 5 秒 +
+  1 分钟"，用的是与关单扫描相同的应用时钟。订单剩下的不够返回 `order_expired`（换 Key 重新下单）；订单还够、是渠道给的
+  参数太快过期返回 `payment_unavailable`（同一个 Key 重试）。
   过期的参数不再返回给客户端；订单还能支付时，同一个 Key 再调一次下单就重新预下单。订单已过期，或渠道不再接受这个订单
   （`ErrPaymentWindowClosed`：离过期太近、订单号的参数已不能复用）时返回 `order_expired`，客户端换一个 Key 重新下单。
 - **币种**：渠道用 `Checkout.Currencies` 声明能收的币种，建上架项时校验价格的币种（微信支付只收人民币）。
-- **预下单失败**：`payer_identity_required`（缺付款人在渠道里的身份）原样返回给客户端；其它错误按渠道暂时不可用
-  （`payment_unavailable`）处理，用同一个 Key 重试。
+- **预下单**：参数由 `paymentRequest` 一处构造（金额、件数、原价、上架项的渠道商品标识、客户端随下单提交的付款人凭据
+  `PayerCredential`），第一次下单和重新预下单相同。渠道在 `Invocation` 里返回核对过的付款人（`orders.payer`）和环境
+  （`orders.sandbox`），与调起参数一次写入，之后查单、确认发货都用订单上的，不再依赖用户模块。
+- **预下单失败**：`payer_identity_required`（缺付款人在渠道里的身份、凭据无效或不是本人的）原样返回给客户端；其它错误按
+  渠道暂时不可用（`payment_unavailable`）处理，用同一个 Key 重试。单价低于渠道在这个场景的下限（`AmountFloor`）时在建订单
+  之前返回 `payment_amount_too_low`，不建订单、不占优惠。
 - **iOS App 内不能用我方发起的支付卖数字商品**（App Store 规则，对所有 `Checkout` 渠道都成立）：iOS 的上架项不要配这类
   渠道，用上架项的可见范围挡住；`offer` 对 `ios` 端也一律按不可购买处理，作为配置失误的兜底（iOS 上的浏览器是 `web` 端，
   不受影响）。
@@ -464,6 +497,44 @@ billingM.AddMeter(billing.MeterDefinition{Definition: billing.Definition{Name: "
   带 `out_biz_no`（我方的退款单号），不带本次退款的结果，按退款通知入队查询；收件箱的去重键加上 `out_biz_no`。测试用
   `internal/platform/payment/alipay/alipaytest` 的假网关；另有对照官方 SDK 固定样例的测试（取被签名原文、密钥格式；微信
   支付的通知解密），它们是和渠道两边都认的外部基准。
+
+- **微信小程序虚拟支付**（`wechatxpay`，道具直购，`internal/modules/billing/channel/wechatxpay.go`；协议在
+  `internal/platform/payment/wechatxpay`，消息推送的加解密在 `internal/platform/wechat/push`，access_token 在
+  `internal/platform/wechat/miniapp`）：小程序内的虚拟商品在所有终端都要用它（iOS 上路由到 Apple 支付）。只做单次付费：
+  会员卡、消耗型、买断；我方定价，只收人民币，上架项要填**道具 ID**（`productId`），价格必须与小程序后台的道具价格一致
+  （否则客户端报 -15013）。一个道具只对应一个上架项。
+  - 小程序与登录共用 `WECHAT_MINI_APP_ID` / `WECHAT_MINI_SECRET`：组合根（`internal/app/adapters_billing_user.go`）用它构造
+    `channel.WeChatMini`（code2session + `stable_token`），不另读一份；配了 `WECHATXPAY_*` 却没配小程序时拒绝启动。
+  - 只接受小程序端（`X-Client-Platform: wechat-miniprogram`），场景按 `X-Client-OS` 选：`miniprogram_ios`（Apple 支付，单价
+    最低 1 元，沙箱没有）、`miniprogram_other`；渠道应用是小程序 AppID。
+  - 下单：客户端先 `wx.login`，把 code 作为 `wechat_login_code` 随下单提交；渠道用它换出 openid 和 session_key，核对 openid 是
+    这个用户在本小程序下的（登录时记下的），算 `paySig` 和用户态签名，session_key 不保存。`goodsPrice` 是原价单价，有优惠时
+    带 `activitySellingPrice`；`outTradeNo` 是对外订单号（只能用一次），所以调起参数的有效期就是订单的有效期，同一个
+    Idempotency-Key 重放返回同一份参数。拉起失败（取消、-15007 等）时客户端重新 `wx.login`、换 Key 重新下单。
+  - 查单用订单上的 openid 和环境；没有付款人的订单（从没生成过调起参数）不查、按渠道里没有处理。状态 2–5、7–10 是已支付
+    （含之后发货、退款、回收广告金、分账回退的），交易号一律是 `wx_order_id`，金额是 `paid_fee`；6 是已关闭；0、1 是待支付；
+    官方没列出的状态报错，不当成待支付。微信说 access_token 失效（40001、42001）时丢掉缓存，下一次重新取。没有关单接口，不实现 `Closer`：取消返回 `pending`，过期由关单
+    扫描本地关闭。
+  - 发货推送 `xpay_goods_deliver_notify` 是信号（见上文"通知"）；推送的环境必须与本部署一致。应答成功等于告诉微信已发货，
+    推送路径不调 `notify_provide_goods`。`orders.delivery_confirmed_at` 只在查单核实渠道不再等待发货后
+    写入：`billing_delivery_sweep` 每 5 分钟把入账超过 1 分钟、发放了却还没确认的订单逐个入队 `SyncOrder`，查单是待发货（2）才调
+    `notify_provide_goods`，已发货（4）或已转入退款等之后的状态直接记下，发货中（3）留给下一轮。推送丢失、入账来自查单、确认失败都由它补上；不发放的订单
+    绝不确认发货。后台"同步订单"也会补做。
+  - 退款：`refund_order` 要用户态签名，后台退款时没有 session_key，所以不实现 `Refunder`：后台订单页对本渠道显示
+    `RefundGuide` 的说明（到小程序后台「虚拟支付 - 交易订单」退款，iOS 订单由用户向 Apple 申请）；入账时不能发放的订单记
+    `refund_unavailable`。员工在小程序后台退款、用户向 Apple 退款的结果都由 `xpay_refund_notify` 按"渠道里发起的退款"记账并
+    收回（`NotificationID` 是 `refund:<WxRefundId>:<RetCode>`）。
+  - iOS 退款问询（`xpay_subscribe_ios_refund_query_notify`）由渠道直接作答：建议退款（`result_code` 0），退款后权益随退款
+    推送收回；换策略只改 `iosRefundAnswer`。
+  - 消息推送：小程序后台的推送 URL 填 `/v1/billing/notify/wechatxpay`，**只支持安全模式 + JSON**（明文模式和 XML 拒绝），
+    解密后校验明文末尾的 AppID 是本小程序；应答始终 HTTP 200，成功和失败都按安全模式加密（回填请求的 nonce），不处理的事件
+    回 `success`。一个小程序只有一个推送 URL，所以一个小程序只对应一个部署：测试环境用测试小程序（沙箱），生产用正式小程序。
+  - 配置：`WECHATXPAY_OFFER_ID`、`WECHATXPAY_APP_KEY`（本部署所用环境的 AppKey）、`WECHATXPAY_SANDBOX`（`true` / `false`）、
+    `WECHATXPAY_PUSH_TOKEN`、`WECHATXPAY_PUSH_AES_KEY`（消息推送的 Token、EncodingAESKey）；全不配时只登记不启用，配一项就要
+    配齐。订单的环境与本部署不一致（不该出现）时查单、确认发货直接报错。
+  - `query_order` 查一笔从没调起支付的订单返回什么，官方错误码表没写：客户端原样返回错误、不猜。上线前在沙箱确认；若是
+    错误而非"未支付"，这类过期订单会在关单扫描里每轮查单失败、重试，需要在渠道里把该错误码映射为未支付。
+  - 测试用 `internal/platform/payment/wechatxpay/wechatxpaytest` 的假服务器和推送构造器（真实的安全模式加密）。
 
 ## Apple 自动续费订阅
 
@@ -605,8 +676,9 @@ compose 栈上准备种子用户、一个只有“订单只读 + 退款”的员
 
 | kind | 周期 | 作用 |
 |---|---|---|
-| `billing_order_sweep` | 1 分钟 | 过期的 pending 订单：查单入账或在渠道关单后关闭 |
+| `billing_order_sweep` | 1 分钟 | 过期的 pending 订单逐个入队 `billing_order_sync`（查单入账或在渠道关单后关闭），按订单退避 |
 | `billing_refund_sweep` | 5 分钟 | 超过 5 分钟还没有结果（`pending`、`abnormal`）的退款再入队对齐 |
+| `billing_delivery_sweep` | 5 分钟 | 要求确认发货的渠道上、入账超过 1 分钟、发放了却还没确认发货的订单逐个入队 `billing_order_sync`，按订单退避 |
 | `billing_subscription_sweep` | 10 分钟 | 把 `next_sync_at` 到期且未注销的订阅分别入队 |
 | `billing_quota_allowance` | 10 分钟，启动时先跑 | 发放到期的周期额度 |
 | `billing_entitlement_sweep` | 1 分钟 | 重新计算 `valid_until` 已到的快照，级别变化时发事件 |

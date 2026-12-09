@@ -30,6 +30,41 @@ x-user-env: &user-env
   WECHAT_APP_APP_ID: ${WECHAT_APP_APP_ID:-}
   WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
 
+# 支付渠道的凭据（billing）。全部不配时渠道不启用；要用哪个渠道就在 .env 里配齐它的变量（见 ../configs/.env.example）。
+# 变量清单与 internal/modules/billing/channel 的 Defs 一致，由 channel 包的测试核对。
+x-billing-channel-env: &billing-channel-env
+  ALIPAY_APP_ID: ${ALIPAY_APP_ID:-}
+  ALIPAY_PRIVATE_KEY: ${ALIPAY_PRIVATE_KEY:-}
+  ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
+  ALIPAY_SELLER_ID: ${ALIPAY_SELLER_ID:-}
+  ALIPAY_SCENES: ${ALIPAY_SCENES:-}
+  ALIPAY_NOTIFY_URL: ${ALIPAY_NOTIFY_URL:-}
+  ALIPAY_RETURN_URL: ${ALIPAY_RETURN_URL:-}
+  ALIPAY_GATEWAY: ${ALIPAY_GATEWAY:-}
+  APPLE_IAP_ISSUER_ID: ${APPLE_IAP_ISSUER_ID:-}
+  APPLE_IAP_KEY_ID: ${APPLE_IAP_KEY_ID:-}
+  APPLE_IAP_PRIVATE_KEY: ${APPLE_IAP_PRIVATE_KEY:-}
+  APPLE_IAP_BUNDLE_ID: ${APPLE_IAP_BUNDLE_ID:-}
+  APPLE_IAP_APP_ID: ${APPLE_IAP_APP_ID:-}
+  APPLE_IAP_ROOT_CA: ${APPLE_IAP_ROOT_CA:-}
+  APPLE_IAP_ENVIRONMENT: ${APPLE_IAP_ENVIRONMENT:-}
+  APPLE_IAP_BASE_URL: ${APPLE_IAP_BASE_URL:-}
+  WECHATPAY_MCH_ID: ${WECHATPAY_MCH_ID:-}
+  WECHATPAY_API_V3_KEY: ${WECHATPAY_API_V3_KEY:-}
+  WECHATPAY_PRIVATE_KEY: ${WECHATPAY_PRIVATE_KEY:-}
+  WECHATPAY_CERT_SERIAL: ${WECHATPAY_CERT_SERIAL:-}
+  WECHATPAY_PUBLIC_KEY_ID: ${WECHATPAY_PUBLIC_KEY_ID:-}
+  WECHATPAY_PUBLIC_KEY: ${WECHATPAY_PUBLIC_KEY:-}
+  WECHATPAY_APP_IDS: ${WECHATPAY_APP_IDS:-}
+  WECHATPAY_NOTIFY_URL: ${WECHATPAY_NOTIFY_URL:-}
+  WECHATPAY_BASE_URL: ${WECHATPAY_BASE_URL:-}
+  WECHATXPAY_OFFER_ID: ${WECHATXPAY_OFFER_ID:-}
+  WECHATXPAY_APP_KEY: ${WECHATXPAY_APP_KEY:-}
+  WECHATXPAY_SANDBOX: ${WECHATXPAY_SANDBOX:-}
+  WECHATXPAY_PUSH_TOKEN: ${WECHATXPAY_PUSH_TOKEN:-}
+  WECHATXPAY_PUSH_AES_KEY: ${WECHATXPAY_PUSH_AES_KEY:-}
+  WECHATXPAY_BASE_URL: ${WECHATXPAY_BASE_URL:-}
+
 services:
   postgres:
     image: postgres:18-alpine
@@ -104,7 +139,7 @@ services:
       # DEV-ONLY 默认值，生产环境必须覆盖（见上面文件头的说明）。
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-dev-only-jwt-signing-key-change-me-in-production}
       JWT_KEY_ID: ${JWT_KEY_ID:-dev}
-      <<: *user-env
+      <<: [*user-env, *billing-channel-env]
       # 后台：页面和 /admin/v1 都在这个端口上，浏览器打开 http://localhost:8081。首个管理员用
       # `docker compose -f deploy/docker-compose.yml run --rm api staff create -username root` 创建。
       # 只发布到宿主机的 127.0.0.1：对外由网关以独立域名（如 admin.example.com）经 HTTPS 反代，
@@ -144,7 +179,7 @@ services:
       DB_DSN: postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@postgres:5432/${POSTGRES_DB:-app}?sslmode=disable
       JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-dev-only-jwt-signing-key-change-me-in-production}
       JWT_KEY_ID: ${JWT_KEY_ID:-dev}
-      <<: *user-env
+      <<: [*user-env, *billing-channel-env]
     # 内部健康检查/指标端口不发布到宿主机——健康状态靠
     # HEALTHCHECK 走容器内部探测，不需要从宿主机访问这个端口。
     healthcheck:

@@ -110,6 +110,13 @@
   要用的入口在 compose 文件同级的 `.env` 里配上凭据），新增必需配置时同样要在 compose 里补默认值。compose 里
   后台监听 8081（页面和接口都在这个端口，
   只发布到宿主机的 127.0.0.1），`HTTP_ADMIN_ORIGIN` 默认 `http://localhost:8081`；
+- **支付渠道的变量在 compose 里**：`deploy/docker-compose.yml` 的 `x-billing-channel-env` 把每个已实现渠道读的变量
+  （`channel.Def.EnvVars`）都传给 api 和 worker，在 compose 同级的 `.env` 配上即可；接入新渠道时补上，
+  `internal/modules/billing/channel/compose_test.go` 会核对。
+- **微信小程序虚拟支付**：`WECHATXPAY_*` 见 `configs/.env.example`，业务规则见 `internal/modules/billing/docs/billing.md`。
+  要求同时配小程序登录的 `WECHAT_MINI_*`，否则启动失败；小程序端可设 `BILLING_DEFAULT_CHANNELS=wechat-miniprogram:wechatxpay`。
+  小程序后台的消息推送 URL 指向 `https://<API 域名>/v1/billing/notify/wechatxpay`（安全模式、JSON；提交配置时微信先发 GET
+  校验，服务要先带着 `WECHATXPAY_*` 启动）。一个小程序只有一个推送 URL，测试和生产各用一个小程序。
 - **Apple 自动续费订阅**：`APPLE_IAP_*` 的凭据、应用标识、私钥 / 根证书格式见 `configs/.env.example`，业务规则见
   `internal/modules/billing/docs/billing.md`。iOS 可设 `BILLING_DEFAULT_CHANNELS=ios=apple`。App Store Connect 的生产和
   Sandbox Server Notifications V2 都指向 `https://<API 域名>/v1/billing/notify/apple`；通知保留验签后的归一化事实，

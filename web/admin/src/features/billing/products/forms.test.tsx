@@ -147,6 +147,7 @@ describe("billing 嵌套表单", () => {
           currencies: ["CNY"],
           requires_app: false,
           ref_keys: [],
+          merchant_refund: true,
         },
         {
           name: "apple",
@@ -156,7 +157,8 @@ describe("billing 嵌套表单", () => {
           product_kinds: ["subscription"],
           currencies: [],
           requires_app: true,
-          ref_keys: ["productId"],
+          ref_keys: [{ key: "productId", title: "App Store 产品 ID" }],
+          merchant_refund: false,
         },
       ],
     });
@@ -173,6 +175,7 @@ describe("billing 嵌套表单", () => {
     expect(document.getElementById("prices[0].amount_cents")).toBeNull();
     expect(document.getElementById("channel_app")).not.toBeNull();
     expect(document.getElementById("external_ref[0].value")).not.toBeNull();
+    expect(document.body.textContent).toContain("App Store 产品 ID");
     expect(document.body.textContent).toContain("渠道定价");
   });
 

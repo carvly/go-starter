@@ -45,6 +45,9 @@ type Deps struct {
 // ChannelDeps 是支付渠道的运行期依赖，见 channel.Deps。
 type ChannelDeps = channel.Deps
 
+// WeChatMini 是小程序的服务端能力，见 channel.WeChatMini。
+type WeChatMini = channel.WeChatMini
+
 type Module struct {
 	Service   *domain.Service
 	auth      echo.MiddlewareFunc
@@ -130,6 +133,7 @@ func (m *Module) RegisterJobs(workers *queue.Workers) {
 	queue.AddWorker(workers, jobs.NewRefundWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewAwardRevokeWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewRefundSweepWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewDeliverySweepWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewSubscriptionSyncWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewSubscriptionSweepWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewAllowanceWorker(m.Service))
@@ -144,6 +148,7 @@ func (m *Module) PeriodicJobs() []queue.Periodic {
 	return []queue.Periodic{
 		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.OrderSweepArgs{}},
 		{Schedule: river.PeriodicInterval(5 * time.Minute), Args: jobs.RefundSweepArgs{}},
+		{Schedule: river.PeriodicInterval(5 * time.Minute), Args: jobs.DeliverySweepArgs{}},
 		{Schedule: river.PeriodicInterval(10 * time.Minute), Args: jobs.SubscriptionSweepArgs{}},
 		{Schedule: river.PeriodicInterval(10 * time.Minute), Args: jobs.AllowanceArgs{}, Opts: &river.PeriodicJobOpts{RunOnStart: true}},
 		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.EntitlementSweepArgs{}},

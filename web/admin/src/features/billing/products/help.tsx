@@ -131,7 +131,6 @@ export const listingTips = {
     </List>
   ),
   channelApp: "在哪个 App 里卖。Apple 填 App 的 Bundle ID（例如 com.example.app），要和服务端配置的一致。",
-  storeProductId: "这个商品在 App Store Connect 里的产品 ID（例如 com.example.pro.monthly），用户在 Apple 购买后靠它对应到这个商品。",
   prices: "每个币种一个价格，用户按自己的币种付款。渠道只收列出的币种。",
   status: (
     <List>

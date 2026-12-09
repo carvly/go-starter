@@ -82,7 +82,7 @@ func TestService_ConcurrentCancelReleasesOnce(t *testing.T) {
 	}
 }
 
-// 取消与关单扫描并发（订单已过期）：优惠只释放一次。
+// 取消与关单扫描入队的对齐任务并发（订单已过期）：优惠只释放一次。
 func TestService_CancelAndSweepReleaseOnce(t *testing.T) {
 	e := newPGService(t)
 	o, p := e.promoOrder(t)
@@ -94,8 +94,7 @@ func TestService_CancelAndSweepReleaseOnce(t *testing.T) {
 			_, err := e.svc.CancelOrder(t.Context(), o.UserID, o.ID)
 			return err
 		}
-		_, err := e.svc.CloseExpiredOrders(t.Context())
-		return err
+		return e.svc.SyncOrder(t.Context(), o.ID)
 	})
 	noErrors(t, errs)
 	if used, st := e.promotionUsed(t, p, o.ID); e.status(t, o) != domain.OrderClosed || used != 0 || st != "released" {

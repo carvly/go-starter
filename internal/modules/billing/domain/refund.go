@@ -86,7 +86,9 @@ const (
 	IssueRefundBlocked  IssueKind = "refund_blocked"
 	IssueRefundAbnormal IssueKind = "refund_abnormal"
 	// IssueRefundUnavailable 是要自动退款，但订单的渠道不能退款或已停用。
-	IssueRefundUnavailable      IssueKind = "refund_unavailable"
+	IssueRefundUnavailable IssueKind = "refund_unavailable"
+	// IssueOrderCheckFailed 是定时任务向渠道核对订单（过期关单、确认发货）连续失败多次，仍在退避重试。
+	IssueOrderCheckFailed       IssueKind = "order_check_failed"
 	IssueDuplicateSubscription  IssueKind = "duplicate_subscription"
 	IssueStoreProductUnmapped   IssueKind = "store_product_unmapped"
 	IssueOwnershipConflict      IssueKind = "ownership_conflict"

@@ -145,12 +145,15 @@ internal/
     crypto/                Argon2id、JWT 签发与校验、网关鉴权的 ES256 身份断言、配置里 RSA 密钥（base64 DER）的解析
     httpclient/            调用外部 HTTP 服务的统一出口：client span 和出站指标只记低基数属性、错误不带 URL、应答体上限、
                            默认不跟随重定向、不传播 traceparent
-    oauth/                 第三方登录：浏览器 OAuth 流程与原生 code 换身份（目前只有微信）
+    oauth/                 第三方登录：浏览器 OAuth 流程与原生 code 换身份（目前只有微信），小程序 code2session
+    wechat/                微信的服务端公共能力，不认识业务（miniapp：小程序 access_token，stable_token、进程内缓存；push：消息推送的
+                           GET 校验、安全模式验签解密与应答加密）
     sms/                   短信服务商的协议实现（出站经 httpclient），只发验证码、不认识用户（aliyun：阿里云短信 V3 签名与 SendSms）
     payment/               支付渠道的协议实现（出站经 httpclient），只做协议、不认识订单（wechatpay：微信支付 APIv3 的签名、验签、通知解密、
                            下单、查单、关单、退款；alipay：支付宝开放平台的签名、验签、支付串、查单、关单、退款；
                            appstore：App Store Server API JWT、Status、History 和通知；storejws：x5c 证书链与 ES256 验签；
-                           wechatpaytest、alipaytest 是测试用的假服务器）
+                           wechatxpay：小程序虚拟支付的 paySig 与用户态签名、查单、通知已发货、推送事件；
+                           wechatpaytest、alipaytest、wechatxpaytest 是测试用的假服务器）
     objectstore/           对象存储的公共约定（Client 接口、哨兵错误）与各服务商的协议实现（出站经 httpclient），只做协议、不认识文件和
                            用途（aliyunoss：阿里云 OSS 的 V4 签名；s3：S3 兼容服务的 SigV4；都实现 PostObject 表单、HEAD、带条件的
                            Range GET 与 CopyObject、删除、查询版本控制；aliyunosstest 是假服务器，s3test 在集成测试里起 MinIO）

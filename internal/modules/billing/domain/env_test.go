@@ -242,3 +242,31 @@ func (e *env) offerFor(user string, l *domain.Listing) domain.CatalogItem {
 	e.t.Fatalf("商品列表里没有上架项 %s", l.ID)
 	return domain.CatalogItem{}
 }
+
+// runSweep 跑一轮扫描，再像 worker 一样逐个执行它入队的对齐任务（billing_order_sync → SyncOrder）。返回对齐成功的订单数，
+// 有失败的返回最后一个错误。
+func (e *env) runSweep(scan func() (int, error)) (int, error) {
+	e.t.Helper()
+	before := len(e.pub.OrderSyncs)
+	if _, err := scan(); err != nil {
+		return 0, err
+	}
+	n := 0
+	var last error
+	for _, id := range e.pub.OrderSyncs[before:] {
+		if err := e.svc.SyncOrder(e.t.Context(), id); err != nil {
+			last = err
+			continue
+		}
+		n++
+	}
+	return n, last
+}
+
+func (e *env) runOrderSweep() (int, error) {
+	return e.runSweep(func() (int, error) { return e.svc.CloseExpiredOrders(e.t.Context()) })
+}
+
+func (e *env) runDeliverySweep() (int, error) {
+	return e.runSweep(func() (int, error) { return e.svc.ConfirmDueDeliveries(e.t.Context()) })
+}

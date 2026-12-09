@@ -86,6 +86,11 @@ export const billingOrderOriginMeta = {
   labels: { client: "客户端", channel: "渠道补录" },
 } as const;
 
+export const billingOrderFulfillmentMeta = {
+  values: ["delivered", "undeliverable"],
+  labels: { delivered: "已发放", undeliverable: "未发放（不满足购买条件）" },
+} as const;
+
 export const billingSourceTypeMeta = {
   values: ["order", "award", "allowance", "subscription"],
   labels: { order: "订单", award: "授予", allowance: "发放计划", subscription: "订阅" },
@@ -112,8 +117,8 @@ export const billingRefundInitiatorMeta = {
 } as const;
 
 export const billingIssueKindMeta = {
-  values: ["notification_failed", "payment_mismatch", "duplicate_payment", "ineligible_payment", "refund_failed", "refund_blocked", "refund_abnormal", "refund_unavailable", "duplicate_subscription", "store_product_unmapped", "ownership_conflict", "subscription_sync_failed", "deleted_user_transaction"],
-  labels: { notification_failed: "通知处理失败", payment_mismatch: "支付信息不符", duplicate_payment: "重复支付", ineligible_payment: "付款后不满足资格", refund_failed: "退款失败", refund_blocked: "退款暂时受阻", refund_abnormal: "退款异常", refund_unavailable: "渠道不能退款", duplicate_subscription: "重复订阅", store_product_unmapped: "商店商品未映射", ownership_conflict: "交易归属冲突", subscription_sync_failed: "订阅同步失败", deleted_user_transaction: "已注销用户的新交易" },
+  values: ["notification_failed", "payment_mismatch", "duplicate_payment", "ineligible_payment", "refund_failed", "refund_blocked", "refund_abnormal", "refund_unavailable", "order_check_failed", "duplicate_subscription", "store_product_unmapped", "ownership_conflict", "subscription_sync_failed", "deleted_user_transaction"],
+  labels: { notification_failed: "通知处理失败", payment_mismatch: "支付信息不符", duplicate_payment: "重复支付", ineligible_payment: "付款后不满足资格", refund_failed: "退款失败", refund_blocked: "退款暂时受阻", refund_abnormal: "退款异常", refund_unavailable: "渠道不能退款", order_check_failed: "订单核对一直失败", duplicate_subscription: "重复订阅", store_product_unmapped: "商店商品未映射", ownership_conflict: "交易归属冲突", subscription_sync_failed: "订阅同步失败", deleted_user_transaction: "已注销用户的新交易" },
 } as const;
 
 export const billingIssueStatusMeta = {
@@ -721,6 +726,16 @@ export const billingChannelMeta = {
     currencies: { title: "币种" },
     requires_app: { title: "需要渠道应用" },
     ref_keys: { title: "渠道商品标识" },
+    merchant_refund: { title: "能在后台退款" },
+    refund_guide: { title: "退款说明" },
+  },
+} as const;
+
+export const billingChannelRefKeyMeta = {
+  fields: {
+    key: { title: "标识的键" },
+    title: { title: "字段名" },
+    hint: { title: "说明" },
   },
 } as const;
 
@@ -926,6 +941,9 @@ export const billingOrderMeta = {
     refunded_cents: { title: "已退款" },
     currency: { title: "币种" },
     status: { title: "状态", labels: billingOrderStatusMeta.labels },
+    fulfillment: { title: "发放结果", labels: billingOrderFulfillmentMeta.labels },
+    delivery_confirmed_at: { title: "渠道确认发货时间" },
+    payer: { title: "付款人" },
     channel_txn_id: { title: "渠道交易号" },
     payment_scene: { title: "支付场景" },
     origin: { title: "来源", labels: billingOrderOriginMeta.labels },

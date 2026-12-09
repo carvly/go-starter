@@ -32,7 +32,7 @@ func TestAdmin_ClosedOrderSyncIsQueuedAndPays(t *testing.T) {
 	e := newEnv(t)
 	o := e.order(newUser(), e.listing(e.product(topup100()), 100), 1)
 	e.advance(31 * time.Minute)
-	if _, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || e.orderStatus(o) != domain.OrderClosed {
+	if _, err := e.runOrderSweep(); err != nil || e.orderStatus(o) != domain.OrderClosed {
 		t.Fatal(err)
 	}
 	before := len(e.pub.OrderSyncs)

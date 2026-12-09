@@ -28,7 +28,7 @@
   <div class="diagram-container">
   <svg viewBox="0 0 1000 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-runtime-title architecture-runtime-desc">
   <title id="architecture-runtime-title">go-starter 的运行时拓扑</title>
-  <desc id="architecture-runtime-desc">api 进程运行前台 server 和可选的后台 server，worker 进程运行 river 任务、定时清理和内部健康检查端口；api 在业务事务里把任务写进 Postgres 的队列表，worker 从 Postgres 取任务；api 调微信接口换取用户身份、调阿里云短信发验证码、在微信支付下单、向 Apple 查询订阅，微信支付、支付宝和 Apple 回调 api 的通知入口，worker 向支付渠道查单、关单和同步订阅；Redis 可选，两个进程都要连，用于限流计数和按需接入的缓存。</desc>
+  <desc id="architecture-runtime-desc">api 进程运行前台 server 和可选的后台 server，worker 进程运行 river 任务、定时清理和内部健康检查端口；api 在业务事务里把任务写进 Postgres 的队列表，worker 从 Postgres 取任务；api 调微信接口换取用户身份、调阿里云短信发验证码、在微信支付下单、为小程序虚拟支付签名、向 Apple 查询订阅，微信支付、支付宝、Apple 和小程序消息推送回调 api 的通知入口（小程序的发货推送在 api 里当场查单入账），worker 向支付渠道查单、关单、确认发货和同步订阅；Redis 可选，两个进程都要连，用于限流计数和按需接入的缓存。</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
     <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -178,7 +178,7 @@
   </g>
   </svg>
   </div>
-  <p class="note">api 和 worker 是同一套代码的两个入口，都用 <code>buildModules</code> 构造 user、staff、billing，各自按配置连 Postgres 和 Redis。api 注册前台路由；配置了 <code>HTTP_ADMIN_ADDR</code> 时再起后台 server，页面经 <code>go:embed</code> 打进二进制。api 只入队、不消费任务，api 二进制还带 CLI 子命令（如 <code>api staff create</code>），执行完就退出，不起 server。worker 只注册任务和定时任务（billing 的关单扫描、查单、退款在这里调微信支付、支付宝，订阅同步在这里调 Apple；提交购买时 api 也查询 Apple），<code>:9090</code> 只有健康检查和指标。注销时 user 在同一个事务里更新账号并把 <code>user_deleted</code> 写进 <code>river_job</code>，worker 取到后调用组合根登记的清理器，两个进程之间不直接通信。支付渠道的通知打到 api 的 <code>/v1/billing/notify/{channel}</code>，验签后写进收件箱并入队，同样由 worker 处理。没配 Redis 时，缓存退化为 Noop，限流退化为进程内存计数。图中省略了两条可观测性的边：监控系统抓取各端口的 <code>/metrics</code>；配置了 <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> 时，两个进程把 trace 经 OTLP 导出到 Collector（可选，没配时不建立连接，日志照样有 <code>trace_id</code>）。worker 执行任务时的 trace 以 span link 指向入队的请求，仍然只经 Postgres（任务 metadata）交接。</p>
+  <p class="note">api 和 worker 是同一套代码的两个入口，都用 <code>buildModules</code> 构造 user、staff、billing，各自按配置连 Postgres 和 Redis。api 注册前台路由；配置了 <code>HTTP_ADMIN_ADDR</code> 时再起后台 server，页面经 <code>go:embed</code> 打进二进制。api 只入队、不消费任务，api 二进制还带 CLI 子命令（如 <code>api staff create</code>），执行完就退出，不起 server。worker 只注册任务和定时任务（billing 的关单扫描、查单、退款在这里调微信支付、支付宝，确认发货在这里调小程序虚拟支付，订阅同步在这里调 Apple；提交购买时 api 也查询 Apple），<code>:9090</code> 只有健康检查和指标。注销时 user 在同一个事务里更新账号并把 <code>user_deleted</code> 写进 <code>river_job</code>，worker 取到后调用组合根登记的清理器，两个进程之间不直接通信。支付渠道的通知打到 api 的 <code>/v1/billing/notify/{channel}</code>，验签后写进收件箱并入队，同样由 worker 处理；小程序虚拟支付的发货推送例外，要按处理结果应答，在 api 里当场查单入账。没配 Redis 时，缓存退化为 Noop，限流退化为进程内存计数。图中省略了两条可观测性的边：监控系统抓取各端口的 <code>/metrics</code>；配置了 <code>OTEL_EXPORTER_OTLP_ENDPOINT</code> 时，两个进程把 trace 经 OTLP 导出到 Collector（可选，没配时不建立连接，日志照样有 <code>trace_id</code>）。worker 执行任务时的 trace 以 span link 指向入队的请求，仍然只经 Postgres（任务 metadata）交接。</p>
 </div>
 </body>
 </html>

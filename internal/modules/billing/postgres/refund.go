@@ -79,6 +79,10 @@ func (r *RefundRepository) LockRefund(ctx context.Context, id string) (*domain.R
 	return r.one(ctx, `WHERE id = $1 FOR UPDATE`, id)
 }
 
+func (r *RefundRepository) RefundByChannelRefundID(ctx context.Context, channel, channelRefundID string) (*domain.Refund, error) {
+	return r.one(ctx, `WHERE channel = $1 AND channel_refund_id = $2 AND channel_refund_id <> ''`, channel, channelRefundID)
+}
+
 func (r *RefundRepository) RefundByKey(ctx context.Context, orderID, key string) (*domain.Refund, error) {
 	return r.one(ctx, `WHERE order_id = $1 AND idempotency_key = $2`, orderID, key)
 }

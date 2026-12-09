@@ -19,7 +19,7 @@ func adminReadContract(t *testing.T, s Stores) {
 	second.ProductID = product
 	check(t, s.Orders.Create(ctx, first))
 	check(t, s.Orders.Create(ctx, second))
-	check(t, s.Orders.MarkPaid(ctx, first.ID, "txn-admin", now))
+	check(t, s.Orders.MarkPaid(ctx, first.ID, "txn-admin", now, domain.FulfillmentDelivered))
 	pg, _ := page.New(1, 1)
 	orders, err := s.Orders.ListOrders(ctx, domain.OrderFilter{UserID: user, OrderID: order, ChannelTxnID: "txn-admin", ProductID: product,
 		Status: []domain.OrderStatus{domain.OrderPaid}, Channel: []string{"wechatpay"}, CreatedAtFrom: ptr(now.Add(-time.Hour)), CreatedAtTo: ptr(now.Add(time.Hour))},

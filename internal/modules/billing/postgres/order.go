@@ -25,7 +25,8 @@ func NewOrderRepository(handle *dbtx.Handle) *OrderRepository {
 const orderColumns = `id, user_id, product_id, product_code, listing_id, kind, origin, coalesce(subscription_id::text, ''), period_start, period_end,
 	ownership, sandbox, amount_known, channel, channel_app, quantity, list_amount_cents, amount_cents,
 	refunded_cents, currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key, client_platform,
-	client_version, expires_at, paid_at, closed_at, coalesce(promotion_id::text, ''), promotion_code, discount_cents, created_at, updated_at`
+	client_version, expires_at, paid_at, closed_at, coalesce(promotion_id::text, ''), promotion_code, discount_cents, created_at, updated_at,
+	fulfillment, delivery_confirmed_at, payer, check_attempts, next_check_at`
 
 func scanOrder(row pgx.CollectableRow) (*domain.Order, error) {
 	var v domain.Order
@@ -34,7 +35,7 @@ func scanOrder(row pgx.CollectableRow) (*domain.Order, error) {
 		&v.PeriodStart, &v.PeriodEnd, &v.Ownership, &v.Sandbox, &v.AmountKnown, &v.Channel, &v.ChannelApp, &v.Quantity,
 		&v.ListAmountCents, &v.AmountCents, &v.RefundedCents, &v.Currency, &v.Status, &v.ChannelTxnID, &v.PaymentScene, &payload, &v.ClientPayloadExpiresAt, &v.IdempotencyKey,
 		&v.ClientPlatform, &v.ClientVersion, &v.ExpiresAt, &v.PaidAt, &v.ClosedAt, &v.PromotionID, &v.PromotionCode, &v.DiscountCents,
-		&v.CreatedAt, &v.UpdatedAt); err != nil {
+		&v.CreatedAt, &v.UpdatedAt, &v.Fulfillment, &v.DeliveryConfirmedAt, &v.Payer, &v.CheckAttempts, &v.NextCheckAt); err != nil {
 		return nil, err
 	}
 	if payload != nil {
@@ -57,15 +58,17 @@ func (r *OrderRepository) Create(ctx context.Context, v *domain.Order) error {
 		INSERT INTO orders (id, user_id, product_id, product_code, listing_id, channel, channel_app, quantity, list_amount_cents,
 			amount_cents, currency, status, channel_txn_id, payment_scene, client_payload, client_payload_expires_at, idempotency_key,
 			client_platform, client_version, expires_at, paid_at, closed_at, kind, refunded_cents, promotion_id, promotion_code, discount_cents,
-			origin, subscription_id, period_start, period_end, ownership, sandbox, amount_known, created_at, updated_at)
+			origin, subscription_id, period_start, period_end, ownership, sandbox, amount_known, fulfillment, delivery_confirmed_at, payer,
+			created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24,
-			NULLIF($25, '')::uuid, $26, $27, $28, NULLIF($29, '')::uuid, $30, $31, $32, $33, $34, now(), now())
+			NULLIF($25, '')::uuid, $26, $27, $28, NULLIF($29, '')::uuid, $30, $31, $32, $33, $34, $35, $36, $37, now(), now())
 		RETURNING created_at, updated_at`,
 		v.ID, v.UserID, v.ProductID, v.ProductCode, v.ListingID, v.Channel, v.ChannelApp, v.Quantity, v.ListAmountCents,
 		v.AmountCents, v.Currency, v.Status, v.ChannelTxnID, v.PaymentScene, payload, v.ClientPayloadExpiresAt, v.IdempotencyKey,
 		v.ClientPlatform, v.ClientVersion,
 		v.ExpiresAt, v.PaidAt, v.ClosedAt, v.Kind, v.RefundedCents, v.PromotionID, v.PromotionCode, v.DiscountCents,
 		v.Origin, v.SubscriptionID, v.PeriodStart, v.PeriodEnd, v.Ownership, v.Sandbox, v.AmountKnown,
+		v.Fulfillment, v.DeliveryConfirmedAt, v.Payer,
 	).Scan(&v.CreatedAt, &v.UpdatedAt)
 	switch platformpg.UniqueViolation(err) {
 	case "uk_orders_user_id_idempotency_key":
@@ -152,16 +155,17 @@ func (r *OrderRepository) GetByIdempotencyKey(ctx context.Context, userID, key s
 	return r.one(ctx, `SELECT `+orderColumns+` FROM orders WHERE user_id = $1 AND idempotency_key = $2`, userID, key)
 }
 
-func (r *OrderRepository) SetClientPayload(ctx context.Context, id string, payload map[string]any, expiresAt time.Time) (bool, error) {
-	data, err := json.Marshal(payload)
+func (r *OrderRepository) SetInvocation(ctx context.Context, id string, inv domain.Invocation, usableAfter time.Time) (bool, error) {
+	data, err := json.Marshal(inv.Payload)
 	if err != nil {
-		return false, fmt.Errorf("postgres: set client payload: %w", err)
+		return false, fmt.Errorf("postgres: set invocation: %w", err)
 	}
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
-		UPDATE orders SET client_payload = $2, client_payload_expires_at = $3, updated_at = now() WHERE id = $1 AND status = $4`,
-		id, data, expiresAt, domain.OrderPending)
+		UPDATE orders SET client_payload = $2, client_payload_expires_at = $3, payer = $4, sandbox = $5, updated_at = now()
+		WHERE id = $1 AND status = $6 AND expires_at > $7 AND $3::timestamptz > $7`,
+		id, data, inv.ExpiresAt, inv.Payer, inv.Sandbox, domain.OrderPending, usableAfter)
 	if err != nil {
-		return false, fmt.Errorf("postgres: set client payload: %w", err)
+		return false, fmt.Errorf("postgres: set invocation: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		// 不是 pending 时不写；订单不存在要报出来。
@@ -171,10 +175,11 @@ func (r *OrderRepository) SetClientPayload(ctx context.Context, id string, paylo
 	return true, nil
 }
 
-func (r *OrderRepository) MarkPaid(ctx context.Context, id, channelTxnID string, paidAt time.Time) error {
+func (r *OrderRepository) MarkPaid(ctx context.Context, id, channelTxnID string, paidAt time.Time, f domain.Fulfillment) error {
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
-		UPDATE orders SET status = $2, channel_txn_id = $3, paid_at = $4, updated_at = now()
-		WHERE id = $1 AND status <> $2`, id, domain.OrderPaid, channelTxnID, paidAt)
+		UPDATE orders SET status = $2, channel_txn_id = $3, paid_at = $4, fulfillment = $5, check_attempts = 0, next_check_at = NULL,
+			updated_at = now()
+		WHERE id = $1 AND status <> $2`, id, domain.OrderPaid, channelTxnID, paidAt, f)
 	if platformpg.UniqueViolation(err) == "uk_orders_channel_txn_id" {
 		return domain.ErrChannelTxnTaken
 	}
@@ -189,6 +194,46 @@ func (r *OrderRepository) MarkPaid(ctx context.Context, id, channelTxnID string,
 	return nil
 }
 
+func (r *OrderRepository) MarkDeliveryConfirmed(ctx context.Context, id string, at time.Time) error {
+	_, err := r.handle.Resolve(ctx).Exec(ctx, `
+		UPDATE orders SET delivery_confirmed_at = $2, updated_at = now()
+		WHERE id = $1 AND fulfillment = $3 AND delivery_confirmed_at IS NULL`, id, at, domain.FulfillmentDelivered)
+	if err != nil {
+		return fmt.Errorf("postgres: mark delivery confirmed: %w", err)
+	}
+	return nil
+}
+
+func (r *OrderRepository) UnconfirmedDeliveries(ctx context.Context, channels []string, paidBefore, now time.Time, limit int) ([]*domain.Order, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `
+		SELECT `+orderColumns+` FROM orders
+		WHERE channel = ANY($1) AND fulfillment = $2 AND delivery_confirmed_at IS NULL AND paid_at <= $3
+			AND (next_check_at IS NULL OR next_check_at <= $4)
+		ORDER BY paid_at, id LIMIT $5`, channels, domain.FulfillmentDelivered, paidBefore, now, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: unconfirmed deliveries: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, scanOrder)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: unconfirmed deliveries: %w", err)
+	}
+	return items, nil
+}
+
+func (r *OrderRepository) ScheduleCheck(ctx context.Context, id string, next time.Time) (int, error) {
+	var n int
+	err := r.handle.Resolve(ctx).QueryRow(ctx, `
+		UPDATE orders SET check_attempts = check_attempts + 1, next_check_at = $2, updated_at = now() WHERE id = $1
+		RETURNING check_attempts`, id, next).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, domain.ErrOrderNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("postgres: defer order check: %w", err)
+	}
+	return n, nil
+}
+
 func (r *OrderRepository) MarkClosed(ctx context.Context, id string, closedAt time.Time) (bool, error) {
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
 		UPDATE orders SET status = $2, closed_at = $3, updated_at = now() WHERE id = $1 AND status = $4`,
@@ -201,7 +246,8 @@ func (r *OrderRepository) MarkClosed(ctx context.Context, id string, closedAt ti
 
 func (r *OrderRepository) DueOrders(ctx context.Context, now time.Time, limit int) ([]*domain.Order, error) {
 	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+orderColumns+` FROM orders
-		WHERE status = $1 AND expires_at <= $2 ORDER BY expires_at, id LIMIT $3`, domain.OrderPending, now, limit)
+		WHERE status = $1 AND expires_at <= $2 AND (next_check_at IS NULL OR next_check_at <= $2)
+		ORDER BY expires_at, id LIMIT $3`, domain.OrderPending, now, limit)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: due orders: %w", err)
 	}

@@ -25,7 +25,7 @@ function fitChannel(value: FormValue, ch: Channel): FormValue {
     channel: ch.name,
     channel_app: ch.requires_app ? value.channel_app : "",
     price_source: ch.price_source,
-    external_ref: ch.ref_keys.map((key) => ({ key, value: value.external_ref?.find((r) => r.key === key)?.value ?? "" })),
+    external_ref: ch.ref_keys.map(({ key }) => ({ key, value: value.external_ref?.find((r) => r.key === key)?.value ?? "" })),
     prices: ch.price_source === "channel" ? [] : [{ currency: ch.currencies[0] ?? "CNY", amount_cents: "" }],
   };
 }
@@ -143,17 +143,14 @@ export function ListingFormDialog({ productId, productKind, listing }: { product
               )}
               <form.Subscribe selector={(state) => state.values.external_ref ?? []}>
                 {(refs) =>
-                  refs.map((r, index) => (
-                    <form.AppField key={r.key} name={`external_ref[${index}].value`}>
-                      {(f) => (
-                        <f.TextField
-                          label={r.key === "productId" ? "App Store 产品 ID" : `渠道商品标识（${r.key}）`}
-                          tip={listingTips.storeProductId}
-                          placeholder="com.example.pro.monthly"
-                        />
-                      )}
-                    </form.AppField>
-                  ))
+                  refs.map((r, index) => {
+                    const def = ch?.ref_keys.find((k) => k.key === r.key);
+                    return (
+                      <form.AppField key={r.key} name={`external_ref[${index}].value`}>
+                        {(f) => <f.TextField label={def?.title ?? r.key} tip={def?.hint} />}
+                      </form.AppField>
+                    );
+                  })
                 }
               </form.Subscribe>
               {ch && ch.price_source === "merchant" && (

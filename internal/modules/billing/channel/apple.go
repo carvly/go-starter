@@ -50,6 +50,8 @@ type Apple struct{}
 
 func (Apple) Name() string { return AppleName }
 
+func (Apple) EnvVars() []string { return envNames(appleEnv) }
+
 func (d Apple) Load(src *config.Source) (Settings, error) {
 	var cfg AppleConfig
 	if err := loadEnv(src, appleEnv, &cfg); err != nil {
@@ -118,6 +120,15 @@ func (*appleChannel) Name() string                        { return AppleName }
 func (*appleChannel) Title() string                       { return "Apple 应用内购买" }
 func (*appleChannel) ManageURL() string                   { return "https://apps.apple.com/account/subscriptions" }
 func (*appleChannel) ProductKey(productRef string) string { return "productId=" + productRef }
+
+func (*appleChannel) ProductRefKeys() []domain.RefKey {
+	return []domain.RefKey{{Key: domain.StoreProductRefKey, Title: "App Store 产品 ID",
+		Hint: "这个商品在 App Store Connect 里的产品 ID（例如 com.example.pro.monthly），用户在 Apple 购买后靠它对应到这个商品。"}}
+}
+
+func (*appleChannel) RefundGuide() string {
+	return "Apple 的订单不能在后台退款，用户需要自己向 Apple 申请；Apple 退款后系统自动收回权益。"
+}
 
 func (*appleChannel) PreparePurchase(orderID, productRef string) (*domain.Invocation, error) {
 	id, err := uuid.Parse(orderID)
@@ -307,8 +318,8 @@ func (c *appleChannel) ParseNotification(_ context.Context, raw domain.RawNotifi
 	return out, nil
 }
 
-func (*appleChannel) Ack(accepted bool) domain.NotificationAck {
-	if accepted {
+func (*appleChannel) Reply(_ domain.RawNotification, _ *domain.Notification, ok bool) domain.NotificationAck {
+	if ok {
 		return domain.NotificationAck{Status: http.StatusOK}
 	}
 	return domain.NotificationAck{Status: http.StatusInternalServerError}

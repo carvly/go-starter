@@ -194,6 +194,8 @@ func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingO
 		PaymentScene:   strings.TrimSpace(deref(body.PaymentScene)),
 		ClientIP:       c.RealIP(),
 		PromotionCode:  deref(body.PromotionCode),
+		// 每个渠道的付款人凭据各用一个字段名（与客户端的 SDK 对应），domain 只认通用的 PayerCredential。
+		PayerCredential: strings.TrimSpace(deref(body.WechatLoginCode)),
 	})
 	if err != nil {
 		return err
@@ -384,16 +386,34 @@ func (h *Handler) ListBillingUsages(c *echo.Context, params oapi.ListBillingUsag
 	return c.JSON(http.StatusOK, out)
 }
 
-// ReceiveBillingNotification 把原始请求交给渠道验签，应答原样写回：状态码和内容由渠道决定，不走统一的错误格式。
-func (h *Handler) ReceiveBillingNotification(c *echo.Context, channel string) error {
+// ReceiveBillingNotification 把原始请求交给渠道验签，应答原样写回：状态码和内容由渠道决定，不走统一的错误格式。查询参数
+// 按原始值交给渠道验签，不用生成的 params。
+func (h *Handler) ReceiveBillingNotification(c *echo.Context, channel oapi.NotifyChannel, _ oapi.ReceiveBillingNotificationParams) error {
 	body, err := io.ReadAll(c.Request().Body)
 	if err != nil {
 		return fmt.Errorf("billing: read notification body: %w", err)
 	}
-	ack, err := h.service.ReceiveNotification(c.Request().Context(), channel, domain.RawNotification{Header: c.Request().Header, Body: body})
+	ack, err := h.service.ReceiveNotification(c.Request().Context(), channel, domain.RawNotification{
+		Header: c.Request().Header, Query: c.Request().URL.Query(), Body: body,
+	})
 	if err != nil {
 		return err
 	}
+	return writeAck(c, ack)
+}
+
+// VerifyBillingNotificationEndpoint 处理渠道配置通知地址时的 GET 校验，应答原样写回。
+func (h *Handler) VerifyBillingNotificationEndpoint(c *echo.Context, channel oapi.NotifyChannel, _ oapi.VerifyBillingNotificationEndpointParams) error {
+	ack, err := h.service.VerifyNotificationEndpoint(c.Request().Context(), channel, domain.RawNotification{
+		Header: c.Request().Header, Query: c.Request().URL.Query(),
+	})
+	if err != nil {
+		return err
+	}
+	return writeAck(c, ack)
+}
+
+func writeAck(c *echo.Context, ack domain.NotificationAck) error {
 	if len(ack.Body) == 0 {
 		return c.NoContent(ack.Status)
 	}

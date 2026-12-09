@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -204,6 +205,11 @@ func (s *Service) prepareListing(l *Listing, p *Product) error {
 	for _, pr := range l.Prices {
 		if !slices.Contains(checkout.Currencies(), pr.Currency) {
 			return invalidListing(fmt.Sprintf("渠道 %s 不收 %s，只收 %s", l.Channel, pr.Currency, strings.Join(checkout.Currencies(), "、")))
+		}
+	}
+	for _, k := range refKeys(ch) {
+		if strings.TrimSpace(l.ExternalRef[k.Key]) == "" {
+			return invalidListing(fmt.Sprintf("渠道 %s 的上架项要填写 %s", l.Channel, cmp.Or(k.Title, k.Key)))
 		}
 	}
 	return l.validate()

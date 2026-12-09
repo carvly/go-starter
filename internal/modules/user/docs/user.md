@@ -247,7 +247,8 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
   带，所以换完 token、userinfo 返回、回调参数三处都检查；`state` 只能是 `[a-zA-Z0-9]`、不超过 128 字节，所以用 hex；授权链接的参数按官方顺序拼
   （现在 `url.Values.Encode` 按字母排序恰好一致，加参数时要核对）。
 - **小程序**：`code2session` 返回 40226 是高风险用户被拦截，按登录失败处理；`session_key` 不下发也不
-  保存；`wx.getUserProfile` 已回收，昵称头像由用户用"头像昵称填写能力"提交 `PATCH /v1/me`（头像拿到的是本地临时
+  保存，登录不用它；需要用户态签名的调用（如小程序虚拟支付下单）由客户端另取一个 `wx.login` code，用
+  `oauth.WeChatMiniSessions` 现换现用（微信拒绝的 code 返回 `oauth.ErrCodeRejected`），同样不保存；`wx.getUserProfile` 已回收，昵称头像由用户用"头像昵称填写能力"提交 `PATCH /v1/me`（头像拿到的是本地临时
   路径，要先上传，见下文"头像"）。
 - **移动应用**：未上架的应用每天只能登录 100 次（10060），各平台要分别设为已上架。服务端同一个入口
   支持 Android、iOS、鸿蒙；iOS 上架前按当时的 App Store 审核指南 4.8 核对登录方式的要求。

@@ -221,8 +221,9 @@ func TestConfirmPayment_IneligibleIsRefunded(t *testing.T) {
 	if err := e.svc.ConfirmPayment(ctx, "wechatpay", later.ID, e.paidBy(later, "txn-late")); err != nil {
 		t.Fatal(err)
 	}
-	if e.orderStatus(later) != domain.OrderPaid || e.balance(user, "credits").Total != 20000 {
-		t.Fatalf("钱收了，入账，但不发放 Pro：%+v", e.balance(user, "credits"))
+	if got := e.paidOrder(later); got.Status != domain.OrderPaid || got.Fulfillment != domain.FulfillmentUndeliverable ||
+		e.balance(user, "credits").Total != 20000 {
+		t.Fatalf("钱收了，入账，记为不发放，不发放 Pro：%q %+v", got.Fulfillment, e.balance(user, "credits"))
 	}
 	if kinds := e.issueKinds(); !slices.Equal(kinds, []domain.IssueKind{domain.IssueIneligiblePayment}) {
 		t.Fatalf("待处理：%v", kinds)

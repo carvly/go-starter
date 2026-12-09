@@ -43,6 +43,7 @@ func TestJobKinds_AreFrozen(t *testing.T) {
 		jobs.OrderSyncArgs{}.Kind():           "billing_order_sync",
 		jobs.RefundArgs{}.Kind():              "billing_refund",
 		jobs.RefundSweepArgs{}.Kind():         "billing_refund_sweep",
+		jobs.DeliverySweepArgs{}.Kind():       "billing_delivery_sweep",
 		jobs.AwardRevokeArgs{}.Kind():         "billing_award_revoke",
 		jobs.SubscriptionSyncArgs{}.Kind():    "billing_subscription_sync",
 		jobs.SubscriptionSweepArgs{}.Kind():   "billing_subscription_sweep",

@@ -2,6 +2,7 @@
 package adminapi
 
 import (
+	"cmp"
 	"net/http"
 	"strings"
 
@@ -164,7 +165,11 @@ func (h *Handler) ListBillingChannels(c *echo.Context) error {
 		ch := oapi.BillingChannel{
 			Name: o.Name, Title: o.Title, Enabled: o.Enabled, PriceSource: oapi.BillingPriceSource(o.PriceSource),
 			ProductKinds: make([]oapi.BillingProductKind, 0, len(o.ProductKinds)), Currencies: nonNil(o.Currencies),
-			RequiresApp: o.RequiresApp, RefKeys: nonNil(o.RefKeys),
+			RequiresApp: o.RequiresApp, RefKeys: make([]oapi.BillingChannelRefKey, 0, len(o.RefKeys)),
+			MerchantRefund: o.MerchantRefund, RefundGuide: nonEmpty(o.RefundGuide),
+		}
+		for _, k := range o.RefKeys {
+			ch.RefKeys = append(ch.RefKeys, oapi.BillingChannelRefKey{Key: k.Key, Title: cmp.Or(k.Title, k.Key), Hint: nonEmpty(k.Hint)})
 		}
 		for _, k := range o.ProductKinds {
 			ch.ProductKinds = append(ch.ProductKinds, oapi.BillingProductKind(k))
