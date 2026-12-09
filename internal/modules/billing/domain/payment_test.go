@@ -237,8 +237,8 @@ func TestCloseExpiredOrders(t *testing.T) {
 		e.orderStatus(paid) != domain.OrderPaid || e.orderStatus(fresh) != domain.OrderPending {
 		t.Fatal("未付的关单，已付的入账，没过期的不动")
 	}
-	if len(e.pay.Closed) != 2 {
-		t.Fatalf("未付的先在渠道关单：%v", e.pay.Closed)
+	if len(e.pay.Closed) != 2 || e.pay.Queries != 3 {
+		t.Fatalf("每笔过期订单查一次单，未付的再关一次：关单 %v，查单 %d 次", e.pay.Closed, e.pay.Queries)
 	}
 	if e.balance(user, "credits").Total != 200 {
 		t.Fatalf("已付的入账：%+v", e.balance(user, "credits"))
@@ -254,8 +254,8 @@ func TestCloseExpiredOrders_SkipsOrdersUnknownToChannel(t *testing.T) {
 	wantIs(t, err, domain.ErrPaymentFailed)
 	e.pay.Err = nil
 	e.advance(31 * time.Minute)
-	if n, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || n != 1 || len(e.pay.Closed) != 0 {
-		t.Fatalf("不调关单：%d %v %v", n, err, e.pay.Closed)
+	if n, err := e.svc.CloseExpiredOrders(t.Context()); err != nil || n != 1 || len(e.pay.Closed) != 0 || e.pay.Queries != 1 {
+		t.Fatalf("查一次单，不调关单：%d %v %v，查单 %d 次", n, err, e.pay.Closed, e.pay.Queries)
 	}
 }
 

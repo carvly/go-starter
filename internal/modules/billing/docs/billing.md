@@ -131,7 +131,19 @@
     只查一次）。
   - 关单：`billing_order_sweep` 处理过期的 pending 订单：先查单，已付的入账；渠道里待支付的先在渠道关单（`Closer`），
     再改为 `closed`。关单失败（包括查单和关单之间用户恰好付了款）时这一轮跳过，下一轮重新查单，查到已支付就入账。渠道里
-    没有这笔订单、已关闭或渠道已经停用的只关本地订单。
+    没有这笔订单、已关闭或渠道已经停用的只关本地订单（过期后渠道不会再收款）。查到已支付但与订单不符的记待处理后同样
+    本地关单，不再被每一轮扫描取出来。
+  - 取消：`POST /v1/billing/orders/{id}/cancel`（`Service.CancelOrder`，按用户限流，计数独立于兑换码）是用户放弃一笔
+    待支付订单。**只有确定它再也付不了款时才关单并释放优惠**，而"确定"只来自渠道的事实或过期：渠道关单成功、渠道里已关闭、
+    订单已过期（与扫描相同）。不看本地快照（如还没有调起参数）：并发的下单请求随时可能写入参数交给客户端。渠道里"没有这笔
+    订单"也不算（支付宝在用户输入密码前查单就是没有，交易仍可能在过期前
+    创建并支付），渠道不能关单、商店订单、渠道已停用、调用渠道失败也一样：订单保持 `pending`，到期后由扫描处理，以免同一个
+    "每人一次"的优惠被用两次。查到已支付就入账、不关单；关单失败再查一次，已支付入账、已关闭收尾、其余保持 `pending`。
+    接口总是返回处理后重新读取的订单（`closed` / `paid` / `pending`）；只有调用渠道失败（`domain.ChannelCallError`）按无法
+    保证处理，本地错误照常报错。
+  - 三条路径共用 `service_payment.go` 里的三块：`alignPayment`（查一次单，已支付就入账或记待处理，返回查单结果）、
+    `closeAtChannel`（按查单结果在渠道关单）、`closeLocally`（只对 `pending` 生效的本地关单，同一事务释放优惠，所以与入账、
+    另一次关单并发时只释放一次）。
 - **能不能买**只在 `offer`（`internal/modules/billing/domain/offer.go`）里判断：可见性、渠道、资格（`purchase_requires` 的条件、
   买断已拥有）、相对当前档位的关系和自动适用的优惠，商品列表和下单共用。比当前档位高的月卡按原价购买一张新卡，与当前档位
   并行，有效级别取最高；starter 不提供补差价升级。买断商品是否已拥有按权益判断：有仍然有效的时段来自
@@ -282,7 +294,11 @@
 - **名额与每人一次**：下单时在同一事务里预占（`promotion_redemptions`）：总次数用条件更新 `used < total_limit` 判断，用完返回
   `promotion_exhausted`；每人一次由部分唯一索引保证，并发下单只有一单用上，其余 `promotion_used`。入账时核销；没付款的
   订单关单时释放，名额和每人一次都还回去；入账时不发放（见"入账前重新校验"）也释放。关单后才收到支付的照常入账并重新
-  占用名额（不看上限，钱已经按优惠价收了），但每人一次已经用在别的订单上时不再核销。
+  占用名额（不看上限，钱已经按优惠价收了），但每人一次已经用在别的订单上时不再核销。用户取消订单只在确定旧订单付不了款时
+  释放（见"到账以渠道为准"的取消）。
+- **加锁顺序**：预占、释放、核销都先锁 `promotions` 行、再碰 `promotion_redemptions`（`postgres/promotion.go` 的
+  `lockPromotionOf`）。顺序不一致时，释放旧订单的"每人一次"与同一用户用新订单预占它会互相等待而死锁
+  （`TestPromotionRepository_ReleaseAndReserveDoNotDeadlock`）。
 
 ## 业务登记的名字
 
@@ -510,7 +526,7 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 前台（tag `billing`，除渠道通知外都要登录）：`GET /v1/billing/catalog`（按端、客户端声明的渠道过滤，订阅和月卡按档位组分组并
 给出与当前档位的关系、自动适用的 `promotion_prices`，附余额；不含免费试用）、
 `POST /v1/billing/orders`（必须带 `Idempotency-Key`，可以带 `promotion_code`；订单的 `kind` 是 `purchase`、`upgrade` 或 `renewal`，
-`refunded_cents` 是已退款金额）、`POST /v1/billing/purchases/{channel}`（提交商店签名交易）、
+`refunded_cents` 是已退款金额）、`POST /v1/billing/orders/{id}/cancel`（放弃待支付订单，按用户限流）、`POST /v1/billing/purchases/{channel}`（提交商店签名交易）、
 `GET /v1/billing/subscriptions`、`GET /v1/billing/subscriptions/{id}`、`GET /v1/billing/trials`（现在能领的免费试用，与商品列表
 无关，入口可以单独放）、`POST /v1/billing/trials`（按 `tier_group` 领取）、
 `POST /v1/billing/redeem`（兑换码，限流）、`GET /v1/billing/orders`、`GET /v1/billing/orders/{id}`、

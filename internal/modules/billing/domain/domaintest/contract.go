@@ -385,7 +385,9 @@ func orderContract(t *testing.T, s Stores) {
 	if got.ClientPayload != nil || got.ClientPayloadExpiresAt != nil {
 		t.Fatalf("没有预下单的订单没有调起参数：%+v", got)
 	}
-	check(t, s.Orders.SetClientPayload(ctx, noPayload.ID, map[string]any{"a": "b"}, base.Add(5*time.Minute)))
+	if written, err := s.Orders.SetClientPayload(ctx, noPayload.ID, map[string]any{"a": "b"}, base.Add(5*time.Minute)); err != nil || !written {
+		t.Fatalf("pending 订单写入调起参数：%v %v", written, err)
+	}
 	got, err = s.Orders.Get(ctx, noPayload.ID)
 	check(t, err)
 	if got.ClientPayload["a"] != "b" || got.ClientPayloadExpiresAt == nil || !got.ClientPayloadExpiresAt.Equal(base.Add(5*time.Minute)) {
@@ -404,10 +406,13 @@ func orderContract(t *testing.T, s Stores) {
 	if got.Status != domain.OrderPaid || got.ChannelTxnID != "txn-1" || !got.PaidAt.Equal(paidAt) {
 		t.Fatalf("MarkPaid：%+v", got)
 	}
-	check(t, s.Orders.SetClientPayload(ctx, o.ID, map[string]any{"late": true}, base.Add(time.Hour)))
+	if written, err := s.Orders.SetClientPayload(ctx, o.ID, map[string]any{"late": true}, base.Add(time.Hour)); err != nil || written {
+		t.Fatalf("不是 pending 的订单不写，返回 false：%v %v", written, err)
+	}
 	if got, _ = s.Orders.Get(ctx, o.ID); got.ClientPayload["late"] != nil {
 		t.Fatal("SetClientPayload 只对 pending 订单生效")
 	}
+
 	wantErr(t, s.Orders.MarkPaid(ctx, noPayload.ID, "txn-1", paidAt), domain.ErrChannelTxnTaken)
 	wantErr(t, s.Orders.MarkPaid(ctx, id(), "txn-2", paidAt), domain.ErrOrderNotFound)
 
@@ -456,7 +461,8 @@ func edgeContract(t *testing.T, s Stores) {
 	}
 
 	// SetClientPayload：订单不存在返回 ErrOrderNotFound。
-	wantErr(t, s.Orders.SetClientPayload(ctx, id(), map[string]any{"a": 1}, base), domain.ErrOrderNotFound)
+	_, missingErr := s.Orders.SetClientPayload(ctx, id(), map[string]any{"a": 1}, base)
+	wantErr(t, missingErr, domain.ErrOrderNotFound)
 
 	// InsertDebt：同一笔用量只有一条欠额，重复插入报错。
 	usageID := id()

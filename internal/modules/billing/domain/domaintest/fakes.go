@@ -400,17 +400,18 @@ func (f *Store) GetByIdempotencyKey(_ context.Context, userID, key string) (*dom
 	return nil, domain.ErrOrderNotFound
 }
 
-func (f *Store) SetClientPayload(_ context.Context, id string, payload map[string]any, expiresAt time.Time) error {
+func (f *Store) SetClientPayload(_ context.Context, id string, payload map[string]any, expiresAt time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	o, ok := f.orders[id]
 	if !ok {
-		return domain.ErrOrderNotFound
+		return false, domain.ErrOrderNotFound
 	}
-	if o.Status == domain.OrderPending {
-		o.ClientPayload, o.ClientPayloadExpiresAt, o.UpdatedAt = maps.Clone(payload), &expiresAt, f.now()
+	if o.Status != domain.OrderPending {
+		return false, nil
 	}
-	return nil
+	o.ClientPayload, o.ClientPayloadExpiresAt, o.UpdatedAt = maps.Clone(payload), &expiresAt, f.now()
+	return true, nil
 }
 
 func (f *Store) MarkPaid(_ context.Context, id, txnID string, paidAt time.Time) error {
@@ -1294,7 +1295,8 @@ func (u Users) LiveUsers(_ context.Context, ids []string) (map[string]bool, erro
 //   - 场景原样接受，空串按 "default"，应用是 "app-"+场景；"unsupported" 和 Unavailable 里的场景返回
 //     ErrPaymentSceneUnavailable；
 //   - 预下单记录请求，Err 不为空时失败；调起参数的有效期是 InvocationTTL（为 0 时 2 小时）；
-//   - Pay 模拟用户在渠道付款，之后查单返回已支付；预下单过的订单查单是待支付，关过的是已关闭，其它是不存在；
+//   - Pay 模拟用户在渠道付款，之后查单返回已支付；预下单过的订单查单是待支付（HideUnpaid 时是不存在），关过的是已关闭，
+//     其它是不存在；
 //   - Notify 构造一条验签能通过的通知。
 type Checkout struct {
 	ChannelName string
@@ -1307,6 +1309,12 @@ type Checkout struct {
 	QueryErr error
 	// PayDuringClose 不为空时，关单那一刻用户付了这笔款（查单和关单之间的竞态）：关单失败，之后查单是已支付。
 	PayDuringClose *domain.PaymentResult
+	// CloseErr 不为空时关单失败（渠道暂时不可用），订单在渠道里仍是待支付。
+	CloseErr error
+	// HideUnpaid 模拟支付宝：用户付款前渠道里还没有交易，查单是"没有这笔订单"，但订单仍能在过期前付款。
+	HideUnpaid bool
+	// Queries 是收到的查单次数（含失败的）。
+	Queries int
 	// Now 是预下单时算有效期用的时钟，为 nil 时用 time.Now。
 	Now      func() time.Time
 	mu       sync.Mutex
@@ -1429,6 +1437,7 @@ func (c *Checkout) Pay(orderNumber string, r domain.PaymentResult) {
 func (c *Checkout) QueryPayment(_ context.Context, q domain.PaymentQuery) (domain.PaymentStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.Queries++
 	if c.QueryErr != nil {
 		return domain.PaymentStatus{}, c.QueryErr
 	}
@@ -1438,7 +1447,7 @@ func (c *Checkout) QueryPayment(_ context.Context, q domain.PaymentQuery) (domai
 	if slices.Contains(c.Closed, q.OrderNumber) {
 		return domain.PaymentStatus{State: domain.PaymentClosed}, nil
 	}
-	if c.created[q.OrderNumber] {
+	if c.created[q.OrderNumber] && !c.HideUnpaid {
 		return domain.PaymentStatus{State: domain.PaymentPending}, nil
 	}
 	return domain.PaymentStatus{State: domain.PaymentNotFound}, nil
@@ -1452,6 +1461,9 @@ func (c *Checkout) ClosePayment(_ context.Context, q domain.PaymentQuery) error 
 	defer c.mu.Unlock()
 	if _, ok := c.paid[q.OrderNumber]; ok {
 		return errors.New("fake channel: order already paid")
+	}
+	if c.CloseErr != nil {
+		return c.CloseErr
 	}
 	c.Closed = append(c.Closed, q.OrderNumber)
 	return nil

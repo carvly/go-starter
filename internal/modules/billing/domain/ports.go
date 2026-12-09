@@ -75,8 +75,9 @@ type OrderRepository interface {
 	OrdersBySubscription(ctx context.Context, subscriptionID string) ([]*Order, error)
 	// GetByIdempotencyKey 不存在返回 ErrOrderNotFound。
 	GetByIdempotencyKey(ctx context.Context, userID, key string) (*Order, error)
-	// SetClientPayload 保存调起参数和它的有效期，只对 pending 订单生效（其它状态什么也不做）；订单不存在返回 ErrOrderNotFound。
-	SetClientPayload(ctx context.Context, id string, payload map[string]any, expiresAt time.Time) error
+	// SetClientPayload 保存调起参数和它的有效期，只对 pending 订单生效，返回是否写入：订单已经不是 pending（预下单期间被
+	// 取消、关单或入账）时不写，返回 false，调用方不能再把这份参数交给客户端。订单不存在返回 ErrOrderNotFound。
+	SetClientPayload(ctx context.Context, id string, payload map[string]any, expiresAt time.Time) (bool, error)
 	// Lock 读出订单并加行锁，必须在事务里调用。
 	Lock(ctx context.Context, id string) (*Order, error)
 	// MarkPaid 把 pending 或 closed 订单改为 paid；已经是 paid 时什么也不做（不检查交易号）；渠道交易号已入账到别的订单

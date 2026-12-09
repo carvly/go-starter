@@ -25,8 +25,10 @@ type env struct {
 	// channels、define 是重建 Service 用的渠道和登记的名字。
 	channels domain.Channels
 	define   func(*domain.Service)
-	svc      *domain.Service
-	clock    time.Time
+	// wrap 不为空时在重建 Service 前改写依赖（如换一个会失败的 Repository），模拟本地故障。
+	wrap  func(domain.Deps) domain.Deps
+	svc   *domain.Service
+	clock time.Time
 }
 
 func newEnv(t *testing.T) *env {
@@ -61,6 +63,9 @@ func (e *env) rebuild() {
 	d := e.store.Deps()
 	d.Users, d.Publisher, d.Channels = e.users, e.pub, e.channels
 	d.Config = domain.Config{Location: shanghai, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
+	if e.wrap != nil {
+		d = e.wrap(d)
+	}
 	e.svc = domain.NewService(d)
 	e.define(e.svc)
 }

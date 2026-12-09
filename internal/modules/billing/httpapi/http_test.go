@@ -61,7 +61,7 @@ func newServer(t *testing.T) *harness {
 		CORS:   config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Routes: []func(*echo.Group){func(g *echo.Group) {
 			pass := func(next echo.HandlerFunc) echo.HandlerFunc { return next }
-			httpapi.Register(g, httpapi.NewHandler(svc), httpapi.Middlewares{Auth: auth, RedeemByIP: pass, RedeemByUser: pass})
+			httpapi.Register(g, httpapi.NewHandler(svc), httpapi.Middlewares{Auth: auth, RedeemByIP: pass, RedeemByUser: pass, CancelByUser: pass})
 		}},
 	})
 	if err != nil {
@@ -354,6 +354,28 @@ func TestTrial(t *testing.T) {
 	}
 	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trials", `{}`); code != http.StatusBadRequest {
 		t.Errorf("缺少 tier_group = %d %v", code, resp)
+	}
+}
+
+// 取消订单：未登录 401，别人的订单 404；待支付的在渠道关单后返回 closed，已支付的原样返回 paid。
+func TestCancelOrder(t *testing.T) {
+	h := newServer(t)
+	code, o := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+h.listing.ID+`"}`, "Idempotency-Key", "k-cancel")
+	if code != http.StatusCreated {
+		t.Fatalf("下单 = %d %v", code, o)
+	}
+	path := "/v1/billing/orders/" + o["id"].(string) + "/cancel"
+	if code, _ := h.do(t, http.MethodPost, path, "", "X-Test-User", "-"); code != http.StatusUnauthorized {
+		t.Errorf("未登录 = %d", code)
+	}
+	if code, _ := h.do(t, http.MethodPost, path, "", "X-Test-User", "01936f3e-0000-7c4d-9e5f-0a1b2c3d4e5f"); code != http.StatusNotFound {
+		t.Errorf("别人的订单 = %d", code)
+	}
+	if code, got := h.do(t, http.MethodPost, path, ""); code != http.StatusOK || got["status"] != "closed" || len(h.pay.Closed) != 1 {
+		t.Fatalf("取消 = %d %v %v", code, got, h.pay.Closed)
+	}
+	if code, got := h.do(t, http.MethodPost, path, ""); code != http.StatusOK || got["status"] != "closed" {
+		t.Fatalf("再次取消 = %d %v", code, got)
 	}
 }
 

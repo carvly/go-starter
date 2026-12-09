@@ -309,6 +309,18 @@ func (h *Handler) GetBillingOrder(c *echo.Context, id oapi.ID) error {
 	return c.JSON(http.StatusOK, order(o))
 }
 
+func (h *Handler) CancelBillingOrder(c *echo.Context, id oapi.ID) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	o, err := h.service.CancelOrder(c.Request().Context(), s.UserID, id.String())
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, order(o))
+}
+
 func (h *Handler) ListBillingOrders(c *echo.Context, params oapi.ListBillingOrdersParams) error {
 	s, err := httpserver.UserSessionFrom(c)
 	if err != nil {

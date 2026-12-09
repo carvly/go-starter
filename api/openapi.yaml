@@ -1333,6 +1333,36 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /billing/orders/{id}/cancel:
+    post:
+      operationId: cancelBillingOrder
+      tags: [billing]
+      summary: 放弃待支付订单
+      description: |
+        用户放弃一笔待支付订单（关掉支付页、要换渠道或重新下单）。总是返回订单处理后的状态，客户端按 status 处理：
+        - closed：已关闭，它占用的优惠已释放，可以用新的 Idempotency-Key 重新下单并再用这个优惠；
+        - paid：查单发现已经付款并入账，按已支付处理；
+        - pending：现在无法保证这笔订单付不了款（渠道里还查不到交易、渠道不能关单、渠道暂时不可用），订单保持待支付，到期后
+          自动关闭。可以直接用新的 Idempotency-Key 重新下单，但在旧订单到期前，"每人一次"的优惠可能用不上。
+        已支付、已关闭的订单原样返回。取消后再用原 Idempotency-Key 下单返回的是这笔订单，重新下单要换新的 Key。
+      parameters:
+        - $ref: "#/components/parameters/ID"
+      responses:
+        "200":
+          description: 处理后的订单
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingOrder"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
   /billing/purchases/{channel}:
     post:
       operationId: submitBillingPurchase

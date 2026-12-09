@@ -180,15 +180,17 @@ func (r *PromotionRepository) ReleaseRedemption(ctx context.Context, orderID str
 		return err
 	}
 	q := r.handle.Resolve(ctx)
-	var promotionID string
-	err := q.QueryRow(ctx, `
-		UPDATE promotion_redemptions SET status = 'released', updated_at = now() WHERE order_id = $1 AND status = 'reserved'
-		RETURNING promotion_id::text`, orderID).Scan(&promotionID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+	promotionID, err := r.lockPromotionOf(ctx, orderID)
+	if promotionID == "" || err != nil {
+		return err
 	}
+	tag, err := q.Exec(ctx, `
+		UPDATE promotion_redemptions SET status = 'released', updated_at = now() WHERE order_id = $1 AND status = 'reserved'`, orderID)
 	if err != nil {
 		return fmt.Errorf("postgres: release redemption: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
 	}
 	if _, err := q.Exec(ctx, `UPDATE promotions SET used = used - 1, updated_at = now() WHERE id = $1`, promotionID); err != nil {
 		return fmt.Errorf("postgres: release redemption: %w", err)
@@ -196,11 +198,30 @@ func (r *PromotionRepository) ReleaseRedemption(ctx context.Context, orderID str
 	return nil
 }
 
+// lockPromotionOf 锁住订单占用的那个优惠的行，返回优惠 ID；订单没有占用优惠时返回空串。优惠相关的写入都先锁优惠行、再碰
+// promotion_redemptions（与 ReservePromotion 同序），否则释放、核销与同一用户预占同一优惠交错时会互相等待（死锁）。
+func (r *PromotionRepository) lockPromotionOf(ctx context.Context, orderID string) (string, error) {
+	var promotionID string
+	err := r.handle.Resolve(ctx).QueryRow(ctx, `
+		SELECT p.id::text FROM promotions p JOIN promotion_redemptions pr ON pr.promotion_id = p.id
+		WHERE pr.order_id = $1 FOR UPDATE OF p`, orderID).Scan(&promotionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("postgres: lock promotion of order %s: %w", orderID, err)
+	}
+	return promotionID, nil
+}
+
 func (r *PromotionRepository) ConsumeRedemption(ctx context.Context, orderID string) (*domain.Redemption, error) {
 	if err := requireTx(ctx, r.handle); err != nil {
 		return nil, err
 	}
 	q := r.handle.Resolve(ctx)
+	if _, err := r.lockPromotionOf(ctx, orderID); err != nil {
+		return nil, err
+	}
 	v := domain.Redemption{OrderID: orderID}
 	err := q.QueryRow(ctx, `
 		SELECT promotion_id::text, user_id::text, once_per_user, status, created_at FROM promotion_redemptions

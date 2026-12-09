@@ -7,11 +7,13 @@ import (
 )
 
 // Middlewares 是 Register 需要的操作级中间件：Auth 是前台登录检查，由组合根注入；RedeemByUser、RedeemByIP 是兑换码的
-// 按用户、按 IP 限流（防爆破），由 module.go 构造。
+// 按用户、按 IP 限流（防爆破）；CancelByUser 是取消订单的按用户限流（取消会同步调渠道），与兑换码各自计数。都由
+// module.go 构造。
 type Middlewares struct {
 	Auth         echo.MiddlewareFunc
 	RedeemByUser echo.MiddlewareFunc
 	RedeemByIP   echo.MiddlewareFunc
+	CancelByUser echo.MiddlewareFunc
 }
 
 // Register 挂载 api/openapi.yaml 中 tag=billing 的全部操作：渠道通知由渠道验签，其余都需要登录。
@@ -22,6 +24,7 @@ func Register(g *echo.Group, h *Handler, mw Middlewares) {
 			"createBillingOrder":       {mw.Auth},
 			"listBillingOrders":        {mw.Auth},
 			"getBillingOrder":          {mw.Auth},
+			"cancelBillingOrder":       {mw.Auth, mw.CancelByUser},
 			"submitBillingPurchase":    {mw.Auth},
 			"listBillingSubscriptions": {mw.Auth},
 			"getBillingSubscription":   {mw.Auth},

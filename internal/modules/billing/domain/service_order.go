@@ -209,8 +209,17 @@ func (s *Service) requestPayment(ctx context.Context, o *Order, ch Checkout, p *
 	if o.ExpiresAt.Before(expiresAt) {
 		expiresAt = o.ExpiresAt
 	}
-	if err := s.orders.SetClientPayload(ctx, o.ID, inv.Payload, expiresAt); err != nil {
+	written, err := s.orders.SetClientPayload(ctx, o.ID, inv.Payload, expiresAt)
+	if err != nil {
 		return nil, err
+	}
+	if !written {
+		// 预下单期间订单已被取消、关单或入账：不能再把参数交给客户端（已关闭的订单可能已经释放了优惠），返回它现在的样子。
+		cur, err := s.orders.Get(ctx, o.ID)
+		if err != nil {
+			return nil, err
+		}
+		return s.forClient(cur), nil
 	}
 	o.ClientPayload, o.ClientPayloadExpiresAt = inv.Payload, &expiresAt
 	return o, nil

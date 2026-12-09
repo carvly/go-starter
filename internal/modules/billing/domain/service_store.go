@@ -68,8 +68,16 @@ func (s *Service) replayStoreOrder(ctx context.Context, o *Order, store Store, i
 	if err != nil {
 		return nil, err
 	}
-	if err := s.orders.SetClientPayload(ctx, o.ID, inv.Payload, o.ExpiresAt); err != nil {
+	written, err := s.orders.SetClientPayload(ctx, o.ID, inv.Payload, o.ExpiresAt)
+	if err != nil {
 		return nil, err
+	}
+	if !written {
+		cur, err := s.orders.Get(ctx, o.ID)
+		if err != nil {
+			return nil, err
+		}
+		return s.forClient(cur), nil
 	}
 	o.ClientPayload, o.ClientPayloadExpiresAt = inv.Payload, &o.ExpiresAt
 	return o, nil

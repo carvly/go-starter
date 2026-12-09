@@ -3,11 +3,15 @@
 package postgres_test
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"uuid"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"app.local/internal/modules/billing/domain"
+	"app.local/internal/modules/billing/postgres"
 )
 
 func (e *pgEnv) promotion(t *testing.T, p domain.Promotion) *domain.Promotion {
@@ -76,5 +80,63 @@ func TestService_ConcurrentPromotionOncePerUser(t *testing.T) {
 	}
 	if n := e.count(t, "orders", user); n != 1 {
 		t.Fatalf("失败的下单整体回滚，只留下 %d 单", n)
+	}
+}
+
+// 释放旧订单的"每人一次"优惠与同一用户用新订单预占它交错时不能死锁：预占先锁优惠行、再插入占用记录，释放也必须先锁
+// 优惠行。T2 照预占的两步执行（先锁优惠行，停住），T1 释放旧订单，T2 再插入新占用记录。释放先改占用记录、后锁优惠行时，
+// T2 等 T1 的占用记录、T1 等 T2 的优惠行，Postgres 判为死锁。
+func TestPromotionRepository_ReleaseAndReserveDoNotDeadlock(t *testing.T) {
+	e := newPGService(t)
+	ctx := t.Context()
+	l := e.sell(t, proCard(), 5800)
+	p := e.promotion(t, domain.Promotion{Name: "首单", Code: "ONCE", ProductIDs: []string{l.ProductID}, OncePerUser: true,
+		Discount: domain.Discount{Type: domain.DiscountPercent, Percent: 50}})
+	user := uuid.NewV7().String()
+	old, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: uuid.NewV7().String(), Client: web, PromotionCode: "once"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := postgres.NewPromotionRepository(e.h)
+
+	locked, proceed := make(chan struct{}), make(chan struct{})
+	reserveDone, releaseDone := make(chan error, 1), make(chan error, 1)
+	go func() {
+		reserveDone <- e.h.Run(ctx, func(ctx context.Context) error {
+			q := e.h.Resolve(ctx)
+			if _, err := q.Exec(ctx, `UPDATE promotions SET used = used + 1, updated_at = now() WHERE id = $1`, p.ID); err != nil {
+				return err
+			}
+			close(locked)
+			<-proceed
+			_, err := q.Exec(ctx, `
+				INSERT INTO promotion_redemptions (order_id, promotion_id, user_id, once_per_user, status, created_at, updated_at)
+				VALUES ($1, $2, $3, true, 'reserved', now(), now())`, uuid.NewV7().String(), p.ID, user)
+			return err
+		})
+	}()
+	<-locked
+	go func() {
+		releaseDone <- e.h.Run(ctx, func(ctx context.Context) error { return repo.ReleaseRedemption(ctx, old.ID) })
+	}()
+	e.waitLockWait(t, "%promotions%") // 释放停在等优惠行（修复前已经改了占用记录，修复后还没碰）
+	close(proceed)
+	reserveErr, releaseErr := <-reserveDone, <-releaseDone
+	for _, err := range []error{reserveErr, releaseErr} {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
+			t.Fatalf("释放与预占死锁：%v", err)
+		}
+	}
+	// 修复后：预占先插入，撞上旧订单仍是 reserved 的占用（每人一次），整个事务回滚；释放随后完成。
+	var pgErr *pgconn.PgError
+	if !errors.As(reserveErr, &pgErr) || pgErr.Code != "23505" {
+		t.Fatalf("预占撞上每人一次：%v", reserveErr)
+	}
+	if releaseErr != nil {
+		t.Fatal(releaseErr)
+	}
+	if used, st := e.promotionUsed(t, p, old.ID); used != 0 || st != "released" {
+		t.Fatalf("释放完成：占用 %d，记录 %s", used, st)
 	}
 }

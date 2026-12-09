@@ -1151,6 +1151,9 @@ type ServerInterface interface {
 	// GetBillingOrder 订单详情
 	// (GET /billing/orders/{id})
 	GetBillingOrder(ctx *echo.Context, id ID) error
+	// CancelBillingOrder 放弃待支付订单
+	// (POST /billing/orders/{id}/cancel)
+	CancelBillingOrder(ctx *echo.Context, id ID) error
 	// SubmitBillingPurchase 提交商店购买
 	// (POST /billing/purchases/{channel})
 	SubmitBillingPurchase(ctx *echo.Context, channel SubmitBillingPurchaseParamsChannel) error
@@ -1386,6 +1389,22 @@ func (w *ServerInterfaceWrapper) GetBillingOrder(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.GetBillingOrder(ctx, id)
+	return err
+}
+
+// CancelBillingOrder converts echo context to params.
+func (w *ServerInterfaceWrapper) CancelBillingOrder(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.CancelBillingOrder(ctx, id)
 	return err
 }
 
@@ -1708,6 +1727,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/billing/orders", wrapper.ListBillingOrders, options.OperationMiddlewares["listBillingOrders"]...)
 	router.POST(options.BaseURL+"/billing/orders", wrapper.CreateBillingOrder, options.OperationMiddlewares["createBillingOrder"]...)
 	router.GET(options.BaseURL+"/billing/orders/:id", wrapper.GetBillingOrder, options.OperationMiddlewares["getBillingOrder"]...)
+	router.POST(options.BaseURL+"/billing/orders/:id/cancel", wrapper.CancelBillingOrder, options.OperationMiddlewares["cancelBillingOrder"]...)
 	router.POST(options.BaseURL+"/billing/purchases/:channel", wrapper.SubmitBillingPurchase, options.OperationMiddlewares["submitBillingPurchase"]...)
 	router.GET(options.BaseURL+"/billing/subscriptions", wrapper.ListBillingSubscriptions, options.OperationMiddlewares["listBillingSubscriptions"]...)
 	router.GET(options.BaseURL+"/billing/subscriptions/:id", wrapper.GetBillingSubscription, options.OperationMiddlewares["getBillingSubscription"]...)

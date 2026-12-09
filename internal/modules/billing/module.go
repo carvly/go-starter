@@ -80,18 +80,24 @@ func (m *Module) RegisterHTTP(g *echo.Group) {
 	httpapi.Register(g, httpapi.NewHandler(m.Service), httpapi.Middlewares{
 		Auth: m.auth,
 		RedeemByIP: echoMiddleware.RateLimiterWithConfig(echoMiddleware.RateLimiterConfig{
-			Store: ratelimit.NewStore(m.redis, "billing_redeem_ip", redeemRate(redeemPerIPPerMinute), m.logger),
+			Store: ratelimit.NewStore(m.redis, "billing_redeem_ip", perMinute(redeemPerIPPerMinute), m.logger),
 		}),
-		RedeemByUser: echoMiddleware.RateLimiterWithConfig(echoMiddleware.RateLimiterConfig{
-			Store: ratelimit.NewStore(m.redis, "billing_redeem_user", redeemRate(redeemPerUserPerMinute), m.logger),
-			IdentifierExtractor: func(c *echo.Context) (string, error) {
-				s, err := httpserver.UserSessionFrom(c)
-				if err != nil {
-					return "", err
-				}
-				return s.UserID, nil
-			},
-		}),
+		RedeemByUser: m.perUser("billing_redeem_user", redeemPerUserPerMinute),
+		CancelByUser: m.perUser("billing_cancel_user", cancelPerUserPerMinute),
+	})
+}
+
+// perUser 是按登录用户计数的限流，name 区分各操作的计数（各自独立，互不占用额度）。
+func (m *Module) perUser(name string, n int) echo.MiddlewareFunc {
+	return echoMiddleware.RateLimiterWithConfig(echoMiddleware.RateLimiterConfig{
+		Store: ratelimit.NewStore(m.redis, name, perMinute(n), m.logger),
+		IdentifierExtractor: func(c *echo.Context) (string, error) {
+			s, err := httpserver.UserSessionFrom(c)
+			if err != nil {
+				return "", err
+			}
+			return s.UserID, nil
+		},
 	})
 }
 
@@ -100,14 +106,16 @@ func (m *Module) RegisterAdminHTTP(g *echo.Group) {
 	adminapi.Register(g, adminapi.NewHandler(m.Service))
 }
 
-// 兑换码的限流：码约 80 位熵，限流挡的是批量试码和撞库，正常用户一分钟内不会兑换几次。
+// 兑换码的限流：码约 80 位熵，限流挡的是批量试码和撞库，正常用户一分钟内不会兑换几次。取消订单每次同步调用渠道（查单、
+// 关单），限流挡的是反复点击打满渠道接口，正常用户一分钟内只会放弃几笔订单。
 const (
 	redeemPerUserPerMinute = 5
 	redeemPerIPPerMinute   = 20
+	cancelPerUserPerMinute = 20
 )
 
-func redeemRate(perMinute int) ratelimit.Limit {
-	return ratelimit.Limit{Rate: perMinute, Period: time.Minute, Burst: perMinute}
+func perMinute(n int) ratelimit.Limit {
+	return ratelimit.Limit{Rate: n, Period: time.Minute, Burst: n}
 }
 
 // RegisterJobs 注册 river worker：用量扣减（入站事件）、权益变化的编排（逐个调用登记的监听方）、渠道通知的处理、查单、

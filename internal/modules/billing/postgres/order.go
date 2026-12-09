@@ -152,23 +152,23 @@ func (r *OrderRepository) GetByIdempotencyKey(ctx context.Context, userID, key s
 	return r.one(ctx, `SELECT `+orderColumns+` FROM orders WHERE user_id = $1 AND idempotency_key = $2`, userID, key)
 }
 
-func (r *OrderRepository) SetClientPayload(ctx context.Context, id string, payload map[string]any, expiresAt time.Time) error {
+func (r *OrderRepository) SetClientPayload(ctx context.Context, id string, payload map[string]any, expiresAt time.Time) (bool, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("postgres: set client payload: %w", err)
+		return false, fmt.Errorf("postgres: set client payload: %w", err)
 	}
 	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
 		UPDATE orders SET client_payload = $2, client_payload_expires_at = $3, updated_at = now() WHERE id = $1 AND status = $4`,
 		id, data, expiresAt, domain.OrderPending)
 	if err != nil {
-		return fmt.Errorf("postgres: set client payload: %w", err)
+		return false, fmt.Errorf("postgres: set client payload: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		// 不是 pending 时什么也不做；订单不存在要报出来。
+		// 不是 pending 时不写；订单不存在要报出来。
 		_, err := r.Get(ctx, id)
-		return err
+		return false, err
 	}
-	return nil
+	return true, nil
 }
 
 func (r *OrderRepository) MarkPaid(ctx context.Context, id, channelTxnID string, paidAt time.Time) error {
