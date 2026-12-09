@@ -63,19 +63,22 @@ func (e BillingBucketKind) Valid() bool {
 
 // Defines values for BillingCapabilityRefKind.
 const (
-	Meter     BillingCapabilityRefKind = "meter"
-	Product   BillingCapabilityRefKind = "product"
-	Promotion BillingCapabilityRefKind = "promotion"
+	BillingCapabilityRefKindMeter     BillingCapabilityRefKind = "meter"
+	BillingCapabilityRefKindProduct   BillingCapabilityRefKind = "product"
+	BillingCapabilityRefKindPromotion BillingCapabilityRefKind = "promotion"
+	BillingCapabilityRefKindTrial     BillingCapabilityRefKind = "trial"
 )
 
 // Valid indicates whether the value is a known member of the BillingCapabilityRefKind enum.
 func (e BillingCapabilityRefKind) Valid() bool {
 	switch e {
-	case Meter:
+	case BillingCapabilityRefKindMeter:
 		return true
-	case Product:
+	case BillingCapabilityRefKindProduct:
 		return true
-	case Promotion:
+	case BillingCapabilityRefKindPromotion:
+		return true
+	case BillingCapabilityRefKindTrial:
 		return true
 	default:
 		return false
@@ -685,6 +688,24 @@ func (e BillingSubscriptionStatus) Valid() bool {
 	}
 }
 
+// Defines values for BillingTrialStatus.
+const (
+	BillingTrialStatusActive   BillingTrialStatus = "active"
+	BillingTrialStatusInactive BillingTrialStatus = "inactive"
+)
+
+// Valid indicates whether the value is a known member of the BillingTrialStatus enum.
+func (e BillingTrialStatus) Valid() bool {
+	switch e {
+	case BillingTrialStatusActive:
+		return true
+	case BillingTrialStatusInactive:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListBillingOrdersParamsSort.
 const (
 	ListBillingOrdersParamsSortAmountCents      ListBillingOrdersParamsSort = "amount_cents"
@@ -866,7 +887,7 @@ type BillingCapabilities struct {
 
 // BillingCapabilityRef defines model for BillingCapabilityRef.
 type BillingCapabilityRef struct {
-	// Id 商品、优惠的 ID，计量项的名字。
+	// Id 商品、优惠、免费试用的 ID，计量项的名字。
 	Id   string                   `json:"id"`
 	Kind BillingCapabilityRefKind `json:"kind"`
 
@@ -874,9 +895,11 @@ type BillingCapabilityRef struct {
 	Level    int                          `json:"level"`
 	Relation BillingCapabilityRefRelation `json:"relation"`
 
-	// Status 商品、优惠的状态，计量项为空。
+	// Status 商品、优惠、免费试用的状态，计量项为空。
 	Status string `json:"status"`
-	Title  string `json:"title"`
+
+	// Title 免费试用是它的内容商品的名称。
+	Title string `json:"title"`
 }
 
 // BillingCapabilityRefKind defines model for BillingCapabilityRef.Kind.
@@ -1302,7 +1325,6 @@ type BillingProduct struct {
 	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
 	Status           BillingProductStatus `json:"status" validate:"required"`
 	Title            string               `json:"title" validate:"required,max=100"`
-	Trial            *BillingTrial        `json:"trial,omitempty"`
 	UpdatedAt        time.Time            `json:"updated_at"`
 	Version          int64                `json:"version"`
 }
@@ -1327,7 +1349,6 @@ type BillingProductDetail struct {
 	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
 	Status           BillingProductStatus `json:"status" validate:"required"`
 	Title            string               `json:"title" validate:"required,max=100"`
-	Trial            *BillingTrial        `json:"trial,omitempty"`
 	UpdatedAt        time.Time            `json:"updated_at"`
 	Version          int64                `json:"version"`
 }
@@ -1346,7 +1367,6 @@ type BillingProductInput struct {
 	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
 	Status           BillingProductStatus `json:"status" validate:"required"`
 	Title            string               `json:"title" validate:"required,max=100"`
-	Trial            *BillingTrial        `json:"trial,omitempty"`
 }
 
 // BillingProductKind defines model for BillingProductKind.
@@ -1402,7 +1422,6 @@ type BillingProductSummary struct {
 	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
 	Status           BillingProductStatus `json:"status" validate:"required"`
 	Title            string               `json:"title" validate:"required,max=100"`
-	Trial            *BillingTrial        `json:"trial,omitempty"`
 	UpdatedAt        time.Time            `json:"updated_at"`
 	Version          int64                `json:"version"`
 }
@@ -1421,7 +1440,6 @@ type BillingProductUpdateRequest struct {
 	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
 	Status           BillingProductStatus `json:"status" validate:"required"`
 	Title            string               `json:"title" validate:"required,max=100"`
-	Trial            *BillingTrial        `json:"trial,omitempty"`
 	Version          int64                `json:"version" validate:"required"`
 }
 
@@ -1843,11 +1861,70 @@ type BillingTierLevelDefinition struct {
 
 // BillingTrial defines model for BillingTrial.
 type BillingTrial struct {
-	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	Conditions BillingConditions `json:"conditions"`
+	// ClaimedCount 含已收回的；每人每个档位组只能领一次。
+	ClaimedCount int64 `json:"claimed_count"`
 
-	// Duration Examples: P7D
+	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+	Conditions BillingConditions `json:"conditions" validate:"required"`
+	CreatedAt  time.Time         `json:"created_at"`
+
+	// Duration Examples: P3D
 	Duration string `json:"duration" validate:"required"`
+	Id       string `json:"id"`
+
+	// Level 试用的级别，即内容商品的档位级别。
+	Level int `json:"level"`
+
+	// ProductId 按这个商品的权益发放：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项。
+	ProductId string `json:"product_id" validate:"required,uuid"`
+
+	// ProductStatus 已归档表示停止售卖，试用照常可领。
+	ProductStatus BillingProductStatus `json:"product_status"`
+	ProductTitle  string               `json:"product_title"`
+	Status        BillingTrialStatus   `json:"status" validate:"required"`
+
+	// TierGroup 由内容商品推出。
+	TierGroup string    `json:"tier_group"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Version   int64     `json:"version"`
+}
+
+// BillingTrialCreateRequest defines model for BillingTrialCreateRequest.
+type BillingTrialCreateRequest = BillingTrialInput
+
+// BillingTrialInput defines model for BillingTrialInput.
+type BillingTrialInput struct {
+	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+	Conditions BillingConditions `json:"conditions" validate:"required"`
+
+	// Duration Examples: P3D
+	Duration string `json:"duration" validate:"required"`
+
+	// ProductId 按这个商品的权益发放：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项。
+	ProductId string             `json:"product_id" validate:"required,uuid"`
+	Status    BillingTrialStatus `json:"status" validate:"required"`
+}
+
+// BillingTrialList defines model for BillingTrialList.
+type BillingTrialList struct {
+	Items []BillingTrial `json:"items"`
+}
+
+// BillingTrialStatus defines model for BillingTrialStatus.
+type BillingTrialStatus string
+
+// BillingTrialUpdateRequest defines model for BillingTrialUpdateRequest.
+type BillingTrialUpdateRequest struct {
+	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+	Conditions BillingConditions `json:"conditions" validate:"required"`
+
+	// Duration Examples: P3D
+	Duration string `json:"duration" validate:"required"`
+
+	// ProductId 按这个商品的权益发放：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项。
+	ProductId string             `json:"product_id" validate:"required,uuid"`
+	Status    BillingTrialStatus `json:"status" validate:"required"`
+	Version   int64              `json:"version" validate:"required"`
 }
 
 // BillingUsage defines model for BillingUsage.
@@ -2014,6 +2091,12 @@ type ListBillingProductOptionsParams struct {
 	// Ids 逗号分隔的商品 ID，最多 100 个
 	Ids    *string                 `form:"ids,omitempty" json:"ids,omitempty" validate:"max=3700"`
 	Status *[]BillingProductStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Kind 只列这些类型的商品；不传 ids 时生效。
+	Kind *[]BillingProductKind `form:"kind,omitempty" json:"kind,omitempty"`
+
+	// TierGroup 只列发放这个档位组的商品（订阅、月卡）；不传 ids 时生效。
+	TierGroup *string `form:"tier_group,omitempty" json:"tier_group,omitempty" validate:"max=64"`
 }
 
 // ListBillingProductsParams defines parameters for ListBillingProducts.
@@ -2183,6 +2266,12 @@ type LookupBillingRedeemCodeJSONRequestBody = BillingRedeemLookupRequest
 // VoidBillingRedeemCodeJSONRequestBody defines body for VoidBillingRedeemCode for application/json ContentType.
 type VoidBillingRedeemCodeJSONRequestBody = BillingRedeemVoidRequest
 
+// CreateBillingTrialJSONRequestBody defines body for CreateBillingTrial for application/json ContentType.
+type CreateBillingTrialJSONRequestBody = BillingTrialCreateRequest
+
+// UpdateBillingTrialJSONRequestBody defines body for UpdateBillingTrial for application/json ContentType.
+type UpdateBillingTrialJSONRequestBody = BillingTrialUpdateRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// CreateBillingAward 授予：发放
@@ -2311,6 +2400,18 @@ type ServerInterface interface {
 	// SyncBillingSubscription 订阅：入队同步
 	// (POST /billing/subscriptions/{id}/sync)
 	SyncBillingSubscription(ctx *echo.Context, id ID) error
+	// ListBillingTrials 免费试用：列表
+	// (GET /billing/trials)
+	ListBillingTrials(ctx *echo.Context) error
+	// CreateBillingTrial 免费试用：新建
+	// (POST /billing/trials)
+	CreateBillingTrial(ctx *echo.Context) error
+	// GetBillingTrial 免费试用：详情
+	// (GET /billing/trials/{id})
+	GetBillingTrial(ctx *echo.Context, id ID) error
+	// UpdateBillingTrial 免费试用：编辑
+	// (PATCH /billing/trials/{id})
+	UpdateBillingTrial(ctx *echo.Context, id ID) error
 	// ListBillingUserAwards 用户权益：授予记录
 	// (GET /billing/users/{id}/awards)
 	ListBillingUserAwards(ctx *echo.Context, id ID, params ListBillingUserAwardsParams) error
@@ -2826,6 +2927,20 @@ func (w *ServerInterfaceWrapper) ListBillingProductOptions(ctx *echo.Context) er
 	err = runtime.BindQueryParameterWithOptions("form", false, false, "status", ctx.QueryParams(), &params.Status, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter status: %s", err))
+	}
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "kind", ctx.QueryParams(), &params.Kind, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter kind: %s", err))
+	}
+
+	// ------------- Optional query parameter "tier_group" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "tier_group", ctx.QueryParams(), &params.TierGroup, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter tier_group: %s", err))
 	}
 
 	// Invoke the callback with all the unmarshaled arguments
@@ -3362,6 +3477,56 @@ func (w *ServerInterfaceWrapper) SyncBillingSubscription(ctx *echo.Context) erro
 	return err
 }
 
+// ListBillingTrials converts echo context to params.
+func (w *ServerInterfaceWrapper) ListBillingTrials(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListBillingTrials(ctx)
+	return err
+}
+
+// CreateBillingTrial converts echo context to params.
+func (w *ServerInterfaceWrapper) CreateBillingTrial(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.CreateBillingTrial(ctx)
+	return err
+}
+
+// GetBillingTrial converts echo context to params.
+func (w *ServerInterfaceWrapper) GetBillingTrial(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetBillingTrial(ctx, id)
+	return err
+}
+
+// UpdateBillingTrial converts echo context to params.
+func (w *ServerInterfaceWrapper) UpdateBillingTrial(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.UpdateBillingTrial(ctx, id)
+	return err
+}
+
 // ListBillingUserAwards converts echo context to params.
 func (w *ServerInterfaceWrapper) ListBillingUserAwards(ctx *echo.Context) error {
 	var err error
@@ -3585,6 +3750,10 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/billing/promotions", wrapper.CreateBillingPromotion, options.OperationMiddlewares["createBillingPromotion"]...)
 	router.GET(options.BaseURL+"/billing/promotions/:id", wrapper.GetBillingPromotion, options.OperationMiddlewares["getBillingPromotion"]...)
 	router.PATCH(options.BaseURL+"/billing/promotions/:id", wrapper.UpdateBillingPromotion, options.OperationMiddlewares["updateBillingPromotion"]...)
+	router.GET(options.BaseURL+"/billing/trials", wrapper.ListBillingTrials, options.OperationMiddlewares["listBillingTrials"]...)
+	router.POST(options.BaseURL+"/billing/trials", wrapper.CreateBillingTrial, options.OperationMiddlewares["createBillingTrial"]...)
+	router.GET(options.BaseURL+"/billing/trials/:id", wrapper.GetBillingTrial, options.OperationMiddlewares["getBillingTrial"]...)
+	router.PATCH(options.BaseURL+"/billing/trials/:id", wrapper.UpdateBillingTrial, options.OperationMiddlewares["updateBillingTrial"]...)
 	router.GET(options.BaseURL+"/billing/redeem-batches", wrapper.ListBillingRedeemBatches, options.OperationMiddlewares["listBillingRedeemBatches"]...)
 	router.POST(options.BaseURL+"/billing/redeem-batches", wrapper.CreateBillingRedeemBatch, options.OperationMiddlewares["createBillingRedeemBatch"]...)
 	router.GET(options.BaseURL+"/billing/redeem-batches/:id", wrapper.GetBillingRedeemBatch, options.OperationMiddlewares["getBillingRedeemBatch"]...)

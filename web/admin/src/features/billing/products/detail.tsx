@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatPeriod } from "@/lib/period";
 import { useCan } from "@/lib/session";
 
-import { billingChannelsQuery, billingProductQuery } from "../queries";
+import { billingChannelsQuery, billingProductQuery, billingTrialsQuery } from "../queries";
 import { ProductFormDialog } from "./form";
 import { conditionsText } from "../shared/conditions";
 import { useDefinitions } from "../shared/definitions";
@@ -30,6 +30,9 @@ export function ProductDetailPage({ id }: { id: string }) {
   const availability = v.listings.map((l) => listingAvailability(l, channelOf(l.channel)));
   const onSale = availability.filter((a) => a.ok).length;
   const reasons = [...new Set(availability.flatMap((a) => (a.ok ? [] : [a.detail])))];
+  const { data: trials } = useQuery(billingTrialsQuery());
+  const usedBy = trials?.items.filter((t) => t.product_id === id) ?? [];
+  const trialOnly = usedBy.some((t) => t.status === "active");
   return (
     <div className="flex flex-col gap-4">
       <Link to="/billing/products" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -42,7 +45,19 @@ export function ProductDetailPage({ id }: { id: string }) {
           <AlertDescription>这个商品还是草稿，用户看不到。配置好后点“编辑商品”，把状态改为“已发布”。</AlertDescription>
         </Alert>
       )}
-      {v.status === "active" && channels && onSale === 0 && (
+      {v.status !== "draft" && onSale === 0 && trialOnly && (
+        <Alert>
+          <CircleAlert />
+          <AlertDescription>
+            只用于试用：用户买不到这个商品，但可以在
+            <Link to="/billing/trials" className="mx-0.5 underline underline-offset-4">
+              免费试用
+            </Link>
+            里领取它的权益。
+          </AlertDescription>
+        </Alert>
+      )}
+      {v.status === "active" && channels && onSale === 0 && !trialOnly && (
         <Alert className="border-amber-300 bg-amber-50 text-amber-900">
           <CircleAlert />
           <AlertDescription className="text-amber-900">
@@ -89,10 +104,14 @@ export function ProductDetailPage({ id }: { id: string }) {
               {conditionsText(v.purchase_requires, defs)}
             </DescriptionItem>
             {timed(v.kind) && (
-              <DescriptionItem label={<TitleWithTip tip={productTips.trial}>免费试用</TitleWithTip>}>
-                {v.trial
-                  ? `${formatPeriod(v.trial.duration)}，${conditionsText(v.trial.conditions, defs, "没试用过的用户都能试")}`
-                  : "不提供"}
+              <DescriptionItem label={<TitleWithTip tip={productTips.trialContent}>免费试用</TitleWithTip>}>
+                {usedBy.length === 0 ? (
+                  "没有免费试用用它"
+                ) : (
+                  <Link to="/billing/trials" className="underline underline-offset-4">
+                    {usedBy.map((t) => `${formatPeriod(t.duration)}试用（${t.status === "active" ? "启用" : "停用"}）`).join("、")}
+                  </Link>
+                )}
               </DescriptionItem>
             )}
             <DescriptionItem label="更新时间">

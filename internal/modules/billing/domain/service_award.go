@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"app.local/internal/kit/page"
@@ -190,70 +189,4 @@ func (s *Service) revokeAwardWithCause(ctx context.Context, a *Award, staffID, r
 // Awards 是用户的授予记录（后台），页码分页。
 func (s *Service) Awards(ctx context.Context, userID string, p page.Request) (page.Result[*Award], error) {
 	return s.awards.PageAwardsByUser(ctx, userID, p)
-}
-
-// StartTrial 给用户开通商品的免费试用：商品已发布并且设了试用，用户当前在这个档位组的级别低于它（试用低档位会被盖住），
-// 业务的资格规则都通过，并且在这个档位组没有试用过（唯一索引保证，并发开通只成功一次）。试用接在同级时长之后。
-func (s *Service) StartTrial(ctx context.Context, userID, productCode string, client ClientContext) (*Award, error) {
-	p, err := s.catalog.ProductByCode(ctx, productCode)
-	if errors.Is(err, ErrProductNotFound) {
-		return nil, ErrTrialUnavailable
-	}
-	if err != nil {
-		return nil, err
-	}
-	if p.Status != ProductActive || p.Trial == nil {
-		return nil, ErrTrialUnavailable
-	}
-	group, _, _ := p.Tier()
-	trialed, err := s.awards.TrialGroups(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if slices.Contains(trialed, group) {
-		return nil, ErrTrialUsed
-	}
-	held, err := s.holdings(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	ok, err := s.trialEligible(ctx, userID, p, client, held)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, ErrTrialUnavailable
-	}
-	a := &Award{
-		ID: newID(), UserID: userID, Source: AwardTrial, ProductID: p.ID, Quantity: 1,
-		Duration: p.Trial.Duration, TierGroup: group,
-	}
-	err = s.uow.Run(ctx, func(ctx context.Context) error {
-		// 上面的检查在锁外：同一用户的入账可能在检查之后、发放之前完成，所以在用户锁里按最新的档位再查一次。
-		if err := s.entitlements.LockUser(ctx, userID); err != nil {
-			return err
-		}
-		_, level, _ := p.Tier()
-		cur, err := s.TierLevel(ctx, userID, group)
-		if err != nil {
-			return err
-		}
-		if cur >= level {
-			return ErrTrialUnavailable
-		}
-		return s.award(ctx, a, p)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return a, nil
-}
-
-// trialEligible 报告用户能不能试用 p（不含"试用过"，调用方另查）：当前级别低于它，业务规则都通过。
-func (s *Service) trialEligible(ctx context.Context, userID string, p *Product, client ClientContext, h *holdings) (bool, error) {
-	group, level, _ := p.Tier()
-	if h.tiers[group].Level >= level {
-		return false, nil
-	}
-	return s.satisfied(ctx, p.Trial.Conditions, EligibilityQuery{UserID: userID, ProductID: p.ID, Client: client}, h)
 }

@@ -27,12 +27,12 @@ func TestConditions_AllowedFieldsPerUse(t *testing.T) {
 	addon := addon2000()
 	addon.PurchaseRequires = domain.Conditions{Platforms: []string{"web"}}
 	wantCode(t, e.svc.CreateProduct(ctx, &addon), "billing_product_invalid")
-	card := proMonthCard()
-	card.Code, card.Status = "trial_card", domain.ProductDraft
-	card.Trial = &domain.Trial{Duration: "P7D", Conditions: domain.Conditions{MinTier: tier}}
-	wantCode(t, e.svc.CreateProduct(ctx, &card), "billing_product_invalid")
-	card.Trial.Conditions = domain.Conditions{Rules: []string{"new_user"}}
-	if err := e.svc.CreateProduct(ctx, &card); err != nil {
+	trial := domain.Trial{ProductID: p.ID, Duration: "P7D", Status: domain.TrialActive, Conditions: domain.Conditions{MinTier: tier}}
+	wantCode(t, e.svc.CreateTrial(ctx, &trial), "billing_trial_invalid")
+	trial.Conditions = domain.Conditions{Platforms: []string{"web"}}
+	wantCode(t, e.svc.CreateTrial(ctx, &trial), "billing_trial_invalid")
+	trial.Conditions = domain.Conditions{Rules: []string{"new_user"}}
+	if err := e.svc.CreateTrial(ctx, &trial); err != nil {
 		t.Fatalf("试用只写规则：%v", err)
 	}
 	promo := domain.Promotion{Name: "全都写", ProductIDs: []string{p.ID}, Status: domain.PromotionActive,

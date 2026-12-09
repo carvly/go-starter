@@ -68,7 +68,7 @@ describe("ConditionsField", () => {
     expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ rules: ["new_user"] }));
   });
 
-  it("客户端条件和会员级别", async () => {
+  it("客户端条件和会员级别；只有一个档位组和级别时直接选上", async () => {
     const onSubmit = vi.fn();
     await mount(["client", "tier"], onSubmit);
     expect(document.body.textContent).toContain("网页");
@@ -78,7 +78,9 @@ describe("ConditionsField", () => {
     await act(async () => limit.click());
     expect(document.getElementById("c-group")).not.toBeNull();
     await act(async () => document.querySelector("form")!.requestSubmit());
-    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ platforms: ["web"], min_tier: { group: "", min_tier_level: "" } }));
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      expect.objectContaining({ platforms: ["web"], min_tier: { group: "plan", min_tier_level: "1" } }),
+    );
   });
 });
 

@@ -408,16 +408,6 @@ type BillingCatalogItem struct {
 
 	// Title Examples: Pro 月卡
 	Title string `json:"title"`
-
-	// TrialAvailable 有免费试用时，当前用户现在能不能开通（startBillingTrial）；没有试用不返回。
-	//
-	// Examples: true
-	TrialAvailable *bool `json:"trial_available,omitempty"`
-
-	// TrialDuration 商品有免费试用时的试用时长（ISO 8601）；没有试用不返回。
-	//
-	// Examples: P7D
-	TrialDuration *string `json:"trial_duration,omitempty"`
 }
 
 // BillingCatalogItemKind subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 消耗型商品（加油包、充值等）、non_consumable 买断。
@@ -822,6 +812,44 @@ type BillingSubscriptionList struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
+// BillingTrial defines model for BillingTrial.
+type BillingTrial struct {
+	// Description Examples: 每月发放 5000 credits
+	Description string `json:"description"`
+
+	// Duration 试用时长（ISO 8601）。
+	//
+	// Examples: P3D
+	Duration string `json:"duration"`
+
+	// Grants 试用期间得到什么；周期额度照常按周期发放，截到试用结束。
+	Grants []BillingGrant `json:"grants"`
+
+	// Level 试用的级别。
+	//
+	// Examples: 2
+	Level int `json:"level"`
+
+	// ProductCode 按哪个商品的权益发放；这个商品不一定在售。
+	//
+	// Examples: plan_pro_card
+	ProductCode string `json:"product_code"`
+
+	// TierGroup 试用的档位组，领取时传它。
+	//
+	// Examples: plan
+	TierGroup string `json:"tier_group"`
+
+	// Title Examples: Pro 月卡
+	Title string `json:"title"`
+}
+
+// BillingTrialList defines model for BillingTrialList.
+type BillingTrialList struct {
+	// Items 按档位组排序，每个档位组最多一项。
+	Items []BillingTrial `json:"items"`
+}
+
 // BillingUsage defines model for BillingUsage.
 type BillingUsage struct {
 	// Amount 本次扣减的额度。
@@ -933,8 +961,10 @@ type RedeemBillingCodeRequest struct {
 
 // StartBillingTrialRequest defines model for StartBillingTrialRequest.
 type StartBillingTrialRequest struct {
-	// ProductCode Examples: plan_pro_card
-	ProductCode string `json:"product_code" validate:"required,max=64"`
+	// TierGroup listBillingTrials 返回的 tier_group。
+	//
+	// Examples: plan
+	TierGroup string `json:"tier_group" validate:"required,max=64"`
 }
 
 // SubmitBillingPurchaseRequest defines model for SubmitBillingPurchaseRequest.
@@ -1063,6 +1093,19 @@ type ListBillingSubscriptionsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListBillingTrialsParams defines parameters for ListBillingTrials.
+type ListBillingTrialsParams struct {
+	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
+	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
+	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
+
+	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
+
+	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
+	XClientVersion *XClientVersion `json:"X-Client-Version,omitempty"`
+}
+
 // StartBillingTrialParams defines parameters for StartBillingTrial.
 type StartBillingTrialParams struct {
 	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
@@ -1126,7 +1169,10 @@ type ServerInterface interface {
 	// GetBillingSubscription 订阅详情
 	// (GET /billing/subscriptions/{id})
 	GetBillingSubscription(ctx *echo.Context, id ID) error
-	// StartBillingTrial 开通免费试用
+	// ListBillingTrials 能领的免费试用
+	// (GET /billing/trials)
+	ListBillingTrials(ctx *echo.Context, params ListBillingTrialsParams) error
+	// StartBillingTrial 领取免费试用
 	// (POST /billing/trials)
 	StartBillingTrial(ctx *echo.Context, params StartBillingTrialParams) error
 }
@@ -1493,6 +1539,65 @@ func (w *ServerInterfaceWrapper) GetBillingSubscription(ctx *echo.Context) error
 	return err
 }
 
+// ListBillingTrials converts echo context to params.
+func (w *ServerInterfaceWrapper) ListBillingTrials(ctx *echo.Context) error {
+	var err error
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBillingTrialsParams
+
+	headers := ctx.Request().Header
+	// ------------- Optional header parameter "X-Client-Platform" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-Platform")]; found {
+		var XClientPlatform XClientPlatform
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-Platform, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-Platform", valueList[0], &XClientPlatform, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-Platform: %s", err))
+		}
+
+		params.XClientPlatform = &XClientPlatform
+	}
+	// ------------- Optional header parameter "X-Client-OS" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-OS")]; found {
+		var XClientOS XClientOS
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-OS, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-OS", valueList[0], &XClientOS, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-OS: %s", err))
+		}
+
+		params.XClientOS = &XClientOS
+	}
+	// ------------- Optional header parameter "X-Client-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Client-Version")]; found {
+		var XClientVersion XClientVersion
+		n := len(valueList)
+		if n != 1 {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Expected one value for X-Client-Version, got %d", n))
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Client-Version", valueList[0], &XClientVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter X-Client-Version: %s", err))
+		}
+
+		params.XClientVersion = &XClientVersion
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.ListBillingTrials(ctx, params)
+	return err
+}
+
 // StartBillingTrial converts echo context to params.
 func (w *ServerInterfaceWrapper) StartBillingTrial(ctx *echo.Context) error {
 	var err error
@@ -1607,6 +1712,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/billing/subscriptions", wrapper.ListBillingSubscriptions, options.OperationMiddlewares["listBillingSubscriptions"]...)
 	router.GET(options.BaseURL+"/billing/subscriptions/:id", wrapper.GetBillingSubscription, options.OperationMiddlewares["getBillingSubscription"]...)
 	router.POST(options.BaseURL+"/billing/notify/:channel", wrapper.ReceiveBillingNotification, options.OperationMiddlewares["receiveBillingNotification"]...)
+	router.GET(options.BaseURL+"/billing/trials", wrapper.ListBillingTrials, options.OperationMiddlewares["listBillingTrials"]...)
 	router.POST(options.BaseURL+"/billing/trials", wrapper.StartBillingTrial, options.OperationMiddlewares["startBillingTrial"]...)
 	router.POST(options.BaseURL+"/billing/redeem", wrapper.RedeemBillingCode, options.OperationMiddlewares["redeemBillingCode"]...)
 	router.GET(options.BaseURL+"/billing/entitlements", wrapper.ListBillingEntitlements, options.OperationMiddlewares["listBillingEntitlements"]...)

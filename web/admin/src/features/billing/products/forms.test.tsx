@@ -98,6 +98,42 @@ describe("billing 嵌套表单", () => {
     expect(document.body.textContent).toContain("请选择级别");
   });
 
+  it("档位组、级别、额度只有一个可选时直接选上，有多个时留给管理员选", async () => {
+    const definitions = (levels: { level: number; title: string }[]) => ({
+      features: [],
+      quotas: [{ name: "credits", title: "积分" }],
+      tier_groups: [{ name: "plan", title: "会员", levels }],
+      meters: [],
+      eligibility_rules: [],
+      platforms: [],
+      os: [],
+    });
+    const text = (id: string) => document.getElementById(id)?.querySelector("[data-slot=select-value]")?.textContent;
+    const client = new QueryClient();
+    client.setQueryData(["billing", "definitions"], definitions([{ level: 1, title: "会员" }]));
+    mount(<ProductFormDialog />, client);
+    await act(async () => button("新建商品").click());
+    expect(text("grants[0].group")).toBe("会员");
+    expect(text("grants[0].level")).toBe("会员");
+    await choose("grants[0].type", "额度");
+    expect(text("grants[0].key")).toBe("积分");
+    act(() => root?.unmount());
+    document.body.innerHTML = "";
+
+    const multi = new QueryClient();
+    multi.setQueryData(
+      ["billing", "definitions"],
+      definitions([
+        { level: 1, title: "基础版" },
+        { level: 2, title: "专业版" },
+      ]),
+    );
+    mount(<ProductFormDialog />, multi);
+    await act(async () => button("新建商品").click());
+    expect(text("grants[0].group")).toBe("会员");
+    expect(text("grants[0].level")).toBe("请选择");
+  });
+
   it("上架项按渠道能力带出要填的字段", async () => {
     const client = new QueryClient();
     client.setQueryData(["billing", "channels"], {

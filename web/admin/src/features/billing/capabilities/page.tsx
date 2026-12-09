@@ -15,7 +15,7 @@ import { BillingPageHeader } from "../shared/guides";
 type Refs = Record<string, CapabilityRef[]>;
 type Item = { name: string; title: string; description: string; extra?: ReactNode };
 
-const statusText: Record<string, string> = { draft: "草稿", active: "", disabled: "已停用" };
+const statusText: Record<string, string> = { draft: "草稿", active: "", disabled: "已停用", inactive: "已停用" };
 
 function RefLink({ r }: { r: CapabilityRef }) {
   const suffix = statusText[r.status] ? `（${statusText[r.status]}）` : "";
@@ -33,6 +33,13 @@ function RefLink({ r }: { r: CapabilityRef }) {
         {suffix}
       </Link>
     );
+  if (r.kind === "trial")
+    return (
+      <Link to="/billing/trials" className="hover:underline">
+        {r.title}
+        {suffix}
+      </Link>
+    );
   return (
     <Link to="/billing/meters/$code" params={{ code: r.id }} className="hover:underline">
       {r.title}
@@ -45,7 +52,7 @@ function relationText(relation: CapabilityRef["relation"], defs: DefinitionsView
   const labels: Record<CapabilityRef["relation"], string> = {
     grant: "商品发放",
     purchase_requires: "商品购买资格",
-    trial: "商品试用条件",
+    trial: "免费试用",
     min_tier: "优惠最低级别",
     condition: "优惠条件",
     deducts: "用量扣减",
@@ -66,7 +73,9 @@ function Usage({ refs, defs, group }: { refs: CapabilityRef[]; defs: Definitions
             <span key={`${r.kind}-${r.id}-${r.level}`}>
               {i > 0 && "、"}
               <RefLink r={r} />
-              {group && r.level > 0 && `（${defs.levelTitle(group, r.level)}${r.relation === "grant" ? "" : "及以上"}）`}
+              {group &&
+                r.level > 0 &&
+                `（${defs.levelTitle(group, r.level)}${r.relation === "grant" || r.relation === "trial" ? "" : "及以上"}）`}
             </span>
           ))}
         </div>

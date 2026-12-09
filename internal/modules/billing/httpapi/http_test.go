@@ -321,32 +321,39 @@ func TestCatalog_HigherTierIsPurchase(t *testing.T) {
 	}
 }
 
-// 免费试用：商品列表标出试用时长和能不能试用，开通后不能再试用。
+// 免费试用：独立于商品列表列出能领的试用（档位组、时长、内容），按档位组领取，领过后不再列出、再领返回 trial_used；商品列表
+// 不再带试用。
 func TestTrial(t *testing.T) {
 	h := newServer(t)
 	ctx := t.Context()
-	p, err := h.svc.GetProduct(ctx, h.listing.ProductID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p.Trial = &domain.Trial{Duration: "P7D"}
-	if err := h.svc.UpdateProduct(ctx, p); err != nil {
+	if err := h.svc.CreateTrial(ctx, &domain.Trial{ProductID: h.listing.ProductID, Duration: "P3D", Status: domain.TrialActive}); err != nil {
 		t.Fatal(err)
 	}
 	_, cat := h.do(t, http.MethodGet, "/v1/billing/catalog", "", "X-Client-Platform", "web")
-	tier := items(t, items(t, cat, "groups")[0], "tiers")[0]
-	if tier["trial_duration"] != "P7D" || tier["trial_available"] != true {
-		t.Fatalf("试用：%v", tier)
+	if tier := items(t, items(t, cat, "groups")[0], "tiers")[0]; tier["trial_duration"] != nil || tier["trial_available"] != nil {
+		t.Fatalf("商品列表不带试用：%v", tier)
 	}
-	code, award := h.do(t, http.MethodPost, "/v1/billing/trials", `{"product_code":"plan_pro_card"}`)
+	code, list := h.do(t, http.MethodGet, "/v1/billing/trials", "", "X-Client-Platform", "web")
+	trials := items(t, list, "items")
+	if code != http.StatusOK || len(trials) != 1 || trials[0]["tier_group"] != "plan" || trials[0]["level"] != float64(2) ||
+		trials[0]["duration"] != "P3D" || trials[0]["product_code"] != "plan_pro_card" || len(trials[0]["grants"].([]any)) == 0 {
+		t.Fatalf("能领的试用 = %d %v", code, list)
+	}
+	code, award := h.do(t, http.MethodPost, "/v1/billing/trials", `{"tier_group":"plan"}`)
 	if code != http.StatusCreated || award["source"] != "trial" || award["product_code"] != "plan_pro_card" {
-		t.Fatalf("开通 = %d %v", code, award)
+		t.Fatalf("领取 = %d %v", code, award)
 	}
-	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trials", `{"product_code":"plan_pro_card"}`); code != http.StatusConflict || resp["code"] != "trial_used" {
-		t.Errorf("再次开通 = %d %v", code, resp)
+	if _, list := h.do(t, http.MethodGet, "/v1/billing/trials", ""); len(items(t, list, "items")) != 0 {
+		t.Errorf("领过不再列出：%v", list)
+	}
+	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trials", `{"tier_group":"plan"}`); code != http.StatusConflict || resp["code"] != "trial_used" {
+		t.Errorf("再次领取 = %d %v", code, resp)
+	}
+	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trials", `{"tier_group":"team"}`); code != http.StatusConflict || resp["code"] != "trial_unavailable" {
+		t.Errorf("没有试用的档位组 = %d %v", code, resp)
 	}
 	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trials", `{}`); code != http.StatusBadRequest {
-		t.Errorf("缺少 product_code = %d %v", code, resp)
+		t.Errorf("缺少 tier_group = %d %v", code, resp)
 	}
 }
 

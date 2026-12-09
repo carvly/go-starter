@@ -34,7 +34,7 @@
 | 条件 | `Conditions` | 谁能看到、买到、用到：端、小程序所在系统、版本、最低会员级别、业务登记的条件规则；空的项不限 | 资格、受众 |
 | 购买资格 | `purchase_requires` | 商品上的条件（只能写会员级别和条件规则），不设表示不限 | 购买条件 |
 | 资格规则 | `EligibilityRule` | 业务按名字登记的判断（新用户、注册多久以内等），免费试用和优惠按名字引用；谁有资格是业务策略 | 白名单 |
-| 免费试用 | `Trial`（`trial`） | 订阅、月卡商品上的设置：不付款按商品的权益用一段时间，每人每个档位组一次 | 体验会员 |
+| 免费试用 | `Trial`（`trials`） | 档位组上的设置：不付款按一个内容商品的权益用一段时间；每个档位组最多一份启用的，每人每个档位组一次 | 体验会员 |
 | 优惠 | `Promotion` | 我方算价时的减价：按百分比、每件减多少或每件卖多少；可以另送一笔额度 | 折扣活动、促销 |
 | 优惠码 | `Promotion.Code` | 下单时输入才用的优惠；没有码的优惠满足资格自动适用 | 兑换码、券 |
 | 报价 | `Offer` | 一个上架项此刻对某个用户、某个端能不能买、什么价、与当前档位的关系 | |
@@ -231,11 +231,25 @@
   运营只需建好并发布要发的商品。`internal/app` 的 `TestBilling_CrossModuleChains` 演示了这条链路（`rewardGranter`）。
 - **收回**：`RevokeAward` 一律收回，不看商品的退款策略：时段截到现在、还没开始的删除，周期额度停发，发出的桶作废剩余（用掉
   的不追扣），后面还没开始的时长前移补上（与退款收回同一套计算）；事件的 `reason` 是 `revoked`，发放时是 `award`。
-- **免费试用**：订阅、月卡商品可以设 `trial`（`{duration, conditions}`，条件只能写条件规则）。`StartTrial` 按商品的权益发放 `duration` 这么长（周期
-  额度照常按周期发，截到试用结束），接在同档位已有的时长之后。同一用户在同一档位组只能试用一次（含已收回的），由部分唯一
-  索引保证，并发开通只成功一次；当前档位不低于试用的档位时不能试用（会被盖住），这一条在用户锁里按最新的档位再查一次，
-  与同一用户的入账并发时不会漏过；其余资格由条件里的规则决定。
-  商品列表返回 `trial_duration` 和 `trial_available`。
+- **免费试用**：`internal/modules/billing/domain/service_trial.go`。用户试用的是档位组里的一级，商品只提供发放内容，所以试用是
+  档位组上的设置（`trials`：`{tier_group, product_id, duration, conditions, status}`），不是商品的属性：
+  - 每个档位组最多一份启用的试用（`uk_trials_tier_group`，并发启用只成功一次，第二份返回 409 `trial_group_taken`）；
+    “每人一次”“前台一个入口”“一份配置”一一对应。档位组由内容商品的档位项推出，保存时写入；换内容商品只能换成同一档位组的。
+  - 内容商品（`product_id`）是该档位组下的订阅或月卡，不能是草稿（草稿还能改权益）；可以已归档、可以没有上架项。
+    **归档只停止售卖**：归档的商品不再出售，但引用它的试用照常列出、照常可领；要停掉试用就停用试用本身。
+    权益只由商品决定这条不变：试用期额度比正式会员少，就建一个只用于试用、不上架的商品作为内容。
+  - 条件只能写条件规则（`trialFields`）；规则判断时 `EligibilityQuery.TrialID` 是试用 ID。“买过就不能试用”不内置，业务
+    登记一条规则（如 `never_paid`）后在试用上勾选。
+  - `StartTrial(user, tier_group)` 按内容商品的权益发放 `duration` 这么长（周期额度照常按周期发，截到试用结束），接在同档位
+    已有的时长之后；授予的 `source_ref` 是试用 ID，`product_id`、`duration` 记下领取时的内容。同一用户在同一档位组只能
+    试用一次（含已收回的、换了内容的），由 `uk_awards_user_id_tier_group` 保证，并发领取只成功一次。当前档位不低于试用的
+    档位时不能领（会被盖住）。
+  - **领取与修改的并发**：全部判断在一个事务里、按锁住的数据做：先锁用户（与同一用户的入账串行），再对试用加共享锁重读
+    （`LockActiveTrial`，`FOR SHARE`），按这次读到的商品和时长发放。后台修改、停用试用要对这一行加写锁，所以：修改先提交
+    的，领取读到新内容（停用了就 409 `trial_unavailable`）；领取先持锁的，修改等它提交，这笔授予按修改前的内容。停用提交
+    之后不会再有领取成功。锁的顺序固定为先用户、后试用，修改只锁试用，不会死锁。
+  - 前台 `AvailableTrials` 和领取用同一个判断（`trialEligible` 加“试用过”），列出的点了就能领到（除非两次请求之间状态变了）。
+    领取人数（`TrialClaims`）按授予的 `source_ref` 统计，含已收回的，与每人一次同口径。
 
 ## 兑换码
 
@@ -304,15 +318,16 @@ billingM.AddMeter(billing.MeterDefinition{Definition: billing.Definition{Name: "
 - **保存时校验**：商品权益（`requireGrants`）、各处的条件（`requireConditions`）和专属费率的级别引用的名字
   都必须已登记，否则返回 `billing_*_invalid`。写错的名字只会让权益永远判断不到、用量永远扣不到，所以在保存时拦下。
 - **后来不再登记**：已经发放的权益照常生效，名字只影响后台的选择和显示，后台显示为"已停用（名字）"。已发布商品的
-  权益不能改，所以只在新建和草稿时校验权益，已发布的商品照样能改名称、状态；可以改的引用（购买资格、试用条件、优惠）
+  权益不能改，所以只在新建和草稿时校验权益，已发布的商品照样能改名称、状态；可以改的引用（购买资格、免费试用的条件、优惠）
   保存时要重新选。资格规则不再登记时按没有资格处理并记日志。计量项不再登记时已有的费率保留，但不能再调价
   （`ErrMeterNotFound`），新上报的用量按"暂时没法计价"重试。
 
 **端、小程序所在系统**是 billing 内置的固定清单（`definitions.go`），随 `Definitions` 返回，条件里只能从中选。端和客户端
 上报的 `X-Client-Platform` 一致，是 starter 客户端用到的五个。它们不是业务定义的名字，所以不由业务登记。
 
-**引用关系**：`GET /admin/v1/billing/capabilities`（`Service.Capabilities`）按名字列出引用它的草稿和已发布商品、优惠和
-计量项（`CapabilityRef`，含引用方式和级别），包括已停用但还被引用的名字。后台「业务能力」页和计量项页据此显示每个名字
+**引用关系**：`GET /admin/v1/billing/capabilities`（`Service.Capabilities`）按名字列出引用它的草稿和已发布商品、优惠、
+免费试用（试用的档位组和级别、条件规则；名称是内容商品的名称，内容商品归档了也照样列出）和计量项（`CapabilityRef`，含引用
+方式和级别），包括已停用但还被引用的名字。后台「业务能力」页和计量项页据此显示每个名字
 用在哪里，并提醒漏配，例如有计量项扣这种额度却没有已发布的商品发放它。
 
 ## 条件
@@ -493,10 +508,11 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 ## 接口
 
 前台（tag `billing`，除渠道通知外都要登录）：`GET /v1/billing/catalog`（按端、客户端声明的渠道过滤，订阅和月卡按档位组分组并
-给出与当前档位的关系、自动适用的 `promotion_prices`、免费试用，附余额）、
+给出与当前档位的关系、自动适用的 `promotion_prices`，附余额；不含免费试用）、
 `POST /v1/billing/orders`（必须带 `Idempotency-Key`，可以带 `promotion_code`；订单的 `kind` 是 `purchase`、`upgrade` 或 `renewal`，
 `refunded_cents` 是已退款金额）、`POST /v1/billing/purchases/{channel}`（提交商店签名交易）、
-`GET /v1/billing/subscriptions`、`GET /v1/billing/subscriptions/{id}`、`POST /v1/billing/trials`（开通免费试用）、
+`GET /v1/billing/subscriptions`、`GET /v1/billing/subscriptions/{id}`、`GET /v1/billing/trials`（现在能领的免费试用，与商品列表
+无关，入口可以单独放）、`POST /v1/billing/trials`（按 `tier_group` 领取）、
 `POST /v1/billing/redeem`（兑换码，限流）、`GET /v1/billing/orders`、`GET /v1/billing/orders/{id}`、
 `GET /v1/billing/entitlements`、`GET /v1/billing/quota`、`GET /v1/billing/quota/usages`；
 `POST /v1/billing/notify/{channel}` 给渠道服务器调用，不登录，由渠道验签，应答的状态码和内容由渠道决定。
@@ -505,21 +521,23 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 
 后台接口以 `/admin/v1/billing/` 开头，全部使用 `billing` tag；页面在 `web/admin/src/features/billing/`，路由和 E2E 由
 `module.yaml` 的 `web_paths` 一并登记。侧边栏分两组：“订单与售后”是订单、订阅、退款、待处理、用户权益与授予、渠道通知（日常处理与
-排查）；“商品与价格”是商品、优惠、兑换码、用量计费（计量项与费率）（售卖配置）。「业务能力」放在“系统”组：内容由开发在业务能力
+排查）；“商品与价格”是商品、优惠、免费试用、兑换码、用量计费（计量项与费率）（售卖配置）。「业务能力」放在“系统”组：内容由开发在业务能力
 清单里维护，后台只读，是配置商品时的参考。菜单名“用量计费”指计量项和费率这一块，对象仍叫计量项。
 各列表页标题旁的 ⓘ 和一句话说明写在 `web/admin/src/features/billing/shared/guides.tsx`，商品与上架项的字段说明写在
 `web/admin/src/features/billing/products/help.tsx`；订单与售后各页共用的显示换算（渠道显示名、权益与额度的来源、收回原因、
 每种待处理的含义和处理办法）在 `shared/display.tsx`，订单、订阅、用户页共用的“档位与功能”“额度”两张表在 `shared/grants.tsx`；概念与本文一致，但写给运营看，不用开发用语，业务规则变了一并改它们；
 业务登记的名字（功能、额度、档位、计量项、条件、端、系统）的选项和名称换算在 `shared/definitions.ts`，所有显示这些名字的地方都经过它；
-条件的编辑和白话说法在 `shared/conditions.tsx`（`ConditionsField`、`conditionsText`），上架项、商品、试用、优惠共用；
+条件的编辑和白话说法在 `shared/conditions.tsx`（`ConditionsField`、`conditionsText`），上架项、商品、免费试用、优惠共用；
 选商品、把商品 ID 显示成名称在 `shared/products.tsx`（经 `GET /admin/v1/billing/product-options`，登录即可读取，没有商品页
-权限的员工也能在优惠、兑换码、发放权益里选商品），表单里不出现手填的商品 ID；
-商品与价格下的页面和用户权益页的 ⓘ 还带"计费怎么运作"（`BillingFlowGuide`）：商品决定权益，购买、兑换码、授予（含业务发放）几种途径发放，
+权限的员工也能在优惠、兑换码、发放权益里选商品；按状态、类型、档位组在后端先筛再取最新 20 个，免费试用的内容商品用
+`trialContentSource` 只列该档位组已发布或已归档的订阅、月卡），表单里不出现手填的商品 ID；
+商品与价格下的页面和用户权益页的 ⓘ 还带"计费怎么运作"（`BillingFlowGuide`）：商品决定权益，购买、免费试用、兑换码、授予（含业务发放）几种途径发放，
 优惠只在购买时减价，计量项决定用量扣多少额度。
 
 | 区域 | 读取权限 | 写操作权限 | 页面与操作 |
 |---|---|---|---|
-| 商品、上架项 | `billing_catalog:read` | `billing_catalog:write` | 商品筛选、嵌套权益与试用、价格行、发布和乐观锁编辑；发布后不可改的字段只读；列表带每个商品的上架项数和在售数，已发布却没有在售上架项的标为“用户买不到” |
+| 商品、上架项 | `billing_catalog:read` | `billing_catalog:write` | 商品筛选、嵌套权益、价格行、发布和乐观锁编辑；发布后不可改的字段只读；列表带每个商品的上架项数和在售数，已发布却没有在售上架项的标为“用户买不到”，其中被启用的免费试用引用的标为“只用于试用”；详情列出引用它的免费试用 |
+| 免费试用 | `billing_catalog:read` | `billing_catalog:write` | 列表带会员与级别、内容商品（已归档的标“已停售”）、时长、条件、领取人数；内容商品的级别、名称和状态随列表返回（`Service.TrialContents` 按去重后的 ID 一次读出），前端不再按 ID 另查——试用不能删除，历史试用会超过商品选项接口一次 100 个 ID 的限制；表单先选档位组（只有一个时自动选上，编辑时不能改），再从该组的订阅、月卡里选内容；新建默认停用，同组已有启用的返回 409，编辑带乐观锁 |
 | 计量项、费率 | `billing_meter:read` | `billing_meter:write` | 列出业务登记的全部计量项、扣哪种额度和现在的价格，提醒还没有通用价格、没有在售商品发放要扣的额度；费率按生效时间只追加，级别从登记的档位里选 |
 | 订单 | `billing_order:read` | `billing_order:operate` | 精确订单号 / 交易号筛选、发放与收回详情、同步入账；同步只入队，不在请求里调渠道；Apple 不提供商户退款按钮；退款表单显示最多可退金额（实付减去处理中、已退款、异常的退款） |
 | 订阅 | `billing_subscription:read` | `billing_order:operate` | 用户 / 渠道 / 状态 / 续费与到期筛选，订单、通知、待处理、权益和收回详情；手动同步只入队 |
@@ -530,7 +548,7 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 | 授予 | 经用户权益读取 | `billing_grant:write` | 按商品发放、收回，授予分页；授予与收回都有原因，收回写记录 |
 | 优惠 | `billing_promotion:read` | `billing_promotion:write` | 状态 / 有无码 / 商品筛选，搜索选择适用商品，减价、币种（从渠道币种选）和条件；新建默认停用，编辑带乐观锁 |
 | 兑换码 | `billing_redeem:read` | `billing_redeem:write` | 批次（按商品筛选，选已发布的商品）、一次性 CSV、作废进度、按码查询、按哈希作废；重放不返回明文 |
-| 业务能力 | `billing_catalog:read` | — | 开发登记的功能、额度、会员级别、计量项、条件，每项被哪些商品、优惠、计量项引用，以及漏配提醒和已停用但还在用的名字 |
+| 业务能力 | `billing_catalog:read` | — | 开发登记的功能、额度、会员级别、计量项、条件，每项被哪些商品、优惠、免费试用、计量项引用，以及漏配提醒和已停用但还在用的名字 |
 
 商品与上架项页面按商品类型只显示用得上的字段（如消耗型没有计费周期、不能给档位），时长填数字选单位，存成 `P1M` 这样的写法。
 上架项的渠道从 `GET /admin/v1/billing/channels` 选：它按渠道能力（`domain.Channels.Options`，与 `prepareListing` 的校验同源）
@@ -550,7 +568,8 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 
 compose 栈上准备种子用户、一个只有“订单只读 + 退款”的员工和一个超级管理员，手工走一遍：
 
-1. 新建含档位与周期额度的月卡并配置试用，加微信支付 CNY 上架项并发布；前台商品列表能看到它和试用。
+1. 新建含档位与周期额度的月卡，加微信支付 CNY 上架项并发布；前台商品列表能看到它。再建一个不上架的体验月卡，在「免费试用」
+   里引用它并启用；商品列表把它标为“只用于试用”，前台 `GET /v1/billing/trials` 能列出、领取一次后不再列出。
 2. 已发布商品的 grants 在页面上不可改；直接改接口返回 409（`product_immutable`）。
 3. 两个员工同时编辑一个商品，后保存的一方看到冲突提示，表单刷新为最新内容。
 4. 只读员工看不到商品、优惠菜单和退款按钮，直接调写接口返回 403。

@@ -32,7 +32,8 @@ func (v ProductKind) Valid() bool {
 // timed 报告商品是不是按周期计算时长的：订阅和月卡。
 func (v ProductKind) timed() bool { return v == ProductSubscription || v == ProductNonRenewing }
 
-// ProductStatus 是商品状态：草稿不出现在商品列表里，归档后不能再买。
+// ProductStatus 是商品状态：草稿不出现在商品列表里，不能用来发放（还能改权益声明）；归档只是停止售卖，免费试用、运营发放等
+// 不经支付的授予照常按它发放。
 type ProductStatus string
 
 const (
@@ -103,13 +104,6 @@ type Grant struct {
 	OnRefund RefundPolicy `json:"on_refund,omitempty"`
 }
 
-// Trial 是商品的免费试用：不付款，按商品的 grants 发放 Duration 这么长。每个用户在一个档位组只能试用一次；其余资格
-// （新用户、注册多久以内等）是业务策略，写成 Conditions 的规则（只允许规则）。
-type Trial struct {
-	Duration   string     `json:"duration"`
-	Conditions Conditions `json:"conditions"`
-}
-
 // Product 是渠道无关的商品。价格不在商品上，在上架项上（同一商品在不同渠道价格不同）。
 type Product struct {
 	ID          string
@@ -122,12 +116,10 @@ type Product struct {
 	Grants []Grant
 	// PurchaseRequires 是谁能买（会员级别、业务规则），空的不限。
 	PurchaseRequires Conditions
-	// Trial 为空表示没有免费试用；只有订阅和月卡能设。
-	Trial     *Trial
-	Status    ProductStatus
-	Version   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Status           ProductStatus
+	Version          int64
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // Tier 返回商品授予的档位：订阅和月卡恰好有一个 tier grant，其它类型没有。订阅组就是档位组，商品上不另存一份。
@@ -155,9 +147,6 @@ func (p *Product) normalize() {
 	p.Title = strings.TrimSpace(p.Title)
 	p.Description = strings.TrimSpace(p.Description)
 	p.PurchaseRequires.normalize()
-	if p.Trial != nil {
-		p.Trial.Conditions.normalize()
-	}
 	for i := range p.Grants {
 		g := &p.Grants[i]
 		switch g.Type {
@@ -272,17 +261,6 @@ func (p *Product) validate() error {
 	}
 	if err := p.PurchaseRequires.validate(purchaseFields); err != nil {
 		return invalidProduct("购买资格：" + err.Error())
-	}
-	if t := p.Trial; t != nil {
-		if !p.Kind.timed() {
-			return invalidProduct("只有订阅和月卡能设免费试用")
-		}
-		if _, err := ParsePeriod(t.Duration); err != nil {
-			return invalidProduct("免费试用要写时长，如 P7D")
-		}
-		if err := t.Conditions.validate(trialFields); err != nil {
-			return invalidProduct("免费试用：" + err.Error())
-		}
 	}
 	return nil
 }

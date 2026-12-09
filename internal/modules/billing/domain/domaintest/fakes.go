@@ -42,6 +42,7 @@ type Store struct {
 	subscriptions map[string]*domain.Subscription
 	revocations   map[string]*domain.StoreRevocation
 	awards        map[string]*domain.Award
+	trials        map[string]*domain.Trial
 	redeemBatches map[string]*domain.RedeemBatch
 	redeemCodes   map[string]*domain.RedeemCode
 	redeemClaims  map[string]bool
@@ -61,7 +62,7 @@ func NewStore() *Store {
 		refunds: map[string]*domain.Refund{}, issues: map[string]*domain.Issue{},
 		awards:        map[string]*domain.Award{},
 		redeemBatches: map[string]*domain.RedeemBatch{}, redeemCodes: map[string]*domain.RedeemCode{}, redeemClaims: map[string]bool{},
-		promotions: map[string]*domain.Promotion{}, redemptions: map[string]*domain.Redemption{},
+		promotions: map[string]*domain.Promotion{}, redemptions: map[string]*domain.Redemption{}, trials: map[string]*domain.Trial{},
 	}
 }
 
@@ -78,7 +79,7 @@ func clone[T any](v *T) *T { return new(*v) }
 // 发布方、渠道和配置由调用方补上。
 func (f *Store) Deps() domain.Deps {
 	return domain.Deps{
-		Catalog: f, Meters: f, Orders: f, Refunds: f, Issues: f, Awards: f, Redeem: f, Promotions: f,
+		Catalog: f, Meters: f, Orders: f, Refunds: f, Issues: f, Awards: f, Trials: f, Redeem: f, Promotions: f,
 		Notifications: f, Subscriptions: f, Reclaims: f, Entitlements: f, Quota: f, UserData: f,
 		Users: Users{}, UoW: immediate{}, Now: f.Now,
 	}
@@ -104,10 +105,6 @@ func cloneProduct(v *domain.Product) *domain.Product {
 	c := clone(v)
 	c.Grants = slices.Clone(v.Grants)
 	c.PurchaseRequires = cloneConditions(v.PurchaseRequires)
-	if v.Trial != nil {
-		c.Trial = clone(v.Trial)
-		c.Trial.Conditions = cloneConditions(v.Trial.Conditions)
-	}
 	return c
 }
 
@@ -200,6 +197,9 @@ func (f *Store) ListProducts(_ context.Context, flt domain.ProductFilter, s page
 			continue
 		}
 		if len(flt.Kind) > 0 && !slices.Contains(flt.Kind, v.Kind) || len(flt.Status) > 0 && !slices.Contains(flt.Status, v.Status) {
+			continue
+		}
+		if group, _, _ := v.Tier(); flt.TierGroup != "" && group != flt.TierGroup {
 			continue
 		}
 		all = append(all, cloneProduct(v))

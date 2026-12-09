@@ -29,6 +29,19 @@ func awardContract(t *testing.T, s Stores) {
 	check(t, s.Awards.CreateAward(ctx, admin))
 	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: user, Source: domain.AwardAdmin, ProductID: id(), Quantity: 1}))
 
+	trialA, trialB := id(), id()
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardTrial, SourceRef: trialA, ProductID: id(), Quantity: 1, Duration: "P3D", TierGroup: "plan"}))
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardTrial, SourceRef: trialA, ProductID: id(), Quantity: 1, Duration: "P3D", TierGroup: "plan"}))
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardRedeem, SourceRef: trialB, ProductID: id(), Quantity: 1}))
+	claims, err := s.Awards.TrialClaims(ctx, []string{trialA, trialB})
+	check(t, err)
+	if len(claims) != 1 || claims[trialA] != 2 {
+		t.Fatalf("TrialClaims 只数试用来源、按试用 ID：%v", claims)
+	}
+	if claims, err := s.Awards.TrialClaims(ctx, nil); err != nil || len(claims) != 0 {
+		t.Fatalf("没有试用 ID 时为空：%v %v", claims, err)
+	}
+
 	groups, err := s.Awards.TrialGroups(ctx, user)
 	check(t, err)
 	if len(groups) != 2 || groups[0] != "plan" || groups[1] != "team" {

@@ -15,6 +15,8 @@ type ProductFilter struct {
 	Keyword string
 	Kind    []ProductKind
 	Status  []ProductStatus
+	// TierGroup 非空时只列发放这个档位组的商品（订阅、月卡）。
+	TierGroup string
 }
 
 // ProductSortFields 是后台商品列表允许排序的字段。
@@ -135,9 +137,29 @@ type AwardRepository interface {
 	RevokeAward(ctx context.Context, id string, at time.Time, staffID, reason string) error
 	// TrialGroups 是用户试用过的档位组。
 	TrialGroups(ctx context.Context, userID string) ([]string, error)
+	// TrialClaims 是每份试用的领取人数（含已收回的，与每人一次同口径），按试用 ID；没人领的不出现。
+	TrialClaims(ctx context.Context, trialIDs []string) (map[string]int64, error)
 	PageAwardsByUser(ctx context.Context, userID string, p page.Request) (page.Result[*Award], error)
 	// AwardByKey 按员工和幂等键查授予；不存在返回 ErrAwardNotFound。
 	AwardByKey(ctx context.Context, staffID, key string) (*Award, error)
+}
+
+// TrialRepository 管 trials。
+type TrialRepository interface {
+	// CreateTrial 时同一档位组已经有启用的试用返回 ErrTrialGroupTaken。
+	CreateTrial(ctx context.Context, v *Trial) error
+	// UpdateTrial 是乐观锁更新：不存在返回 ErrTrialNotFound，版本不是最新返回 ErrTrialConflict，启用时同一档位组已经有
+	// 启用的试用返回 ErrTrialGroupTaken。
+	UpdateTrial(ctx context.Context, v *Trial) error
+	// GetTrial 不存在返回 ErrTrialNotFound。
+	GetTrial(ctx context.Context, id string) (*Trial, error)
+	// AllTrials 是全部试用，按创建时间排序。
+	AllTrials(ctx context.Context) ([]*Trial, error)
+	// ActiveTrials 是全部启用的试用，按档位组排序。
+	ActiveTrials(ctx context.Context) ([]*Trial, error)
+	// LockActiveTrial 读出档位组启用的试用并加共享锁，必须在事务里调用：领取期间试用不能被修改或停用，修改等领取提交后
+	// 再执行。没有启用的返回 ErrTrialNotFound。
+	LockActiveTrial(ctx context.Context, tierGroup string) (*Trial, error)
 }
 
 // RedeemRepository 管 redeem_batches、redeem_codes、redeem_claims。
@@ -359,6 +381,7 @@ type Deps struct {
 	Refunds       RefundRepository
 	Issues        IssueRepository
 	Awards        AwardRepository
+	Trials        TrialRepository
 	Redeem        RedeemRepository
 	Promotions    PromotionRepository
 	Notifications ChannelNotificationRepository

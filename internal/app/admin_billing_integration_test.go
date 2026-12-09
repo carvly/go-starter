@@ -352,3 +352,60 @@ func TestBillingSubscriptionPermissions(t *testing.T) {
 		t.Fatalf("同步不存在的订阅 = %d, want 404", code)
 	}
 }
+
+// 免费试用的后台链路：只读权限能看不能改；后台建一个没有上架项的月卡并发布，再建试用引用它；用户列出并领取，授予记下试用
+// ID，列表的领取人数加一，再领返回 trial_used；基于旧版本保存返回 409。
+func TestBillingAdmin_TrialFlow(t *testing.T) {
+	h := newBillingAdminHarness(t)
+	svc := h.mods.Billing.Service
+	_, reader := h.staff("trial-reader", "billing_catalog:read")
+	_, writer := h.staff("trial-writer", "billing_catalog:read", "billing_catalog:write")
+
+	code, product := h.call(http.MethodPost, "/admin/v1/billing/products", writer, `{"code":"plan_trial_card","kind":"non_renewing",
+		"title":"体验月卡","period":"P1M","status":"active","grants":[{"type":"tier","group":"plan","level":2},
+		{"type":"quota","key":"credits","amount":500,"per":"P1M"}]}`)
+	if code != http.StatusOK {
+		t.Fatalf("新建商品 = %d %v", code, product)
+	}
+	body := `{"product_id":"` + product["id"].(string) + `","duration":"P3D","conditions":{"rules":[]},"status":"active"}`
+	if code, got := h.call(http.MethodPost, "/admin/v1/billing/trials", reader, body); code != http.StatusForbidden || got["code"] != "permission_denied" {
+		t.Fatalf("只读权限不能新建试用 = %d %v", code, got)
+	}
+	code, trial := h.call(http.MethodPost, "/admin/v1/billing/trials", writer, body)
+	if code != http.StatusOK || trial["tier_group"] != "plan" {
+		t.Fatalf("新建试用 = %d %v", code, trial)
+	}
+	trialID := trial["id"].(string)
+
+	user := h.user()
+	web := billing.ClientContext{Platform: "web"}
+	offers, err := svc.AvailableTrials(h.ctx, user, web)
+	if err != nil || len(offers) != 1 || offers[0].Product.Code != "plan_trial_card" {
+		t.Fatalf("没有上架项的商品作为试用内容能列出：%+v %v", offers, err)
+	}
+	if _, err := svc.StartTrial(h.ctx, user, "plan", web); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.StartTrial(h.ctx, user, "plan", web); err == nil || !strings.Contains(err.Error(), "trial_used") {
+		t.Fatalf("再领 = %v", err)
+	}
+	var sourceRef string
+	if err := h.pool.QueryRow(h.ctx, `SELECT source_ref FROM awards WHERE user_id = $1 AND source = 'trial'`, user).Scan(&sourceRef); err != nil || sourceRef != trialID {
+		t.Fatalf("授予记下试用 ID：%q %v", sourceRef, err)
+	}
+	code, list := h.call(http.MethodGet, "/admin/v1/billing/trials", reader, "")
+	if items, _ := list["items"].([]any); code != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["claimed_count"] != float64(1) {
+		t.Fatalf("只读权限能看列表和领取人数 = %d %v", code, list)
+	}
+
+	update := `{"product_id":"` + product["id"].(string) + `","duration":"P1D","conditions":{"rules":[]},"status":"inactive","version":1}`
+	if code, got := h.call(http.MethodPatch, "/admin/v1/billing/trials/"+trialID, writer, update); code != http.StatusOK || got["version"] != float64(2) {
+		t.Fatalf("停用 = %d %v", code, got)
+	}
+	if code, got := h.call(http.MethodPatch, "/admin/v1/billing/trials/"+trialID, writer, update); code != http.StatusConflict || got["code"] != "trial_conflict" {
+		t.Fatalf("基于旧版本保存 = %d %v", code, got)
+	}
+	if offers, err := svc.AvailableTrials(h.ctx, h.user(), web); err != nil || len(offers) != 0 {
+		t.Fatalf("停用后不再列出：%+v %v", offers, err)
+	}
+}

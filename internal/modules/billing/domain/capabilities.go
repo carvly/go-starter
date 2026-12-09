@@ -10,7 +10,7 @@ const (
 	RelationGrant CapabilityRelation = "grant"
 	// RelationPurchaseRequires 是商品要求先有这个档位才能买。
 	RelationPurchaseRequires CapabilityRelation = "purchase_requires"
-	// RelationPurchaseRequires 也用于购买资格里的业务规则。RelationTrial 是商品的免费试用要满足这个条件。
+	// RelationPurchaseRequires 也用于购买资格里的业务规则。RelationTrial 是免费试用试用这个档位组的一级，或要满足这个条件。
 	RelationTrial CapabilityRelation = "trial"
 	// RelationMinTier 是优惠要求用户的档位不低于某一级。
 	RelationMinTier CapabilityRelation = "min_tier"
@@ -28,10 +28,12 @@ type CapabilityRefKind string
 const (
 	RefProduct   CapabilityRefKind = "product"
 	RefPromotion CapabilityRefKind = "promotion"
+	RefTrial     CapabilityRefKind = "trial"
 	RefMeter     CapabilityRefKind = "meter"
 )
 
-// CapabilityRef 是引用某个登记名字的一处配置：商品、优惠（ID、名称、状态），或计量项（ID 是计量项名字）。
+// CapabilityRef 是引用某个登记名字的一处配置：商品、优惠、免费试用（ID、名称、状态；试用的名称是内容商品的名称），或计量项
+// （ID 是计量项名字）。
 type CapabilityRef struct {
 	Kind     CapabilityRefKind
 	ID       string
@@ -64,7 +66,7 @@ func addConditions(c *Capabilities, cond Conditions, ref CapabilityRef, tierRel,
 	}
 }
 
-// Capabilities 汇总登记的名字在商品、优惠、计量项里的引用（后台「业务能力」页）。
+// Capabilities 汇总登记的名字在商品、优惠、免费试用、计量项里的引用（后台「业务能力」页）。
 func (s *Service) Capabilities(ctx context.Context) (*Capabilities, error) {
 	products, err := s.catalog.ProductsByStatus(ctx, []ProductStatus{ProductDraft, ProductActive})
 	if err != nil {
@@ -73,6 +75,19 @@ func (s *Service) Capabilities(ctx context.Context) (*Capabilities, error) {
 	promotions, err := s.promotions.AllPromotions(ctx)
 	if err != nil {
 		return nil, err
+	}
+	trials, err := s.trials.AllTrials(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// 试用的内容商品可能已经归档（归档只停止售卖），名称和级别另取，不用上面不含归档的列表。
+	contents, err := s.catalog.ProductsByIDs(ctx, trialProductIDs(trials))
+	if err != nil {
+		return nil, err
+	}
+	content := map[string]*Product{}
+	for _, p := range contents {
+		content[p.ID] = p
 	}
 	c := &Capabilities{
 		Features: map[string][]CapabilityRef{}, Quotas: map[string][]CapabilityRef{},
@@ -94,9 +109,16 @@ func (s *Service) Capabilities(ctx context.Context) (*Capabilities, error) {
 			}
 		}
 		addConditions(c, p.PurchaseRequires, ref, RelationPurchaseRequires, RelationPurchaseRequires)
-		if p.Trial != nil {
-			addConditions(c, p.Trial.Conditions, ref, RelationTrial, RelationTrial)
+	}
+	for _, t := range trials {
+		ref := CapabilityRef{Kind: RefTrial, ID: t.ID, Status: string(t.Status), Relation: RelationTrial}
+		r := ref
+		if p := content[t.ProductID]; p != nil {
+			ref.Title, r.Title = p.Title, p.Title
+			_, r.Level, _ = p.Tier()
 		}
+		add(c.TierGroups, t.TierGroup, r)
+		addConditions(c, t.Conditions, ref, RelationTrial, RelationTrial)
 	}
 	for _, p := range promotions {
 		ref := CapabilityRef{Kind: RefPromotion, ID: p.ID, Title: p.Name, Status: string(p.Status)}
@@ -111,4 +133,12 @@ func (s *Service) Capabilities(ctx context.Context) (*Capabilities, error) {
 		}
 	}
 	return c, nil
+}
+
+func trialProductIDs(trials []*Trial) []string {
+	ids := make([]string, len(trials))
+	for i, t := range trials {
+		ids[i] = t.ProductID
+	}
+	return ids
 }

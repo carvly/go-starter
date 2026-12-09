@@ -103,6 +103,31 @@ func (r *AwardRepository) TrialGroups(ctx context.Context, userID string) ([]str
 	return out, nil
 }
 
+func (r *AwardRepository) TrialClaims(ctx context.Context, trialIDs []string) (map[string]int64, error) {
+	out := map[string]int64{}
+	if len(trialIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `
+		SELECT source_ref, count(*) FROM awards WHERE source = 'trial' AND source_ref = ANY($1) GROUP BY source_ref`, trialIDs)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: trial claims: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n int64
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, fmt.Errorf("postgres: trial claims: %w", err)
+		}
+		out[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: trial claims: %w", err)
+	}
+	return out, nil
+}
+
 func (r *AwardRepository) PageAwardsByUser(ctx context.Context, userID string, p page.Request) (page.Result[*domain.Award], error) {
 	var w platformpg.Where
 	w.Eq("user_id", userID)

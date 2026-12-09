@@ -16,7 +16,8 @@ func same[T any](t *testing.T, what string, got, want T) {
 	}
 }
 
-// 「业务能力」页按名字列出引用它的商品、优惠和计量项，运营据此看懂一个额度从哪里来、被什么用掉；归档商品不算。
+// 「业务能力」页按名字列出引用它的商品、优惠、免费试用和计量项，运营据此看懂一个额度从哪里来、被什么用掉；归档商品不算，
+// 但试用的内容商品归档了仍按试用列出（归档只停止售卖）。
 func TestCapabilities_ReferencesByName(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
@@ -33,6 +34,15 @@ func TestCapabilities_ReferencesByName(t *testing.T) {
 		Discount:   domain.Discount{Type: domain.DiscountPercent, Percent: 10},
 		Conditions: domain.Conditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 2}, Rules: []string{"new_user"}}}
 	if err := e.svc.CreatePromotion(ctx, &promo); err != nil {
+		t.Fatal(err)
+	}
+	maxCard := maxMonthCard()
+	maxCard.Status = domain.ProductArchived
+	if err := e.svc.CreateProduct(ctx, &maxCard); err != nil {
+		t.Fatal(err)
+	}
+	trial := &domain.Trial{ProductID: maxCard.ID, Duration: "P3D", Status: domain.TrialInactive, Conditions: domain.Conditions{Rules: []string{"new_user"}}}
+	if err := e.svc.CreateTrial(ctx, trial); err != nil {
 		t.Fatal(err)
 	}
 
@@ -60,9 +70,15 @@ func TestCapabilities_ReferencesByName(t *testing.T) {
 	})
 	same(t, "档位组", refs(c.TierGroups["plan"]), []ref{
 		{domain.RefProduct, card.ID, domain.RelationGrant, 2}, {domain.RefProduct, addon.ID, domain.RelationPurchaseRequires, 1},
-		{domain.RefPromotion, promo.ID, domain.RelationMinTier, 2}, {domain.RefMeter, "chat_tokens", domain.RelationTierPricing, 0},
+		{domain.RefTrial, trial.ID, domain.RelationTrial, 3}, {domain.RefPromotion, promo.ID, domain.RelationMinTier, 2},
+		{domain.RefMeter, "chat_tokens", domain.RelationTierPricing, 0},
 	})
-	same(t, "条件", refs(c.EligibilityRules["new_user"]), []ref{{domain.RefPromotion, promo.ID, domain.RelationCondition, 0}})
+	same(t, "条件", refs(c.EligibilityRules["new_user"]), []ref{
+		{domain.RefTrial, trial.ID, domain.RelationTrial, 0}, {domain.RefPromotion, promo.ID, domain.RelationCondition, 0},
+	})
+	if got := c.EligibilityRules["new_user"][0]; got.Title != "Max 月卡" || got.Status != "inactive" {
+		t.Fatalf("试用的引用带内容商品名称和试用状态：%+v", got)
+	}
 	if got := c.Quotas["credits"][0]; got.Title != "Pro 月卡" || got.Status != "active" {
 		t.Fatalf("引用带名称和状态：%+v", got)
 	}
@@ -78,15 +94,15 @@ func TestProductOptions(t *testing.T) {
 	if err := e.svc.CreateProduct(ctx, &draft); err != nil {
 		t.Fatal(err)
 	}
-	got, err := e.svc.ProductOptions(ctx, "月卡", nil, nil)
+	got, err := e.svc.ProductOptions(ctx, domain.ProductFilter{Keyword: "月卡"}, nil)
 	if err != nil || len(got) != 1 || got[0].ID != card.ID {
 		t.Fatalf("按名称搜：%v %v", got, err)
 	}
-	got, err = e.svc.ProductOptions(ctx, "", []string{card.ID, draft.ID}, []domain.ProductStatus{domain.ProductActive})
+	got, err = e.svc.ProductOptions(ctx, domain.ProductFilter{Status: []domain.ProductStatus{domain.ProductActive}}, []string{card.ID, draft.ID})
 	if err != nil || len(got) != 1 || got[0].ID != card.ID {
 		t.Fatalf("按 ID 取、只要已发布的：%v %v", got, err)
 	}
-	_, err = e.svc.ProductOptions(ctx, "", []string{"not-a-uuid"}, nil)
+	_, err = e.svc.ProductOptions(ctx, domain.ProductFilter{}, []string{"not-a-uuid"})
 	wantErr(t, err, domain.ErrProductIDsInvalid)
 }
 

@@ -655,7 +655,7 @@ export interface paths {
         };
         /**
          * 商品：可选项
-         * @description 表单里选商品、把商品 ID 显示成名称用。传 ids 时返回这些商品（不存在的不返回）；否则按 q 搜索，最多 20 个。只返回编码、名称、类型和状态，配置优惠、兑换码、发放权益都要用，所以登录即可读取。
+         * @description 表单里选商品、把商品 ID 显示成名称用。传 ids 时返回这些商品（不存在的不返回，只按 status 过滤）；否则按 q、status、kind、tier_group 筛选后取最新的 20 个。只返回编码、名称、类型和状态，配置优惠、兑换码、发放权益都要用，所以登录即可读取。
          */
         get: operations["listBillingProductOptions"];
         put?: never;
@@ -1161,6 +1161,51 @@ export interface paths {
         head?: never;
         /** 优惠：编辑 */
         patch: operations["updateBillingPromotion"];
+        trace?: never;
+    };
+    "/billing/trials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 免费试用：列表
+         * @description 全部免费试用，按创建时间排序，带领取人数。每个档位组最多一份启用的。
+         */
+        get: operations["listBillingTrials"];
+        put?: never;
+        /**
+         * 免费试用：新建
+         * @description 档位组由内容商品推出；启用时这个档位组已经有启用的试用返回 409 trial_group_taken。
+         */
+        post: operations["createBillingTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/billing/trials/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 免费试用：详情 */
+        get: operations["getBillingTrial"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * 免费试用：编辑
+         * @description 内容商品只能换成同一档位组的。已领取的按领取时的内容，不受修改影响；正在进行的领取提交后才执行修改。
+         */
+        patch: operations["updateBillingTrial"];
         trace?: never;
     };
     "/billing/redeem-batches": {
@@ -1891,15 +1936,6 @@ export interface components {
              */
             rules?: string[];
         };
-        BillingTrial: {
-            /**
-             * 试用时长
-             * @example P7D
-             */
-            duration: string;
-            /** 谁能试用 */
-            conditions: components["schemas"]["BillingConditions"];
-        };
         BillingProductInput: {
             /** 编码 */
             code: string;
@@ -1918,8 +1954,6 @@ export interface components {
             grants: components["schemas"]["BillingGrant"][];
             /** 谁能买 */
             purchase_requires?: components["schemas"]["BillingConditions"];
-            /** 免费试用 */
-            trial?: components["schemas"]["BillingTrial"];
             /** 状态 */
             status: components["schemas"]["BillingProductStatus"];
         };
@@ -2148,17 +2182,20 @@ export interface components {
              * 类型
              * @enum {string}
              */
-            kind: "product" | "promotion" | "meter";
+            kind: "product" | "promotion" | "trial" | "meter";
             /**
              * ID
-             * @description 商品、优惠的 ID，计量项的名字。
+             * @description 商品、优惠、免费试用的 ID，计量项的名字。
              */
             id: string;
-            /** 名称 */
+            /**
+             * 名称
+             * @description 免费试用是它的内容商品的名称。
+             */
             title: string;
             /**
              * 状态
-             * @description 商品、优惠的状态，计量项为空。
+             * @description 商品、优惠、免费试用的状态，计量项为空。
              */
             status: string;
             /**
@@ -3321,6 +3358,82 @@ export interface components {
         BillingRevokeRequest: {
             /** 原因 */
             reason: string;
+        };
+        /** @enum {string} */
+        BillingTrialStatus: "active" | "inactive";
+        BillingTrialInput: {
+            /**
+             * 试用内容
+             * Format: uuid
+             * @description 按这个商品的权益发放：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项。
+             */
+            product_id: string;
+            /**
+             * 试用时长
+             * @example P3D
+             */
+            duration: string;
+            /** 谁能领 */
+            conditions: components["schemas"]["BillingConditions"];
+            /** 状态 */
+            status: components["schemas"]["BillingTrialStatus"];
+        };
+        BillingTrialCreateRequest: components["schemas"]["BillingTrialInput"];
+        BillingTrialUpdateRequest: components["schemas"]["BillingTrialInput"] & {
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+        };
+        BillingTrial: components["schemas"]["BillingTrialInput"] & {
+            /**
+             * ID
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * 档位组
+             * @description 由内容商品推出。
+             */
+            tier_group: string;
+            /**
+             * 级别
+             * @description 试用的级别，即内容商品的档位级别。
+             */
+            level: number;
+            /** 内容商品名称 */
+            product_title: string;
+            /**
+             * 内容商品状态
+             * @description 已归档表示停止售卖，试用照常可领。
+             */
+            product_status: components["schemas"]["BillingProductStatus"];
+            /**
+             * 领取人数
+             * Format: int64
+             * @description 含已收回的；每人每个档位组只能领一次。
+             */
+            claimed_count: number;
+            /**
+             * 版本号
+             * Format: int64
+             */
+            version: number;
+            /**
+             * 创建时间
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * 更新时间
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        BillingTrialList: {
+            /** 免费试用 */
+            items: components["schemas"]["BillingTrial"][];
         };
         /** @enum {string} */
         BillingPromotionStatus: "active" | "disabled";
@@ -4770,6 +4883,10 @@ export interface operations {
                 /** @description 逗号分隔的商品 ID，最多 100 个 */
                 ids?: string;
                 status?: components["schemas"]["BillingProductStatus"][];
+                /** @description 只列这些类型的商品；不传 ids 时生效。 */
+                kind?: components["schemas"]["BillingProductKind"][];
+                /** @description 只列发放这个档位组的商品（订阅、月卡）；不传 ids 时生效。 */
+                tier_group?: string;
             };
             header?: never;
             path?: never;
@@ -5666,6 +5783,113 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BillingPromotion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    listBillingTrials: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 免费试用 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingTrialList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createBillingTrial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingTrialCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已新建 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingTrial"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    getBillingTrial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 免费试用 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingTrial"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateBillingTrial: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["ID"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BillingTrialUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 已保存 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingTrial"];
                 };
             };
             400: components["responses"]["BadRequest"];

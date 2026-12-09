@@ -12,14 +12,13 @@ import {
   billingRefundPolicyMeta,
 } from "@/api/meta.gen";
 import { useAppForm } from "@/components/form";
-import { InfoTip } from "@/components/info-tip";
 import { FormDialog, useDialog } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 
 import { billingProductQuery, type Product, useSaveProduct } from "../queries";
-import { type DefinitionsView, missing, useDefinitions, withCurrent } from "../shared/definitions";
+import { type DefinitionsView, missing, only, useDefinitions, withCurrent } from "../shared/definitions";
 import { ConditionsField, conditionsValue } from "../shared/conditions";
 import { productTips, timed } from "./help";
 
@@ -40,8 +39,11 @@ const fields = billingProductUpdateRequestMeta.fields;
 type FormValue = z.input<typeof schema>;
 type GrantValue = FormValue["grants"][number];
 
-function emptyGrant(type: string): GrantValue {
-  return { type, group: "", level: "", key: "", duration: "", amount: "", kind: "", per: "", valid_for: "", on_refund: "" };
+function emptyGrant(type: string, defs: DefinitionsView): GrantValue {
+  const group = type === "tier" ? only(defs.tierGroupOptions) : "";
+  const key = type === "feature" ? only(defs.featureOptions) : type === "quota" ? only(defs.quotaOptions) : "";
+  const level = group ? only(defs.levelOptions(group)) : "";
+  return { type, group, level, key, duration: "", amount: "", kind: "", per: "", valid_for: "", on_refund: "" };
 }
 
 // 各类权益、额度能选的退款策略，与服务端的校验一致；不在其中的选项不显示。
@@ -63,7 +65,7 @@ function fitGrants(grants: GrantValue[], kind: string): GrantValue[] {
   });
 }
 
-function defaults(product?: Product): FormValue {
+function defaults(defs: DefinitionsView, product?: Product): FormValue {
   return {
     code: product?.code ?? "",
     kind: product?.kind ?? "non_renewing",
@@ -81,9 +83,8 @@ function defaults(product?: Product): FormValue {
       per: g.per ?? "",
       valid_for: g.valid_for ?? "",
       on_refund: g.on_refund ?? "",
-    })) ?? [emptyGrant("tier")],
+    })) ?? [emptyGrant("tier", defs)],
     purchase_requires: conditionsValue(product?.purchase_requires),
-    trial: product?.trial ? { duration: product.trial.duration, conditions: conditionsValue(product.trial.conditions) } : undefined,
     status: product?.status ?? "draft",
     version: product?.version ?? 1,
   };
@@ -96,7 +97,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
   const navigate = useNavigate();
   const defs = useDefinitions();
   const form = useAppForm({
-    defaultValues: defaults(product),
+    defaultValues: defaults(defs, product),
     validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
       const body = schema.parse(value);
@@ -128,7 +129,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                     tip={productTips.grants}
                     options={typeOptions}
                     disabled={disabled}
-                    onChange={(type) => form.setFieldValue(`grants[${index}]`, emptyGrant(type))}
+                    onChange={(type) => form.setFieldValue(`grants[${index}]`, emptyGrant(type, defs))}
                   />
                 )}
               </form.AppField>
@@ -142,7 +143,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                         options={withCurrent(defs.tierGroupOptions, grant.group)}
                         description={defs.loaded && defs.tierGroupOptions.length === 0 ? missing("档位组") : undefined}
                         disabled={disabled}
-                        onChange={() => form.setFieldValue(`grants[${index}].level`, "")}
+                        onChange={(group) => form.setFieldValue(`grants[${index}].level`, only(defs.levelOptions(group)))}
                       />
                     )}
                   </form.AppField>
@@ -263,19 +264,19 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
       title={product ? "编辑商品" : "新建商品"}
       description={
         immutable
-          ? "商品已发布，只能改名称、说明、购买资格、试用和状态；要改其它内容请新建商品。"
-          : "商品决定用户买了得到什么。保存后在商品详情里添加上架项，设置在哪里卖、卖多少钱。"
+          ? "商品已发布，只能改名称、说明、购买资格和状态；要改其它内容请新建商品。"
+          : "商品决定用户买了得到什么。保存后在商品详情里添加上架项，设置在哪里卖、卖多少钱。免费试用在「免费试用」页设置。"
       }
       submitText="保存"
       form={form}
       open={dialog.open}
       onOpenChange={dialog.onOpenChange}
-      onOpen={() => form.reset(defaults(product))}
+      onOpen={() => form.reset(defaults(defs, product))}
       onConflict={
         product
           ? async () => {
               const latest = await queryClient.fetchQuery({ ...billingProductQuery(product.id), staleTime: 0 });
-              form.reset(defaults(latest));
+              form.reset(defaults(defs, latest));
             }
           : undefined
       }
@@ -294,10 +295,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
               disabled={immutable}
               onChange={(kind) => {
                 form.setFieldValue("grants", fitGrants(form.getFieldValue("grants"), kind));
-                if (!timed(kind)) {
-                  form.setFieldValue("period", "");
-                  form.setFieldValue("trial", undefined);
-                }
+                if (!timed(kind)) form.setFieldValue("period", "");
               }}
             />
           )}
@@ -335,7 +333,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                 min={fields.grants.min}
                 max={fields.grants.max}
                 disabled={immutable}
-                createItem={() => emptyGrant(timed(kind) ? "quota" : "feature")}
+                createItem={() => emptyGrant(timed(kind) ? "quota" : "feature", defs)}
               >
                 {(index) => grantFields(index, kind, immutable)}
               </f.ArrayField>
@@ -347,41 +345,6 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
       <form.AppField name="purchase_requires">
         {() => <ConditionsField label="谁能买" tip={productTips.purchaseRequires} parts={["tier", "rules"]} />}
       </form.AppField>
-
-      <form.Subscribe selector={(state) => [state.values.kind, state.values.trial !== undefined] as const}>
-        {([kind, enabled]) =>
-          timed(kind) && (
-            <div className="rounded-lg border p-4">
-              <div className="mb-4 flex items-center justify-between">
-                <span className="flex items-center gap-1.5 text-sm font-medium">
-                  免费试用
-                  <InfoTip>{productTips.trial}</InfoTip>
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => form.setFieldValue("trial", enabled ? undefined : { duration: "P7D", conditions: conditionsValue() })}
-                >
-                  {enabled ? "取消试用" : "设置试用"}
-                </Button>
-              </div>
-              {enabled ? (
-                <div className="space-y-4">
-                  <form.AppField name="trial.duration">
-                    {(f) => <f.PeriodField label="试用时长" defaultUnit="D" placeholder="7" />}
-                  </form.AppField>
-                  <form.AppField name="trial.conditions">
-                    {() => <ConditionsField label="谁能试用" tip={productTips.trialRules} parts={["rules"]} />}
-                  </form.AppField>
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">不提供试用。</p>
-              )}
-            </div>
-          )
-        }
-      </form.Subscribe>
     </FormDialog>
   );
 }

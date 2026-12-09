@@ -23,6 +23,7 @@ type Stores struct {
 	Refunds       domain.RefundRepository
 	Issues        domain.IssueRepository
 	Awards        domain.AwardRepository
+	Trials        domain.TrialRepository
 	Redeem        domain.RedeemRepository
 	Promotions    domain.PromotionRepository
 	Notifications domain.ChannelNotificationRepository
@@ -39,7 +40,7 @@ type Stores struct {
 // 转成 Stores，新增 Repository 时只改 Deps 的构造和这里。
 func StoresFrom(d domain.Deps) Stores {
 	return Stores{
-		Catalog: d.Catalog, Meters: d.Meters, Orders: d.Orders, Refunds: d.Refunds, Issues: d.Issues, Awards: d.Awards, Redeem: d.Redeem, Promotions: d.Promotions,
+		Catalog: d.Catalog, Meters: d.Meters, Orders: d.Orders, Refunds: d.Refunds, Issues: d.Issues, Awards: d.Awards, Trials: d.Trials, Redeem: d.Redeem, Promotions: d.Promotions,
 		Notifications: d.Notifications, Subscriptions: d.Subscriptions, Reclaims: d.Reclaims,
 		Entitlements: d.Entitlements, Quota: d.Quota, UserData: d.UserData, UoW: d.UoW,
 	}
@@ -119,6 +120,7 @@ func RunContract(t *testing.T, newStores func(t *testing.T) Stores) {
 	t.Run("授予", func(t *testing.T) { awardContract(t, newStores(t)) })
 	t.Run("兑换码", func(t *testing.T) { redeemContract(t, newStores(t)) })
 	t.Run("优惠", func(t *testing.T) { promotionContract(t, newStores(t)) })
+	t.Run("免费试用", func(t *testing.T) { trialContract(t, newStores(t)) })
 	t.Run("已拥有与升级的时段", func(t *testing.T) { ownedContract(t, newStores(t)) })
 }
 
@@ -130,12 +132,12 @@ func validProduct() *domain.Product {
 			{Type: domain.GrantQuota, Key: "credits", Amount: 5000, Kind: domain.BucketPeriod, Per: "P1M", OnRefund: domain.RefundRevokeRemaining},
 		},
 		PurchaseRequires: domain.Conditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 1}, Rules: []string{"old_user"}},
-		Trial:            &domain.Trial{Duration: "P7D", Conditions: domain.Conditions{Rules: []string{"new_user"}}},
 		Status:           domain.ProductActive, Version: 1,
 	}
 }
 
-// productSearchContract 锁住后台商品列表的筛选语义：关键字匹配编码和名称、不区分大小写、% 和 _ 按字面匹配；按类型过滤。
+// productSearchContract 锁住后台商品列表的筛选语义：关键字匹配编码和名称、不区分大小写、% 和 _ 按字面匹配；按类型、按发放的
+// 档位组过滤。
 func productSearchContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	mk := func(code, title string, kind domain.ProductKind) *domain.Product {
@@ -151,6 +153,10 @@ func productSearchContract(t *testing.T, s Stores) {
 	mk("proxcard", "Max 月卡", domain.ProductNonRenewing)
 	percent := mk("topup_100", "100% 充值", domain.ProductConsumable)
 	mk("topup_50", "五十元充值", domain.ProductConsumable)
+	team := mk("team_card", "团队月卡", domain.ProductNonRenewing)
+	team.Grants[0].Group = "team"
+	team.Status = domain.ProductDraft
+	check(t, s.Catalog.UpdateProduct(ctx, team))
 	pg, err := page.New(1, 10)
 	check(t, err)
 	codes := func(f domain.ProductFilter) []string {
@@ -177,6 +183,9 @@ func productSearchContract(t *testing.T, s Stores) {
 		{"% 按字面匹配", domain.ProductFilter{Keyword: "0%"}, []string{percent.Code}},
 		{"按类型过滤", domain.ProductFilter{Kind: []domain.ProductKind{domain.ProductConsumable}}, []string{"topup_100", "topup_50"}},
 		{"关键字和类型同时生效", domain.ProductFilter{Keyword: "card", Kind: []domain.ProductKind{domain.ProductConsumable}}, []string{}},
+		{"按档位组过滤", domain.ProductFilter{TierGroup: "plan"}, []string{underscore.Code, "proxcard"}},
+		{"档位组和状态同时生效", domain.ProductFilter{TierGroup: "team", Status: []domain.ProductStatus{domain.ProductActive}}, []string{}},
+		{"别的档位组", domain.ProductFilter{TierGroup: "team"}, []string{"team_card"}},
 	} {
 		if got := codes(c.f); !slices.Equal(got, c.want) {
 			t.Errorf("%s：%v, want %v", c.name, got, c.want)
@@ -206,14 +215,14 @@ func productContract(t *testing.T, s Stores) {
 	_, err = s.Catalog.ProductByCode(ctx, "missing")
 	wantErr(t, err, domain.ErrProductNotFound)
 
-	got.Title, got.PurchaseRequires, got.Trial = "新名称", domain.Conditions{}, nil
+	got.Title, got.PurchaseRequires = "新名称", domain.Conditions{}
 	check(t, s.Catalog.UpdateProduct(ctx, got))
 	if got.Version != 2 {
 		t.Fatalf("修改后版本 = %d", got.Version)
 	}
 	again, err := s.Catalog.GetProduct(ctx, p.ID)
 	check(t, err)
-	if again.Title != "新名称" || again.PurchaseRequires.MinTier != nil || again.PurchaseRequires.Rules != nil || again.Trial != nil || again.Version != 2 {
+	if again.Title != "新名称" || again.PurchaseRequires.MinTier != nil || again.PurchaseRequires.Rules != nil || again.Version != 2 {
 		t.Fatalf("修改后读回 = %+v", again)
 	}
 	stale := *again

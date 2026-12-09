@@ -246,6 +246,93 @@ func TestCapabilitiesAndProductOptionsHTTP(t *testing.T) {
 	}
 }
 
+// 免费试用的后台接口：新建时档位组由内容商品推出；同组再启用一份返回 trial_group_taken；乐观锁冲突返回 trial_conflict；
+// 列表带领取人数。商品选项能按档位组和类型筛出能做试用内容的商品。
+func TestTrialAdminHTTP(t *testing.T) {
+	h := newServer(t)
+	ctx := t.Context()
+	card := &domain.Product{Code: "plan_pro_card", Kind: domain.ProductNonRenewing, Title: "Pro 月卡", Period: "P1M", Status: domain.ProductArchived,
+		Grants: []domain.Grant{{Type: domain.GrantTier, Group: "plan", Level: 2}}}
+	topup := &domain.Product{Code: "topup", Kind: domain.ProductConsumable, Title: "充值", Status: domain.ProductActive,
+		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 100, Kind: domain.BucketTopup}}}
+	for _, p := range []*domain.Product{card, topup} {
+		if err := h.svc.CreateProduct(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, got := h.do(t, http.MethodGet, "/admin/v1/billing/product-options?tier_group=plan&kind=subscription,non_renewing&status=active,archived", "")
+	if items, _ := got["items"].([]any); code != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["id"] != card.ID {
+		t.Fatalf("按档位组筛商品 = %d %v", code, got)
+	}
+
+	body := `{"product_id":"` + card.ID + `","duration":"P3D","conditions":{"rules":[]},"status":"active"}`
+	code, created := h.do(t, http.MethodPost, "/admin/v1/billing/trials", body)
+	if code != http.StatusOK || created["tier_group"] != "plan" || created["version"] != float64(1) || created["claimed_count"] != float64(0) ||
+		created["level"] != float64(2) {
+		t.Fatalf("新建 = %d %v", code, created)
+	}
+	id := created["id"].(string)
+	if code, got := h.do(t, http.MethodPost, "/admin/v1/billing/trials", body); code != http.StatusConflict || got["code"] != "trial_group_taken" {
+		t.Fatalf("同组第二份启用 = %d %v", code, got)
+	}
+	topupBody := `{"product_id":"` + topup.ID + `","duration":"P3D","conditions":{"rules":[]},"status":"inactive"}`
+	if code, got := h.do(t, http.MethodPost, "/admin/v1/billing/trials", topupBody); code != http.StatusBadRequest || got["code"] != "billing_trial_invalid" {
+		t.Fatalf("内容不是订阅或月卡 = %d %v", code, got)
+	}
+
+	user := "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"
+	if _, err := h.svc.StartTrial(ctx, user, "plan", domain.ClientContext{Platform: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	code, got = h.do(t, http.MethodGet, "/admin/v1/billing/trials", "")
+	if items, _ := got["items"].([]any); code != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["claimed_count"] != float64(1) {
+		t.Fatalf("列表带领取人数 = %d %v", code, got)
+	}
+	update := `{"product_id":"` + card.ID + `","duration":"P1D","conditions":{"rules":[]},"status":"inactive","version":1}`
+	if code, got := h.do(t, http.MethodPatch, "/admin/v1/billing/trials/"+id, update); code != http.StatusOK || got["version"] != float64(2) ||
+		got["status"] != "inactive" || got["claimed_count"] != float64(1) {
+		t.Fatalf("编辑 = %d %v", code, got)
+	}
+	if code, got := h.do(t, http.MethodPatch, "/admin/v1/billing/trials/"+id, update); code != http.StatusConflict || got["code"] != "trial_conflict" {
+		t.Fatalf("基于旧版本保存 = %d %v", code, got)
+	}
+	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/trials/"+id, ""); code != http.StatusOK || got["duration"] != "P1D" {
+		t.Fatalf("详情 = %d %v", code, got)
+	}
+	if code, got := h.do(t, http.MethodGet, "/admin/v1/billing/trials/01936f3e-0000-7c4d-9e5f-0a1b2c3d4e5f", ""); code != http.StatusNotFound {
+		t.Fatalf("不存在 = %d %v", code, got)
+	}
+}
+
+// 试用不能删除，停用的会一直留着：历史试用超过 100 份（都引用同一个商品）时列表照常返回，每项带级别和内容商品。
+func TestTrialAdminHTTP_ManyHistoricalTrials(t *testing.T) {
+	h := newServer(t)
+	ctx := t.Context()
+	card := &domain.Product{Code: "plan_pro_card", Kind: domain.ProductNonRenewing, Title: "Pro 月卡", Period: "P1M", Status: domain.ProductArchived,
+		Grants: []domain.Grant{{Type: domain.GrantTier, Group: "plan", Level: 2}}}
+	if err := h.svc.CreateProduct(ctx, card); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 101 {
+		status := domain.TrialInactive
+		if i == 0 {
+			status = domain.TrialActive
+		}
+		if err := h.svc.CreateTrial(ctx, &domain.Trial{ProductID: card.ID, Duration: "P3D", Status: status}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, got := h.do(t, http.MethodGet, "/admin/v1/billing/trials", "")
+	items, _ := got["items"].([]any)
+	if code != http.StatusOK || len(items) != 101 {
+		t.Fatalf("列表 = %d %v", code, got["code"])
+	}
+	last := items[100].(map[string]any)
+	if last["level"] != float64(2) || last["product_title"] != "Pro 月卡" || last["product_status"] != "archived" {
+		t.Fatalf("每项带内容商品的级别、名称和状态：%v", last)
+	}
+}
+
 func TestOrderRefundAdminHTTP(t *testing.T) {
 	h := newServer(t)
 	ctx := t.Context()

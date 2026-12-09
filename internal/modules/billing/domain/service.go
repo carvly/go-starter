@@ -18,6 +18,7 @@ type Service struct {
 	refunds       RefundRepository
 	issues        IssueRepository
 	awards        AwardRepository
+	trials        TrialRepository
 	redeem        RedeemRepository
 	promotions    PromotionRepository
 	notifications ChannelNotificationRepository
@@ -46,6 +47,7 @@ func NewService(d Deps) *Service {
 		refunds:       d.Refunds,
 		issues:        d.Issues,
 		awards:        d.Awards,
+		trials:        d.Trials,
 		redeem:        d.Redeem,
 		promotions:    d.Promotions,
 		notifications: d.Notifications,

@@ -56,11 +56,6 @@ func (s *Service) validateProduct(p *Product, checkGrants bool) error {
 	if err := s.requireConditions(p.PurchaseRequires); err != nil {
 		return invalidProduct("购买资格：" + err.Error())
 	}
-	if p.Trial != nil {
-		if err := s.requireConditions(p.Trial.Conditions); err != nil {
-			return invalidProduct("免费试用：" + err.Error())
-		}
-	}
 	return nil
 }
 
@@ -69,8 +64,9 @@ func (s *Service) GetProduct(ctx context.Context, id string) (*Product, error) {
 }
 
 // ProductOptions 是表单里选商品用的商品（后台）：ids 非空时返回这些商品（不存在的不返回，非法 ID 返回
-// ErrProductIDsInvalid），否则按 keyword 搜索最新的 20 个。statuses 为空不限状态。
-func (s *Service) ProductOptions(ctx context.Context, keyword string, ids []string, statuses []ProductStatus) ([]*Product, error) {
+// ErrProductIDsInvalid，只按 f.Status 过滤，用来把已保存的 ID 显示成名称），否则按 f 筛选后取最新的 20 个：先筛再取，
+// 符合条件但创建得早的商品不会因为不在全表最新的 20 个里而选不到。
+func (s *Service) ProductOptions(ctx context.Context, f ProductFilter, ids []string) ([]*Product, error) {
 	if len(ids) > 0 {
 		if len(ids) > 100 {
 			return nil, ErrProductIDsInvalid
@@ -86,13 +82,13 @@ func (s *Service) ProductOptions(ctx context.Context, keyword string, ids []stri
 		if err != nil {
 			return nil, err
 		}
-		return slices.DeleteFunc(items, func(p *Product) bool { return len(statuses) > 0 && !slices.Contains(statuses, p.Status) }), nil
+		return slices.DeleteFunc(items, func(p *Product) bool { return len(f.Status) > 0 && !slices.Contains(f.Status, p.Status) }), nil
 	}
 	p, err := page.New(1, 20)
 	if err != nil {
 		return nil, err
 	}
-	r, err := s.catalog.ListProducts(ctx, ProductFilter{Keyword: keyword, Status: statuses}, page.Sort{Field: "created_at", Desc: true}, p)
+	r, err := s.catalog.ListProducts(ctx, f, page.Sort{Field: "created_at", Desc: true}, p)
 	if err != nil {
 		return nil, err
 	}
@@ -302,8 +298,6 @@ type CatalogItem struct {
 	Listings []*Listing
 	// Promotions 是自动适用的优惠（上架项 ID → 币种 → 优惠后的单价），下单时不输入优惠码就按这个价格。
 	Promotions map[string]map[string]PromotionPrice
-	// TrialAvailable 是用户现在能开通这个商品的免费试用（Service.StartTrial）。
-	TrialAvailable bool
 	// Subscription 是这个商品对应的当前商店订阅，供客户端展示管理入口。
 	Subscription *Subscription
 }
@@ -350,10 +344,6 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 	if err != nil {
 		return nil, err
 	}
-	trialed, err := s.awards.TrialGroups(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
 	now := s.now()
 	out := &Catalog{}
 	groups := map[string]*CatalogGroup{}
@@ -386,11 +376,6 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 			continue
 		}
 		group, _, ok := p.Tier()
-		if p.Trial != nil && !slices.Contains(trialed, group) {
-			if item.TrialAvailable, err = s.trialEligible(ctx, userID, p, client, held); err != nil {
-				return nil, err
-			}
-		}
 		if !ok {
 			out.Addons = append(out.Addons, *item)
 			continue

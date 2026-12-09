@@ -1128,7 +1128,7 @@ paths:
       operationId: listBillingProductOptions
       tags: [billing]
       summary: 商品：可选项
-      description: 表单里选商品、把商品 ID 显示成名称用。传 ids 时返回这些商品（不存在的不返回）；否则按 q 搜索，最多 20 个。只返回编码、名称、类型和状态，配置优惠、兑换码、发放权益都要用，所以登录即可读取。
+      description: 表单里选商品、把商品 ID 显示成名称用。传 ids 时返回这些商品（不存在的不返回，只按 status 过滤）；否则按 q、status、kind、tier_group 筛选后取最新的 20 个。只返回编码、名称、类型和状态，配置优惠、兑换码、发放权益都要用，所以登录即可读取。
       x-permission: authenticated
       parameters:
         - name: q
@@ -1148,6 +1148,19 @@ paths:
           schema:
             type: array
             items: { $ref: "#/components/schemas/BillingProductStatus" }
+        - name: kind
+          in: query
+          description: 只列这些类型的商品；不传 ids 时生效。
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: { $ref: "#/components/schemas/BillingProductKind" }
+        - name: tier_group
+          in: query
+          description: 只列发放这个档位组的商品（订阅、月卡）；不传 ids 时生效。
+          schema: { type: string, maxLength: 64 }
+          x-oapi-codegen-extra-tags: { validate: "max=64" }
       responses:
         "200":
           description: 商品
@@ -1756,6 +1769,72 @@ paths:
         "200":
           description: 已保存
           content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotion" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/trials:
+    get:
+      operationId: listBillingTrials
+      tags: [billing]
+      summary: 免费试用：列表
+      description: 全部免费试用，按创建时间排序，带领取人数。每个档位组最多一份启用的。
+      x-permission: billing_catalog:read
+      responses:
+        "200":
+          description: 免费试用
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingTrialList" } } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      operationId: createBillingTrial
+      tags: [billing]
+      summary: 免费试用：新建
+      description: 档位组由内容商品推出；启用时这个档位组已经有启用的试用返回 409 trial_group_taken。
+      x-permission: billing_catalog:write
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingTrialCreateRequest" } } }
+      responses:
+        "200":
+          description: 已新建
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingTrial" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /billing/trials/{id}:
+    get:
+      operationId: getBillingTrial
+      tags: [billing]
+      summary: 免费试用：详情
+      x-permission: billing_catalog:read
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      responses:
+        "200":
+          description: 免费试用
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingTrial" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: updateBillingTrial
+      tags: [billing]
+      summary: 免费试用：编辑
+      description: 内容商品只能换成同一档位组的。已领取的按领取时的内容，不受修改影响；正在进行的领取提交后才执行修改。
+      x-permission: billing_catalog:write
+      parameters: [{ $ref: "#/components/parameters/ID" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingTrialUpdateRequest" } } }
+      responses:
+        "200":
+          description: 已保存
+          content: { application/json: { schema: { $ref: "#/components/schemas/BillingTrial" } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -2770,17 +2849,6 @@ components:
         min_tier: { title: 最低会员级别, $ref: "#/components/schemas/BillingRequirement" }
         rules: { title: 条件规则, description: "/billing/definitions 的 eligibility_rules 里的名字，多个要同时满足。", type: array, items: { type: string } }
 
-    BillingTrial:
-      type: object
-      required: [duration, conditions]
-      properties:
-        duration:
-          title: 试用时长
-          type: string
-          examples: ["P7D"]
-          x-oapi-codegen-extra-tags: { validate: "required" }
-        conditions: { title: 谁能试用, $ref: "#/components/schemas/BillingConditions" }
-
     BillingProductInput:
       type: object
       required: [code, kind, title, grants, status]
@@ -2809,7 +2877,6 @@ components:
           x-oapi-codegen-extra-tags: { validate: "required,min=1,max=50,dive" }
           items: { $ref: "#/components/schemas/BillingGrant" }
         purchase_requires: { title: 谁能买, $ref: "#/components/schemas/BillingConditions" }
-        trial: { title: 免费试用, $ref: "#/components/schemas/BillingTrial" }
         status:
           title: 状态
           $ref: "#/components/schemas/BillingProductStatus"
@@ -3064,10 +3131,10 @@ components:
       type: object
       required: [kind, id, title, status, relation, level]
       properties:
-        kind: { title: 类型, type: string, enum: [product, promotion, meter], x-enum-labels: { product: 商品, promotion: 优惠, meter: 计量项 } }
-        id: { title: ID, type: string, description: 商品、优惠的 ID，计量项的名字。 }
-        title: { title: 名称, type: string }
-        status: { title: 状态, type: string, description: 商品、优惠的状态，计量项为空。 }
+        kind: { title: 类型, type: string, enum: [product, promotion, trial, meter], x-enum-labels: { product: 商品, promotion: 优惠, trial: 免费试用, meter: 计量项 } }
+        id: { title: ID, type: string, description: 商品、优惠、免费试用的 ID，计量项的名字。 }
+        title: { title: 名称, type: string, description: 免费试用是它的内容商品的名称。 }
+        status: { title: 状态, type: string, description: 商品、优惠、免费试用的状态，计量项为空。 }
         relation:
           title: 关系
           type: string
@@ -3075,7 +3142,7 @@ components:
           x-enum-labels:
             grant: 发放
             purchase_requires: 购买资格
-            trial: 试用条件
+            trial: 免费试用
             min_tier: 优惠最低档位
             condition: 优惠条件
             deducts: 用量扣减
@@ -3790,6 +3857,63 @@ components:
           x-field: text
           x-oapi-codegen-extra-tags: { validate: "required,max=1000" }
 
+
+    BillingTrialStatus:
+      type: string
+      enum: [active, inactive]
+      x-enum-labels: { active: 启用, inactive: 停用 }
+
+    BillingTrialInput:
+      type: object
+      required: [product_id, duration, conditions, status]
+      properties:
+        product_id:
+          title: 试用内容
+          description: 按这个商品的权益发放：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项。
+          type: string
+          format: uuid
+          x-go-type: string
+          x-oapi-codegen-extra-tags: { validate: "required,uuid" }
+        duration:
+          title: 试用时长
+          type: string
+          examples: ["P3D"]
+          x-oapi-codegen-extra-tags: { validate: "required" }
+        conditions: { title: 谁能领, $ref: "#/components/schemas/BillingConditions", x-oapi-codegen-extra-tags: { validate: "required" } }
+        status: { title: 状态, $ref: "#/components/schemas/BillingTrialStatus", x-oapi-codegen-extra-tags: { validate: "required" } }
+
+    BillingTrialCreateRequest:
+      allOf: [{ $ref: "#/components/schemas/BillingTrialInput" }]
+
+    BillingTrialUpdateRequest:
+      allOf:
+        - $ref: "#/components/schemas/BillingTrialInput"
+        - type: object
+          required: [version]
+          properties:
+            version: { title: 版本号, type: integer, format: int64, x-oapi-codegen-extra-tags: { validate: "required" } }
+
+    BillingTrial:
+      allOf:
+        - $ref: "#/components/schemas/BillingTrialInput"
+        - type: object
+          required: [id, tier_group, level, product_title, product_status, claimed_count, version, created_at, updated_at]
+          properties:
+            id: { title: ID, type: string, format: uuid, x-go-type: string }
+            tier_group: { title: 档位组, type: string, description: 由内容商品推出。 }
+            level: { title: 级别, type: integer, description: 试用的级别，即内容商品的档位级别。 }
+            product_title: { title: 内容商品名称, type: string }
+            product_status: { title: 内容商品状态, $ref: "#/components/schemas/BillingProductStatus", description: 已归档表示停止售卖，试用照常可领。 }
+            claimed_count: { title: 领取人数, type: integer, format: int64, description: 含已收回的；每人每个档位组只能领一次。 }
+            version: { title: 版本号, type: integer, format: int64 }
+            created_at: { title: 创建时间, type: string, format: date-time }
+            updated_at: { title: 更新时间, type: string, format: date-time }
+
+    BillingTrialList:
+      type: object
+      required: [items]
+      properties:
+        items: { title: 免费试用, type: array, items: { $ref: "#/components/schemas/BillingTrial" } }
 
     BillingPromotionStatus:
       type: string

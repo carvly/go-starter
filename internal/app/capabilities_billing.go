@@ -35,6 +35,8 @@ func registerBillingCapabilities(b *billing.Module) {
 	//       Unit:       "token", Quota: "credits", TierGroup: "plan",
 	//   })
 	//
-	// 资格条件（免费试用、优惠用），判断函数只读，需要别的模块的数据时在组合根适配器里取，例如：
+	// 资格条件（购买资格、免费试用、优惠用），判断函数只读，需要别的模块的数据时在组合根适配器里取，例如：
 	//   b.AddEligibilityRule(billing.Definition{Name: "new_user", Title: "注册 7 天内的新用户"}, newUserRule)
+	// 免费试用默认只排除当前已是同级或更高级会员的用户；买过但已过期的用户也能领。要排除买过的用户，登记一条规则，在试用上勾选：
+	//   b.AddEligibilityRule(billing.Definition{Name: "never_paid", Title: "没有付费买过会员"}, neverPaidRule)
 }

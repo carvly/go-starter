@@ -25,11 +25,14 @@ func TestWhere_OnlyConditionsWithValues(t *testing.T) {
 	w.Contains("")
 	w.Contains("50%", "name", "code")
 	w.Has("product_ids", "p1")
-	want := " WHERE enabled = $1 AND status = ANY($2) AND created_at >= $3 AND (name ILIKE $4 OR code ILIKE $4) AND $5 = ANY(product_ids)"
+	w.JSONContains("grants", "")
+	w.JSONContains("grants", `[{"type":"tier"}]`)
+	want := " WHERE enabled = $1 AND status = ANY($2) AND created_at >= $3 AND (name ILIKE $4 OR code ILIKE $4) AND $5 = ANY(product_ids)" +
+		" AND grants @> $6::jsonb"
 	if got := w.sql(); got != want {
 		t.Errorf("sql = %q\nwant %q", got, want)
 	}
-	if fmt.Sprint(w.args) != fmt.Sprint([]any{true, []string{"a", "b"}, day, `%50\%%`, "p1"}) {
+	if fmt.Sprint(w.args) != fmt.Sprint([]any{true, []string{"a", "b"}, day, `%50\%%`, "p1", `[{"type":"tier"}]`}) {
 		t.Errorf("args = %v", w.args)
 	}
 }

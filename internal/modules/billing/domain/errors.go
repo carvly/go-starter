@@ -46,6 +46,10 @@ var (
 	ErrAwardSourceInvalid  = errs.New(errs.KindInvalid, "award_source_invalid", "授予来源只能是 admin 或 compensation")
 	ErrTrialUnavailable    = errs.New(errs.KindConflict, "trial_unavailable", "你当前不能开通这个试用")
 	ErrTrialUsed           = errs.New(errs.KindConflict, "trial_used", "这个档位你已经试用过了")
+	ErrTrialNotFound       = errs.New(errs.KindNotFound, "trial_not_found", "免费试用不存在")
+	ErrTrialConflict       = errs.New(errs.KindConflict, "trial_conflict", "免费试用已被其他人修改，请刷新后重试")
+	// ErrTrialGroupTaken 是同一档位组已经有一份启用的试用：每个档位组只对应一份试用、一次领取机会。
+	ErrTrialGroupTaken = errs.New(errs.KindConflict, "trial_group_taken", "这个会员已经有启用的免费试用，请先停用原来那份")
 
 	// 兑换码。码不存在、已作废、已被别人兑换、批次不在有效期统一返回 ErrRedeemCodeInvalid，不让人枚举出哪些码存在。
 	ErrRedeemCodeInvalid   = errs.New(errs.KindInvalid, "redeem_code_invalid", "兑换码无效或已过期")

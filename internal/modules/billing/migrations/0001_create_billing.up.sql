@@ -10,7 +10,6 @@ CREATE TABLE products (
     period TEXT NOT NULL DEFAULT '',
     grants JSONB NOT NULL,
     purchase_requires JSONB NOT NULL DEFAULT '{}'::jsonb,
-    trial JSONB,
     status TEXT NOT NULL,
     version BIGINT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -30,8 +29,7 @@ COMMENT ON COLUMN products.description IS '说明，展示用';
 COMMENT ON COLUMN products.period IS '订阅、月卡的计费周期（ISO 8601，如 P1M、P1Y）；其它类型为空串';
 COMMENT ON COLUMN products.grants IS '购买后给什么：[{type: tier|feature|quota, ...}]，格式见 billing 模块文档；发布后不能改';
 COMMENT ON COLUMN products.purchase_requires IS '谁能买，条件 {min_tier: {group, min_tier_level}, rules}；空对象表示不限';
-COMMENT ON COLUMN products.trial IS '免费试用 {duration, conditions: {rules}}：试用时长和业务的资格规则名；NULL 表示没有试用，只有订阅和月卡能设';
-COMMENT ON COLUMN products.status IS '状态：draft（草稿）、active（已发布）、archived（已归档，不能再买）';
+COMMENT ON COLUMN products.status IS '状态：draft（草稿，不能用来发放）、active（已发布）、archived（已归档：停止售卖，免费试用等授予照常按它发放）';
 COMMENT ON COLUMN products.version IS '后台编辑的乐观锁版本，每次修改加 1';
 COMMENT ON COLUMN products.created_at IS '创建时间';
 COMMENT ON COLUMN products.updated_at IS '最后修改时间';
@@ -298,6 +296,8 @@ CREATE TABLE awards (
 
 -- 同一用户在同一档位组只能试用一次（含已收回的），并发开通只成功一次；商品列表查试用过哪些组也走它。
 CREATE UNIQUE INDEX uk_awards_user_id_tier_group ON awards (user_id, tier_group) WHERE source = 'trial';
+-- 后台免费试用列表的领取人数：WHERE source = 'trial' AND source_ref = ANY($1) GROUP BY source_ref。
+CREATE INDEX idx_awards_source_ref ON awards (source_ref) WHERE source = 'trial';
 -- 员工发放按员工和请求幂等键去重；试用、兑换没有员工和 Key，不受这个索引影响。
 CREATE UNIQUE INDEX uk_awards_staff_id_idempotency_key ON awards (staff_id, idempotency_key) NULLS NOT DISTINCT WHERE idempotency_key <> '';
 -- 用户的授予记录（后台）：WHERE user_id = $1 ORDER BY created_at DESC, id DESC。
@@ -307,7 +307,7 @@ COMMENT ON TABLE awards IS '不经支付的授予：按一个商品的 grants �
 COMMENT ON COLUMN awards.id IS '授予 ID，应用层生成的 UUIDv7';
 COMMENT ON COLUMN awards.user_id IS '用户（users.id），无外键';
 COMMENT ON COLUMN awards.source IS '来源：trial（免费试用）、redeem（兑换码）、admin（运营发放）、compensation（故障补偿）、business（业务模块请求的发放）';
-COMMENT ON COLUMN awards.source_ref IS '来源对象：兑换码批次 ID 等；没有时为空串';
+COMMENT ON COLUMN awards.source_ref IS '来源对象：兑换码批次 ID、免费试用 ID（trials.id）；没有时为空串';
 COMMENT ON COLUMN awards.product_id IS '按哪个商品的 grants 发放（products.id），无外键';
 COMMENT ON COLUMN awards.quantity IS '件数，含义与订单相同：时长型商品是几个计费周期，消耗型是几件';
 COMMENT ON COLUMN awards.duration IS '只对免费试用有值：时长（如 P7D），不按商品的计费周期算';
@@ -319,6 +319,33 @@ COMMENT ON COLUMN awards.revoked_at IS '收回时间；NULL 表示没有收回';
 COMMENT ON COLUMN awards.revoked_by IS '收回的员工（staff_users.id），无外键';
 COMMENT ON COLUMN awards.revoke_reason IS '收回原因，给人看';
 COMMENT ON COLUMN awards.created_at IS '发放时间';
+
+CREATE TABLE trials (
+    id UUID,
+    tier_group TEXT NOT NULL,
+    product_id UUID NOT NULL,
+    duration TEXT NOT NULL,
+    conditions JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status TEXT NOT NULL,
+    version BIGINT NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT pk_trials PRIMARY KEY (id)
+);
+
+-- 每个档位组最多一份启用的试用，并发启用只成功一次；领取时按档位组找启用的试用也走它。
+CREATE UNIQUE INDEX uk_trials_tier_group ON trials (tier_group) WHERE status = 'active';
+
+COMMENT ON TABLE trials IS '免费试用：每个档位组最多一份启用的，按内容商品的 grants 发放试用时长；每人每个档位组只能领一次（awards 的唯一索引）';
+COMMENT ON COLUMN trials.id IS '试用 ID，应用层生成的 UUIDv7';
+COMMENT ON COLUMN trials.tier_group IS '档位组（业务登记的名字），由内容商品的档位项推出，保存时写入';
+COMMENT ON COLUMN trials.product_id IS '内容商品（products.id），无外键：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项';
+COMMENT ON COLUMN trials.duration IS '试用时长（ISO 8601，如 P3D）';
+COMMENT ON COLUMN trials.conditions IS '谁能领，条件 {rules}：业务登记的资格规则名；空对象表示不限';
+COMMENT ON COLUMN trials.status IS '状态：active（启用）、inactive（停用，已领取的不受影响）';
+COMMENT ON COLUMN trials.version IS '后台编辑的乐观锁版本，每次修改加 1';
+COMMENT ON COLUMN trials.created_at IS '创建时间';
+COMMENT ON COLUMN trials.updated_at IS '最后修改时间';
 
 CREATE TABLE redeem_batches (
     id UUID,

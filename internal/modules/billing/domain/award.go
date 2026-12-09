@@ -22,7 +22,7 @@ type Award struct {
 	ID     string
 	UserID string
 	Source AwardSource
-	// SourceRef 是来源对象：兑换码批次 ID 等；运营发放、免费试用为空。
+	// SourceRef 是来源对象：兑换码批次 ID、免费试用 ID；运营发放、补偿、业务发放为空。
 	SourceRef string
 	ProductID string
 	// Quantity 与订单相同：时长型商品是几个计费周期，消耗型是几件。
@@ -46,15 +46,18 @@ func (a *Award) source() Source {
 	return Source{Type: SourceAward, ID: a.ID, UserID: a.UserID, Quantity: a.Quantity, Duration: a.Duration}
 }
 
-// EligibilityQuery 是一次资格判断的对象：谁、在哪个端、想用哪个商品的试用或哪个优惠。
+// EligibilityQuery 是一次资格判断的对象：谁、在哪个端、想买哪个商品、领哪份试用或用哪个优惠。
 type EligibilityQuery struct {
-	UserID    string
+	UserID string
+	// ProductID 是要买的商品；判断试用时是试用的内容商品。
 	ProductID string
+	// TrialID 只在判断免费试用时有值。
+	TrialID string
 	// PromotionID 只在判断优惠时有值。
 	PromotionID string
 	Client      ClientContext
 }
 
 // EligibilityRule 是业务的资格规则（新用户、注册多久以内、绑定过手机号等），由组合根按名字登记
-// （billing.Module.AddEligibilityRule），商品的免费试用、优惠按名字引用。规则只读，不改数据。
+// （billing.Module.AddEligibilityRule），商品的购买资格、免费试用、优惠按名字引用。规则只读，不改数据。
 type EligibilityRule func(ctx context.Context, q EligibilityQuery) (bool, error)

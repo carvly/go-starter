@@ -1,7 +1,6 @@
 package domain_test
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -148,67 +147,6 @@ func TestAward_Validation(t *testing.T) {
 	wantIs(t, func() error { _, err := e.svc.GrantAward(ctx, in); return err }(), domain.ErrAwardProductInvalid)
 	in.ProductID, in.Quantity = p.ID, 101
 	wantIs(t, func() error { _, err := e.svc.GrantAward(ctx, in); return err }(), domain.ErrQuantityInvalid)
-}
-
-func trialPro(rules ...string) domain.Product {
-	p := proMonthCard()
-	p.Trial = &domain.Trial{Duration: "P7D", Conditions: domain.Conditions{Rules: rules}}
-	return p
-}
-
-// 免费试用：按商品的 grants 发放 7 天，同一档位组只能试用一次；商品列表据此标出能不能试用。
-func TestTrial_OncePerGroup(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	p := e.product(trialPro())
-	l := e.listing(p, 5800)
-	user := newUser()
-	if !e.offerFor(user, l).TrialAvailable {
-		t.Fatal("没试用过的用户可以试用")
-	}
-	if _, err := e.svc.StartTrial(ctx, user, p.Code, webClient); err != nil {
-		t.Fatal(err)
-	}
-	if lvl, until := e.tier(user, "plan"), e.planUntil(user); lvl != 2 || !until.Equal(e.clock.AddDate(0, 0, 7)) {
-		t.Fatalf("试用 7 天：%d %s", lvl, until)
-	}
-	if b := e.balance(user, "credits"); b.Total != 5000 || !b.NextExpiry.At.Equal(e.clock.AddDate(0, 0, 7)) {
-		t.Fatalf("周期额度到试用结束为止：%+v", b)
-	}
-	if e.offerFor(user, l).TrialAvailable {
-		t.Fatal("试用过就不再显示")
-	}
-	e.advance(8 * day)
-	_, err := e.svc.StartTrial(ctx, user, p.Code, webClient)
-	wantIs(t, err, domain.ErrTrialUsed)
-}
-
-// 资格是业务策略：商品引用登记过的规则，规则不通过不能试用；当前档位已经不低于试用的档位时也不能试用（会被盖住）。
-func TestTrial_EligibilityRules(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	newcomers := map[string]bool{}
-	e.svc.AddEligibilityRule(domain.Definition{Name: "new_user", Title: "注册 7 天内的新用户"}, func(_ context.Context, q domain.EligibilityQuery) (bool, error) {
-		return newcomers[q.UserID], nil
-	})
-	bad := trialPro("unknown_rule")
-	bad.Status = domain.ProductActive
-	wantCode(t, e.svc.CreateProduct(ctx, &bad), "billing_product_invalid")
-
-	p := e.product(trialPro("new_user"))
-	l := e.listing(p, 5800)
-	oldUser, newbie := newUser(), newUser()
-	newcomers[newbie] = true
-	_, err := e.svc.StartTrial(ctx, oldUser, p.Code, webClient)
-	wantIs(t, err, domain.ErrTrialUnavailable)
-	if e.offerFor(oldUser, l).TrialAvailable || !e.offerFor(newbie, l).TrialAvailable {
-		t.Fatal("商品列表按规则标出")
-	}
-
-	maxCard := e.listing(e.product(maxMonthCard()), 9800)
-	e.buy(newbie, maxCard, 1)
-	_, err = e.svc.StartTrial(ctx, newbie, p.Code, webClient)
-	wantIs(t, err, domain.ErrTrialUnavailable)
 }
 
 func TestAward_StaffIdempotency(t *testing.T) {

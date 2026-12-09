@@ -67,6 +67,18 @@ func (f *Store) TrialGroups(_ context.Context, userID string) ([]string, error) 
 	return out, nil
 }
 
+func (f *Store) TrialClaims(_ context.Context, trialIDs []string) (map[string]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := map[string]int64{}
+	for _, a := range f.awards {
+		if a.Source == domain.AwardTrial && slices.Contains(trialIDs, a.SourceRef) {
+			out[a.SourceRef]++
+		}
+	}
+	return out, nil
+}
+
 func (f *Store) PageAwardsByUser(_ context.Context, userID string, p page.Request) (page.Result[*domain.Award], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

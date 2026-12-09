@@ -53,6 +53,14 @@ func (w *Where) Has(col string, v any) {
 	w.conds = append(w.conds, w.arg(v)+" = ANY("+col+")")
 }
 
+// JSONContains 加一个 JSONB 列 col 包含 doc 的条件（col @> doc）；doc 是 JSON 文本，为空时不加。
+func (w *Where) JSONContains(col, doc string) {
+	if doc == "" {
+		return
+	}
+	w.conds = append(w.conds, col+" @> "+w.arg(doc)+"::jsonb")
+}
+
 // IsNull 加一个 IS NULL / IS NOT NULL 条件。
 func (w *Where) IsNull(col string, null bool) {
 	if null {

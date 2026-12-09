@@ -25,6 +25,7 @@ export type Channel = components["schemas"]["BillingChannel"];
 export type Listing = components["schemas"]["BillingListing"];
 export type ProductOption = components["schemas"]["BillingProductOption"];
 export type ProductStatus = components["schemas"]["BillingProductStatus"];
+export type ProductKind = components["schemas"]["BillingProductKind"];
 export type Capabilities = components["schemas"]["BillingCapabilities"];
 export type CapabilityRef = components["schemas"]["BillingCapabilityRef"];
 export type ProductFilters = z.output<typeof listBillingProductsMeta.search>;
@@ -62,10 +63,11 @@ export const billingDefinitionsQuery = () =>
     staleTime: 5 * 60 * 1000,
   });
 
-// billingProductOptionsQuery 是表单里选商品用的商品：传 ids 时把这些 ID 换成名称，否则按 q 搜最新的 20 个。
-// 登录即可读取，没有商品页权限的员工也能选商品。
-export const billingProductOptionsQuery = ({ q, ids, status }: { q?: string; ids?: readonly string[]; status?: ProductStatus[] }) => {
-  const query = { q: q || undefined, ids: ids?.length ? [...ids].sort().join(",") : undefined, status };
+// billingProductOptionsQuery 是表单里选商品用的商品：传 ids 时把这些 ID 换成名称，否则按 q、状态、类型、档位组筛选后取
+// 最新的 20 个。登录即可读取，没有商品页权限的员工也能选商品。
+export type ProductOptionFilter = { status?: ProductStatus[]; kind?: ProductKind[]; tier_group?: string };
+export const billingProductOptionsQuery = ({ q, ids, ...filter }: { q?: string; ids?: readonly string[] } & ProductOptionFilter) => {
+  const query = { q: q || undefined, ids: ids?.length ? [...ids].sort().join(",") : undefined, ...filter };
   return queryOptions({
     queryKey: ["billing", "product-options", query],
     queryFn: () => call(api.GET("/billing/product-options", { params: { query } })),
@@ -355,6 +357,34 @@ export const useSavePromotion = () =>
       return call(api.POST("/billing/promotions", { body: create }));
     },
     ["promotion_conflict"],
+  );
+
+export type Trial = components["schemas"]["BillingTrial"];
+
+// billingTrialsQuery 是全部免费试用（每个档位组最多一份启用的），带级别和领取人数。
+export const billingTrialsQuery = () =>
+  queryOptions({
+    queryKey: ["billing", "trials"],
+    queryFn: () => call(api.GET("/billing/trials")),
+  });
+
+export const billingTrialQuery = (id: string) =>
+  queryOptions({
+    queryKey: ["billing", "trials", "detail", id],
+    queryFn: () => call(api.GET("/billing/trials/{id}", { params: { path: { id } } })),
+  });
+
+export const useSaveTrial = () =>
+  useBillingMutation(
+    ({ id, body }: { id?: string; body: components["schemas"]["BillingTrialInput"] & { version?: number } }) => {
+      if (id) {
+        const version = body.version ?? 1;
+        return call(api.PATCH("/billing/trials/{id}", { params: { path: { id } }, body: { ...body, version } }));
+      }
+      const { version: _, ...create } = body;
+      return call(api.POST("/billing/trials", { body: create }));
+    },
+    ["trial_conflict"],
   );
 
 export const billingRedeemBatchesQuery = (filters: RedeemBatchFilters) => {

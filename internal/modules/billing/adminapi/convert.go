@@ -36,9 +36,6 @@ func fromProductInput(in oapi.BillingProductInput) *domain.Product {
 		})
 	}
 	p.PurchaseRequires = fromConditions(in.PurchaseRequires)
-	if in.Trial != nil {
-		p.Trial = &domain.Trial{Duration: in.Trial.Duration, Conditions: fromConditions(&in.Trial.Conditions)}
-	}
 	return p
 }
 
@@ -67,9 +64,6 @@ func toProduct(v *domain.Product) oapi.BillingProduct {
 	}
 	requires := toConditions(v.PurchaseRequires)
 	out.PurchaseRequires = &requires
-	if v.Trial != nil {
-		out.Trial = &oapi.BillingTrial{Duration: v.Trial.Duration, Conditions: toConditions(v.Trial.Conditions)}
-	}
 	return out
 }
 
@@ -78,7 +72,7 @@ func toProductSummary(v *domain.Product, l domain.ListingSummary) oapi.BillingPr
 	return oapi.BillingProductSummary{
 		Id: p.Id, Code: p.Code, Kind: p.Kind, Title: p.Title, Description: p.Description, Period: p.Period, Status: p.Status,
 		Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Grants: p.Grants,
-		PurchaseRequires: p.PurchaseRequires, Trial: p.Trial, ListingCount: l.Total, OnSaleCount: l.OnSale,
+		PurchaseRequires: p.PurchaseRequires, ListingCount: l.Total, OnSaleCount: l.OnSale,
 	}
 }
 

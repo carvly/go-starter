@@ -33,6 +33,9 @@ export function withCurrent(options: readonly Option[], current: string | undefi
   return [...options, { value: current, label: staleLabel(current) }];
 }
 
+// only 是只有一个可选项时的那一个，否则为空：开发只登记了一个档位组、级别、功能或额度时，表单直接选上，不让管理员多点一次。
+export const only = (options: readonly Option[]) => (options.length === 1 ? options[0].value : "");
+
 // useDefinitions 是开发登记的名字：xxxOptions 给表单选择，xxxTitle 把保存的名字换成名称。还没取到时原样显示名字，
 // 取到了却找不到时显示"已停用（名字）"。
 export function useDefinitions() {

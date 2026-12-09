@@ -1433,14 +1433,34 @@ paths:
                 type: string
 
   /billing/trials:
+    get:
+      operationId: listBillingTrials
+      tags: [billing]
+      summary: 能领的免费试用
+      description: |
+        当前用户现在能领的免费试用，每个档位组最多一项，与商品列表无关（试用入口可以单独放，如首页横幅）。列表为空时隐藏
+        领取入口。列出的点了就能领到，除非两次请求之间状态变了（如刚买了更高的档位）。
+      parameters:
+        - $ref: "#/components/parameters/XClientPlatform"
+        - $ref: "#/components/parameters/XClientOS"
+        - $ref: "#/components/parameters/XClientVersion"
+      responses:
+        "200":
+          description: 能领的免费试用
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BillingTrialList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
     post:
       operationId: startBillingTrial
       tags: [billing]
-      summary: 开通免费试用
+      summary: 领取免费试用
       description: |
-        开通商品的免费试用（商品列表里 trial_available 为 true 的）：不付款，按商品的权益发放 trial_duration 这么长，接在
-        同档位已有的时长之后。同一档位组每人只能试用一次（409 trial_used）；当前档位不低于它、或不满足业务设定的资格时返回
-        409 trial_unavailable。
+        领取档位组的免费试用（listBillingTrials 列出的）：不付款，按试用的权益发放 duration 这么长，接在同档位已有的时长之后。
+        同一档位组每人只能试用一次（409 trial_used）；这个档位组没有启用的试用、当前档位不低于试用的档位、或不满足业务设定的
+        资格时返回 409 trial_unavailable。
       parameters:
         - $ref: "#/components/parameters/XClientPlatform"
         - $ref: "#/components/parameters/XClientOS"
@@ -2308,14 +2328,6 @@ components:
           description: 可选的支付渠道（上架项）。
           items:
             $ref: "#/components/schemas/BillingCatalogOption"
-        trial_duration:
-          examples: ["P7D"]
-          type: string
-          description: 商品有免费试用时的试用时长（ISO 8601）；没有试用不返回。
-        trial_available:
-          examples: [true]
-          type: boolean
-          description: 有免费试用时，当前用户现在能不能开通（startBillingTrial）；没有试用不返回。
         subscription:
           $ref: "#/components/schemas/BillingSubscription"
           description: 当前生效、宽限期或账单重试中的订阅；仅在该商品是这条订阅的当前商品时返回。
@@ -2484,14 +2496,57 @@ components:
 
     StartBillingTrialRequest:
       type: object
-      required: [product_code]
+      required: [tier_group]
       properties:
+        tier_group:
+          examples: ["plan"]
+          type: string
+          maxLength: 64
+          description: listBillingTrials 返回的 tier_group。
+          x-oapi-codegen-extra-tags:
+            validate: "required,max=64"
+
+    BillingTrialList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: 按档位组排序，每个档位组最多一项。
+          items:
+            $ref: "#/components/schemas/BillingTrial"
+
+    BillingTrial:
+      type: object
+      required: [tier_group, level, duration, product_code, title, description, grants]
+      properties:
+        tier_group:
+          examples: ["plan"]
+          type: string
+          description: 试用的档位组，领取时传它。
+        level:
+          examples: [2]
+          type: integer
+          description: 试用的级别。
+        duration:
+          examples: ["P3D"]
+          type: string
+          description: 试用时长（ISO 8601）。
         product_code:
           examples: ["plan_pro_card"]
           type: string
-          maxLength: 64
-          x-oapi-codegen-extra-tags:
-            validate: "required,max=64"
+          description: 按哪个商品的权益发放；这个商品不一定在售。
+        title:
+          examples: ["Pro 月卡"]
+          type: string
+        description:
+          examples: ["每月发放 5000 credits"]
+          type: string
+        grants:
+          type: array
+          description: 试用期间得到什么；周期额度照常按周期发放，截到试用结束。
+          items:
+            $ref: "#/components/schemas/BillingGrant"
 
     RedeemBillingCodeRequest:
       type: object

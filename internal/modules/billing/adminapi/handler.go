@@ -95,9 +95,6 @@ func (h *Handler) GetBillingProduct(c *echo.Context, id oapi.ID) error {
 	}
 	requires := toConditions(v.PurchaseRequires)
 	resp.PurchaseRequires = &requires
-	if v.Trial != nil {
-		resp.Trial = &oapi.BillingTrial{Duration: v.Trial.Duration, Conditions: toConditions(v.Trial.Conditions)}
-	}
 	for _, l := range listings {
 		resp.Listings = append(resp.Listings, toListing(l))
 	}
@@ -114,7 +111,7 @@ func (h *Handler) UpdateBillingProduct(c *echo.Context, id oapi.ID) error {
 	}
 	v := fromProductInput(oapi.BillingProductInput{
 		Code: req.Code, Kind: req.Kind, Title: req.Title, Description: req.Description, Period: req.Period,
-		Grants: req.Grants, PurchaseRequires: req.PurchaseRequires, Trial: req.Trial, Status: req.Status,
+		Grants: req.Grants, PurchaseRequires: req.PurchaseRequires, Status: req.Status,
 	})
 	v.ID, v.Version = id.String(), req.Version
 	if err := h.service.UpdateProduct(c.Request().Context(), v); err != nil {
@@ -231,11 +228,14 @@ func (h *Handler) ListBillingProductOptions(c *echo.Context, params oapi.ListBil
 	if v := strings.TrimSpace(value(params.Ids)); v != "" {
 		ids = strings.Split(v, ",")
 	}
-	var statuses []domain.ProductStatus
+	f := domain.ProductFilter{Keyword: strings.TrimSpace(value(params.Q)), TierGroup: strings.TrimSpace(value(params.TierGroup))}
 	for _, v := range value(params.Status) {
-		statuses = append(statuses, domain.ProductStatus(v))
+		f.Status = append(f.Status, domain.ProductStatus(v))
 	}
-	items, err := h.service.ProductOptions(c.Request().Context(), strings.TrimSpace(value(params.Q)), ids, statuses)
+	for _, v := range value(params.Kind) {
+		f.Kind = append(f.Kind, domain.ProductKind(v))
+	}
+	items, err := h.service.ProductOptions(c.Request().Context(), f, ids)
 	if err != nil {
 		return err
 	}

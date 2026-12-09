@@ -85,9 +85,6 @@ func (h *Handler) catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 	if p.Period != "" {
 		out.Period = &p.Period
 	}
-	if p.Trial != nil {
-		out.TrialDuration, out.TrialAvailable = &p.Trial.Duration, &it.TrialAvailable
-	}
 	if it.Relation != "" {
 		out.Level = &it.Level
 		out.Relation = new(oapi.BillingCatalogItemRelation(it.Relation))
@@ -219,6 +216,31 @@ func order(o *domain.Order) oapi.BillingOrder {
 	return out
 }
 
+func (h *Handler) ListBillingTrials(c *echo.Context, params oapi.ListBillingTrialsParams) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
+	offers, err := h.service.AvailableTrials(c.Request().Context(), s.UserID, client)
+	if err != nil {
+		return err
+	}
+	out := oapi.BillingTrialList{Items: make([]oapi.BillingTrial, 0, len(offers))}
+	for _, o := range offers {
+		p := o.Product
+		item := oapi.BillingTrial{
+			TierGroup: o.Trial.TierGroup, Level: o.Level, Duration: o.Trial.Duration, ProductCode: p.Code, Title: p.Title,
+			Description: p.Description, Grants: make([]oapi.BillingGrant, 0, len(p.Grants)),
+		}
+		for _, g := range p.Grants {
+			item.Grants = append(item.Grants, grant(g))
+		}
+		out.Items = append(out.Items, item)
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
 func (h *Handler) StartBillingTrial(c *echo.Context, params oapi.StartBillingTrialParams) error {
 	s, err := httpserver.UserSessionFrom(c)
 	if err != nil {
@@ -231,12 +253,17 @@ func (h *Handler) StartBillingTrial(c *echo.Context, params oapi.StartBillingTri
 	if err := c.Validate(&body); err != nil {
 		return err
 	}
+	ctx := c.Request().Context()
 	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
-	a, err := h.service.StartTrial(c.Request().Context(), s.UserID, strings.TrimSpace(body.ProductCode), client)
+	a, err := h.service.StartTrial(ctx, s.UserID, strings.TrimSpace(body.TierGroup), client)
 	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusCreated, award(a, strings.TrimSpace(body.ProductCode)))
+	p, err := h.service.GetProduct(ctx, a.ProductID)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusCreated, award(a, p.Code))
 }
 
 func (h *Handler) RedeemBillingCode(c *echo.Context, params oapi.RedeemBillingCodeParams) error {

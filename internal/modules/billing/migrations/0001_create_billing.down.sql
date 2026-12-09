@@ -12,6 +12,7 @@ DROP TABLE IF EXISTS promotions;
 DROP TABLE IF EXISTS redeem_claims;
 DROP TABLE IF EXISTS redeem_codes;
 DROP TABLE IF EXISTS redeem_batches;
+DROP TABLE IF EXISTS trials;
 DROP TABLE IF EXISTS awards;
 DROP TABLE IF EXISTS payment_issues;
 DROP TABLE IF EXISTS refunds;

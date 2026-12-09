@@ -136,6 +136,11 @@ export const billingAwardSourceMeta = {
   labels: { trial: "免费试用", redeem: "兑换码", admin: "运营发放", compensation: "补偿", business: "业务发放" },
 } as const;
 
+export const billingTrialStatusMeta = {
+  values: ["active", "inactive"],
+  labels: { active: "启用", inactive: "停用" },
+} as const;
+
 export const billingPromotionStatusMeta = {
   values: ["active", "disabled"],
   labels: { active: "启用", disabled: "停用" },
@@ -478,13 +483,6 @@ export const billingConditionsMeta = {
   },
 } as const;
 
-export const billingTrialMeta = {
-  fields: {
-    duration: { title: "试用时长" },
-    conditions: { title: "谁能试用" },
-  },
-} as const;
-
 export const billingProductInputMeta = {
   fields: {
     code: { title: "编码", max: 64 },
@@ -494,7 +492,6 @@ export const billingProductInputMeta = {
     period: { title: "计费周期" },
     grants: { title: "权益声明", min: 1, max: 50 },
     purchase_requires: { title: "谁能买" },
-    trial: { title: "免费试用" },
     status: { title: "状态", labels: billingProductStatusMeta.labels },
   },
 } as const;
@@ -508,7 +505,6 @@ export const billingProductCreateRequestMeta = {
     period: { title: "计费周期" },
     grants: { title: "权益声明", min: 1, max: 50 },
     purchase_requires: { title: "谁能买" },
-    trial: { title: "免费试用" },
     status: { title: "状态", labels: billingProductStatusMeta.labels },
   },
   form: z.object({
@@ -519,7 +515,6 @@ export const billingProductCreateRequestMeta = {
     period: textInput({ title: "计费周期" }),
     grants: z.array(z.object({ type: enumInput(billingGrantTypeMeta.values, { title: "权益类型", required: true }), group: textInput({ title: "档位组", max: 64 }), level: intInput({ title: "档位级别", min: 1, max: 1000 }), key: textInput({ title: "功能或额度 Key", max: 64 }), duration: textInput({ title: "功能时长" }), amount: intInput({ title: "额度数量", min: 1 }), kind: enumInput(billingBucketKindMeta.values, { title: "额度种类" }), per: textInput({ title: "额度周期" }), valid_for: textInput({ title: "有效期" }), on_refund: enumInput(billingRefundPolicyMeta.values, { title: "退款策略" }), })).min(1).max(50),
     purchase_requires: z.object({ platforms: z.array(textInput({ title: "端", required: true })).optional(), os: z.array(textInput({ title: "小程序所在系统", required: true })).optional(), min_version: textInput({ title: "最低版本" }), max_version: textInput({ title: "最高版本" }), min_tier: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(), rules: z.array(textInput({ title: "条件规则", required: true })).optional(), }).optional(),
-    trial: z.object({ duration: textInput({ title: "试用时长", required: true }), conditions: z.object({ platforms: z.array(textInput({ title: "端", required: true })).optional(), os: z.array(textInput({ title: "小程序所在系统", required: true })).optional(), min_version: textInput({ title: "最低版本" }), max_version: textInput({ title: "最高版本" }), min_tier: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(), rules: z.array(textInput({ title: "条件规则", required: true })).optional(), }), }).optional(),
     status: enumInput(billingProductStatusMeta.values, { title: "状态", required: true }),
   }),
 } as const;
@@ -533,7 +528,6 @@ export const billingProductUpdateRequestMeta = {
     period: { title: "计费周期" },
     grants: { title: "权益声明", min: 1, max: 50 },
     purchase_requires: { title: "谁能买" },
-    trial: { title: "免费试用" },
     status: { title: "状态", labels: billingProductStatusMeta.labels },
     version: { title: "版本号" },
   },
@@ -545,7 +539,6 @@ export const billingProductUpdateRequestMeta = {
     period: textInput({ title: "计费周期" }),
     grants: z.array(z.object({ type: enumInput(billingGrantTypeMeta.values, { title: "权益类型", required: true }), group: textInput({ title: "档位组", max: 64 }), level: intInput({ title: "档位级别", min: 1, max: 1000 }), key: textInput({ title: "功能或额度 Key", max: 64 }), duration: textInput({ title: "功能时长" }), amount: intInput({ title: "额度数量", min: 1 }), kind: enumInput(billingBucketKindMeta.values, { title: "额度种类" }), per: textInput({ title: "额度周期" }), valid_for: textInput({ title: "有效期" }), on_refund: enumInput(billingRefundPolicyMeta.values, { title: "退款策略" }), })).min(1).max(50),
     purchase_requires: z.object({ platforms: z.array(textInput({ title: "端", required: true })).optional(), os: z.array(textInput({ title: "小程序所在系统", required: true })).optional(), min_version: textInput({ title: "最低版本" }), max_version: textInput({ title: "最高版本" }), min_tier: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(), rules: z.array(textInput({ title: "条件规则", required: true })).optional(), }).optional(),
-    trial: z.object({ duration: textInput({ title: "试用时长", required: true }), conditions: z.object({ platforms: z.array(textInput({ title: "端", required: true })).optional(), os: z.array(textInput({ title: "小程序所在系统", required: true })).optional(), min_version: textInput({ title: "最低版本" }), max_version: textInput({ title: "最高版本" }), min_tier: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(), rules: z.array(textInput({ title: "条件规则", required: true })).optional(), }), }).optional(),
     status: enumInput(billingProductStatusMeta.values, { title: "状态", required: true }),
     version: z.number().int(),
   }),
@@ -560,7 +553,6 @@ export const billingProductMeta = {
     period: { title: "计费周期" },
     grants: { title: "权益声明", min: 1, max: 50 },
     purchase_requires: { title: "谁能买" },
-    trial: { title: "免费试用" },
     status: { title: "状态", labels: billingProductStatusMeta.labels },
     id: { title: "ID" },
     version: { title: "版本号" },
@@ -683,7 +675,6 @@ export const billingProductDetailMeta = {
     period: { title: "计费周期" },
     grants: { title: "权益声明", min: 1, max: 50 },
     purchase_requires: { title: "谁能买" },
-    trial: { title: "免费试用" },
     status: { title: "状态", labels: billingProductStatusMeta.labels },
     id: { title: "ID" },
     version: { title: "版本号" },
@@ -710,7 +701,6 @@ export const billingProductSummaryMeta = {
     period: { title: "计费周期" },
     grants: { title: "权益声明", min: 1, max: 50 },
     purchase_requires: { title: "谁能买" },
-    trial: { title: "免费试用" },
     status: { title: "状态", labels: billingProductStatusMeta.labels },
     id: { title: "ID" },
     version: { title: "版本号" },
@@ -789,11 +779,11 @@ export const billingDefinitionsMeta = {
 
 export const billingCapabilityRefMeta = {
   fields: {
-    kind: { title: "类型", labels: { product: "商品", promotion: "优惠", meter: "计量项" } },
+    kind: { title: "类型", labels: { product: "商品", promotion: "优惠", trial: "免费试用", meter: "计量项" } },
     id: { title: "ID" },
     title: { title: "名称" },
     status: { title: "状态" },
-    relation: { title: "关系", labels: { grant: "发放", purchase_requires: "购买资格", trial: "试用条件", min_tier: "优惠最低档位", condition: "优惠条件", deducts: "用量扣减", tier_pricing: "按档位定价" } },
+    relation: { title: "关系", labels: { grant: "发放", purchase_requires: "购买资格", trial: "免费试用", min_tier: "优惠最低档位", condition: "优惠条件", deducts: "用量扣减", tier_pricing: "按档位定价" } },
     level: { title: "级别" },
   },
 } as const;
@@ -1359,6 +1349,71 @@ export const billingRevokeRequestMeta = {
   }),
 } as const;
 
+export const billingTrialInputMeta = {
+  fields: {
+    product_id: { title: "试用内容" },
+    duration: { title: "试用时长" },
+    conditions: { title: "谁能领" },
+    status: { title: "状态", labels: billingTrialStatusMeta.labels },
+  },
+} as const;
+
+export const billingTrialCreateRequestMeta = {
+  fields: {
+    product_id: { title: "试用内容" },
+    duration: { title: "试用时长" },
+    conditions: { title: "谁能领" },
+    status: { title: "状态", labels: billingTrialStatusMeta.labels },
+  },
+  form: z.object({
+    product_id: uuidInput({ title: "试用内容", required: true }),
+    duration: textInput({ title: "试用时长", required: true }),
+    conditions: z.object({ platforms: z.array(textInput({ title: "端", required: true })).optional(), os: z.array(textInput({ title: "小程序所在系统", required: true })).optional(), min_version: textInput({ title: "最低版本" }), max_version: textInput({ title: "最高版本" }), min_tier: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(), rules: z.array(textInput({ title: "条件规则", required: true })).optional(), }),
+    status: enumInput(billingTrialStatusMeta.values, { title: "状态", required: true }),
+  }),
+} as const;
+
+export const billingTrialUpdateRequestMeta = {
+  fields: {
+    product_id: { title: "试用内容" },
+    duration: { title: "试用时长" },
+    conditions: { title: "谁能领" },
+    status: { title: "状态", labels: billingTrialStatusMeta.labels },
+    version: { title: "版本号" },
+  },
+  form: z.object({
+    product_id: uuidInput({ title: "试用内容", required: true }),
+    duration: textInput({ title: "试用时长", required: true }),
+    conditions: z.object({ platforms: z.array(textInput({ title: "端", required: true })).optional(), os: z.array(textInput({ title: "小程序所在系统", required: true })).optional(), min_version: textInput({ title: "最低版本" }), max_version: textInput({ title: "最高版本" }), min_tier: z.object({ group: textInput({ title: "档位组", required: true }), min_tier_level: intInput({ title: "最低档位", required: true, min: 1 }), }).optional(), rules: z.array(textInput({ title: "条件规则", required: true })).optional(), }),
+    status: enumInput(billingTrialStatusMeta.values, { title: "状态", required: true }),
+    version: z.number().int(),
+  }),
+} as const;
+
+export const billingTrialMeta = {
+  fields: {
+    product_id: { title: "试用内容" },
+    duration: { title: "试用时长" },
+    conditions: { title: "谁能领" },
+    status: { title: "状态", labels: billingTrialStatusMeta.labels },
+    id: { title: "ID" },
+    tier_group: { title: "档位组" },
+    level: { title: "级别" },
+    product_title: { title: "内容商品名称" },
+    product_status: { title: "内容商品状态", labels: billingProductStatusMeta.labels },
+    claimed_count: { title: "领取人数" },
+    version: { title: "版本号" },
+    created_at: { title: "创建时间" },
+    updated_at: { title: "更新时间" },
+  },
+} as const;
+
+export const billingTrialListMeta = {
+  fields: {
+    items: { title: "免费试用" },
+  },
+} as const;
+
 export const billingDiscountMeta = {
   fields: {
     type: { title: "减价方式", labels: billingDiscountTypeMeta.labels },
@@ -1659,6 +1714,8 @@ export const listBillingProductOptionsMeta = {
     q: textSearch,
     ids: textSearch,
     status: enumListSearch(billingProductStatusMeta.values),
+    kind: enumListSearch(billingProductKindMeta.values),
+    tier_group: textSearch,
   }),
 } as const;
 

@@ -8,7 +8,7 @@ import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "@
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-import { type DefinitionsView, missing, staleLabel, useDefinitions, withCurrent } from "./definitions";
+import { type DefinitionsView, missing, only, staleLabel, useDefinitions, withCurrent } from "./definitions";
 
 // 上架项的可见范围、商品的购买资格和试用、优惠共用同一种条件（后端 domain.Conditions），各处只允许其中一部分：
 // client 是端、小程序所在系统、版本，tier 是最低会员级别，rules 是开发添加的条件。表单、显示都经过这里。
@@ -207,6 +207,10 @@ function Choose({
   );
 }
 
+function tierValue(defs: DefinitionsView, group: string): NonNullable<ConditionsValue["min_tier"]> {
+  return { group, min_tier_level: group ? only(defs.levelOptions(group)) : "" };
+}
+
 function TierPicker({
   id,
   value,
@@ -222,7 +226,12 @@ function TierPicker({
     <Field>
       <div className="flex items-center justify-between">
         <FieldTitle label="最低会员级别" tip={partTips.tier} />
-        <Button type="button" variant="outline" size="sm" onClick={() => onChange(value ? undefined : { group: "", min_tier_level: "" })}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onChange(value ? undefined : tierValue(defs, only(defs.tierGroupOptions)))}
+        >
           {value ? "不限会员级别" : "限定会员级别"}
         </Button>
       </div>
@@ -237,7 +246,7 @@ function TierPicker({
             options={withCurrent(defs.tierGroupOptions, value.group)}
             value={value.group}
             placeholder="选择档位组"
-            onChange={(group) => onChange({ group, min_tier_level: "" })}
+            onChange={(group) => onChange(tierValue(defs, group))}
           />
           <Choose
             id={`${id}-level`}
