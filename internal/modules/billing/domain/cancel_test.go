@@ -410,7 +410,7 @@ type writesPayloadBeforeClose struct {
 }
 
 func (w writesPayloadBeforeClose) MarkClosed(ctx context.Context, id string, at time.Time) (bool, error) {
-	ok, err := w.OrderRepository.SetClientPayload(ctx, id, map[string]any{"prepay_id": "late"}, at.Add(time.Hour))
+	ok, err := w.SetClientPayload(ctx, id, map[string]any{"prepay_id": "late"}, at.Add(time.Hour))
 	if err != nil {
 		return false, err
 	}
