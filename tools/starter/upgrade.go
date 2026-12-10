@@ -16,8 +16,11 @@ import (
 // upgradeState 保存在项目的 git 目录里（starter-upgrade/state.json），中断后用同一版本续跑。
 type upgradeState struct {
 	Target string `json:"target"`
-	Base   string `json:"base"`
-	Stage  string `json:"stage"`
+	// Base 是已合并的最新 starter 版本（tag），决定显示哪些版本的升级说明；BaseCommit 是项目已经包含的最新 starter 提交，
+	// 漂移按它比较。项目合并过 tag 之后、还没发版的 starter 提交（快进合并 starter/main）时，两者不同。
+	Base       string `json:"base"`
+	BaseCommit string `json:"base_commit,omitempty"`
+	Stage      string `json:"stage"`
 	// Pending 是停下等待人工确认的点；--continue 只确认它这一个。
 	Pending   string   `json:"pending,omitempty"`
 	Confirmed []string `json:"confirmed,omitempty"`
@@ -80,7 +83,8 @@ func upgrade(options upgradeOptions) error {
 		return err
 	}
 	if state.Target != "" && state.Target != options.version {
-		if state.Stage != "complete" {
+		// 合并之前（precheck、drift）工作区还没动过，可以换目标重新开始，例如目标版本的工具有缺陷、改用修复后的补丁版本。
+		if !beforeMerge(state.Stage) || exists(mergeHead) {
 			return fmt.Errorf("upgrade: unfinished target %s", state.Target)
 		}
 		state = upgradeState{}
@@ -94,7 +98,7 @@ func upgrade(options upgradeOptions) error {
 		if exists(mergeHead) {
 			return fmt.Errorf("upgrade: initial merge already in progress")
 		}
-		state.Base, err = upgradeBase(options.projectRoot, options.version)
+		state.Base, state.BaseCommit, err = upgradeBase(options.projectRoot, options.version)
 		if err != nil {
 			return err
 		}
@@ -132,7 +136,7 @@ func upgrade(options upgradeOptions) error {
 		return true, pause(point, message)
 	}
 	for {
-		fmt.Printf("升级基线：%s；目标：%s\n", state.Base, state.Target)
+		fmt.Printf("升级基线：%s（已包含 starter 提交 %.7s）；目标：%s\n", state.Base, state.BaseCommit, state.Target)
 		switch state.Stage {
 		case "precheck":
 			printNotes(notes)
@@ -141,11 +145,16 @@ func upgrade(options upgradeOptions) error {
 			}
 			state.Stage = "drift"
 		case "drift":
-			fileDrift, err := starterFileDrift(options, state.Base)
+			if state.BaseCommit == "" { // 旧版本工具写下的状态没有这一项；合并之前 HEAD 没变，现在算结果相同
+				if _, state.BaseCommit, err = upgradeBase(options.projectRoot, options.version); err != nil {
+					return err
+				}
+			}
+			fileDrift, err := starterFileDrift(options, state.BaseCommit)
 			if err != nil {
 				return err
 			}
-			specDrift, err := ownershipDrift(options.projectRoot, state.Base)
+			specDrift, err := ownershipDrift(options.projectRoot, state.BaseCommit)
 			if err != nil {
 				return err
 			}
@@ -333,22 +342,32 @@ func mergeTarget(root, version, mergeHead string) error {
 	return nil
 }
 
-// upgradeBase 是项目已经合并的最新 starter 版本：同时是 HEAD 和目标版本祖先的 tag。业务项目和 starter 共享
-// tag 命名空间，项目自己的 tag（如 v1.0.0）不是目标版本的祖先，不会被选中。没有这样的 tag 时退回 merge-base。
-func upgradeBase(root, target string) (string, error) {
+func beforeMerge(stage string) bool {
+	return stage == "complete" || stage == "precheck" || stage == "drift"
+}
+
+// upgradeBase 返回项目已经合并的最新 starter 版本和最新 starter 提交。版本是同时是 HEAD 和目标版本祖先的 tag（业务项目和
+// starter 共享 tag 命名空间，项目自己的 tag 如 v1.0.0 不是目标版本的祖先，不会被选中），没有这样的 tag 时是 merge-base；
+// 提交是 HEAD 与目标版本的 merge-base，项目快进合并过还没发版的 starter 提交时比 tag 新，漂移要按它比较，否则 starter
+// 自己在 tag 之后的改动会被当成项目的改动。
+func upgradeBase(root, target string) (version, commit string, err error) {
+	commit, err = gitOutput(root, "merge-base", "HEAD", target)
+	if err != nil {
+		return "", "", err
+	}
 	out, err := gitOutput(root, "tag", "--merged", "HEAD", "--sort=-v:refname")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, tag := range strings.Fields(out) {
 		if tag == target {
 			continue
 		}
 		if exec.Command("git", "-C", root, "merge-base", "--is-ancestor", tag, target).Run() == nil {
-			return tag, nil
+			return tag, commit, nil
 		}
 	}
-	return gitOutput(root, "merge-base", "HEAD", target)
+	return commit, commit, nil
 }
 
 // starterFileDrift 列出项目相对基线改过、且和目标版本也不一样的 starter 文件：合并时它们会被 starter 版本覆盖，

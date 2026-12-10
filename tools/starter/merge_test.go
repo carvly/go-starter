@@ -58,6 +58,37 @@ func TestUpgradeRejectsDifferentTarget(t *testing.T) {
 	}
 }
 
+// 合并之前停下（drift）时还没动工作区，可以换成另一个目标重新开始。
+func TestUpgradeRestartsWithDifferentTargetBeforeMerge(t *testing.T) {
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-q"},
+		{"commit", "-q", "--allow-empty", "-m", "starter v0.1.0"}, {"tag", "v0.1.0"},
+		{"commit", "-q", "--allow-empty", "-m", "starter v0.2.0"}, {"tag", "v0.2.0"},
+		{"reset", "-q", "--hard", "v0.1.0"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	statePath, err := gitPath(root, "starter-upgrade/state.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveUpgradeState(statePath, upgradeState{Target: "v0.1.9", Base: "v0.1.0", Stage: "drift", Pending: pointDrift}); err != nil {
+		t.Fatal(err)
+	}
+	// 测试仓库没有 starter-changelog.md，读到它时失败；此前状态已经换成新目标。
+	err = upgrade(upgradeOptions{version: "v0.2.0", projectRoot: root, targetRoot: root})
+	if err == nil || strings.Contains(err.Error(), "unfinished target") {
+		t.Fatalf("合并前换目标应重新开始，got %v", err)
+	}
+	state, err := loadUpgradeState(statePath)
+	if err != nil || state.Target != "v0.2.0" || state.Stage != "precheck" || state.Pending != "" {
+		t.Fatalf("state = %+v, %v，期望以 v0.2.0 重新开始", state, err)
+	}
+}
+
 // 项目根是 git worktree 时 .git 是文件，状态和 MERGE_HEAD 的路径要经 git rev-parse --git-path 取。
 func TestGitPathInWorktree(t *testing.T) {
 	root := t.TempDir()
@@ -95,12 +126,44 @@ func TestUpgradeBaseIgnoresProjectTags(t *testing.T) {
 	g("checkout", "-q", "-")
 	g("commit", "-q", "--allow-empty", "-m", "project release")
 	g("tag", "v1.0.0")
-	base, err := upgradeBase(root, "v0.2.0")
+	base, _, err := upgradeBase(root, "v0.2.0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if base != "v0.1.0" {
 		t.Fatalf("base = %q, want v0.1.0（项目自己的 v1.0.0 不是目标版本的祖先）", base)
+	}
+}
+
+// 项目快进合并过 v0.1.0 之后、还没发版的 starter 提交：升级说明从 v0.1.0 之后算，漂移要从项目已包含的那个 starter 提交算，
+// 否则 starter 自己在 v0.1.0 之后的改动会被当成项目改过 starter 文件。
+func TestUpgradeBaseCommitIncludesUntaggedStarterCommits(t *testing.T) {
+	root := t.TempDir()
+	g := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	g("init", "-q")
+	g("commit", "-q", "--allow-empty", "-m", "starter v0.1.0")
+	g("tag", "v0.1.0")
+	g("commit", "-q", "--allow-empty", "-m", "starter fix after v0.1.0")
+	merged := g("rev-parse", "HEAD")
+	g("checkout", "-q", "-b", "starter")
+	g("commit", "-q", "--allow-empty", "-m", "starter v0.2.0")
+	g("tag", "v0.2.0")
+	g("checkout", "-q", "-")
+	g("commit", "-q", "--allow-empty", "-m", "project work")
+	version, commit, err := upgradeBase(root, "v0.2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version != "v0.1.0" || commit != merged {
+		t.Fatalf("upgradeBase = %q, %q，期望 v0.1.0 和已合并的 starter 提交 %s", version, commit, merged)
 	}
 }
 
