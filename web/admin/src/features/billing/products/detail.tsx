@@ -17,7 +17,7 @@ import { billingChannelsQuery, billingProductQuery, billingTrialsQuery } from ".
 import { ProductFormDrawer } from "./form";
 import { conditionsText } from "../shared/conditions";
 import { useDefinitions } from "../shared/definitions";
-import { grantText, listingAvailability, listingTips, productTips, refundText, timed } from "./help";
+import { grantText, isTrialOnly, listingAvailability, listingTips, productTips, refundText, timed } from "./help";
 import { ListingFormDrawer } from "./listing-form";
 import { ProductOrdersLink, ProductPromotionsCard, ProductRedeemCard } from "./related";
 
@@ -32,7 +32,7 @@ export function ProductDetailPage({ id }: { id: string }) {
   const reasons = [...new Set(availability.flatMap((a) => (a.ok ? [] : [a.detail])))];
   const { data: trials } = useQuery(billingTrialsQuery());
   const usedBy = trials?.items.filter((t) => t.product_id === id) ?? [];
-  const trialOnly = usedBy.some((t) => t.status === "active");
+  const trialOnly = isTrialOnly(id, v.listings.length, trials?.items);
   return (
     <div className="flex flex-col gap-4">
       <Link to="/billing/products" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -45,7 +45,7 @@ export function ProductDetailPage({ id }: { id: string }) {
           <AlertDescription>这个商品还是草稿，用户看不到。配置好后点“编辑商品”，把状态改为“已发布”。</AlertDescription>
         </Alert>
       )}
-      {v.status !== "draft" && onSale === 0 && trialOnly && (
+      {v.status !== "draft" && trialOnly && (
         <Alert>
           <CircleAlert />
           <AlertDescription>

@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { billingBucketKindMeta, billingRefundPolicyMeta } from "@/api/meta.gen";
 import { formatPeriod } from "@/lib/period";
 
-import type { Channel, Grant, Listing } from "../queries";
+import type { Channel, Grant, Listing, Trial } from "../queries";
 import type { DefinitionsView } from "../shared/definitions";
 
 // 商品与上架项页面上字段的说明（ⓘ）和展示文字。写给运营看：说清是什么、对用户有什么影响、怎么填，不出现开发用语。
@@ -191,4 +191,10 @@ export function listingAvailability(
     };
   }
   return { ok: true };
+}
+
+// isTrialOnly 判断商品是不是专门给免费试用的：没有任何上架项，且被启用的免费试用引用。有上架项却卖不出去（渠道未开通、
+// 已下架等）是配置问题，要照常提示原因，不能算作只用于试用。
+export function isTrialOnly(productId: string, listingCount: number, trials: readonly Trial[] | undefined): boolean {
+  return listingCount === 0 && (trials ?? []).some((t) => t.product_id === productId && t.status === "active");
 }
