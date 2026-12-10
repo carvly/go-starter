@@ -5,8 +5,15 @@
 ## 开启新项目
 
 1. 必须 clone 保留共同历史，从最新 starter tag 开始，不能用模板复制文件：
-   `git clone <starter> myshop && cd myshop && git checkout -B main <tag>`，再把 origin 改名为
-   starter，并添加项目自己的 origin。Go module path 保持 `app.local`，避免全仓 import 冲突。
+   ```bash
+   git clone <starter> myshop && cd myshop && git checkout -B main <tag>
+   git remote rename origin starter
+   git remote add origin <项目仓库>
+   git push -u origin main
+   ```
+   `git remote rename` 会把 `main` 的跟踪目标一起改成 starter，必须用 `push -u` 改回项目自己的 origin，
+   否则之后的 `git push` 会把项目提交推进 starter 仓库；`git config branch.main.remote` 应输出 `origin`。
+   Go module path 保持 `app.local`，避免全仓 import 冲突。
 2. 按需执行 `make remove-modules M="user"` 或 `make remove-modules M="staff"`。工具自动带上
    依赖闭包、删除 spec/前端/迁移并写 `starter-removed.yaml`；已上线项目的表不会自动删除。
 3. 项目身份只改 `README.md`（改写成项目自己的说明；starter 的使用说明在 starter 所有的 `docs/STARTER.md`）、
