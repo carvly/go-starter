@@ -94,7 +94,8 @@ Makefile   scripts/check-*.sh   .github/workflows/**   .github/dependabot.yml
   文字的测试，规则靠 archtest 或注册测试。找不到规范就补 `AGENTS.md` 的索引或主题文档；用户
   纠正的是项目约定，写进对应的 `docs/agents/` 文档，纠正的只是个人偏好则不入库；
 - **修不了的记进 [known-friction.md](known-friction.md)**，并在汇报里告诉用户；已经解决的条目
-  删掉；
+  删掉。业务项目里，属于项目自己的摩擦记进 `project/known-friction.md`（`docs/agents/` 归 starter，升级时会被覆盖），
+  属于 starter 的向 starter 提改动；
 - **汇报里只写有的摩擦和处理结果**，一条都没有就写一句"本次没有摩擦"。
 
 自迭代只往更严、更清楚的方向走：

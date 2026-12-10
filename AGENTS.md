@@ -91,7 +91,8 @@ go run ./tools/gen check|plan|apply <描述文件> # 新增一个资源（新模
 - 项目特有的规则、模块清单与链路写在 `AGENTS.project.md`、`docs/PROJECT.md`，不写进 starter 的通用文件；
   业务项目不改 `starter-owned.txt` 列出的 starter 文件，临时补丁登记 `project/starter-patches.md`——见
   [`docs/agents/project.md`](docs/agents/project.md)；
-- 发现的债务当次处理不了，先记进 [`docs/agents/known-friction.md`](docs/agents/known-friction.md)；
+- 发现的债务当次处理不了，先记下来：starter 的记进 [`docs/agents/known-friction.md`](docs/agents/known-friction.md)，
+  业务项目自己的记进 [`project/known-friction.md`](project/known-friction.md)（`docs/agents/` 归 starter，升级时会被覆盖）；
 - 涉及外部版本、merge、状态恢复、删除或权限的高风险改动，先列关键不变量并写持久测试——见
   [`docs/agents/workflow.md`](docs/agents/workflow.md) 的"高风险改动的任务拆分与验收"；
 - 提案和既有设计是输入不是定论，实施前按当前原则重新判断——见 [`docs/agents/workflow.md`](docs/agents/workflow.md)

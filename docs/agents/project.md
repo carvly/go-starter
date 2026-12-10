@@ -26,12 +26,14 @@
 
 ## 开发业务模块
 
-按“配置 → 已有扩展点 → 已有业务模块 → 新模块”的顺序选择。新模块用生成器，不能和 starter
+按“配置 → 已有扩展点 → 已有业务模块 → 新模块”的顺序选择。新模块在生成器适用时用生成器（适用范围见
+[generator.md](generator.md) 的“什么时候用、什么时候不用”），否则按 [modules.md](modules.md) 手写；不能和 starter
 模块重名。每个模块都应有独立的迁移、配置和 `module.yaml` 前端归属，能被干净删除。
 
 - 用户数据按 `user_id` 存在业务模块，不建外键；经 `GetPublicProfiles` 读取公开资料，
   登记 `userM.AddDataCleaner(...)` 并提供每日清扫。
 - 前台接口挂 `userM.Middleware()`，敏感操作再挂 `RequireRecentAuth()`；后台操作写 `x-permission`。
+  前台路径放在模块自己的命名空间下，当前用户的资料写成 `/<模块>/x`，不放进 user 的 `/me/`（[http.md](http.md)）。
 - 业务模块要卖的功能、要扣的额度、要上报的计量项、要用的资格条件，加进 `internal/app/capabilities_billing.go`。
 - 跨模块同步调用经 `internal/app/adapters_*.go`；构造行推导不出的必需依赖写在可选的 `moduleRequires` 里（只在有这类依赖时写）。
 - 模块配置在自己的包里定义 `Config` / `LoadConfig`，在组合根加一行；CI 配置写 `project/ci/env`。
