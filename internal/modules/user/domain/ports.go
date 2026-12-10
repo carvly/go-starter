@@ -83,7 +83,7 @@ type WeChatOpenIDRepository interface {
 type SessionRepository interface {
 	Create(ctx context.Context, v *Session) error
 	// GetValid 按 sid 查会话并带 users.status：存在、未吊销、未过期、未空闲超时且账号
-	// active 才返回；查不到或账号不是 active 返回 ErrNotFound（调用方当 401 处理；
+	// active 才返回；查不到或账号不是 active 返回 ErrSessionNotFound（调用方当 401 处理；
 	// 查询失败返回其它错误，调用方按 500 拒绝）。
 	GetValid(ctx context.Context, sid string) (*Session, error)
 	// ListActiveByUser 列出账号的有效会话（未吊销、未过期、未空闲超时，与 GetValid 同一条件），按 last_used_at、id
@@ -92,7 +92,8 @@ type SessionRepository interface {
 	// RevokeReplaced 吊销该账号的这些会话并标记为被新登录顶掉；不属于该账号或已吊销的 ID 不受影响。
 	RevokeReplaced(ctx context.Context, userID string, ids []string) error
 	GetByFamily(ctx context.Context, family string) (*Session, error)
-	// Get 按 sid 查原始行（不校验有效性），用于踢下线时的归属检查。
+	// Get 按 sid 查原始行（不校验有效性），用于踢下线时的归属检查。本仓库的方法查不到会话时一律返回
+	// ErrSessionNotFound（不是表示用户不存在的 ErrNotFound）。
 	Get(ctx context.Context, sid string) (*Session, error)
 	// UpdateAuthTime 是成功的重新验证：更新 auth_time 并把本次验证方式追加进 amr。
 	UpdateAuthTime(ctx context.Context, sid string, authTime time.Time, method string) error
@@ -109,7 +110,7 @@ type SessionRepository interface {
 	// ClearLoginIdentity 解除当前会话与被删登录方式的关联（解绑的最后清理）。
 	ClearLoginIdentity(ctx context.Context, sid, identityID string) error
 	ListByUser(ctx context.Context, userID string) ([]*Session, error)
-	// PageByUser 只列未吊销的会话，按 created_at、id 倒序分页；cursor 规则同
+	// PageByUser 只列有效会话（与 GetValid 同一条件，不看账号状态），按 created_at、id 倒序分页；cursor 规则同
 	// IdentityRepository.PageByUser。
 	PageByUser(ctx context.Context, userID, cursor string, limit int) (items []*Session, nextCursor string, err error)
 	// PurgeExpired 物理删除已过期、以及吊销超过 revokedGrace 的行，返回删除数量。

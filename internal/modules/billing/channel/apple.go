@@ -50,6 +50,8 @@ type Apple struct{}
 
 func (Apple) Name() string { return AppleName }
 
+func (Apple) Scenes() []string { return nil }
+
 func (Apple) EnvVars() []string { return envNames(appleEnv) }
 
 func (d Apple) Load(src *config.Source) (Settings, error) {

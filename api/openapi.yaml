@@ -10,8 +10,8 @@ info:
 
     ## 通用请求头
 
-    所有请求都带下表中适用于本端的请求头。它们是客户端自报的，只用于日志和会话展示：取值不合法时被忽略，不会因此拒绝请求；
-    每个头只发一次，声明了它们的接口遇到重复的头返回 400。
+    所有请求都带下表中适用于本端的请求头。它们是客户端自报的，用于日志、会话展示和商品的端过滤：除下面说明的登录接口外，
+    取值不合法时被忽略，不会因此拒绝请求；每个头只发一次，声明了它们的接口遇到重复的头返回 400。
 
     | 请求头 | 谁发 | 取值 |
     |---|---|---|
@@ -20,7 +20,8 @@ info:
     | `X-Client-OS` | 小程序、小游戏 | 宿主所在的系统，如 `ios`、`android` |
     | `X-Installation-Id` | App、小程序 | 安装级随机 UUID（带连字符的 36 位），卸载即重置；Web 不发 |
 
-    只有原生登录的 App 入口要求 `X-Client-Platform`，取 `android`、`ios` 或 `harmonyos`。
+    两处登录要求 `X-Client-Platform`，缺失或不合法时返回 400 `client_platform_invalid`：原生登录的 App 入口（取 `android`、
+    `ios` 或 `harmonyos`），以及手机号验证码登录（取 `web`、`android`、`ios`、`harmonyos` 或 `wechat-miniprogram`）。
 
     ## 登录与令牌
 
@@ -35,14 +36,18 @@ info:
 
     ## 错误与排查
 
-    - 出错时响应体是 `{"code": "...", "message": "..."}`：程序按 `code` 判断，`message` 是说明文字；
-    - 429 表示触发限流，响应体的 `retry_after` 是多少秒后可以再试（跨域时读不到 `Retry-After` 响应头）；
+    - 出错时响应体是 `{"code": "...", "message": "..."}`：程序按 `code` 判断。业务错误码的 `message` 是可以直接展示给用户的
+      中文提示；`invalid_request`（请求字段校验失败）、`http_error`（请求格式、路径参数、请求体过大等框架层错误）、
+      `internal_error`（500）的 `message` 是给开发者看的英文说明，不要直接展示；
+    - 429 表示需要等一会儿再试：通用的请求频率限制返回 `rate_limited`，和 `otp_send_limited` 一样带 `retry_after`（多少秒后
+      可以再试；跨域时读不到 `Retry-After` 响应头），按它等待；按天计的配额（如 `file_upload_quota_exceeded`）见各接口说明；
     - 每个响应带 `X-Trace-Id`，出错时记进客户端日志，反馈问题时提供。
 
     ## 列表分页
 
     列表接口用 cursor 分页：第一页不传 `cursor`，之后传上一页响应的 `next_cursor`，`next_cursor` 为空表示没有下一页；
-    `limit` 默认 20，不在 1–100 内时按 20 处理。
+    `limit` 默认 20，不在 1–100 内时按 20 处理。`cursor` 无效（被改动或来自别的列表）时返回 400 `invalid_cursor`，从第一页
+    重新加载。
 
     ## 接入场景
 
@@ -56,7 +61,8 @@ tags:
     summary: 用户：登录与会话
     description: |
       前台用户的登录（微信各入口、手机号验证码）、会话和账号。没有独立的注册接口：同一个微信身份或手机号第一次登录成功时
-      自动建号，之后登录同一账号。一个账号可以同时有微信和手机号两种登录方式，各最多一个。
+      自动建号，之后登录同一账号。一个账号可以同时有微信和手机号两种登录方式，各最多一个。登录后用
+      [当前账号](#/user/getme) 取昵称和头像，用 [当前账号的登录方式](#/user/listmyidentities) 取已绑定的方式（带脱敏的显示名）。
 
       ## 手机号验证码登录
 
@@ -101,7 +107,8 @@ tags:
       **异常与恢复**
 
       - 发送返回 400 `captcha_invalid`：人机验证没通过，重新做一次人机验证再发送；
-      - 发送返回 429 `otp_send_limited`：同一号码 60 秒内只能发一次，另有每个号码、每个 IP 的次数上限，按 `retry_after` 等待；
+      - 发送返回 429 `otp_send_limited`：同一号码 60 秒内只能发一次，每个号码 24 小时内最多 10 次，每个 IP 每小时最多 20 次
+        （公司网络等共用出口的用户容易碰到），按 `retry_after` 等待；
       - 发送返回 503（`otp_send_failed`、`captcha_unavailable`、`otp_unavailable`）：稍后重试；`otp_send_failed` 时短信可能
         已经发出，先让用户留意短信；
       - 登录返回 400 `client_platform_invalid`、`device_class_invalid`：请求头或请求体不合法，此时验证码还没有被使用，修正后
@@ -224,7 +231,8 @@ tags:
 
       - 400：请求头或请求体不合法，此时 code 还没有被使用，修正后可以直接重试；
       - 401 `login_failed`：code 无效、已被使用或微信拒绝登录，提示登录失败，用户重试时重新 `wx.login()` 取新 code；
-      - 429：按响应体的 `retry_after` 等待后重试；
+      - 403 `account_unavailable`：账号已被停用，提示联系客服，不要重试；
+      - 429：按顶部"错误与排查"的约定等待后重试；
       - 网络错误和 5xx：重新 `wx.login()` 取新 code 后重试。
 
       ## 微信App登录
@@ -269,7 +277,8 @@ tags:
 
       - 400：`X-Client-Platform` 或 `device_class` 缺失、不合法，此时 code 还没有被使用，修正后可以直接重试；
       - 401 `login_failed`：提示登录失败，用户重试时重新授权取新 code；
-      - 429：按响应体的 `retry_after` 等待后重试；
+      - 403 `account_unavailable`：账号已被停用，提示联系客服，不要重试；
+      - 429：按顶部"错误与排查"的约定等待后重试；
       - 网络错误和 5xx：重新授权取新 code 后重试。
 
       ## 浏览器微信登录
@@ -303,7 +312,7 @@ tags:
 
       1. 整页跳转到 [发起浏览器授权](#/user/authorizeoauth)，可带 `return_to`（单个 `/` 开头的站内路径），不用 XHR/fetch 代替跳转；
       2. 用户授权后，微信回调 [第三方授权回调](#/user/oauthcallback)，服务端校验后 302 到前端
-         `/auth/complete?intent=login&code=<兑换码>`；
+         `/auth/complete?intent=login&code=<兑换码>`；授权失败时带 `result` 而不是 `code`（取值见第三方授权回调）；
       3. 该页面立即调用 [兑换浏览器登录结果](#/user/exchangeoauth)，请求体为 `{"code":"<兑换码>"}`，带浏览器凭据（fetch 用
          `credentials: "include"`）；成功后从 URL 移除兑换码，再按 `return_to` 跳转；
       4. 响应的 `refresh_delivery` 为 `cookie`：只在内存保存 access token，refresh token 由浏览器管理。
@@ -316,13 +325,18 @@ tags:
 
       **异常与恢复**
 
-      - 兑换返回 401：兑换码过期、已被使用，或不是在同一个浏览器里完成的流程，从第 1 步重新开始；
-      - 429：按响应体的 `retry_after` 等待后重试。
+      - 跳回 `/auth/complete?intent=login&result=login_failed`：授权失败，从第 1 步重新开始；`result=snapshot_user`：用户在服务号
+        的快照页里，提示在完整页面打开后再登录；
+      - 回调直接返回 400、不跳回前端：在授权页停留超过 10 分钟，或换了浏览器，从第 1 步重新开始；
+      - 兑换返回 400：兑换码过期、已被使用，或不是在同一个浏览器里完成的流程，从第 1 步重新开始；
+      - 兑换返回 403 `account_unavailable`：账号已被停用，提示联系客服；
+      - 429：按顶部"错误与排查"的约定等待后重试。
 
       ## 冷启动与刷新会话
 
-      access token 15 分钟有效且不持久化。App、小程序冷启动，Web 页面刷新，以及业务接口返回 401 `invalid_token` 时，用
-      refresh token 换新的 access token。
+      access token 默认 15 分钟有效（以响应的 `expires_in` 为准），不持久化。App、小程序冷启动，Web 页面刷新，以及业务接口
+      返回 401 `invalid_token` 时，用 refresh token 换新的 access token。会话默认从登录起最长 30 天，刷新不会延长；超过 7 天
+      没有刷新也会失效，之后刷新返回 401 `invalid_token`，需要重新登录。
 
       **调用时序**
 
@@ -362,7 +376,7 @@ tags:
       - 任何接口返回 401 `session_replaced`：会话被新登录按登录策略顶掉。清除令牌，提示"账号已在其它设备登录"，由用户确认后再登录；
         不刷新，也不自动静默登录，否则同一类设备会互相顶掉；
       - 503 `auth_unavailable`、其它 5xx 和网络错误：保留令牌，稍后重试，服务端故障不会把用户登出；
-      - 429：按响应体的 `retry_after` 等待后重试。
+      - 429：按顶部"错误与排查"的约定等待后重试。
 
       **并发与幂等**
 
@@ -377,7 +391,8 @@ tags:
       1. 调用 [登出](#/user/logout)：App、小程序的请求体带当前 refresh token；Web 用 `{}` 并带浏览器凭据；
       2. 收到 204 后清除本地 access token 和 refresh token。
 
-      登出只认 refresh token，access token 已过期也能登出。
+      登出只认 refresh token，access token 已过期也能登出。登出是幂等的：refresh token 无效、会话已失效时也返回 204，失败重试
+      是安全的。
   - name: billing
     summary: 计费：商品、订单与额度
     description: |
@@ -385,12 +400,13 @@ tags:
 
       ## 购买商品
 
-      用微信支付、支付宝购买商品：从商品列表选上架项，下单拿到调起支付的参数，支付后轮询订单，入账后刷新权益与额度。
-      iOS App 内不能用这类支付卖数字商品，iOS 的购买走商店订阅（[提交商店购买](#/billing/submitbillingpurchase)），不走本场景。
+      用微信支付、支付宝、微信小程序虚拟支付购买商品：从商品列表选上架项，下单拿到调起支付的参数，支付后轮询订单，入账后
+      刷新权益与额度。iOS App 内不能用这类支付卖数字商品，iOS App 的购买走商店（[提交商店购买](#/billing/submitbillingpurchase)），
+      不走本场景；iOS 上的微信小程序照常用小程序虚拟支付（微信转到 Apple 支付，单价最低 1 元）。
 
       **前置条件**
 
-      已登录，见 [微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)。
+      已登录，见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)。
 
       **调用时序**
 
@@ -417,10 +433,12 @@ tags:
 
       **调用步骤**
 
-      1. 调用 [商品列表](#/billing/getbillingcatalog)，`channels` 传客户端内置的支付渠道；列表只决定展示，下单时服务端再校验一次；
+      1. 调用 [商品列表](#/billing/getbillingcatalog)，`channels` 传客户端能调起的支付渠道；列表只决定展示，下单时服务端再校验一次；
       2. 为这次购买生成 `Idempotency-Key`（建议 UUID），调用 [下单](#/billing/createbillingorder)，带 `listing_id`，按需带
-         `payment_scene`、`promotion_code`；
-      3. 用响应的 `client_payload` 调起支付，格式因渠道和支付场景而异（见下单响应）；
+         `payment_scene`、`promotion_code`。小程序虚拟支付先调用 `wx.login`，把 code 作为 `wechat_login_code` 一起提交
+         （code 只能用一次，每次下单都重新取）；
+      3. 用响应的 `client_payload` 调起支付，格式因渠道和支付场景而异（见下单响应）；小程序虚拟支付把它原样作为
+         `wx.requestVirtualPayment` 的参数；
       4. 支付结果以服务端收到的渠道通知为准：调起支付后轮询 [订单详情](#/billing/getbillingorder)，`status` 变为 `paid` 表示已入账，
          `closed` 表示订单已关闭；
       5. 入账后调用 [当前权益](#/billing/listbillingentitlements) 和 [额度余额](#/billing/getbillingquota) 刷新展示。
@@ -430,17 +448,26 @@ tags:
       - 一次购买内 `Idempotency-Key` 不变，包括网络重试和参数过期后重新获取调起参数；换商品、改参数或订单过期后才换新的；
       - `client_payload` 只在待支付、参数没过期时返回；参数过期（如微信 `h5_url` 5 分钟有效）而订单还能支付时，用同一个 Key
         再调一次下单获取新的参数；
-      - 支付渠道的前端回调（支付宝返回页、SDK 回调等）只表示用户完成了操作，不代表已入账，以订单状态为准。
+      - 小程序虚拟支付的调起参数与订单同时过期，同一个 Key 重新下单只会返回同一份参数：用户取消或拉起失败（如 -15007）后，
+        重新 `wx.login`、换新的 Idempotency-Key 重新下单；旧订单可以 [放弃](#/billing/cancelbillingorder)，不处理也会到期关闭；
+      - 支付渠道的前端回调（支付宝返回页、SDK 回调、`wx.requestVirtualPayment` 的 success 等）只表示用户完成了操作，不代表
+        已入账，以订单状态为准。
 
       **异常与恢复**
 
       - 400 `payment_scene_unavailable`：渠道不支持或没有配置这个支付场景，换场景或渠道；
+      - 400 `quantity_invalid`：件数不在 1–100 之间，或买断商品不是 1 件；
+      - 400 `currency_unavailable`：上架项没有这个币种的价格，按商品列表的 `prices` 选币种；
+      - 400 `payment_amount_too_low`：实付单价低于这种支付方式的下限（iOS 上的小程序虚拟支付最低 1 元），这个上架项在当前端买不了；
       - 403 `not_eligible`：不满足购买资格；
+      - 409 `plan_change_unsupported`：当前档位更高，不能买低档位的月卡，等当前档位到期后再买；
+      - 409 `already_owned`：已经拥有这个买断商品；
       - 409 `listing_unavailable`、`channel_unavailable`：上架项或渠道当前不可用，重新拉取商品列表；
       - 409 `idempotency_key_reused`：同一个 Key 带了不同的参数，确认是新的购买后换 Key；
       - 409 `order_expired`：订单已过期或渠道不再接受这个订单，换一个 Key 重新下单；
       - 409 `promotion_invalid`、`promotion_exhausted`、`promotion_used`：优惠码不可用，去掉或更换后重新下单；
-      - 409 `payer_identity_required`：微信内网页支付（`jsapi`）要求用户用服务号登录过，先完成服务号授权登录；
+      - 409 `payer_identity_required`：付款人身份不可用。微信内网页支付（`jsapi`）要求用户用服务号登录过，先完成服务号授权登录；
+        小程序虚拟支付是 `wechat_login_code` 缺少、过期或不是当前登录用户的，重新 `wx.login` 后换新的 Key 下单；
       - 503 `payment_unavailable` 和网络错误：用同一个 Key 重试；
       - 入账时已不满足购买资格的订单不发放权益，自动全额退款（订单的 `refunded_cents`）。
 
@@ -476,7 +503,8 @@ tags:
 
       **调用步骤**
 
-      1. 调用 [申请上传](#/file/createfileupload)，`purpose` 是业务约定的用途（头像是 `user_avatar`），`content_type`、
+      1. 调用 [申请上传](#/file/createfileupload)，`purpose` 是业务约定的用途（头像是 `user_avatar`，允许的类型和大小写在使用
+         它的接口字段上），`content_type`、
          `size` 是文件的实际类型和字节数（小程序用 `getFileInfo` 取大小）；
       2. 把 `upload.fields` 逐个放进 multipart 表单，文件放在**最后一个**字段 `file`，POST 到 `upload.url`，成功是 204。
          小程序用 `wx.uploadFile({url, filePath, name: "file", formData: fields})`；网页用 `FormData`，先 `append` 全部
@@ -485,11 +513,14 @@ tags:
 
       **错误处理**
 
-      - 凭证 10 分钟过期（`expires_at`），过期了重新申请，不要用同一份 fields 重试；
+      - 申请返回 400 `file_purpose_invalid`、`file_type_not_allowed`、`file_size_invalid`：用途、类型或大小不符合这个用途的要求；
+      - 申请返回 429 `file_upload_quota_exceeded`：当天（UTC）的上传次数或总量用完（默认每人每天 100 次、200 MB），次日再试；
+      - 申请返回 503 `file_upload_unavailable`：全站当天的上传额度用完，暂时不可用，稍后再试，不要隐藏入口；
+      - 凭证 10 分钟过期（`expires_at`），过期了重新申请，不要用同一份 fields 重试；申请后 1 小时内要完成确认，最多确认 10 次；
       - 确认返回 409 `file_not_uploaded`：直传还没成功，先完成直传；`file_content_changed`：检查时文件被替换，重新确认；
         `file_upload_expired`、`file_complete_attempts_exceeded`：重新申请上传；
       - 确认返回 400 `file_content_rejected`：文件的实际类型或大小与申请时声明的不符，这次上传作废，重新申请；
-      - 503 `file_storage_unavailable`：服务没有配置对象存储，隐藏上传入口。
+      - 503 `file_storage_unavailable`：服务没有配置对象存储，这是部署状态而不是临时故障，隐藏上传入口、不要重试。
 
       **端上要配的**
 
@@ -515,9 +546,7 @@ paths:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
-            enum: [wechat-web, wechat-mp]
+          schema: { $ref: "#/components/schemas/OAuthProvider" }
         - name: return_to
           in: query
           required: false
@@ -542,17 +571,25 @@ paths:
       tags: [user]
       summary: 第三方授权回调
       description: |
-        校验一次性 state 和浏览器绑定 cookie。登录 intent 把结果写成一次性
-        兑换（60 秒）并跳回前端 /auth/complete?intent=login&code=...；绑定和
-        重新验证 intent 在这里直接完成并跳回 /auth/complete?intent=...&result=...。
-        provider 专有的回调参数由 provider 处理（如微信服务号网页快照页 is_snapshotuser=1 一律拒绝）。
+        第三方授权页跳回的地址，前端不直接调用。校验一次性 state 和浏览器绑定 cookie 后 302 到前端 `/auth/complete`，
+        带 `intent`（`login`、`bind`、`reauth`）：登录成功时带一次性兑换码 `code`（60 秒有效，用于
+        [兑换浏览器登录结果](#/user/exchangeoauth)），其余情况带 `result`：
+        - `ok`：绑定或重新验证成功；
+        - `login_failed`：授权失败，重新发起；
+        - `snapshot_user`：用户在微信服务号的网页快照页里，提示在完整页面打开后再试；
+        - `identity_bound`：这个微信已绑定其它账号（绑定）；
+        - `account_unavailable`：账号已被停用；
+        - `reauth_wrong_account`：授权的微信不是当前账号绑定的（重新验证）；
+        - `reauth_method_unavailable`：账号有手机号，改用手机验证码重新验证；
+        - `error`：其它失败，稍后重试。
+
+        state 无效（在授权页停留超过 10 分钟、已用过）或不是同一个浏览器时直接返回 400，不跳回前端。
       security: []
       parameters:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
+          schema: { $ref: "#/components/schemas/OAuthProvider" }
         - name: code
           in: query
           required: false
@@ -591,8 +628,7 @@ paths:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
+          schema: { $ref: "#/components/schemas/OAuthProvider" }
       requestBody:
         required: true
         content:
@@ -617,9 +653,9 @@ paths:
       tags: [user]
       summary: 兑换浏览器登录结果
       description: |
-        浏览器登录的最后一步：前端用回调带回的一次性兑换码发同站请求，
-        服务端校验浏览器绑定 cookie 后完成登录并交付会话。Origin 在
-        cookie 交付名单内时 refresh token 只进 httpOnly cookie，响应体不含。
+        浏览器登录的最后一步：前端用回调带回的一次性兑换码发同站请求，服务端校验浏览器绑定 cookie 后完成登录并交付会话。
+        响应的 `refresh_delivery` 为 cookie 时 refresh token 只在 HttpOnly cookie 里，响应体不含。兑换码过期（60 秒）、已用过
+        或不是同一个浏览器时返回 400；账号已被停用返回 403 `account_unavailable`；登录冲突返回 401 `login_failed`，重新发起登录。
       security: []
       parameters:
         - $ref: "#/components/parameters/XClientVersion"
@@ -640,6 +676,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -651,7 +689,7 @@ paths:
       description: |
         要求 nonce 的 provider（OIDC id_token）先调本接口，把 nonce 交给 SDK，再把它随凭证提交。
         nonce 绑定 provider、5 分钟有效、只能用一次，截获的 id_token 因此无法重放。不要求 nonce 的 provider
-        返回 400。
+        返回 400；目前没有需要 nonce 的 provider（微信各入口都不需要）。
       security: []
       parameters:
         - name: provider
@@ -679,16 +717,14 @@ paths:
       description: |
         会话的客户端由登录入口决定：小程序入口固定为 wechat-miniprogram；App 入口（wechat-app）按
         `X-Client-Platform` 区分 android、ios、harmonyos，并且请求体必须带 `device_class`。两者缺失或不合法时
-        返回 400，此时授权码还没有被使用，客户端修正后可以直接重试。
-        接入步骤见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)。
+        返回 400，此时授权码还没有被使用，客户端修正后可以直接重试。凭证无效返回 401 `login_failed`；账号已被停用返回
+        403 `account_unavailable`。接入步骤见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)。
       security: []
       parameters:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
-            enum: [wechat-miniprogram, wechat-app]
+          schema: { $ref: "#/components/schemas/NativeProvider" }
         - $ref: "#/components/parameters/XClientPlatform"
         - $ref: "#/components/parameters/XClientOS"
         - $ref: "#/components/parameters/XClientVersion"
@@ -709,6 +745,8 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -815,7 +853,9 @@ paths:
       operationId: logout
       tags: [user]
       summary: 登出（吊销会话）
-      description: access token 过期了也能登出：只认 refresh token。
+      description: |
+        access token 过期了也能登出：只认 refresh token。幂等：refresh token 缺失、无效或会话已失效时也返回 204，收到 204 就
+        清除本地令牌。
       security: []
       requestBody:
         required: true
@@ -832,10 +872,25 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
 
   /me:
+    get:
+      operationId: getMe
+      tags: [user]
+      summary: 当前账号
+      description: 当前登录账号的昵称和头像。冷启动、登录后取一次用于展示；修改后以 [修改昵称和头像](#/user/updateme) 的响应为准。
+      responses:
+        "200":
+          description: 当前账号
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
     patch:
       operationId: updateMe
       tags: [user]
       summary: 修改昵称和头像
+      description: 只改传了的字段；一个字段都没传时返回 400 `invalid_request`。
       requestBody:
         required: true
         content:
@@ -860,10 +915,9 @@ paths:
       tags: [user]
       summary: 注销账号
       description: |
-        要求最近重新验证过身份（†）。注销是账号级状态变更，吊销全部会话、删除
-        全部登录方式和微信 openid，并发布 user_deleted 事件让各模块清理数据。
-        注销前先检查各模块登记的事项（见 listMyDeletionBlockers）：有不能确认的事项，
-        或可以确认的事项没有列在 acknowledged 里时返回 409 deletion_blocked，不注销。
+        要求最近重新验证过身份（†）。先调 [注销前要确认的事项](#/user/listmydeletionblockers)：有不能确认的事项，或可以确认
+        的事项没有放进 `acknowledged` 时返回 409 `deletion_blocked`，不注销。注销后全部设备登出、账号数据被清理，不能恢复；
+        收到 204 后清除本地令牌。之后用同一个微信或手机号登录会创建新账号。
       parameters:
         - name: acknowledged
           in: query
@@ -931,14 +985,14 @@ paths:
       operationId: bindIdentityOAuth
       tags: [user]
       summary: 发起浏览器绑定第三方登录方式
-      description: 返回 authorize_url，整页跳转到第三方授权页，回调里完成绑定。
+      description: |
+        要求最近重新验证过身份（†）。返回 authorize_url，整页跳转到第三方授权页，回调里完成绑定，结果见
+        [第三方授权回调](#/user/oauthcallback) 的 `result`。账号已有微信时换成新的微信，用旧微信登录的其它会话被登出。
       parameters:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
-            enum: [wechat-web, wechat-mp]
+          schema: { $ref: "#/components/schemas/OAuthProvider" }
       responses:
         "200":
           description: 授权链接
@@ -956,13 +1010,15 @@ paths:
       operationId: bindIdentityNative
       tags: [user]
       summary: 原生 SDK 绑定第三方登录方式
+      description: |
+        要求最近重新验证过身份（†）。用 SDK 凭证把微信绑定到当前账号，同步完成；账号已有微信时换成新的微信，用旧微信登录
+        的其它会话被登出，当前会话保留。这个微信已绑定其它账号返回 409 `identity_bound`；凭证无效返回 401 `login_failed`
+        （与当前会话无关，不要刷新令牌）；账号已被停用返回 403 `account_unavailable`。
       parameters:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
-            enum: [wechat-miniprogram, wechat-app]
+          schema: { $ref: "#/components/schemas/NativeProvider" }
       requestBody:
         required: true
         content:
@@ -976,10 +1032,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Identity"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
 
   /me/identities/otp/send:
     post:
@@ -1055,8 +1115,8 @@ paths:
       tags: [user]
       summary: 解绑登录方式
       description: |
-        拒绝解绑最后一种登录方式（409 `last_identity`）；解绑微信时同时删除该账号的全部微信 openid。用被解绑的方式登录的
-        其它会话随之吊销。
+        要求最近重新验证过身份（†）。拒绝解绑最后一种登录方式（409 `last_identity`）。用被解绑的方式登录的其它会话随之
+        登出。
       parameters:
         - $ref: "#/components/parameters/ID"
       responses:
@@ -1109,7 +1169,7 @@ paths:
       tags: [user]
       summary: 用手机验证码重新验证
       description: |
-        提交重新验证的验证码，成功后更新当前会话的 auth_time，之后 10 分钟内可以做 † 操作。验证码不对、过期或已用过
+        提交重新验证的验证码，成功后 10 分钟内可以做 † 操作。验证码不对、过期或已用过
         返回 400 `otp_invalid`。
       requestBody:
         required: true
@@ -1119,7 +1179,7 @@ paths:
               $ref: "#/components/schemas/ReauthenticateOTPRequest"
       responses:
         "204":
-          description: 已更新 auth_time
+          description: 重新验证成功
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -1143,9 +1203,7 @@ paths:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
-            enum: [wechat-web, wechat-mp]
+          schema: { $ref: "#/components/schemas/OAuthProvider" }
       responses:
         "200":
           description: 授权链接
@@ -1162,15 +1220,14 @@ paths:
       tags: [user]
       summary: 原生 SDK 重新验证
       description: |
-        校验凭证必须返回当前账号自己的 (provider, subject)，成功后更新会话的 auth_time。账号绑定了手机号时返回 403
+        提交 SDK 凭证重新验证，成功后 10 分钟内可以做 † 操作。授权的微信不是当前账号绑定的返回 401 `reauth_wrong_account`，
+        凭证无效返回 401 `login_failed`，两者都与当前会话无关，不要刷新令牌；账号绑定了手机号时返回 403
         `reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/reauthenticateotp)。
       parameters:
         - name: provider
           in: path
           required: true
-          schema:
-            type: string
-            enum: [wechat-miniprogram, wechat-app]
+          schema: { $ref: "#/components/schemas/NativeProvider" }
       requestBody:
         required: true
         content:
@@ -1179,7 +1236,7 @@ paths:
               $ref: "#/components/schemas/NativeBindRequest"
       responses:
         "200":
-          description: 已更新 auth_time
+          description: 重新验证成功
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1190,7 +1247,7 @@ paths:
       operationId: listMySessions
       tags: [user]
       summary: 列出当前账号的登录会话（设备列表）
-      description: 只列未吊销的会话，按登录时间倒序。
+      description: 只列有效会话（未吊销、未过期、未空闲超时），按登录时间倒序。
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -1211,6 +1268,7 @@ paths:
       operationId: revokeMySession
       tags: [user]
       summary: 踢下线（吊销指定会话）
+      description: 吊销当前账号的一个会话，可以是当前会话（之后按登出处理，清除本地令牌）。会话不存在或不属于当前账号返回 404。
       parameters:
         - $ref: "#/components/parameters/ID"
       responses:
@@ -1234,10 +1292,15 @@ paths:
         - name: channels
           in: query
           required: false
-          description: 客户端内置的支付渠道，逗号分隔（如 wechatpay,alipay）；不传时按平台的默认渠道。
+          description: |
+            客户端能调起的支付渠道，逗号分隔，取值见 BillingChannel；不传时用服务端给这个端（X-Client-Platform）配置的默认
+            渠道，没有配置时是全部已开通的渠道。
+          style: form
+          explode: false
           schema:
-            type: string
-            examples: ["wechatpay,alipay"]
+            type: array
+            items: { $ref: "#/components/schemas/BillingChannel" }
+            examples: [["wechatpay", "alipay"]]
         - $ref: "#/components/parameters/XClientPlatform"
         - $ref: "#/components/parameters/XClientOS"
         - $ref: "#/components/parameters/XClientVersion"
@@ -1263,7 +1326,7 @@ paths:
         返回已建的订单，参数不同返回 409 `idempotency_key_reused`。返回的 client_payload 是调起支付的参数（因渠道而异）；
         参数过期而订单还能支付时，用同一个 Key 再调一次会重新预下单。预下单失败时返回 503 `payment_unavailable`，用同一个
         Key 重试；订单已过期或渠道不再接受这个订单时返回 409 `order_expired`，换一个 Key 重新下单。支付结果以服务端收到的
-        渠道通知为准，客户端调起支付后轮询订单。接入步骤见 [购买商品](#/billing/购买商品)。
+        渠道通知为准，客户端调起支付后轮询订单。接入步骤和全部错误码见 [购买商品](#/billing/购买商品)。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/XClientPlatform"
@@ -1740,9 +1803,9 @@ components:
       name: channel
       in: path
       required: true
-      description: 渠道编码，如 wechatpay、alipay、wechatxpay
+      description: 渠道编码，取值见 BillingChannel。
       schema:
-        type: string
+        $ref: "#/components/schemas/BillingChannel"
     NotifySignature:
       name: signature
       in: query
@@ -1782,7 +1845,7 @@ components:
       name: limit
       in: query
       required: false
-      description: 默认 20，超过 100 会被服务端拉回默认值。
+      description: 默认 20，不在 1–100 内时按 20 处理。
       schema:
         type: integer
         minimum: 1
@@ -1842,6 +1905,8 @@ components:
         refresh token 刷新一次再重试（access token 到期也是这个错误）；刷新接口返回的，清掉令牌重新登录。为
         `session_replaced` 时会话已被新登录按登录策略顶掉：清掉令牌，提示"账号已在其它设备登录"，由用户确认后
         再登录，不刷新、不要自动重新登录。
+        登录、绑定和重新验证接口的 401（`login_failed`、`reauth_wrong_account`）是提交的凭证没通过校验，与当前会话无关：
+        不刷新、不清令牌，按接口说明处理。
       content:
         application/json:
           schema:
@@ -1865,13 +1930,15 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     ServiceUnavailable:
-      description: 依赖的服务暂时不可用，稍后重试
+      description: |
+        服务端暂时无法完成，按 code 处理：多数稍后重试；个别 code 表示功能没有启用（如 `file_storage_unavailable`），
+        见接口说明。
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     TooManyRequests:
-      description: 触发限流
+      description: 请求太频繁（`rate_limited`）或配额用完（code 说明是哪一种），带 `retry_after` 时按它等待
       content:
         application/json:
           schema:
@@ -1886,20 +1953,22 @@ components:
           examples: ["product_not_found"]
           type: string
           description: |
-            机器可读的错误码，比如 product_not_found、insufficient_stock、invalid_cursor。
-            业务错误的取值由各模块 domain/errors.go（检查请求本身的由接入包的 errors.go）
-            里的 errs.New 定义，这里不逐条枚举，避免 spec 和代码出现第二个需要同步的地方。另有两个通用取值：
-            invalid_request（请求字段校验失败，message 列出 JSON 字段和规则）、
-            http_error（请求格式错误、路径参数格式不对、请求体过大等框架层错误）。网关鉴权部署下还有
-            auth_unavailable（503，登录状态暂时无法校验，见 info.description）。
+            机器可读的错误码，如 `product_not_found`、`invalid_cursor`。各接口会返回的业务错误码写在接口和接入场景的说明里。
+            通用取值：`invalid_request`（请求字段校验失败，message 列出 JSON 字段和规则）、`http_error`（请求格式错误、
+            路径参数格式不对、请求体过大等框架层错误）、`rate_limited`（429，请求太频繁，按 `retry_after` 等待）、
+            `internal_error`（500）；网关鉴权部署下还有
+            `auth_unavailable`（503，登录状态暂时无法校验，见顶部说明）。
         message:
-          examples: ["product not found"]
+          examples: ["商品不存在"]
           type: string
+          description: 业务错误码时是可以直接展示给用户的中文提示；通用取值（见 code）时是给开发者看的英文说明。
         retry_after:
           type: integer
           minimum: 1
           examples: [120]
-          description: 多少秒之后可以再试，只在 429 里出现，和 Retry-After 响应头相同。
+          description: |
+            多少秒之后可以再试，和 Retry-After 响应头相同；在 429 `rate_limited`、`otp_send_limited` 里出现（按自然日计的
+            配额如 `file_upload_quota_exceeded` 不带）。
 
     DeletionBlocker:
       type: object
@@ -1941,6 +2010,7 @@ components:
         avatar_url:
           examples: ["https://example.com/avatar.png"]
           type: string
+          description: 头像地址；没有头像时为空串。
         created_at:
           examples: ["2026-11-06T08:00:00Z"]
           type: string
@@ -1958,12 +2028,14 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+          description: 昵称，去掉首尾空白后为空时改为默认昵称"用户"。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,min=1,max=64"
         avatar_url:
           examples: ["https://example.com/avatar.png"]
           type: string
           maxLength: 1024
+          description: 外链头像地址；传空串表示清除头像。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=1024,url"
         avatar_file_id:
@@ -1972,8 +2044,8 @@ components:
           format: uuid
           x-go-type: string
           description: |
-            用自己上传并已确认的文件做头像（用途 `user_avatar`，见 [上传一个文件](#/file)）。与 `avatar_url` 不能同时传；
-            传 `avatar_url`（包括空串）会改用外链头像。文件不可用时返回 400 `avatar_file_invalid`，服务没有启用上传时
+            用自己上传并已确认的文件做头像（用途 `user_avatar`，`image/jpeg`、`image/png` 或 `image/webp`，不超过 5 MB，
+            见 [上传一个文件](#/file)）。与 `avatar_url` 不能同时传；之后再传 `avatar_url` 会改用外链头像。文件不可用时返回 400 `avatar_file_invalid`，服务没有启用上传时
             返回 400 `avatar_upload_unavailable`。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,uuid"
@@ -2203,7 +2275,7 @@ components:
         access_token:
           examples: ["eyJhbGciOi..."]
           type: string
-          description: JWT，15 分钟有效，每次请求按 sid 查会话校验。
+          description: 短期访问令牌，默认 15 分钟有效，以 `expires_in` 为准。
         expires_in:
           examples: [900]
           type: integer
@@ -2212,16 +2284,16 @@ components:
         refresh_token:
           examples: ["f4m1ly.r4nd0m"]
           type: string
-          description: 只在 Origin 不在 cookie 交付名单内时出现；名单内的客户端 refresh token 只进 httpOnly cookie。
+          description: "`refresh_delivery` 为 body 时出现；为 cookie 时只在 HttpOnly cookie 里，响应体不含。"
         refresh_delivery:
           examples: ["cookie"]
           type: string
           enum: [cookie, body]
-          description: 本次会话的 refresh token 交付方式。
+          description: 本次会话的 refresh token 交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
         return_to:
           examples: ["/orders"]
           type: string
-          description: 浏览器登录时发起方传入的站内跳转路径。
+          description: 只在浏览器登录兑换时返回，是发起授权时传入的站内跳转路径。
 
     OAuthCallbackForm:
       type: object
@@ -2253,19 +2325,49 @@ components:
           type: string
           format: uri
 
+    OAuthProvider:
+      type: string
+      enum: [wechat-web, wechat-mp]
+      examples: ["wechat-web"]
+      description: |
+        浏览器跳转登录的入口，服务端没有配置的入口返回 400：
+        - wechat-web：微信网站应用，电脑浏览器扫码
+        - wechat-mp：微信服务号网页授权，微信内打开的网页
+
+    NativeProvider:
+      type: string
+      enum: [wechat-miniprogram, wechat-app]
+      examples: ["wechat-miniprogram"]
+      description: |
+        原生 SDK 登录的入口，服务端没有配置的入口返回 400：
+        - wechat-miniprogram：微信小程序，提交 wx.login 的 code
+        - wechat-app：微信移动应用（Android、iOS、鸿蒙 App），提交 OpenSDK 授权的 code
+
+    IdentityProvider:
+      type: string
+      enum: [phone, wechat]
+      examples: ["wechat"]
+      description: |
+        登录方式（一个账号每种最多绑定一个）：
+        - phone：手机号验证码
+        - wechat：微信，各个微信入口（OAuthProvider、NativeProvider）都归为它，按 unionid 认人
+
     Identity:
       type: object
-      required: [id, provider, created_at]
+      required: [id, provider, display, created_at]
       properties:
         id:
           examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
           type: string
           format: uuid
           x-go-type: string
-        provider:
-          examples: ["wechat"]
+        provider: { $ref: "#/components/schemas/IdentityProvider" }
+        display:
+          examples: ["+86138****0001"]
           type: string
-          enum: [email, phone, github, google, apple, wechat]
+          description: |
+            给账号本人看的显示名：手机号脱敏为只留国家码、号码前几位和后 4 位（如 `+86138****0001`）；微信是授权时拿到的
+            昵称，没有时为空串。
         last_login_at:
           examples: ["2026-11-06T08:00:00Z"]
           type: string
@@ -2331,10 +2433,12 @@ components:
           examples: ["2026-11-06T08:00:00Z"]
           type: string
           format: date-time
+          description: 最近一次刷新令牌的时间（不是每次请求都更新）。
         expires_at:
           examples: ["2026-12-06T08:00:00Z"]
           type: string
           format: date-time
+          description: 会话的最长有效期截止，默认登录后 30 天，刷新不延长；期间超过 7 天没有刷新也会提前失效。
         current:
           examples: [true]
           type: boolean
@@ -2491,6 +2595,29 @@ components:
           type: string
           description: addon 额度的有效期（ISO 8601），不返回表示永久。
 
+    BillingChannel:
+      type: string
+      enum: [wechatpay, alipay, apple, wechatxpay]
+      examples: ["wechatpay"]
+      description: |
+        支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
+        - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
+        - alipay：支付宝，网页（电脑、手机浏览器）和 App
+        - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+        - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
+
+    BillingPaymentScene:
+      type: string
+      enum: [native, h5, jsapi, app, page, wap, miniprogram_ios, miniprogram_other]
+      examples: ["native"]
+      description: |
+        支付场景，按渠道（BillingChannel）分：
+        - wechatpay：`native`（电脑网页扫码，web 的默认）、`h5`（手机浏览器）、`jsapi`（微信内打开的网页，要求用户用服务号登录过）、`app`（App 支付，android 的默认）
+        - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
+        - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
+
+        其它渠道没有支付场景，不传。
+
     BillingCatalogOption:
       type: object
       required: [listing_id, channel, price_source, prices]
@@ -2500,15 +2627,15 @@ components:
           type: string
           format: uuid
           x-go-type: string
-        channel:
-          examples: ["wechatpay"]
-          type: string
+        channel: { $ref: "#/components/schemas/BillingChannel" }
         external_ref:
           type: object
           additionalProperties:
             type: string
           examples: [{"productId": "com.example.pro.monthly"}]
-          description: 渠道里的商品标识，商店渠道的客户端用它向商店 SDK 查询本地化价格；我方定价的渠道不返回。
+          description: |
+            渠道里的商品标识（如 Apple 的 `productId`），只在渠道定价（`price_source` 为 channel）时返回，客户端用它向商店
+            SDK 查询本地化价格、发起购买；我方定价的渠道不返回。
         price_source:
           examples: ["merchant"]
           type: string
@@ -2516,6 +2643,7 @@ components:
           description: merchant 我方定价（prices 就是下单价）；channel 渠道定价（prices 只是参考价，以商店 SDK 查到的为准）。
         prices:
           type: array
+          description: 各币种的原价单价；下单时用 `currency` 选币种。
           items:
             $ref: "#/components/schemas/BillingPrice"
         promotion_prices:
@@ -2577,9 +2705,8 @@ components:
         channels:
           examples: [["wechatpay"]]
           type: array
-          items:
-            type: string
-          description: 客户端内置的支付渠道，与商品列表的 channels 参数相同；不传时按平台的默认渠道。
+          items: { $ref: "#/components/schemas/BillingChannel" }
+          description: 客户端能调起的支付渠道，与商品列表的 channels 参数相同，不传时的规则也相同。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=20,dive,min=1,max=32"
         currency:
@@ -2589,15 +2716,10 @@ components:
           x-oapi-codegen-extra-tags:
             validate: "omitempty,len=3"
         payment_scene:
-          examples: ["native"]
-          type: string
-          maxLength: 32
+          $ref: "#/components/schemas/BillingPaymentScene"
           description: |
-            支付场景，取值由渠道定义；不传时按端选默认的。微信支付：native（电脑网页扫码，web 的默认）、h5（手机浏览器）、
-            jsapi（微信内打开的网页，要求用户用服务号登录过）、app（App 支付，android 的默认）。支付宝：page（电脑网站支付，
-            web 的默认）、wap（手机网站支付）、app（App 支付，android 的默认）。微信小程序虚拟支付：miniprogram_ios、miniprogram_other，
-            不传时按 X-Client-OS（iOS 走 Apple 支付，单价最低 1 元，低于时返回 400 payment_amount_too_low）。渠道不支持或没有配置时
-            返回 400 payment_scene_unavailable。
+            支付场景，取值见 BillingPaymentScene，要属于所选上架项的渠道；不传时按端选默认的。渠道不支持或没有配置时返回 400
+            payment_scene_unavailable；iOS 上的小程序虚拟支付单价低于 1 元时返回 400 payment_amount_too_low。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=32"
         wechat_login_code:
@@ -2716,7 +2838,7 @@ components:
           format: uuid
           x-go-type: string
         product_code: { examples: ["plan_pro_monthly"], type: string }
-        channel: { examples: ["apple"], type: string }
+        channel: { $ref: "#/components/schemas/BillingChannel" }
         status:
           examples: ["active"]
           type: string
@@ -2802,9 +2924,7 @@ components:
           type: string
           enum: [purchase, renewal]
           description: purchase 购买；renewal 商店订阅续费。
-        channel:
-          examples: ["wechatpay"]
-          type: string
+        channel: { $ref: "#/components/schemas/BillingChannel" }
         quantity:
           examples: [1]
           type: integer
@@ -2832,7 +2952,9 @@ components:
           examples: [0]
           type: integer
           format: int64
-          description: 已退款的金额（分）。退款可由员工或系统发起，退款成功后按商品的退款策略收回对应的权益。
+          description: |
+            已退款的金额（分）。退款可能由后台发起、由系统自动发起（如入账时已不满足购买资格），也可能在渠道里发起（如小程序
+            虚拟支付在小程序后台退款、用户向 Apple 申请退款）；退款成功后按商品的退款策略收回对应的权益。
         currency:
           examples: ["CNY"]
           type: string
@@ -2846,8 +2968,16 @@ components:
           type: string
           format: uuid
           x-go-type: string
-        ownership: { examples: ["purchased"], type: string, enum: [purchased, family_shared] }
-        sandbox: { examples: [false], type: boolean }
+          description: 商店订阅的订单对应的订阅（见 [订阅详情](#/billing/getbillingsubscription)）；其它订单不返回。
+        ownership:
+          examples: ["purchased"]
+          type: string
+          enum: [purchased, family_shared]
+          description: purchased 自己购买；family_shared 由 Apple 家人共享获得（不是本人付款）。
+        sandbox:
+          examples: [false]
+          type: boolean
+          description: 渠道测试环境（如小程序虚拟支付沙箱、Apple Sandbox）里的订单，没有真实付款。
         amount_known:
           examples: [true]
           type: boolean
@@ -2858,9 +2988,8 @@ components:
           enum: [pending, paid, closed]
           description: pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
         payment_scene:
-          examples: ["native"]
-          type: string
-          description: 下单时解析出的支付场景（见下单请求的 payment_scene）；没有场景之分的渠道不返回。
+          $ref: "#/components/schemas/BillingPaymentScene"
+          description: 下单时解析出的支付场景；没有场景之分的渠道不返回。
         client_payload:
           type: object
           additionalProperties: true
@@ -2871,16 +3000,18 @@ components:
             h5 带 h5_url（5 分钟有效，只能追加 redirect_url 参数）；jsapi 带 appId、timeStamp、nonceStr、package、signType、
             paySign（WeixinJSBridge 的 getBrandWCPayRequest）；app 带 appid、partnerid、prepayid、package、noncestr、
             timestamp、sign（OpenSDK 的 PayReq）。支付宝都带 scene：page、wap 带 url（浏览器打开进入收银台）；app 带
-            order_string（交给支付宝 App SDK）。
+            order_string（交给支付宝 App SDK）。小程序虚拟支付带 mode、signData、paySig、signature，原样作为
+            `wx.requestVirtualPayment` 的参数；参数与订单同时过期，同一个 Key 重新下单返回同一份参数。商店渠道不返回。
         expires_at:
           examples: ["2026-11-06T08:30:00Z"]
           type: string
           format: date-time
-          description: 待支付订单的有效期。
+          description: 待支付订单的有效期，过期后自动关闭。
         paid_at:
           examples: ["2026-11-06T08:01:00Z"]
           type: string
           format: date-time
+          description: 入账时间；未支付时不返回。
         created_at:
           examples: ["2026-11-06T08:00:00Z"]
           type: string

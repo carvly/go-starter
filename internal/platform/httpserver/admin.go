@@ -12,13 +12,13 @@ import (
 	"strings"
 
 	"github.com/labstack/echo/v5"
-	"github.com/labstack/echo/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.opentelemetry.io/otel/trace"
 
 	"app.local/api"
 	"app.local/internal/config"
 	"app.local/internal/platform/metrics"
+	"app.local/internal/platform/ratelimit"
 )
 
 // AdminAPIPrefix 是全部后台路由的前缀，与 api/admin.yaml 的 servers.url 一致。
@@ -75,8 +75,8 @@ type AdminDeps struct {
 	// 写请求的 Origin 不等于它时拒绝，防跨站请求伪造。
 	Origin string
 
-	// RateLimitStore 为 nil 时用进程内存，额度与前台的全局限流相同但分开计数。
-	RateLimitStore middleware.RateLimiterStore
+	// RateLimiter 为 nil 时用进程内存，额度与前台的全局限流相同但分开计数。
+	RateLimiter ratelimit.Limiter
 
 	// Routes 由各模块的 RegisterAdminHTTP 组成，挂在 AdminAPIPrefix 下。
 	Routes []func(g *echo.Group)
@@ -117,13 +117,13 @@ func NewAdmin(deps AdminDeps) (*echo.Echo, error) {
 		return nil, fmt.Errorf("configure admin server: %w", err)
 	}
 	e, registry, err := newServer(common{
-		Logger:         deps.Logger,
-		HTTP:           deps.HTTP,
-		RateLimitStore: deps.RateLimitStore,
-		CSP:            adminCSP(sources),
-		Name:           "admin",
-		Metrics:        deps.Metrics,
-		Tracer:         deps.Tracer,
+		Logger:      deps.Logger,
+		HTTP:        deps.HTTP,
+		RateLimiter: deps.RateLimiter,
+		CSP:         adminCSP(sources),
+		Name:        "admin",
+		Metrics:     deps.Metrics,
+		Tracer:      deps.Tracer,
 		// 前端的静态文件来自内存里的构建产物，冷启动打开页面就要并发加载几十个，计入按 IP 的
 		// 全局限流会让页面加载一半；限流只管接口。
 		SkipRateLimit: func(c *echo.Context) bool { return deps.Static != nil && c.Path() == spaRoute },

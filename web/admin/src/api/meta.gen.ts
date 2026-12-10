@@ -12,8 +12,8 @@ export const userStatusMeta = {
 } as const;
 
 export const identityProviderMeta = {
-  values: ["email", "phone", "github", "google", "apple", "wechat"],
-  labels: { email: "邮箱", phone: "手机号", github: "GitHub", google: "Google", apple: "Apple", wechat: "微信" },
+  values: ["phone", "wechat"],
+  labels: { phone: "手机号", wechat: "微信" },
 } as const;
 
 export const userSessionClientMeta = {

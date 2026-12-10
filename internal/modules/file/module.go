@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
-	echoMiddleware "github.com/labstack/echo/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/riverqueue/river"
@@ -120,10 +119,8 @@ func (m *Module) UserDataCleaner() *domain.Service { return m.Service }
 func (m *Module) RegisterHTTP(g *echo.Group) {
 	m.checkStartup()
 	httpapi.Register(g, httpapi.NewHandler(m.Service), httpapi.Middlewares{
-		Auth: m.auth,
-		RateLimit: echoMiddleware.RateLimiterWithConfig(echoMiddleware.RateLimiterConfig{
-			Store: ratelimit.NewStore(m.redis, "file", ratelimit.PerSecond(uploadRatePerSecond), m.logger),
-		}),
+		Auth:      m.auth,
+		RateLimit: ratelimit.Middleware(ratelimit.New(m.redis, "file", ratelimit.PerSecond(uploadRatePerSecond), m.logger), ratelimit.Config{}),
 	})
 }
 

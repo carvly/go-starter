@@ -191,8 +191,8 @@ func RunSessionRepositoryContract(t *testing.T, newRepo func(t *testing.T) (doma
 		if err := repo.Revoke(ctx, revoked.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := repo.GetValid(ctx, revoked.ID); !errors.Is(err, domain.ErrNotFound) {
-			t.Errorf("已吊销 error = %v, want ErrNotFound", err)
+		if _, err := repo.GetValid(ctx, revoked.ID); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Errorf("已吊销 error = %v, want ErrSessionNotFound", err)
 		}
 
 		expired := ValidSession()
@@ -201,8 +201,8 @@ func RunSessionRepositoryContract(t *testing.T, newRepo func(t *testing.T) (doma
 		if err := repo.Create(ctx, expired); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := repo.GetValid(ctx, expired.ID); !errors.Is(err, domain.ErrNotFound) {
-			t.Errorf("已过期 error = %v, want ErrNotFound", err)
+		if _, err := repo.GetValid(ctx, expired.ID); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Errorf("已过期 error = %v, want ErrSessionNotFound", err)
 		}
 
 		idle := ValidSession()
@@ -211,12 +211,12 @@ func RunSessionRepositoryContract(t *testing.T, newRepo func(t *testing.T) (doma
 		if err := repo.Create(ctx, idle); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := repo.GetValid(ctx, idle.ID); !errors.Is(err, domain.ErrNotFound) {
-			t.Errorf("空闲超时 error = %v, want ErrNotFound", err)
+		if _, err := repo.GetValid(ctx, idle.ID); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Errorf("空闲超时 error = %v, want ErrSessionNotFound", err)
 		}
 
-		if _, err := repo.GetValid(ctx, uuid.NewV7().String()); !errors.Is(err, domain.ErrNotFound) {
-			t.Errorf("不存在 error = %v, want ErrNotFound", err)
+		if _, err := repo.GetValid(ctx, uuid.NewV7().String()); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Errorf("不存在 error = %v, want ErrSessionNotFound", err)
 		}
 	})
 
@@ -287,7 +287,7 @@ func RunSessionRepositoryContract(t *testing.T, newRepo func(t *testing.T) (doma
 		if err := repo.RevokeByLoginIdentity(ctx, idn, owner.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := repo.GetValid(ctx, other.ID); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := repo.GetValid(ctx, other.ID); !errors.Is(err, domain.ErrSessionNotFound) {
 			t.Errorf("其它会话应该被吊销：%v", err)
 		}
 		if _, err := repo.GetValid(ctx, owner.ID); err != nil {
@@ -414,7 +414,7 @@ func RunSessionRepositoryContract(t *testing.T, newRepo func(t *testing.T) (doma
 		}
 	})
 
-	t.Run("PageByUser 只列未吊销的，按创建倒序分页，不漏不重", func(t *testing.T) {
+	t.Run("PageByUser 只列有效会话（与 GetValid 同一条件），按创建倒序分页，不漏不重", func(t *testing.T) {
 		repo, createUser := newRepo(t)
 		userID := uuid.NewV7().String()
 		createUser(t, userID)
@@ -436,6 +436,17 @@ func RunSessionRepositoryContract(t *testing.T, newRepo func(t *testing.T) (doma
 		}
 		if err := repo.Revoke(ctx, revoked.ID); err != nil {
 			t.Fatal(err)
+		}
+		for _, mut := range []func(*domain.Session){
+			func(v *domain.Session) { v.ExpiresAt = time.Now().Add(-time.Minute) },
+			func(v *domain.Session) { v.LastUsedAt = time.Now().Add(-8 * 24 * time.Hour) },
+		} {
+			v := ValidSession()
+			v.UserID = userID
+			mut(v)
+			if err := repo.Create(ctx, v); err != nil {
+				t.Fatal(err)
+			}
 		}
 		other := ValidSession()
 		createUser(t, other.UserID)

@@ -120,6 +120,17 @@ type Identity struct {
 	UpdatedAt   time.Time
 }
 
+// Display 是给账号本人看的显示名：手机号脱敏（只留国家码、号码前几位和后 4 位），微信是授权时拿到的昵称，没有时为空。
+func (v *Identity) Display() string {
+	switch v.Provider {
+	case ProviderPhone:
+		return maskTarget(v.Subject)
+	default:
+		name, _ := v.Profile["name"].(string)
+		return name
+	}
+}
+
 // Session 是登录会话。RefreshTokenHash/PreviousRefreshTokenHash 只存 refresh
 // token 随机串部分的摘要，明文只出现在签发响应和 cookie/请求体里。
 type Session struct {

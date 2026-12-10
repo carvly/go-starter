@@ -1774,7 +1774,7 @@ export interface components {
          * @description 登录方式：微信或手机号
          * @enum {string}
          */
-        IdentityProvider: "email" | "phone" | "github" | "google" | "apple" | "wechat";
+        IdentityProvider: "phone" | "wechat";
         UserIdentity: {
             /**
              * ID

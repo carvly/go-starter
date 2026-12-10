@@ -127,12 +127,12 @@ func apiComponents(in *Infra, mods *Modules, lns *apiListeners) ([]lifecycle.Com
 	}
 	if internalOn {
 		internalServer, err := httpserver.NewInternalAPI(httpserver.InternalDeps{
-			Logger:         in.Logger,
-			HTTP:           in.Config.HTTP,
-			RateLimitStore: ratelimit.NewStore(in.Redis, "internal", globalRate(in), in.Logger),
-			Routes:         mods.internalRegistrars(),
-			Metrics:        in.Metrics,
-			Tracer:         in.Tracer,
+			Logger:      in.Logger,
+			HTTP:        in.Config.HTTP,
+			RateLimiter: ratelimit.New(in.Redis, "internal", globalRate(in), in.Logger),
+			Routes:      mods.internalRegistrars(),
+			Metrics:     in.Metrics,
+			Tracer:      in.Tracer,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("app: build internal server: %w", err)
@@ -153,14 +153,14 @@ func internalEnabled(in *Infra, routes []func(*echo.Group)) bool {
 
 func apiServerDeps(in *Infra, mods *Modules) httpserver.Deps {
 	return httpserver.Deps{
-		Logger:         in.Logger,
-		HTTP:           in.Config.HTTP,
-		CORS:           in.Config.CORS,
-		Pingers:        in.Pingers,
-		RateLimitStore: ratelimit.NewStore(in.Redis, "global", globalRate(in), in.Logger),
-		Routes:         mods.httpRegistrars(),
-		Metrics:        in.Metrics,
-		Tracer:         in.Tracer,
+		Logger:      in.Logger,
+		HTTP:        in.Config.HTTP,
+		CORS:        in.Config.CORS,
+		Pingers:     in.Pingers,
+		RateLimiter: ratelimit.New(in.Redis, "global", globalRate(in), in.Logger),
+		Routes:      mods.httpRegistrars(),
+		Metrics:     in.Metrics,
+		Tracer:      in.Tracer,
 	}
 }
 
@@ -169,7 +169,7 @@ func adminServerDeps(in *Infra, mods *Modules) httpserver.AdminDeps {
 		Logger:         in.Logger,
 		HTTP:           in.Config.HTTP,
 		Origin:         in.Config.HTTP.AdminOrigin,
-		RateLimitStore: ratelimit.NewStore(in.Redis, "admin", globalRate(in), in.Logger),
+		RateLimiter:    ratelimit.New(in.Redis, "admin", globalRate(in), in.Logger),
 		Routes:         mods.adminRegistrars(),
 		Auth:           mods.adminAuth(),
 		ContentSources: contentSources(mods.adminContentSources()),

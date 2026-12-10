@@ -73,6 +73,8 @@ type WeChatPay struct{}
 
 func (WeChatPay) Name() string { return WeChatPayName }
 
+func (WeChatPay) Scenes() []string { return weChatPayScenes }
+
 func (WeChatPay) EnvVars() []string { return envNames(weChatPayEnv) }
 
 // Load 读 WECHATPAY_* 环境变量：全部没配时渠道不启用，配了任何一项就要求全部配齐。

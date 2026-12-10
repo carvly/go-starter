@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -27,6 +28,8 @@ const (
 	WeChatXPayIOS   = "miniprogram_ios"
 	WeChatXPayOther = "miniprogram_other"
 )
+
+var weChatXPayScenes = []string{WeChatXPayIOS, WeChatXPayOther}
 
 // weChatXPayMinIOSUnitCents 是 iOS 上道具单价的下限（Apple 支付最低 1 元）。
 const weChatXPayMinIOSUnitCents = 100
@@ -68,6 +71,8 @@ var weChatXPayEnv = []envVar[WeChatXPayConfig]{
 type WeChatXPay struct{}
 
 func (WeChatXPay) Name() string { return WeChatXPayName }
+
+func (WeChatXPay) Scenes() []string { return weChatXPayScenes }
 
 func (WeChatXPay) EnvVars() []string { return envNames(weChatXPayEnv) }
 
@@ -179,7 +184,7 @@ func (c *weChatXPay) ResolveScene(client domain.ClientContext, scene string) (st
 			scene = WeChatXPayIOS
 		}
 	}
-	if scene != WeChatXPayIOS && scene != WeChatXPayOther || scene == WeChatXPayIOS && c.client.Sandbox() {
+	if !slices.Contains(weChatXPayScenes, scene) || scene == WeChatXPayIOS && c.client.Sandbox() {
 		return "", "", domain.ErrPaymentSceneUnavailable
 	}
 	return scene, c.mini.AppID(), nil

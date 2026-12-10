@@ -106,6 +106,30 @@ func (e BillingCatalogOptionPriceSource) Valid() bool {
 	}
 }
 
+// Defines values for BillingChannel.
+const (
+	BillingChannelAlipay     BillingChannel = "alipay"
+	BillingChannelApple      BillingChannel = "apple"
+	BillingChannelWechatpay  BillingChannel = "wechatpay"
+	BillingChannelWechatxpay BillingChannel = "wechatxpay"
+)
+
+// Valid indicates whether the value is a known member of the BillingChannel enum.
+func (e BillingChannel) Valid() bool {
+	switch e {
+	case BillingChannelAlipay:
+		return true
+	case BillingChannelApple:
+		return true
+	case BillingChannelWechatpay:
+		return true
+	case BillingChannelWechatxpay:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BillingEntitlementType.
 const (
 	BillingEntitlementTypeFeature BillingEntitlementType = "feature"
@@ -241,6 +265,42 @@ func (e BillingOrderStatus) Valid() bool {
 	}
 }
 
+// Defines values for BillingPaymentScene.
+const (
+	App              BillingPaymentScene = "app"
+	H5               BillingPaymentScene = "h5"
+	Jsapi            BillingPaymentScene = "jsapi"
+	MiniprogramIos   BillingPaymentScene = "miniprogram_ios"
+	MiniprogramOther BillingPaymentScene = "miniprogram_other"
+	Native           BillingPaymentScene = "native"
+	Page             BillingPaymentScene = "page"
+	Wap              BillingPaymentScene = "wap"
+)
+
+// Valid indicates whether the value is a known member of the BillingPaymentScene enum.
+func (e BillingPaymentScene) Valid() bool {
+	switch e {
+	case App:
+		return true
+	case H5:
+		return true
+	case Jsapi:
+		return true
+	case MiniprogramIos:
+		return true
+	case MiniprogramOther:
+		return true
+	case Native:
+		return true
+	case Page:
+		return true
+	case Wap:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BillingSubscriptionOwnership.
 const (
 	BillingSubscriptionOwnershipFamilyShared BillingSubscriptionOwnership = "family_shared"
@@ -288,13 +348,13 @@ func (e BillingSubscriptionStatus) Valid() bool {
 
 // Defines values for SubmitBillingPurchaseParamsChannel.
 const (
-	Apple SubmitBillingPurchaseParamsChannel = "apple"
+	SubmitBillingPurchaseParamsChannelApple SubmitBillingPurchaseParamsChannel = "apple"
 )
 
 // Valid indicates whether the value is a known member of the SubmitBillingPurchaseParamsChannel enum.
 func (e SubmitBillingPurchaseParamsChannel) Valid() bool {
 	switch e {
-	case Apple:
+	case SubmitBillingPurchaseParamsChannelApple:
 		return true
 	default:
 		return false
@@ -424,10 +484,19 @@ type BillingCatalogItemRelation string
 
 // BillingCatalogOption defines model for BillingCatalogOption.
 type BillingCatalogOption struct {
-	// Channel Examples: wechatpay
-	Channel string `json:"channel"`
+	// Channel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
+	// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
+	// - alipay：支付宝，网页（电脑、手机浏览器）和 App
+	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+	// - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
+	//
+	//
+	// Examples: wechatpay
+	Channel BillingChannel `json:"channel"`
 
-	// ExternalRef 渠道里的商品标识，商店渠道的客户端用它向商店 SDK 查询本地化价格；我方定价的渠道不返回。
+	// ExternalRef 渠道里的商品标识（如 Apple 的 `productId`），只在渠道定价（`price_source` 为 channel）时返回，客户端用它向商店
+	// SDK 查询本地化价格、发起购买；我方定价的渠道不返回。
+	//
 	//
 	// Examples: {"productId":"com.example.pro.monthly"}
 	ExternalRef *map[string]string `json:"external_ref,omitempty"`
@@ -439,7 +508,9 @@ type BillingCatalogOption struct {
 	//
 	// Examples: merchant
 	PriceSource BillingCatalogOptionPriceSource `json:"price_source"`
-	Prices      []BillingPrice                  `json:"prices"`
+
+	// Prices 各币种的原价单价；下单时用 `currency` 选币种。
+	Prices []BillingPrice `json:"prices"`
 
 	// PromotionPrices 当前用户自动适用的优惠后的单价，没有优惠的币种不列出；下单时不填优惠码就按这个价格。
 	PromotionPrices *[]BillingPromotionPrice `json:"promotion_prices,omitempty"`
@@ -449,6 +520,15 @@ type BillingCatalogOption struct {
 //
 // Examples: merchant
 type BillingCatalogOptionPriceSource string
+
+// BillingChannel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
+// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
+// - alipay：支付宝，网页（电脑、手机浏览器）和 App
+// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+// - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
+//
+// Examples: wechatpay
+type BillingChannel string
 
 // BillingEntitlement defines model for BillingEntitlement.
 type BillingEntitlement struct {
@@ -549,15 +629,23 @@ type BillingOrder struct {
 	// Examples: true
 	AmountKnown bool `json:"amount_known"`
 
-	// Channel Examples: wechatpay
-	Channel string `json:"channel"`
+	// Channel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
+	// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
+	// - alipay：支付宝，网页（电脑、手机浏览器）和 App
+	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+	// - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
+	//
+	//
+	// Examples: wechatpay
+	Channel BillingChannel `json:"channel"`
 
 	// ClientPayload 调起支付的参数，格式因渠道而异；只在待支付、预下单成功且参数没过期时返回。参数过期（如微信 h5_url 5 分钟）而订单
 	// 还能支付时，用同一个 Idempotency-Key 再调一次下单接口获取新的。微信支付都带 scene：native 带 code_url（生成二维码）；
 	// h5 带 h5_url（5 分钟有效，只能追加 redirect_url 参数）；jsapi 带 appId、timeStamp、nonceStr、package、signType、
 	// paySign（WeixinJSBridge 的 getBrandWCPayRequest）；app 带 appid、partnerid、prepayid、package、noncestr、
 	// timestamp、sign（OpenSDK 的 PayReq）。支付宝都带 scene：page、wap 带 url（浏览器打开进入收银台）；app 带
-	// order_string（交给支付宝 App SDK）。
+	// order_string（交给支付宝 App SDK）。小程序虚拟支付带 mode、signData、paySig、signature，原样作为
+	// `wx.requestVirtualPayment` 的参数；参数与订单同时过期，同一个 Key 重新下单返回同一份参数。商店渠道不返回。
 	//
 	//
 	// Examples: {"code_url":"weixin://wxpay/bizpayurl/up?pr=NwY5Mz9","scene":"native"}
@@ -574,7 +662,7 @@ type BillingOrder struct {
 	// Examples: 1000
 	DiscountCents *int64 `json:"discount_cents,omitempty"`
 
-	// ExpiresAt 待支付订单的有效期。
+	// ExpiresAt 待支付订单的有效期，过期后自动关闭。
 	//
 	// Examples: 2026-11-06T08:30:00Z
 	ExpiresAt time.Time `json:"expires_at"`
@@ -602,16 +690,20 @@ type BillingOrder struct {
 	// Examples: client
 	Origin BillingOrderOrigin `json:"origin"`
 
-	// Ownership Examples: purchased
+	// Ownership purchased 自己购买；family_shared 由 Apple 家人共享获得（不是本人付款）。
+	//
+	// Examples: purchased
 	Ownership BillingOrderOwnership `json:"ownership"`
 
-	// PaidAt Examples: 2026-11-06T08:01:00Z
+	// PaidAt 入账时间；未支付时不返回。
+	//
+	// Examples: 2026-11-06T08:01:00Z
 	PaidAt *time.Time `json:"paid_at,omitempty"`
 
-	// PaymentScene 下单时解析出的支付场景（见下单请求的 payment_scene）；没有场景之分的渠道不返回。
+	// PaymentScene 下单时解析出的支付场景；没有场景之分的渠道不返回。
 	//
 	// Examples: native
-	PaymentScene *string `json:"payment_scene,omitempty"`
+	PaymentScene *BillingPaymentScene `json:"payment_scene,omitempty"`
 
 	// ProductCode Examples: plan_pro_card
 	ProductCode string `json:"product_code"`
@@ -624,12 +716,16 @@ type BillingOrder struct {
 	// Quantity Examples: 1
 	Quantity int64 `json:"quantity"`
 
-	// RefundedCents 已退款的金额（分）。退款可由员工或系统发起，退款成功后按商品的退款策略收回对应的权益。
+	// RefundedCents 已退款的金额（分）。退款可能由后台发起、由系统自动发起（如入账时已不满足购买资格），也可能在渠道里发起（如小程序
+	// 虚拟支付在小程序后台退款、用户向 Apple 申请退款）；退款成功后按商品的退款策略收回对应的权益。
+	//
 	//
 	// Examples: 0
 	RefundedCents int64 `json:"refunded_cents"`
 
-	// Sandbox Examples: false
+	// Sandbox 渠道测试环境（如小程序虚拟支付沙箱、Apple Sandbox）里的订单，没有真实付款。
+	//
+	// Examples: false
 	Sandbox bool `json:"sandbox"`
 
 	// Status pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
@@ -637,7 +733,9 @@ type BillingOrder struct {
 	// Examples: pending
 	Status BillingOrderStatus `json:"status"`
 
-	// SubscriptionId Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
+	// SubscriptionId 商店订阅的订单对应的订阅（见 [订阅详情](#/billing/getbillingsubscription)）；其它订单不返回。
+	//
+	// Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	SubscriptionId *string `json:"subscription_id,omitempty"`
 }
 
@@ -651,7 +749,9 @@ type BillingOrderKind string
 // Examples: client
 type BillingOrderOrigin string
 
-// BillingOrderOwnership Examples: purchased
+// BillingOrderOwnership purchased 自己购买；family_shared 由 Apple 家人共享获得（不是本人付款）。
+//
+// Examples: purchased
 type BillingOrderOwnership string
 
 // BillingOrderStatus pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
@@ -668,6 +768,16 @@ type BillingOrderList struct {
 	// Examples: MTc2MjQxMjQwMDAwMDAwMDAwMHwwMTkzNmYzZS04YTJiLTdjNGQtOWU1Zi0wYTFiMmMzZDRlNWY
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
+
+// BillingPaymentScene 支付场景，按渠道（BillingChannel）分：
+// - wechatpay：`native`（电脑网页扫码，web 的默认）、`h5`（手机浏览器）、`jsapi`（微信内打开的网页，要求用户用服务号登录过）、`app`（App 支付，android 的默认）
+// - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
+// - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
+//
+// 其它渠道没有支付场景，不传。
+//
+// Examples: native
+type BillingPaymentScene string
 
 // BillingPrice defines model for BillingPrice.
 type BillingPrice struct {
@@ -748,8 +858,15 @@ type BillingSubscription struct {
 	// Examples: true
 	AutoRenew bool `json:"auto_renew"`
 
-	// Channel Examples: apple
-	Channel string `json:"channel"`
+	// Channel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
+	// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
+	// - alipay：支付宝，网页（电脑、手机浏览器）和 App
+	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+	// - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
+	//
+	//
+	// Examples: wechatpay
+	Channel BillingChannel `json:"channel"`
 
 	// CreatedAt Examples: 2026-11-06T08:00:00Z
 	CreatedAt time.Time `json:"created_at"`
@@ -895,10 +1012,10 @@ type BillingUsageList struct {
 
 // CreateBillingOrderRequest defines model for CreateBillingOrderRequest.
 type CreateBillingOrderRequest struct {
-	// Channels 客户端内置的支付渠道，与商品列表的 channels 参数相同；不传时按平台的默认渠道。
+	// Channels 客户端能调起的支付渠道，与商品列表的 channels 参数相同，不传时的规则也相同。
 	//
 	// Examples: ["wechatpay"]
-	Channels *[]string `json:"channels,omitempty" validate:"omitempty,max=20,dive,min=1,max=32"`
+	Channels *[]BillingChannel `json:"channels,omitempty" validate:"omitempty,max=20,dive,min=1,max=32"`
 
 	// Currency 币种；上架项只有一个币种时可以不传。
 	//
@@ -908,15 +1025,12 @@ type CreateBillingOrderRequest struct {
 	// ListingId Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	ListingId string `json:"listing_id" validate:"required,uuid"`
 
-	// PaymentScene 支付场景，取值由渠道定义；不传时按端选默认的。微信支付：native（电脑网页扫码，web 的默认）、h5（手机浏览器）、
-	// jsapi（微信内打开的网页，要求用户用服务号登录过）、app（App 支付，android 的默认）。支付宝：page（电脑网站支付，
-	// web 的默认）、wap（手机网站支付）、app（App 支付，android 的默认）。微信小程序虚拟支付：miniprogram_ios、miniprogram_other，
-	// 不传时按 X-Client-OS（iOS 走 Apple 支付，单价最低 1 元，低于时返回 400 payment_amount_too_low）。渠道不支持或没有配置时
-	// 返回 400 payment_scene_unavailable。
+	// PaymentScene 支付场景，取值见 BillingPaymentScene，要属于所选上架项的渠道；不传时按端选默认的。渠道不支持或没有配置时返回 400
+	// payment_scene_unavailable；iOS 上的小程序虚拟支付单价低于 1 元时返回 400 payment_amount_too_low。
 	//
 	//
 	// Examples: native
-	PaymentScene *string `json:"payment_scene,omitempty" validate:"omitempty,max=32"`
+	PaymentScene *BillingPaymentScene `json:"payment_scene,omitempty" validate:"omitempty,max=32"`
 
 	// PromotionCode 优惠码，忽略大小写；不填时用自动适用的优惠（商品列表的 promotion_prices）。码不存在、不适用这个商品或币种、
 	// 不满足资格时返回 409 promotion_invalid；用完了返回 409 promotion_exhausted；每人一次的已经用过返回 409
@@ -942,21 +1056,21 @@ type CreateBillingOrderRequest struct {
 
 // Error defines model for Error.
 type Error struct {
-	// Code 机器可读的错误码，比如 product_not_found、insufficient_stock、invalid_cursor。
-	// 业务错误的取值由各模块 domain/errors.go（检查请求本身的由接入包的 errors.go）
-	// 里的 errs.New 定义，这里不逐条枚举，避免 spec 和代码出现第二个需要同步的地方。另有两个通用取值：
-	// invalid_request（请求字段校验失败，message 列出 JSON 字段和规则）、
-	// http_error（请求格式错误、路径参数格式不对、请求体过大等框架层错误）。网关鉴权部署下还有
-	// auth_unavailable（503，登录状态暂时无法校验，见 info.description）。
+	// Code 机器可读的错误码，如 `product_not_found`、`invalid_cursor`。各接口会返回的业务错误码写在接口和接入场景的说明里。
+	// 通用取值：`invalid_request`（请求字段校验失败，message 列出 JSON 字段和规则）、`http_error`（请求格式错误、
+	// 路径参数格式不对、请求体过大、通用限流等框架层错误）、`internal_error`（500）；网关鉴权部署下还有
+	// `auth_unavailable`（503，登录状态暂时无法校验，见顶部说明）。
 	//
 	//
 	// Examples: product_not_found
 	Code string `json:"code"`
 
-	// Message Examples: product not found
+	// Message 业务错误码时是可以直接展示给用户的中文提示；通用取值（见 code）时是给开发者看的英文说明。
+	//
+	// Examples: 商品不存在
 	Message string `json:"message"`
 
-	// RetryAfter 多少秒之后可以再试，只在 429 里出现，和 Retry-After 响应头相同。
+	// RetryAfter 多少秒之后可以再试，和 Retry-After 响应头相同；只在部分 429 里出现（如 `otp_send_limited`）。
 	//
 	// Examples: 120
 	RetryAfter *int `json:"retry_after,omitempty"`
@@ -996,8 +1110,14 @@ type IdempotencyKey = string
 // Limit defines model for Limit.
 type Limit = int
 
-// NotifyChannel defines model for NotifyChannel.
-type NotifyChannel = string
+// NotifyChannel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
+// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
+// - alipay：支付宝，网页（电脑、手机浏览器）和 App
+// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+// - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
+//
+// Examples: wechatpay
+type NotifyChannel = BillingChannel
 
 // NotifyNonce defines model for NotifyNonce.
 type NotifyNonce = string
@@ -1040,8 +1160,9 @@ type Unauthorized = Error
 
 // GetBillingCatalogParams defines parameters for GetBillingCatalog.
 type GetBillingCatalogParams struct {
-	// Channels 客户端内置的支付渠道，逗号分隔（如 wechatpay,alipay）；不传时按平台的默认渠道。
-	Channels *string `form:"channels,omitempty" json:"channels,omitempty"`
+	// Channels 客户端能调起的支付渠道，逗号分隔，取值见 BillingChannel；不传时用服务端给这个端（X-Client-Platform）配置的默认
+	// 渠道，没有配置时是全部已开通的渠道。
+	Channels *[]BillingChannel `form:"channels,omitempty" json:"channels,omitempty"`
 
 	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
@@ -1095,7 +1216,7 @@ type ListBillingOrdersParams struct {
 	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit 默认 20，超过 100 会被服务端拉回默认值。
+	// Limit 默认 20，不在 1–100 内时按 20 处理。
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -1124,7 +1245,7 @@ type ListBillingUsagesParams struct {
 	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit 默认 20，超过 100 会被服务端拉回默认值。
+	// Limit 默认 20，不在 1–100 内时按 20 处理。
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -1146,7 +1267,7 @@ type ListBillingSubscriptionsParams struct {
 	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit 默认 20，超过 100 会被服务端拉回默认值。
+	// Limit 默认 20，不在 1–100 内时按 20 处理。
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -1253,7 +1374,7 @@ func (w *ServerInterfaceWrapper) GetBillingCatalog(ctx *echo.Context) error {
 	var params GetBillingCatalogParams
 	// ------------- Optional query parameter "channels" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "channels", ctx.QueryParams(), &params.Channels, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "channels", ctx.QueryParams(), &params.Channels, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter channels: %s", err))
 	}

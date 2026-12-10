@@ -18,6 +18,8 @@ type Def interface {
 	// Load 读渠道自己的配置（环境变量按外部系统命名，如 WECHATPAY_*）并校验。凭证没配时返回 Enabled=false：渠道仍然登记
 	// （后台可以配置它的上架项），只是不出现在商品列表、不能下单；只配了一半或格式不对返回错误，拒绝启动。
 	Load(src *config.Source) (Settings, error)
+	// Scenes 是渠道支持的全部支付场景（下单请求的 payment_scene），没有场景之分的渠道为空。
+	Scenes() []string
 	// EnvVars 是渠道读的全部环境变量名：部署文件（如 deploy/docker-compose.yml）要把它们都传给 api 和 worker。
 	EnvVars() []string
 }

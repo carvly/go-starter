@@ -21,11 +21,11 @@ func (s *Service) Authenticate(ctx context.Context, sid string) (*Session, error
 	if err == nil {
 		return sess, nil
 	}
-	if !errors.Is(err, ErrNotFound) {
+	if !errors.Is(err, ErrSessionNotFound) {
 		return nil, fmt.Errorf("authenticate: %w", err)
 	}
 	raw, err := s.sessions.Get(ctx, sid)
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	if err != nil && !errors.Is(err, ErrSessionNotFound) {
 		return nil, fmt.Errorf("authenticate: %w", err)
 	}
 	if raw != nil && raw.Replaced {
@@ -38,7 +38,7 @@ func (s *Service) Authenticate(ctx context.Context, sid string) (*Session, error
 // 和 Authenticate 一样不把服务端故障说成登录失效。
 func (s *Service) validSession(ctx context.Context, sid string) (*Session, error) {
 	sess, err := s.sessions.GetValid(ctx, sid)
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrSessionNotFound) {
 		return nil, ErrInvalidToken
 	}
 	return sess, err
@@ -118,7 +118,7 @@ func (s *Service) Refresh(ctx context.Context, presented string) (*IssuedTokens,
 
 	// 条件 UPDATE 未命中：区分"普通的无效 token"和"泄露复用"。
 	old, err := s.sessions.GetByFamily(ctx, family)
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrSessionNotFound) {
 		return nil, fmt.Errorf("refresh: %w", ErrInvalidToken)
 	}
 	if err != nil {
@@ -147,7 +147,7 @@ func (s *Service) Logout(ctx context.Context, presented string) error {
 		return nil
 	}
 	sess, err := s.sessions.GetByFamily(ctx, family)
-	if errors.Is(err, ErrNotFound) {
+	if errors.Is(err, ErrSessionNotFound) {
 		return nil
 	}
 	if err != nil {
@@ -162,7 +162,7 @@ func (s *Service) Logout(ctx context.Context, presented string) error {
 	return nil
 }
 
-// ListMySessions 分页列出当前账号未吊销的会话（设备列表）。
+// ListMySessions 分页列出当前账号的有效会话（设备列表）：已吊销、过期和空闲超时的都不列。
 func (s *Service) ListMySessions(ctx context.Context, userID, cursor string, limit int) ([]*Session, string, error) {
 	v, next, err := s.sessions.PageByUser(ctx, userID, cursor, normalizeLimit(limit))
 	if err != nil {

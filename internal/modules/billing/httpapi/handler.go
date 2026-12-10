@@ -53,11 +53,7 @@ func (h *Handler) GetBillingCatalog(c *echo.Context, params oapi.GetBillingCatal
 	if err != nil {
 		return err
 	}
-	var channels []string
-	if params.Channels != nil {
-		channels = strings.Split(*params.Channels, ",")
-	}
-	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channels)
+	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channelNames(deref(params.Channels)))
 	cat, err := h.service.Catalog(c.Request().Context(), s.UserID, client)
 	if err != nil {
 		return err
@@ -94,9 +90,10 @@ func (h *Handler) catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 	}
 	for _, l := range it.Listings {
 		o := oapi.BillingCatalogOption{
-			ListingId: l.ID, Channel: l.Channel, PriceSource: oapi.BillingCatalogOptionPriceSource(l.PriceSource), Prices: []oapi.BillingPrice{},
+			ListingId: l.ID, Channel: oapi.BillingChannel(l.Channel), PriceSource: oapi.BillingCatalogOptionPriceSource(l.PriceSource), Prices: []oapi.BillingPrice{},
 		}
-		if len(l.ExternalRef) > 0 {
+		// 渠道标识只有渠道定价时客户端才用（向商店 SDK 查价格、发起购买）；我方定价时只给服务端签名用。
+		if l.PriceSource == domain.PriceChannel && len(l.ExternalRef) > 0 {
 			o.ExternalRef = &l.ExternalRef
 		}
 		for _, pr := range l.Prices {
@@ -190,8 +187,8 @@ func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingO
 		Quantity:       deref(body.Quantity),
 		Currency:       deref(body.Currency),
 		IdempotencyKey: params.IdempotencyKey,
-		Client:         clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, deref(body.Channels)),
-		PaymentScene:   strings.TrimSpace(deref(body.PaymentScene)),
+		Client:         clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channelNames(deref(body.Channels))),
+		PaymentScene:   strings.TrimSpace(string(deref(body.PaymentScene))),
 		ClientIP:       c.RealIP(),
 		PromotionCode:  deref(body.PromotionCode),
 		// 每个渠道的付款人凭据各用一个字段名（与客户端的 SDK 对应），domain 只认通用的 PayerCredential。
@@ -203,12 +200,21 @@ func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingO
 	return c.JSON(http.StatusCreated, order(o))
 }
 
+// channelNames 是客户端声明的渠道编码；不认识的编码原样交给 domain，由它按已启用的渠道过滤。
+func channelNames(chs []oapi.BillingChannel) []string {
+	out := make([]string, len(chs))
+	for i, ch := range chs {
+		out[i] = string(ch)
+	}
+	return out
+}
+
 func order(o *domain.Order) oapi.BillingOrder {
 	out := oapi.BillingOrder{
-		Id: o.ID, Number: o.Number(), ProductCode: o.ProductCode, Kind: oapi.BillingOrderKind(o.Kind), Channel: o.Channel, Quantity: o.Quantity,
+		Id: o.ID, Number: o.Number(), ProductCode: o.ProductCode, Kind: oapi.BillingOrderKind(o.Kind), Channel: oapi.BillingChannel(o.Channel), Quantity: o.Quantity,
 		ListAmountCents: o.ListAmountCents, AmountCents: o.AmountCents, DiscountCents: optional(o.DiscountCents),
 		PromotionCode: optional(o.PromotionCode), RefundedCents: o.RefundedCents, Currency: o.Currency, Status: oapi.BillingOrderStatus(o.Status),
-		ExpiresAt: o.ExpiresAt, PaidAt: o.PaidAt, CreatedAt: o.CreatedAt, PaymentScene: optional(o.PaymentScene),
+		ExpiresAt: o.ExpiresAt, PaidAt: o.PaidAt, CreatedAt: o.CreatedAt, PaymentScene: optional(oapi.BillingPaymentScene(o.PaymentScene)),
 		Origin: oapi.BillingOrderOrigin(o.Origin), SubscriptionId: optional(o.SubscriptionID),
 		Ownership: oapi.BillingOrderOwnership(o.Ownership), Sandbox: o.Sandbox, AmountKnown: o.AmountKnown,
 	}
@@ -393,7 +399,7 @@ func (h *Handler) ReceiveBillingNotification(c *echo.Context, channel oapi.Notif
 	if err != nil {
 		return fmt.Errorf("billing: read notification body: %w", err)
 	}
-	ack, err := h.service.ReceiveNotification(c.Request().Context(), channel, domain.RawNotification{
+	ack, err := h.service.ReceiveNotification(c.Request().Context(), string(channel), domain.RawNotification{
 		Header: c.Request().Header, Query: c.Request().URL.Query(), Body: body,
 	})
 	if err != nil {
@@ -404,7 +410,7 @@ func (h *Handler) ReceiveBillingNotification(c *echo.Context, channel oapi.Notif
 
 // VerifyBillingNotificationEndpoint 处理渠道配置通知地址时的 GET 校验，应答原样写回。
 func (h *Handler) VerifyBillingNotificationEndpoint(c *echo.Context, channel oapi.NotifyChannel, _ oapi.VerifyBillingNotificationEndpointParams) error {
-	ack, err := h.service.VerifyNotificationEndpoint(c.Request().Context(), channel, domain.RawNotification{
+	ack, err := h.service.VerifyNotificationEndpoint(c.Request().Context(), string(channel), domain.RawNotification{
 		Header: c.Request().Header, Query: c.Request().URL.Query(),
 	})
 	if err != nil {

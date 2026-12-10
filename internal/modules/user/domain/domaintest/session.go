@@ -42,7 +42,7 @@ func (f *SessionRepository) GetValid(_ context.Context, sid string) (*domain.Ses
 	defer f.mu.Unlock()
 	v, ok := f.byID[sid]
 	if !ok || !v.ValidAt(time.Now(), f.idleTimeout) {
-		return nil, domain.ErrNotFound
+		return nil, domain.ErrSessionNotFound
 	}
 	return new(*v), nil
 }
@@ -89,7 +89,7 @@ func (f *SessionRepository) GetByFamily(_ context.Context, family string) (*doma
 			return new(*v), nil
 		}
 	}
-	return nil, domain.ErrNotFound
+	return nil, domain.ErrSessionNotFound
 }
 
 func (f *SessionRepository) Get(_ context.Context, sid string) (*domain.Session, error) {
@@ -97,7 +97,7 @@ func (f *SessionRepository) Get(_ context.Context, sid string) (*domain.Session,
 	defer f.mu.Unlock()
 	v, ok := f.byID[sid]
 	if !ok {
-		return nil, domain.ErrNotFound
+		return nil, domain.ErrSessionNotFound
 	}
 	return new(*v), nil
 }
@@ -135,7 +135,7 @@ func (f *SessionRepository) UpdateAuthTime(_ context.Context, sid string, authTi
 	defer f.mu.Unlock()
 	v, ok := f.byID[sid]
 	if !ok {
-		return domain.ErrNotFound
+		return domain.ErrSessionNotFound
 	}
 	next := *v
 	next.AuthTime = authTime
@@ -150,7 +150,7 @@ func (f *SessionRepository) Revoke(_ context.Context, sid string) error {
 	defer f.mu.Unlock()
 	v, ok := f.byID[sid]
 	if !ok {
-		return domain.ErrNotFound
+		return domain.ErrSessionNotFound
 	}
 	next := *v
 	now := time.Now()
@@ -195,7 +195,7 @@ func (f *SessionRepository) RepointLoginIdentity(_ context.Context, sid, identit
 	defer f.mu.Unlock()
 	v, ok := f.byID[sid]
 	if !ok {
-		return domain.ErrNotFound
+		return domain.ErrSessionNotFound
 	}
 	next := *v
 	next.LoginIdentityID = &identityID
@@ -208,7 +208,7 @@ func (f *SessionRepository) ClearLoginIdentity(_ context.Context, sid, identityI
 	defer f.mu.Unlock()
 	v, ok := f.byID[sid]
 	if !ok {
-		return domain.ErrNotFound
+		return domain.ErrSessionNotFound
 	}
 	if v.LoginIdentityID != nil && *v.LoginIdentityID == identityID {
 		next := *v
@@ -235,8 +235,9 @@ func (f *SessionRepository) PageByUser(_ context.Context, userID, cursor string,
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var all []*domain.Session
+	now := time.Now()
 	for _, v := range f.byID {
-		if v.UserID == userID && v.RevokedAt == nil {
+		if v.UserID == userID && v.ValidAt(now, f.idleTimeout) {
 			all = append(all, new(*v))
 		}
 	}

@@ -38,21 +38,21 @@ type CreateFileUploadRequest struct {
 
 // Error defines model for Error.
 type Error struct {
-	// Code 机器可读的错误码，比如 product_not_found、insufficient_stock、invalid_cursor。
-	// 业务错误的取值由各模块 domain/errors.go（检查请求本身的由接入包的 errors.go）
-	// 里的 errs.New 定义，这里不逐条枚举，避免 spec 和代码出现第二个需要同步的地方。另有两个通用取值：
-	// invalid_request（请求字段校验失败，message 列出 JSON 字段和规则）、
-	// http_error（请求格式错误、路径参数格式不对、请求体过大等框架层错误）。网关鉴权部署下还有
-	// auth_unavailable（503，登录状态暂时无法校验，见 info.description）。
+	// Code 机器可读的错误码，如 `product_not_found`、`invalid_cursor`。各接口会返回的业务错误码写在接口和接入场景的说明里。
+	// 通用取值：`invalid_request`（请求字段校验失败，message 列出 JSON 字段和规则）、`http_error`（请求格式错误、
+	// 路径参数格式不对、请求体过大、通用限流等框架层错误）、`internal_error`（500）；网关鉴权部署下还有
+	// `auth_unavailable`（503，登录状态暂时无法校验，见顶部说明）。
 	//
 	//
 	// Examples: product_not_found
 	Code string `json:"code"`
 
-	// Message Examples: product not found
+	// Message 业务错误码时是可以直接展示给用户的中文提示；通用取值（见 code）时是给开发者看的英文说明。
+	//
+	// Examples: 商品不存在
 	Message string `json:"message"`
 
-	// RetryAfter 多少秒之后可以再试，只在 429 里出现，和 Retry-After 响应头相同。
+	// RetryAfter 多少秒之后可以再试，和 Retry-After 响应头相同；只在部分 429 里出现（如 `otp_send_limited`）。
 	//
 	// Examples: 120
 	RetryAfter *int `json:"retry_after,omitempty"`

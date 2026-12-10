@@ -15,10 +15,6 @@ import (
 
 // Defines values for IdentityProvider.
 const (
-	IdentityProviderApple  IdentityProvider = "apple"
-	IdentityProviderEmail  IdentityProvider = "email"
-	IdentityProviderGithub IdentityProvider = "github"
-	IdentityProviderGoogle IdentityProvider = "google"
 	IdentityProviderPhone  IdentityProvider = "phone"
 	IdentityProviderWechat IdentityProvider = "wechat"
 )
@@ -26,14 +22,6 @@ const (
 // Valid indicates whether the value is a known member of the IdentityProvider enum.
 func (e IdentityProvider) Valid() bool {
 	switch e {
-	case IdentityProviderApple:
-		return true
-	case IdentityProviderEmail:
-		return true
-	case IdentityProviderGithub:
-		return true
-	case IdentityProviderGoogle:
-		return true
 	case IdentityProviderPhone:
 		return true
 	case IdentityProviderWechat:

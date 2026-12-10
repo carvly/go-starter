@@ -333,6 +333,15 @@ func TestCreateOrder_WeChatLoginCode(t *testing.T) {
 	if err := h.svc.CreateListing(ctx, l); err != nil {
 		t.Fatal(err)
 	}
+	// 我方定价时渠道标识（道具 ID）只给服务端签名用，商品列表不返回。
+	_, cat := h.do(t, http.MethodGet, "/v1/billing/catalog?channels=xpay", "")
+	addons := cat["addons"].([]any)
+	if len(addons) != 1 {
+		t.Fatalf("catalog = %v", cat)
+	}
+	if opt := addons[0].(map[string]any)["options"].([]any)[0].(map[string]any); opt["external_ref"] != nil {
+		t.Fatalf("我方定价的上架项返回了 external_ref：%v", opt)
+	}
 	code, body := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+l.ID+`"}`, "Idempotency-Key", "k1")
 	if code != http.StatusConflict || body["code"] != "payer_identity_required" {
 		t.Fatalf("没有 wx.login code：%d %v", code, body)

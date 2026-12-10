@@ -356,7 +356,7 @@ type PurgeResult struct {
 	VerificationCounters int64
 }
 
-// maskTarget 是写进日志的接收方：只留头尾，日志里不出现完整号码。
+// maskTarget 是脱敏后的号码：只留头尾，用于日志和给本人看的登录方式显示名（Identity.Display）。
 func maskTarget(target string) string {
 	if len(target) <= 8 {
 		return "****"

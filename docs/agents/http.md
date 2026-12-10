@@ -46,6 +46,12 @@
 - schema 字段用 `examples: [...]` 写示例值（3.1 起 `example` 已废弃），Redoc 的请求、
   响应示例和"Copy for LLM"都用它，oapi-codegen 只把它生成成注释；tag 用 `summary`
   写侧边栏显示的中文名，`name` 仍是模块的 include-tags 键，不能改；
+- 取值是封闭集合的字段（渠道、状态、场景等）写 `enum` 并逐个说明取值，`examples` 和描述里的"如 a、b"只是示例，
+  不能代替取值清单：调用方只看接口文档，缺了就得另外沟通。取值由代码登记、会随接入增减的（如支付渠道
+  `BillingChannel` 对应 `channel.Defs`，登录入口 `OAuthProvider`、`NativeProvider` 对应 `providers.go` 的注册表），
+  在 schema 里定义一次、各字段引用，并由所属模块的测试用 `internal/platform/spectest` 核对 spec 与登记一致、字段都
+  引用了它（`internal/modules/billing/channel/spec_test.go`、`internal/modules/user/spec_test.go`）。enum 只写代码真的
+  会产生或接受的取值，不预留没实现的；
 - CI 用 redocly 校验 spec 本身是合法的 OpenAPI 3.2，按推荐规则集检查，警告也要修掉：
   接口实际会返回的状态码都写进 `responses`（挂了限流的写 429，`#/components/responses/TooManyRequests`），
   示例要满足字段约束。规则确实不适用的（如只会 302 的 OAuth 跳转接口没有 2xx），逐条豁免在
@@ -168,9 +174,10 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
   `Retry-After` 没有放行，跨域的前端读响应体的 `retry_after`；
 - `IPExtractor` 必须按部署拓扑配置（`HTTP_TRUSTED_PROXY`），否则按 IP 的限流可以被
   伪造 header 绕过；
-- 全局限流的计数存储由 `internal/platform/ratelimit` 提供：配置了 Redis 时
-  所有实例共享额度（GCRA），没配时退回进程内存，实际额度是"配置值 × 实例数"。
-  Redis 故障时放行（fail open）；
+- 限流一律用 `internal/platform/ratelimit`：`ratelimit.New` 是一条规则的计数（配置了 Redis 时所有实例共享额度（GCRA），
+  没配时退回进程内存，实际额度是"配置值 × 实例数"；Redis 故障时放行（fail open）），`ratelimit.Middleware` 按 IP 或
+  `Config.Identifier` 计数。全局、各模块的限流都用它，被限流时统一返回 429 `rate_limited`，带 `retry_after` 和
+  `Retry-After` 头；不要直接用 Echo 的 RateLimiter 中间件，它的拒绝响应不带等待时间；
 - BodyLimit 默认 2MB，Timeout 默认 10 秒。Timeout 只让客户端提前拿到响应，释放服务端
   资源要靠 ctx 一路透传到数据库调用；
 - `/healthz`、`/readyz`、`/metrics` 跳过 CORS、限流和 Timeout。

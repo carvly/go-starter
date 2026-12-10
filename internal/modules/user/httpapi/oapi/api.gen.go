@@ -16,10 +16,6 @@ import (
 
 // Defines values for IdentityProvider.
 const (
-	IdentityProviderApple  IdentityProvider = "apple"
-	IdentityProviderEmail  IdentityProvider = "email"
-	IdentityProviderGithub IdentityProvider = "github"
-	IdentityProviderGoogle IdentityProvider = "google"
 	IdentityProviderPhone  IdentityProvider = "phone"
 	IdentityProviderWechat IdentityProvider = "wechat"
 )
@@ -27,14 +23,6 @@ const (
 // Valid indicates whether the value is a known member of the IdentityProvider enum.
 func (e IdentityProvider) Valid() bool {
 	switch e {
-	case IdentityProviderApple:
-		return true
-	case IdentityProviderEmail:
-		return true
-	case IdentityProviderGithub:
-		return true
-	case IdentityProviderGoogle:
-		return true
 	case IdentityProviderPhone:
 		return true
 	case IdentityProviderWechat:
@@ -56,6 +44,42 @@ func (e NativeLoginRequestDeviceClass) Valid() bool {
 	case NativeLoginRequestDeviceClassPhone:
 		return true
 	case NativeLoginRequestDeviceClassTablet:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NativeProvider.
+const (
+	NativeProviderWechatApp         NativeProvider = "wechat-app"
+	NativeProviderWechatMiniprogram NativeProvider = "wechat-miniprogram"
+)
+
+// Valid indicates whether the value is a known member of the NativeProvider enum.
+func (e NativeProvider) Valid() bool {
+	switch e {
+	case NativeProviderWechatApp:
+		return true
+	case NativeProviderWechatMiniprogram:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OAuthProvider.
+const (
+	WechatMp  OAuthProvider = "wechat-mp"
+	WechatWeb OAuthProvider = "wechat-web"
+)
+
+// Valid indicates whether the value is a known member of the OAuthProvider enum.
+func (e OAuthProvider) Valid() bool {
+	switch e {
+	case WechatMp:
+		return true
+	case WechatWeb:
 		return true
 	default:
 		return false
@@ -158,114 +182,6 @@ func (e TokenResponseRefreshDelivery) Valid() bool {
 	}
 }
 
-// Defines values for NativeLoginParamsProvider.
-const (
-	NativeLoginParamsProviderWechatApp         NativeLoginParamsProvider = "wechat-app"
-	NativeLoginParamsProviderWechatMiniprogram NativeLoginParamsProvider = "wechat-miniprogram"
-)
-
-// Valid indicates whether the value is a known member of the NativeLoginParamsProvider enum.
-func (e NativeLoginParamsProvider) Valid() bool {
-	switch e {
-	case NativeLoginParamsProviderWechatApp:
-		return true
-	case NativeLoginParamsProviderWechatMiniprogram:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for AuthorizeOAuthParamsProvider.
-const (
-	AuthorizeOAuthParamsProviderWechatMp  AuthorizeOAuthParamsProvider = "wechat-mp"
-	AuthorizeOAuthParamsProviderWechatWeb AuthorizeOAuthParamsProvider = "wechat-web"
-)
-
-// Valid indicates whether the value is a known member of the AuthorizeOAuthParamsProvider enum.
-func (e AuthorizeOAuthParamsProvider) Valid() bool {
-	switch e {
-	case AuthorizeOAuthParamsProviderWechatMp:
-		return true
-	case AuthorizeOAuthParamsProviderWechatWeb:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BindIdentityNativeParamsProvider.
-const (
-	BindIdentityNativeParamsProviderWechatApp         BindIdentityNativeParamsProvider = "wechat-app"
-	BindIdentityNativeParamsProviderWechatMiniprogram BindIdentityNativeParamsProvider = "wechat-miniprogram"
-)
-
-// Valid indicates whether the value is a known member of the BindIdentityNativeParamsProvider enum.
-func (e BindIdentityNativeParamsProvider) Valid() bool {
-	switch e {
-	case BindIdentityNativeParamsProviderWechatApp:
-		return true
-	case BindIdentityNativeParamsProviderWechatMiniprogram:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BindIdentityOAuthParamsProvider.
-const (
-	BindIdentityOAuthParamsProviderWechatMp  BindIdentityOAuthParamsProvider = "wechat-mp"
-	BindIdentityOAuthParamsProviderWechatWeb BindIdentityOAuthParamsProvider = "wechat-web"
-)
-
-// Valid indicates whether the value is a known member of the BindIdentityOAuthParamsProvider enum.
-func (e BindIdentityOAuthParamsProvider) Valid() bool {
-	switch e {
-	case BindIdentityOAuthParamsProviderWechatMp:
-		return true
-	case BindIdentityOAuthParamsProviderWechatWeb:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for ReauthenticateNativeParamsProvider.
-const (
-	ReauthenticateNativeParamsProviderWechatApp         ReauthenticateNativeParamsProvider = "wechat-app"
-	ReauthenticateNativeParamsProviderWechatMiniprogram ReauthenticateNativeParamsProvider = "wechat-miniprogram"
-)
-
-// Valid indicates whether the value is a known member of the ReauthenticateNativeParamsProvider enum.
-func (e ReauthenticateNativeParamsProvider) Valid() bool {
-	switch e {
-	case ReauthenticateNativeParamsProviderWechatApp:
-		return true
-	case ReauthenticateNativeParamsProviderWechatMiniprogram:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for ReauthenticateOAuthParamsProvider.
-const (
-	ReauthenticateOAuthParamsProviderWechatMp  ReauthenticateOAuthParamsProvider = "wechat-mp"
-	ReauthenticateOAuthParamsProviderWechatWeb ReauthenticateOAuthParamsProvider = "wechat-web"
-)
-
-// Valid indicates whether the value is a known member of the ReauthenticateOAuthParamsProvider enum.
-func (e ReauthenticateOAuthParamsProvider) Valid() bool {
-	switch e {
-	case ReauthenticateOAuthParamsProviderWechatMp:
-		return true
-	case ReauthenticateOAuthParamsProviderWechatWeb:
-		return true
-	default:
-		return false
-	}
-}
-
 // BindPhoneRequest defines model for BindPhoneRequest.
 type BindPhoneRequest struct {
 	// Code 短信里的 6 位数字验证码。
@@ -307,21 +223,24 @@ type DeletionBlockerList struct {
 
 // Error defines model for Error.
 type Error struct {
-	// Code 机器可读的错误码，比如 product_not_found、insufficient_stock、invalid_cursor。
-	// 业务错误的取值由各模块 domain/errors.go（检查请求本身的由接入包的 errors.go）
-	// 里的 errs.New 定义，这里不逐条枚举，避免 spec 和代码出现第二个需要同步的地方。另有两个通用取值：
-	// invalid_request（请求字段校验失败，message 列出 JSON 字段和规则）、
-	// http_error（请求格式错误、路径参数格式不对、请求体过大等框架层错误）。网关鉴权部署下还有
-	// auth_unavailable（503，登录状态暂时无法校验，见 info.description）。
+	// Code 机器可读的错误码，如 `product_not_found`、`invalid_cursor`。各接口会返回的业务错误码写在接口和接入场景的说明里。
+	// 通用取值：`invalid_request`（请求字段校验失败，message 列出 JSON 字段和规则）、`http_error`（请求格式错误、
+	// 路径参数格式不对、请求体过大等框架层错误）、`rate_limited`（429，请求太频繁，按 `retry_after` 等待）、
+	// `internal_error`（500）；网关鉴权部署下还有
+	// `auth_unavailable`（503，登录状态暂时无法校验，见顶部说明）。
 	//
 	//
 	// Examples: product_not_found
 	Code string `json:"code"`
 
-	// Message Examples: product not found
+	// Message 业务错误码时是可以直接展示给用户的中文提示；通用取值（见 code）时是给开发者看的英文说明。
+	//
+	// Examples: 商品不存在
 	Message string `json:"message"`
 
-	// RetryAfter 多少秒之后可以再试，只在 429 里出现，和 Retry-After 响应头相同。
+	// RetryAfter 多少秒之后可以再试，和 Retry-After 响应头相同；在 429 `rate_limited`、`otp_send_limited` 里出现（按自然日计的
+	// 配额如 `file_upload_quota_exceeded` 不带）。
+	//
 	//
 	// Examples: 120
 	RetryAfter *int `json:"retry_after,omitempty"`
@@ -338,18 +257,27 @@ type Identity struct {
 	// CreatedAt Examples: 2026-11-06T08:00:00Z
 	CreatedAt time.Time `json:"created_at"`
 
+	// Display 给账号本人看的显示名：手机号脱敏为只留国家码、号码前几位和后 4 位（如 `+86138****0001`）；微信是授权时拿到的
+	// 昵称，没有时为空串。
+	//
+	//
+	// Examples: +86138****0001
+	Display string `json:"display"`
+
 	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	Id string `json:"id"`
 
 	// LastLoginAt Examples: 2026-11-06T08:00:00Z
 	LastLoginAt *time.Time `json:"last_login_at,omitempty"`
 
-	// Provider Examples: wechat
+	// Provider 登录方式（一个账号每种最多绑定一个）：
+	// - phone：手机号验证码
+	// - wechat：微信，各个微信入口（OAuthProvider、NativeProvider）都归为它，按 unionid 认人
+	//
+	//
+	// Examples: wechat
 	Provider IdentityProvider `json:"provider"`
 }
-
-// IdentityProvider Examples: wechat
-type IdentityProvider string
 
 // IdentityList defines model for IdentityList.
 type IdentityList struct {
@@ -360,6 +288,13 @@ type IdentityList struct {
 	// Examples: MTc2MjQxMjQwMDAwMDAwMDAwMHwwMTkzNmYzZS04YTJiLTdjNGQtOWU1Zi0wYTFiMmMzZDRlNWY
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
+
+// IdentityProvider 登录方式（一个账号每种最多绑定一个）：
+// - phone：手机号验证码
+// - wechat：微信，各个微信入口（OAuthProvider、NativeProvider）都归为它，按 unionid 认人
+//
+// Examples: wechat
+type IdentityProvider string
 
 // LogoutRequest defines model for LogoutRequest.
 type LogoutRequest struct {
@@ -431,12 +366,26 @@ type NativeNonceResponse struct {
 	Nonce string `json:"nonce"`
 }
 
+// NativeProvider 原生 SDK 登录的入口，服务端没有配置的入口返回 400：
+// - wechat-miniprogram：微信小程序，提交 wx.login 的 code
+// - wechat-app：微信移动应用（Android、iOS、鸿蒙 App），提交 OpenSDK 授权的 code
+//
+// Examples: wechat-miniprogram
+type NativeProvider string
+
 // OAuthCallbackForm response_mode=form_post 时第三方 POST 回来的表单；其余字段（如 user、id_token）原样交给 provider。
 type OAuthCallbackForm struct {
 	Code                 *string           `json:"code,omitempty"`
 	State                string            `json:"state"`
 	AdditionalProperties map[string]string `json:"-"`
 }
+
+// OAuthProvider 浏览器跳转登录的入口，服务端没有配置的入口返回 400：
+// - wechat-web：微信网站应用，电脑浏览器扫码
+// - wechat-mp：微信服务号网页授权，微信内打开的网页
+//
+// Examples: wechat-web
+type OAuthProvider string
 
 // OAuthStartResponse defines model for OAuthStartResponse.
 type OAuthStartResponse struct {
@@ -594,7 +543,9 @@ type Session struct {
 	// DeviceName Examples: iPhone 16
 	DeviceName string `json:"device_name"`
 
-	// ExpiresAt Examples: 2026-12-06T08:00:00Z
+	// ExpiresAt 会话的最长有效期截止，默认登录后 30 天，刷新不延长；期间超过 7 天没有刷新也会提前失效。
+	//
+	// Examples: 2026-12-06T08:00:00Z
 	ExpiresAt time.Time `json:"expires_at"`
 
 	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
@@ -603,7 +554,9 @@ type Session struct {
 	// Ip Examples: 203.0.113.10
 	Ip *string `json:"ip,omitempty"`
 
-	// LastUsedAt Examples: 2026-11-06T08:00:00Z
+	// LastUsedAt 最近一次刷新令牌的时间（不是每次请求都更新）。
+	//
+	// Examples: 2026-11-06T08:00:00Z
 	LastUsedAt time.Time `json:"last_used_at"`
 
 	// UserAgent Examples: Mozilla/5.0 ...
@@ -630,7 +583,7 @@ type SessionList struct {
 
 // TokenResponse defines model for TokenResponse.
 type TokenResponse struct {
-	// AccessToken JWT，15 分钟有效，每次请求按 sid 查会话校验。
+	// AccessToken 短期访问令牌，默认 15 分钟有效，以 `expires_in` 为准。
 	//
 	// Examples: eyJhbGciOi...
 	AccessToken string `json:"access_token"`
@@ -640,47 +593,53 @@ type TokenResponse struct {
 	// Examples: 900
 	ExpiresIn int64 `json:"expires_in"`
 
-	// RefreshDelivery 本次会话的 refresh token 交付方式。
+	// RefreshDelivery 本次会话的 refresh token 交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
 	//
 	// Examples: cookie
 	RefreshDelivery TokenResponseRefreshDelivery `json:"refresh_delivery"`
 
-	// RefreshToken 只在 Origin 不在 cookie 交付名单内时出现；名单内的客户端 refresh token 只进 httpOnly cookie。
+	// RefreshToken `refresh_delivery` 为 body 时出现；为 cookie 时只在 HttpOnly cookie 里，响应体不含。
 	//
 	// Examples: f4m1ly.r4nd0m
 	RefreshToken *string `json:"refresh_token,omitempty"`
 
-	// ReturnTo 浏览器登录时发起方传入的站内跳转路径。
+	// ReturnTo 只在浏览器登录兑换时返回，是发起授权时传入的站内跳转路径。
 	//
 	// Examples: /orders
 	ReturnTo *string `json:"return_to,omitempty"`
 }
 
-// TokenResponseRefreshDelivery 本次会话的 refresh token 交付方式。
+// TokenResponseRefreshDelivery 本次会话的 refresh token 交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
 //
 // Examples: cookie
 type TokenResponseRefreshDelivery string
 
 // UpdateMeRequest defines model for UpdateMeRequest.
 type UpdateMeRequest struct {
-	// AvatarFileId 用自己上传并已确认的文件做头像（用途 `user_avatar`，见 [上传一个文件](#/file)）。与 `avatar_url` 不能同时传；
-	// 传 `avatar_url`（包括空串）会改用外链头像。文件不可用时返回 400 `avatar_file_invalid`，服务没有启用上传时
+	// AvatarFileId 用自己上传并已确认的文件做头像（用途 `user_avatar`，`image/jpeg`、`image/png` 或 `image/webp`，不超过 5 MB，
+	// 见 [上传一个文件](#/file)）。与 `avatar_url` 不能同时传；之后再传 `avatar_url` 会改用外链头像。文件不可用时返回 400 `avatar_file_invalid`，服务没有启用上传时
 	// 返回 400 `avatar_upload_unavailable`。
 	//
 	//
 	// Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	AvatarFileId *string `json:"avatar_file_id,omitempty" validate:"omitempty,uuid"`
 
-	// AvatarUrl Examples: https://example.com/avatar.png
+	// AvatarUrl 外链头像地址；传空串表示清除头像。
+	//
+	// Examples: https://example.com/avatar.png
 	AvatarUrl *string `json:"avatar_url,omitempty" validate:"omitempty,max=1024,url"`
 
-	// DisplayName Examples: 张三
+	// DisplayName 昵称，去掉首尾空白后为空时改为默认昵称"用户"。
+	//
+	// Examples: 张三
 	DisplayName *string `json:"display_name,omitempty" validate:"omitempty,min=1,max=64"`
 }
 
 // User defines model for User.
 type User struct {
-	// AvatarUrl Examples: https://example.com/avatar.png
+	// AvatarUrl 头像地址；没有头像时为空串。
+	//
+	// Examples: https://example.com/avatar.png
 	AvatarUrl string `json:"avatar_url"`
 
 	// CreatedAt Examples: 2026-11-06T08:00:00Z
@@ -748,9 +707,6 @@ type NativeLoginParams struct {
 	XClientVersion *XClientVersion `json:"X-Client-Version,omitempty"`
 }
 
-// NativeLoginParamsProvider defines parameters for NativeLogin.
-type NativeLoginParamsProvider string
-
 // ExchangeOAuthParams defines parameters for ExchangeOAuth.
 type ExchangeOAuthParams struct {
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
@@ -762,9 +718,6 @@ type AuthorizeOAuthParams struct {
 	// ReturnTo 登录成功后的站内跳转路径，以单个 / 开头。
 	ReturnTo *string `form:"return_to,omitempty" json:"return_to,omitempty"`
 }
-
-// AuthorizeOAuthParamsProvider defines parameters for AuthorizeOAuth.
-type AuthorizeOAuthParamsProvider string
 
 // OauthCallbackParams defines parameters for OauthCallback.
 type OauthCallbackParams struct {
@@ -797,28 +750,16 @@ type ListMyIdentitiesParams struct {
 	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit 默认 20，超过 100 会被服务端拉回默认值。
+	// Limit 默认 20，不在 1–100 内时按 20 处理。
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
-
-// BindIdentityNativeParamsProvider defines parameters for BindIdentityNative.
-type BindIdentityNativeParamsProvider string
-
-// BindIdentityOAuthParamsProvider defines parameters for BindIdentityOAuth.
-type BindIdentityOAuthParamsProvider string
-
-// ReauthenticateNativeParamsProvider defines parameters for ReauthenticateNative.
-type ReauthenticateNativeParamsProvider string
-
-// ReauthenticateOAuthParamsProvider defines parameters for ReauthenticateOAuth.
-type ReauthenticateOAuthParamsProvider string
 
 // ListMySessionsParams defines parameters for ListMySessions.
 type ListMySessionsParams struct {
 	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// Limit 默认 20，超过 100 会被服务端拉回默认值。
+	// Limit 默认 20，不在 1–100 内时按 20 处理。
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
@@ -949,7 +890,7 @@ func (a OAuthCallbackForm) MarshalJSON() ([]byte, error) {
 type ServerInterface interface {
 	// NativeLogin 原生 SDK 登录（小程序 wx.login / App SDK 授权）
 	// (POST /auth/native/{provider}/login)
-	NativeLogin(ctx *echo.Context, provider NativeLoginParamsProvider, params NativeLoginParams) error
+	NativeLogin(ctx *echo.Context, provider NativeProvider, params NativeLoginParams) error
 	// IssueNativeNonce 签发原生登录用的一次性 nonce
 	// (POST /auth/native/{provider}/nonce)
 	IssueNativeNonce(ctx *echo.Context, provider string) error
@@ -958,13 +899,13 @@ type ServerInterface interface {
 	ExchangeOAuth(ctx *echo.Context, params ExchangeOAuthParams) error
 	// AuthorizeOAuth 发起浏览器授权（整页跳转到第三方授权页）
 	// (GET /auth/oauth/{provider}/authorize)
-	AuthorizeOAuth(ctx *echo.Context, provider AuthorizeOAuthParamsProvider, params AuthorizeOAuthParams) error
+	AuthorizeOAuth(ctx *echo.Context, provider OAuthProvider, params AuthorizeOAuthParams) error
 	// OauthCallback 第三方授权回调
 	// (GET /auth/oauth/{provider}/callback)
-	OauthCallback(ctx *echo.Context, provider string, params OauthCallbackParams) error
+	OauthCallback(ctx *echo.Context, provider OAuthProvider, params OauthCallbackParams) error
 	// OauthCallbackForm 第三方授权回调（表单 POST）
 	// (POST /auth/oauth/{provider}/callback)
-	OauthCallbackForm(ctx *echo.Context, provider string) error
+	OauthCallbackForm(ctx *echo.Context, provider OAuthProvider) error
 	// LoginOTP 手机号验证码登录
 	// (POST /auth/otp/login)
 	LoginOTP(ctx *echo.Context, params LoginOTPParams) error
@@ -980,6 +921,9 @@ type ServerInterface interface {
 	// DeleteMe 注销账号
 	// (DELETE /me)
 	DeleteMe(ctx *echo.Context, params DeleteMeParams) error
+	// GetMe 当前账号
+	// (GET /me)
+	GetMe(ctx *echo.Context) error
 	// UpdateMe 修改昵称和头像
 	// (PATCH /me)
 	UpdateMe(ctx *echo.Context) error
@@ -991,10 +935,10 @@ type ServerInterface interface {
 	ListMyIdentities(ctx *echo.Context, params ListMyIdentitiesParams) error
 	// BindIdentityNative 原生 SDK 绑定第三方登录方式
 	// (POST /me/identities/native/{provider})
-	BindIdentityNative(ctx *echo.Context, provider BindIdentityNativeParamsProvider) error
+	BindIdentityNative(ctx *echo.Context, provider NativeProvider) error
 	// BindIdentityOAuth 发起浏览器绑定第三方登录方式
 	// (POST /me/identities/oauth/{provider})
-	BindIdentityOAuth(ctx *echo.Context, provider BindIdentityOAuthParamsProvider) error
+	BindIdentityOAuth(ctx *echo.Context, provider OAuthProvider) error
 	// SendBindOTP 发送绑定手机号的验证码
 	// (POST /me/identities/otp/send)
 	SendBindOTP(ctx *echo.Context) error
@@ -1006,10 +950,10 @@ type ServerInterface interface {
 	UnbindIdentity(ctx *echo.Context, id ID) error
 	// ReauthenticateNative 原生 SDK 重新验证
 	// (POST /me/reauthenticate/native/{provider})
-	ReauthenticateNative(ctx *echo.Context, provider ReauthenticateNativeParamsProvider) error
+	ReauthenticateNative(ctx *echo.Context, provider NativeProvider) error
 	// ReauthenticateOAuth 发起浏览器重新验证
 	// (POST /me/reauthenticate/oauth/{provider})
-	ReauthenticateOAuth(ctx *echo.Context, provider ReauthenticateOAuthParamsProvider) error
+	ReauthenticateOAuth(ctx *echo.Context, provider OAuthProvider) error
 	// ReauthenticateOTP 用手机验证码重新验证
 	// (POST /me/reauthenticate/otp)
 	ReauthenticateOTP(ctx *echo.Context) error
@@ -1033,7 +977,7 @@ type ServerInterfaceWrapper struct {
 func (w *ServerInterfaceWrapper) NativeLogin(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "provider" -------------
-	var provider NativeLoginParamsProvider
+	var provider NativeProvider
 
 	err = runtime.BindStyledParameterWithOptions("simple", "provider", ctx.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -1144,7 +1088,7 @@ func (w *ServerInterfaceWrapper) ExchangeOAuth(ctx *echo.Context) error {
 func (w *ServerInterfaceWrapper) AuthorizeOAuth(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "provider" -------------
-	var provider AuthorizeOAuthParamsProvider
+	var provider OAuthProvider
 
 	err = runtime.BindStyledParameterWithOptions("simple", "provider", ctx.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -1169,7 +1113,7 @@ func (w *ServerInterfaceWrapper) AuthorizeOAuth(ctx *echo.Context) error {
 func (w *ServerInterfaceWrapper) OauthCallback(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "provider" -------------
-	var provider string
+	var provider OAuthProvider
 
 	err = runtime.BindStyledParameterWithOptions("simple", "provider", ctx.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -1208,7 +1152,7 @@ func (w *ServerInterfaceWrapper) OauthCallback(ctx *echo.Context) error {
 func (w *ServerInterfaceWrapper) OauthCallbackForm(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "provider" -------------
-	var provider string
+	var provider OAuthProvider
 
 	err = runtime.BindStyledParameterWithOptions("simple", "provider", ctx.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -1324,6 +1268,15 @@ func (w *ServerInterfaceWrapper) DeleteMe(ctx *echo.Context) error {
 	return err
 }
 
+// GetMe converts echo context to params.
+func (w *ServerInterfaceWrapper) GetMe(ctx *echo.Context) error {
+	var err error
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetMe(ctx)
+	return err
+}
+
 // UpdateMe converts echo context to params.
 func (w *ServerInterfaceWrapper) UpdateMe(ctx *echo.Context) error {
 	var err error
@@ -1371,7 +1324,7 @@ func (w *ServerInterfaceWrapper) ListMyIdentities(ctx *echo.Context) error {
 func (w *ServerInterfaceWrapper) BindIdentityNative(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "provider" -------------
-	var provider BindIdentityNativeParamsProvider
+	var provider NativeProvider
 
 	err = runtime.BindStyledParameterWithOptions("simple", "provider", ctx.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -1387,7 +1340,7 @@ func (w *ServerInterfaceWrapper) BindIdentityNative(ctx *echo.Context) error {
 func (w *ServerInterfaceWrapper) BindIdentityOAuth(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "provider" -------------
-	var provider BindIdentityOAuthParamsProvider
+	var provider OAuthProvider
 
 	err = runtime.BindStyledParameterWithOptions("simple", "provider", ctx.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -1437,7 +1390,7 @@ func (w *ServerInterfaceWrapper) UnbindIdentity(ctx *echo.Context) error {
 func (w *ServerInterfaceWrapper) ReauthenticateNative(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "provider" -------------
-	var provider ReauthenticateNativeParamsProvider
+	var provider NativeProvider
 
 	err = runtime.BindStyledParameterWithOptions("simple", "provider", ctx.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -1453,7 +1406,7 @@ func (w *ServerInterfaceWrapper) ReauthenticateNative(ctx *echo.Context) error {
 func (w *ServerInterfaceWrapper) ReauthenticateOAuth(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "provider" -------------
-	var provider ReauthenticateOAuthParamsProvider
+	var provider OAuthProvider
 
 	err = runtime.BindStyledParameterWithOptions("simple", "provider", ctx.Param("provider"), &provider, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
 	if err != nil {
@@ -1582,6 +1535,7 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/auth/session/refresh", wrapper.RefreshSession, options.OperationMiddlewares["refreshSession"]...)
 	router.POST(options.BaseURL+"/auth/session/logout", wrapper.Logout, options.OperationMiddlewares["logout"]...)
 	router.DELETE(options.BaseURL+"/me", wrapper.DeleteMe, options.OperationMiddlewares["deleteMe"]...)
+	router.GET(options.BaseURL+"/me", wrapper.GetMe, options.OperationMiddlewares["getMe"]...)
 	router.PATCH(options.BaseURL+"/me", wrapper.UpdateMe, options.OperationMiddlewares["updateMe"]...)
 	router.GET(options.BaseURL+"/me/deletion-blockers", wrapper.ListMyDeletionBlockers, options.OperationMiddlewares["listMyDeletionBlockers"]...)
 	router.GET(options.BaseURL+"/me/identities", wrapper.ListMyIdentities, options.OperationMiddlewares["listMyIdentities"]...)

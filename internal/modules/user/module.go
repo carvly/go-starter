@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
-	echoMiddleware "github.com/labstack/echo/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/riverqueue/river"
@@ -154,9 +153,7 @@ func (m *Module) RegisterHTTP(g *echo.Group) {
 	}), httpapi.Middlewares{
 		Auth:              m.Middleware(),
 		RequireRecentAuth: m.RequireRecentAuth(),
-		RateLimit: echoMiddleware.RateLimiterWithConfig(echoMiddleware.RateLimiterConfig{
-			Store: ratelimit.NewStore(m.redis, "auth", ratelimit.PerSecond(authRatePerSecond), m.logger),
-		}),
+		RateLimit:         ratelimit.Middleware(ratelimit.New(m.redis, "auth", ratelimit.PerSecond(authRatePerSecond), m.logger), ratelimit.Config{}),
 	})
 }
 

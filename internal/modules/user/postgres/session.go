@@ -27,7 +27,7 @@ func NewSessionRepository(handle *dbtx.Handle, idleTimeout time.Duration) *Sessi
 
 const sessionColumns = "id, user_id, client, client_version, client_os, device_class, amr, login_identity_id, auth_time, refresh_family, refresh_token_hash, previous_refresh_token_hash, rotated_at, device_name, ip, user_agent, created_at, updated_at, last_used_at, expires_at, revoked_at, replaced"
 
-// validSessionCond 是"会话有效"的条件（未吊销、未绝对过期、未空闲超时），GetValid 和 ListActiveByUser 共用；
+// validSessionCond 是"会话有效"的条件（未吊销、未绝对过期、未空闲超时），GetValid、ListActiveByUser 和 PageByUser 共用；
 // 表别名是 s，空闲超时是参数 $2。
 const validSessionCond = "s.revoked_at IS NULL AND s.expires_at > now() AND s.last_used_at > now() - $2::interval"
 
@@ -60,7 +60,7 @@ func (r *SessionRepository) Create(ctx context.Context, v *domain.Session) error
 }
 
 // GetValid 按 sid 查会话并带 users.status：未吊销、未绝对过期、未空闲超时、账号
-// active 才命中；查不到一律返回 ErrNotFound，调用方把任何失败都当拒绝处理。
+// active 才命中；查不到一律返回 ErrSessionNotFound，调用方把任何失败都当拒绝处理。
 func (r *SessionRepository) GetValid(ctx context.Context, sid string) (*domain.Session, error) {
 	rows, err := r.handle.Resolve(ctx).Query(ctx, `
 		SELECT `+sessionJoinedColumns+`
@@ -71,7 +71,7 @@ func (r *SessionRepository) GetValid(ctx context.Context, sid string) (*domain.S
 	}
 	v, err := pgx.CollectExactlyOneRow(rows, scanSession)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrNotFound
+		return nil, domain.ErrSessionNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get valid session: %w", err)
@@ -112,7 +112,7 @@ func (r *SessionRepository) GetByFamily(ctx context.Context, family string) (*do
 	}
 	v, err := pgx.CollectExactlyOneRow(rows, scanSession)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrNotFound
+		return nil, domain.ErrSessionNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get session by family: %w", err)
@@ -128,7 +128,7 @@ func (r *SessionRepository) Get(ctx context.Context, sid string) (*domain.Sessio
 	}
 	v, err := pgx.CollectExactlyOneRow(rows, scanSession)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrNotFound
+		return nil, domain.ErrSessionNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get session: %w", err)
@@ -174,7 +174,7 @@ func (r *SessionRepository) UpdateAuthTime(ctx context.Context, sid string, auth
 		return fmt.Errorf("postgres: update auth time: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("postgres: update auth time: %w", domain.ErrNotFound)
+		return fmt.Errorf("postgres: update auth time: %w", domain.ErrSessionNotFound)
 	}
 	return nil
 }
@@ -248,14 +248,14 @@ func (r *SessionRepository) PageByUser(ctx context.Context, userID, cursor strin
 	var rows pgx.Rows
 	if hasCursor {
 		rows, err = q.Query(ctx, `
-			SELECT `+sessionColumns+` FROM user_sessions
-			WHERE user_id = $1 AND revoked_at IS NULL AND (created_at, id) < ($2, $3)
-			ORDER BY created_at DESC, id DESC LIMIT $4`, userID, createdAt, id, limit+1)
+			SELECT `+sessionJoinedColumns+` FROM user_sessions s
+			WHERE s.user_id = $1 AND `+validSessionCond+` AND (s.created_at, s.id) < ($3, $4)
+			ORDER BY s.created_at DESC, s.id DESC LIMIT $5`, userID, r.idleTimeout, createdAt, id, limit+1)
 	} else {
 		rows, err = q.Query(ctx, `
-			SELECT `+sessionColumns+` FROM user_sessions
-			WHERE user_id = $1 AND revoked_at IS NULL
-			ORDER BY created_at DESC, id DESC LIMIT $2`, userID, limit+1)
+			SELECT `+sessionJoinedColumns+` FROM user_sessions s
+			WHERE s.user_id = $1 AND `+validSessionCond+`
+			ORDER BY s.created_at DESC, s.id DESC LIMIT $3`, userID, r.idleTimeout, limit+1)
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("postgres: page sessions: %w", err)

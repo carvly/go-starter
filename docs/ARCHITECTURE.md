@@ -163,6 +163,7 @@ internal/
     tracing/               进程的 TracerProvider（始终有 trace_id，配置了地址才导出）、网关 trace_id 的接收
     process/               进程身份（service_name/service_version/service_instance_id），日志和指标共用
     metrics/               每个端口的 Prometheus Registry（service_info，进程的另带运行时指标）与 /metrics handler
+    spectest/              测试用：读 api/*.yaml，核对代码登记的取值（渠道、登录入口等）与 spec 的 enum 一致、字段都引用了它
     buildinfo/             构建版本（process 的 service_version）
     healthcheck/           二进制自带的探活子命令
     cli/                   api 子命令的查找与执行（命令由模块提供）

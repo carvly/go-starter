@@ -88,8 +88,10 @@
   浏览器会发出的规范 origin（小写 `scheme://host[:port]`，不带默认端口、路径和用户信息），
   `USER_COOKIE_DELIVERY_ORIGINS` 的每一项同样要求，不规范时启动失败。`WECHAT_*` 不是
   必需项，见上面的"入口按需启用"（校验在 `internal/modules/user/config.go` 的 `LoadConfig`）。
-- **我的会话、我的登录方式**：`GET /v1/me/sessions`（只列未吊销的）和
-  `GET /v1/me/identities` 按 cursor 分页，按创建时间倒序（`PageByUser`）；后台用户详情页
+- **当前账号**：`GET /v1/me` 返回昵称和头像（`Service.Get`），客户端冷启动、登录后取一次。
+- **我的会话、我的登录方式**：`GET /v1/me/sessions`（只列有效会话：已吊销、过期、空闲超时的都不列）和
+  `GET /v1/me/identities` 按 cursor 分页，按创建时间倒序（`PageByUser`）；登录方式带给本人看的 `display`
+  （`Identity.Display`：手机号用 `maskTarget` 脱敏，微信是授权时的昵称），不返回完整号码和 unionid；后台用户详情页
   的两个列表和账号内部逻辑用全量的 `ListByUser`。
 - **重新验证**：† 操作要求 `auth_time` 在 `USER_REAUTH_WINDOW`（默认 10 分钟）内，
   由 `RequireRecentAuth` 中间件检查（见 `docs/agents/auth.md` 的"给操作加鉴权"）。账号有手机号时只能用短信验证码重新验证；
@@ -323,9 +325,12 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
    填客户端（`<生态>-<形态>`，如 `douyin-minigame`），多个系统共用 AppID 的 App 填空；新的客户端取值同时加进
    `domain` 的 `Client*` 常量、`api/openapi.yaml` 的 `Session.client` 和 `api/admin.yaml` 的 `UserSessionClient`（带中文
    文案）。数据库列不限定取值，不需要迁移；
-4. 在平台侧配置回调地址（指向 API 域名）；
-5. `api/admin.yaml` 的登录方式枚举（已预留 email、phone、github、google、apple）补上显示名，
-   `make generate`。
+4. `api/openapi.yaml` 的 `OAuthProvider`（浏览器跳转）或 `NativeProvider`（原生）加上入口名和说明；要求 nonce 的原生
+   入口写进 `issueNativeNonce` 的 provider enum。产生新的登录方式（`Identity.Provider`）时，`domain` 加 `Provider*`
+   常量，`api/openapi.yaml` 和 `api/admin.yaml` 的 `IdentityProvider` 加上取值（后台带中文 `x-enum-labels`），并加进
+   `spec_test.go` 的 `identity`。`spec_test.go` 核对这些 enum 与注册表一致、每个 `{provider}` 参数都引用了它们；
+   `make generate`；
+5. 在平台侧配置回调地址（指向 API 域名）。
 
 邮箱、密码登录和 GitHub、Google、Apple 等 provider 还没有实现；手机号验证码不走这套 provider 链路，见下一节。
 

@@ -2649,13 +2649,9 @@ components:
 
     IdentityProvider:
       type: string
-      enum: [email, phone, github, google, apple, wechat]
+      enum: [phone, wechat]
       x-enum-labels:
-        email: "邮箱"
         phone: "手机号"
-        github: "GitHub"
-        google: "Google"
-        apple: "Apple"
         wechat: "微信"
       description: "登录方式：微信或手机号"
 

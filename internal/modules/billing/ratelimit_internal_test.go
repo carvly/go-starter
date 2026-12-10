@@ -22,10 +22,7 @@ func TestPerUserLimitsAreIndependent(t *testing.T) {
 		c := e.NewContext(req, rec)
 		httpserver.SetUserSession(c, httpserver.UserSession{UserID: "u1"})
 		if err := mw(func(c *echo.Context) error { return c.NoContent(http.StatusOK) })(c); err != nil {
-			if code := echo.StatusCode(err); code != 0 {
-				return code
-			}
-			t.Fatal(err)
+			return httpserver.StatusOf(err)
 		}
 		return rec.Code
 	}

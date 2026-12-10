@@ -35,8 +35,8 @@ type Deps struct {
 	CORS    config.CORSConfig
 	Pingers []Pinger
 
-	// RateLimitStore 是全局限流的计数存储；为 nil 时用进程内存（多实例下额度会成倍放大）。
-	RateLimitStore middleware.RateLimiterStore
+	// RateLimiter 是全局限流的计数存储；为 nil 时用进程内存（多实例下额度会成倍放大）。
+	RateLimiter ratelimit.Limiter
 
 	// Routes 由各模块的 RegisterHTTP 组成，挂在 APIPrefix 下。
 	Routes []func(g *echo.Group)
@@ -84,13 +84,13 @@ func New(deps Deps) (*echo.Echo, error) {
 	}
 
 	e, registry, err := newServer(common{
-		Logger:         deps.Logger,
-		HTTP:           deps.HTTP,
-		RateLimitStore: deps.RateLimitStore,
-		CORS:           corsMw,
-		Name:           "api",
-		Metrics:        deps.Metrics,
-		Tracer:         deps.Tracer,
+		Logger:      deps.Logger,
+		HTTP:        deps.HTTP,
+		RateLimiter: deps.RateLimiter,
+		CORS:        corsMw,
+		Name:        "api",
+		Metrics:     deps.Metrics,
+		Tracer:      deps.Tracer,
 	})
 	if err != nil {
 		return nil, err
@@ -112,9 +112,9 @@ func New(deps Deps) (*echo.Echo, error) {
 
 // common 是前台和后台 server 共用的中间件链的配置。
 type common struct {
-	Logger         *slog.Logger
-	HTTP           config.HTTPConfig
-	RateLimitStore middleware.RateLimiterStore
+	Logger      *slog.Logger
+	HTTP        config.HTTPConfig
+	RateLimiter ratelimit.Limiter
 	// CORS 为 nil 时不挂（后台同源部署，不开 CORS）。
 	CORS echo.MiddlewareFunc
 	// CSP 为空时不发 Content-Security-Policy。
@@ -181,20 +181,15 @@ func newServer(d common) (*echo.Echo, *prometheus.Registry, error) {
 	if d.HTTP.GlobalRateLimitPerSecond <= 0 || d.HTTP.RequestTimeout <= 0 {
 		return nil, nil, errors.New("configure server: GlobalRateLimitPerSecond and RequestTimeout must be > 0 (validated by config)")
 	}
-	store := d.RateLimitStore
-	if store == nil {
-		store = ratelimit.NewStore(nil, "global", ratelimit.PerSecond(d.HTTP.GlobalRateLimitPerSecond), log)
+	limiter := d.RateLimiter
+	if limiter == nil {
+		limiter = ratelimit.New(nil, "global", ratelimit.PerSecond(d.HTTP.GlobalRateLimitPerSecond), log)
 	}
-	rateLimitMw, err := (middleware.RateLimiterConfig{
+	e.Use(ratelimit.Middleware(limiter, ratelimit.Config{
 		Skipper: func(c *echo.Context) bool {
 			return healthEndpointSkipper(c) || (d.SkipRateLimit != nil && d.SkipRateLimit(c))
 		},
-		Store: store,
-	}).ToMiddleware()
-	if err != nil {
-		return nil, nil, fmt.Errorf("configure server: RateLimiter: %w", err)
-	}
-	e.Use(rateLimitMw)
+	}))
 
 	// Timeout 只让客户端提前拿到超时响应；释放服务端资源要靠 ctx 一路透传。
 	timeoutMw, err := (middleware.ContextTimeoutConfig{
@@ -216,9 +211,9 @@ const InternalPrefix = "/internal"
 type InternalDeps struct {
 	Logger *slog.Logger
 	HTTP   config.HTTPConfig
-	// RateLimitStore 是内部端口按 IP 限流的计数存储，与前台的分开计数（一次带令牌的业务请求在两边各计一次，不会扣两次
+	// RateLimiter 是内部端口按 IP 限流的计数存储，与前台的分开计数（一次带令牌的业务请求在两边各计一次，不会扣两次
 	// 同一份额度）；为 nil 时用进程内存。
-	RateLimitStore middleware.RateLimiterStore
+	RateLimiter ratelimit.Limiter
 	// Routes 由各模块的 RegisterInternalHTTP 组成，挂在 InternalPrefix 下。
 	Routes []func(g *echo.Group)
 	// Metrics 是这个端口的 HTTP 指标注册进去的 Registry。内部端口不输出 /metrics：组合根传进程的 Registry，
@@ -233,12 +228,12 @@ type InternalDeps struct {
 // 库。IP 取自网关转来的 X-Forwarded-For（HTTP_TRUSTED_PROXY），与前台按同一个客户端计数、各用各的额度。
 func NewInternalAPI(deps InternalDeps) (*echo.Echo, error) {
 	e, _, err := newServer(common{
-		Logger:         deps.Logger,
-		HTTP:           deps.HTTP,
-		RateLimitStore: deps.RateLimitStore,
-		Name:           "internal",
-		Metrics:        deps.Metrics,
-		Tracer:         deps.Tracer,
+		Logger:      deps.Logger,
+		HTTP:        deps.HTTP,
+		RateLimiter: deps.RateLimiter,
+		Name:        "internal",
+		Metrics:     deps.Metrics,
+		Tracer:      deps.Tracer,
 	})
 	if err != nil {
 		return nil, err

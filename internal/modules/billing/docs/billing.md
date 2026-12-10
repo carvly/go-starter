@@ -442,7 +442,10 @@ billingM.AddMeter(billing.MeterDefinition{Definition: billing.Definition{Name: "
   最低单价，建订单前校验）、`DeliveryConfirmer`（要求确认发货）、`EndpointVerifier`（通知地址的 GET 校验）、
   `ChannelRefundReporter`（通知渠道里发起的退款）、`RefundGuide`（不能在后台退款时给管理员的说明）
   （`internal/modules/billing/domain/channel.go`）。新能力都由渠道声明才生效，不声明的渠道行为不变；
-  外部协议放在 `internal/platform/payment/<渠道>`，只做协议、不认识订单。
+  外部协议放在 `internal/platform/payment/<渠道>`，只做协议、不认识订单。`Def.Scenes` 是渠道支持的全部支付场景，
+  `ResolveScene` 和配置校验都从同一份清单判断。接入或删除渠道时同步改 `api/openapi.yaml` 的 `BillingChannel`（enum 和每个
+  渠道的说明）和 `BillingPaymentScene`（enum 是各渠道场景按 `Defs` 顺序去重，描述里每个渠道一行列出自己的场景），前台
+  接口里的渠道、支付场景字段都引用它们；`channel/spec_test.go` 核对 enum 与 `Defs` 一致、每个字段都列出了取值。
 - **支付场景**：下单时在建订单之前由 `Checkout.ResolveScene` 解析（客户端没声明时渠道按端选默认的），不支持返回
   `payment_scene_unavailable`、不建订单。解析结果存在订单的 `payment_scene` 上，参与幂等比较：同一个 Idempotency-Key 换了
   场景返回 `idempotency_key_reused`，重新预下单时用订单上的场景。

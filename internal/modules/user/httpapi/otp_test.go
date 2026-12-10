@@ -218,3 +218,46 @@ func TestReauthenticateOTP_EndToEnd(t *testing.T) {
 		t.Errorf("auth_time %v -> %v, amr = %v", before.AuthTime, after.AuthTime, after.AMR)
 	}
 }
+
+// 客户端冷启动后用 GET /me 取昵称和头像；登录方式列表带给本人看的显示名：手机号脱敏，微信是授权时的昵称。
+func TestMeAndIdentityDisplay(t *testing.T) {
+	s := newOTPServer(t)
+	tokens, err := s.svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeb},
+		domain.ExternalIdentity{Provider: domain.ProviderWeChat, Subject: "wx-1", Name: "小明"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := tokens.Session
+	access, err := s.issuer.Issue(sess.UserID, sess.ID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.svc.SendBindCode(t.Context(), sess.UserID, domain.OTPChannelSMS, otpPhone, "ok", "ip"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.svc.BindWithCode(t.Context(), sess.ID, sess.UserID, domain.OTPChannelSMS, otpPhone, s.sender.Last(t).Code); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := s.get(t, "/v1/me", bearer(access))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"display_name":"小明"`) {
+		t.Fatalf("GET /me = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = s.get(t, "/v1/me/identities", bearer(access))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /me/identities = %d %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"display":"+86138****0001"`) || !strings.Contains(body, `"display":"小明"`) || strings.Contains(body, otpPhone) {
+		t.Errorf("登录方式的显示名 = %s，want 手机号脱敏为 +86138****0001、微信显示昵称，不出现完整号码", body)
+	}
+}
+
+func (s *otpServer) get(t *testing.T, path string, header map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	return doRequest(t, s.e, req)
+}

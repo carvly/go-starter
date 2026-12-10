@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
-	echoMiddleware "github.com/labstack/echo/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/riverqueue/river"
@@ -81,10 +80,8 @@ func New(d Deps) *Module {
 // RegisterHTTP 挂载 api/openapi.yaml 中 tag=billing 的全部操作。
 func (m *Module) RegisterHTTP(g *echo.Group) {
 	httpapi.Register(g, httpapi.NewHandler(m.Service), httpapi.Middlewares{
-		Auth: m.auth,
-		RedeemByIP: echoMiddleware.RateLimiterWithConfig(echoMiddleware.RateLimiterConfig{
-			Store: ratelimit.NewStore(m.redis, "billing_redeem_ip", perMinute(redeemPerIPPerMinute), m.logger),
-		}),
+		Auth:         m.auth,
+		RedeemByIP:   ratelimit.Middleware(ratelimit.New(m.redis, "billing_redeem_ip", perMinute(redeemPerIPPerMinute), m.logger), ratelimit.Config{}),
 		RedeemByUser: m.perUser("billing_redeem_user", redeemPerUserPerMinute),
 		CancelByUser: m.perUser("billing_cancel_user", cancelPerUserPerMinute),
 	})
@@ -92,9 +89,8 @@ func (m *Module) RegisterHTTP(g *echo.Group) {
 
 // perUser 是按登录用户计数的限流，name 区分各操作的计数（各自独立，互不占用额度）。
 func (m *Module) perUser(name string, n int) echo.MiddlewareFunc {
-	return echoMiddleware.RateLimiterWithConfig(echoMiddleware.RateLimiterConfig{
-		Store: ratelimit.NewStore(m.redis, name, perMinute(n), m.logger),
-		IdentifierExtractor: func(c *echo.Context) (string, error) {
+	return ratelimit.Middleware(ratelimit.New(m.redis, name, perMinute(n), m.logger), ratelimit.Config{
+		Identifier: func(c *echo.Context) (string, error) {
 			s, err := httpserver.UserSessionFrom(c)
 			if err != nil {
 				return "", err

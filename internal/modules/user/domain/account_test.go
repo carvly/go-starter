@@ -166,7 +166,7 @@ func TestResolveBind_Branches(t *testing.T) {
 		if len(idns) != 1 || idns[0].ID != bound.ID || idns[0].Subject != "bind-a2" {
 			t.Fatalf("identities = %+v", idns)
 		}
-		if _, err := fakesA.Sessions.GetValid(t.Context(), other.Session.ID); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := fakesA.Sessions.GetValid(t.Context(), other.Session.ID); !errors.Is(err, domain.ErrSessionNotFound) {
 			t.Errorf("旧会话未被吊销：%v", err)
 		}
 		if _, err := fakesA.Sessions.GetValid(t.Context(), tokensA.Session.ID); err != nil {
@@ -266,7 +266,7 @@ func TestDeleteMe(t *testing.T) {
 	if user.Status != domain.UserStatusDeleted || user.DisplayName != "" || user.AvatarUrl != "" {
 		t.Errorf("user = %+v", user)
 	}
-	if _, err := fakes.Sessions.GetValid(t.Context(), tokens.Session.ID); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := fakes.Sessions.GetValid(t.Context(), tokens.Session.ID); !errors.Is(err, domain.ErrSessionNotFound) {
 		t.Errorf("会话未吊销：%v", err)
 	}
 	if idns, _ := fakes.Identities.ListByUser(t.Context(), user.ID); len(idns) != 0 {
@@ -328,7 +328,7 @@ func TestRefresh_Logout(t *testing.T) {
 	if err := svc.Logout(t.Context(), tokens2.RefreshToken); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fakes.Sessions.GetValid(t.Context(), tokens2.Session.ID); !errors.Is(err, domain.ErrNotFound) {
+	if _, err := fakes.Sessions.GetValid(t.Context(), tokens2.Session.ID); !errors.Is(err, domain.ErrSessionNotFound) {
 		t.Errorf("登出后会话应失效：%v", err)
 	}
 	if err := svc.Logout(t.Context(), "garbage"); err != nil {
@@ -381,5 +381,14 @@ func TestDeleteMe_AcknowledgedProceeds(t *testing.T) {
 	}
 	if u, _ := fakes.Users.GetByID(t.Context(), tokens.Session.UserID); u.Status != domain.UserStatusDeleted {
 		t.Fatalf("确认后注销：%+v", u)
+	}
+}
+
+// 会话不存在和不属于当前账号对客户端是同一种 404，错误码都是 session_not_found，不能冒出 user_not_found。
+func TestKickSession_NotFound(t *testing.T) {
+	svc, _ := newAccountService()
+	err := svc.KickSession(t.Context(), "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f", "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e60")
+	if !errors.Is(err, domain.ErrSessionNotFound) {
+		t.Fatalf("KickSession(不存在的会话) error = %v, want ErrSessionNotFound", err)
 	}
 }

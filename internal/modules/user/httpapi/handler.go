@@ -78,7 +78,7 @@ func (h *Handler) redirectURI(provider string) string {
 
 // AuthorizeOAuth 发起浏览器登录授权：写一次性 state + 绑定 cookie，整页跳转到
 // 第三方授权页。
-func (h *Handler) AuthorizeOAuth(c *echo.Context, provider oapi.AuthorizeOAuthParamsProvider, params oapi.AuthorizeOAuthParams) error {
+func (h *Handler) AuthorizeOAuth(c *echo.Context, provider oapi.OAuthProvider, params oapi.AuthorizeOAuthParams) error {
 	entry, ok := h.oauth.Browser(string(provider))
 	if !ok {
 		return errUnknownProvider(string(provider))
@@ -91,17 +91,17 @@ func (h *Handler) AuthorizeOAuth(c *echo.Context, provider oapi.AuthorizeOAuthPa
 }
 
 // OauthCallback 是第三方授权回调（GET），流程编排见 flow.go。
-func (h *Handler) OauthCallback(c *echo.Context, provider string, _ oapi.OauthCallbackParams) error {
-	return h.handleOAuthCallback(c, provider, c.QueryParams())
+func (h *Handler) OauthCallback(c *echo.Context, provider oapi.OAuthProvider, _ oapi.OauthCallbackParams) error {
+	return h.handleOAuthCallback(c, string(provider), c.QueryParams())
 }
 
 // OauthCallbackForm 是 response_mode=form_post 的回调（跨站表单 POST），和 GET 回调走同一个编排。
-func (h *Handler) OauthCallbackForm(c *echo.Context, provider string) error {
+func (h *Handler) OauthCallbackForm(c *echo.Context, provider oapi.OAuthProvider) error {
 	form, err := c.FormValues()
 	if err != nil || form.Get("state") == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid callback form")
 	}
-	return h.handleOAuthCallback(c, provider, form)
+	return h.handleOAuthCallback(c, string(provider), form)
 }
 
 // IssueNativeNonce 为要求 nonce 的原生 provider 签发一次性 nonce；其它 provider 返回 400，不白写一行。
@@ -162,7 +162,7 @@ func (h *Handler) ExchangeOAuth(c *echo.Context, params oapi.ExchangeOAuthParams
 
 // NativeLogin 是小程序 wx.login / App SDK 授权后的服务端校验登录。客户端信息在校验凭证之前检查：
 // verifyNative 会用掉一次性的授权码和 nonce，先检查才能让客户端修正后直接重试。
-func (h *Handler) NativeLogin(c *echo.Context, provider oapi.NativeLoginParamsProvider, params oapi.NativeLoginParams) error {
+func (h *Handler) NativeLogin(c *echo.Context, provider oapi.NativeProvider, params oapi.NativeLoginParams) error {
 	var body oapi.NativeLoginRequest
 	if err := c.Bind(&body); err != nil {
 		return err
@@ -277,6 +277,18 @@ func (h *Handler) UpdateMe(c *echo.Context) error {
 	return c.JSON(http.StatusOK, toUser(user))
 }
 
+func (h *Handler) GetMe(c *echo.Context) error {
+	s, err := httpserver.UserSessionFrom(c)
+	if err != nil {
+		return err
+	}
+	user, err := h.service.Get(c.Request().Context(), s.UserID)
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, toUser(user))
+}
+
 func (h *Handler) ListMyIdentities(c *echo.Context, params oapi.ListMyIdentitiesParams) error {
 	s, err := httpserver.UserSessionFrom(c)
 	if err != nil {
@@ -305,12 +317,12 @@ func deref[T any](p *T) T {
 }
 
 // BindIdentityOAuth 发起浏览器绑定：返回 authorize_url，回调里完成绑定。
-func (h *Handler) BindIdentityOAuth(c *echo.Context, provider oapi.BindIdentityOAuthParamsProvider) error {
+func (h *Handler) BindIdentityOAuth(c *echo.Context, provider oapi.OAuthProvider) error {
 	return h.startBoundFlow(c, string(provider), domain.IntentBind)
 }
 
 // BindIdentityNative 是原生 SDK 绑定，同步完成。
-func (h *Handler) BindIdentityNative(c *echo.Context, provider oapi.BindIdentityNativeParamsProvider) error {
+func (h *Handler) BindIdentityNative(c *echo.Context, provider oapi.NativeProvider) error {
 	var body oapi.NativeBindRequest
 	if err := c.Bind(&body); err != nil {
 		return err
@@ -346,12 +358,12 @@ func (h *Handler) UnbindIdentity(c *echo.Context, id oapi.ID) error {
 }
 
 // ReauthenticateOAuth 发起浏览器重新验证：返回 authorize_url，回调里更新 auth_time。
-func (h *Handler) ReauthenticateOAuth(c *echo.Context, provider oapi.ReauthenticateOAuthParamsProvider) error {
+func (h *Handler) ReauthenticateOAuth(c *echo.Context, provider oapi.OAuthProvider) error {
 	return h.startBoundFlow(c, string(provider), domain.IntentReauth)
 }
 
 // ReauthenticateNative 是原生 SDK 重新验证：凭证必须属于当前账号。
-func (h *Handler) ReauthenticateNative(c *echo.Context, provider oapi.ReauthenticateNativeParamsProvider) error {
+func (h *Handler) ReauthenticateNative(c *echo.Context, provider oapi.NativeProvider) error {
 	var body oapi.NativeBindRequest
 	if err := c.Bind(&body); err != nil {
 		return err
@@ -479,6 +491,7 @@ func toIdentity(v *domain.Identity) oapi.Identity {
 	return oapi.Identity{
 		Id:          v.ID,
 		Provider:    oapi.IdentityProvider(v.Provider),
+		Display:     v.Display(),
 		LastLoginAt: v.LastLoginAt,
 		CreatedAt:   v.CreatedAt,
 	}

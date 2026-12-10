@@ -81,6 +81,8 @@ type Alipay struct{}
 
 func (Alipay) Name() string { return AlipayName }
 
+func (Alipay) Scenes() []string { return alipayScenes }
+
 func (Alipay) EnvVars() []string { return envNames(alipayEnv) }
 
 // Load 读 ALIPAY_* 环境变量：全部没配时渠道不启用，配了任何一项就要求配齐。

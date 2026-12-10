@@ -20,7 +20,7 @@ CREATE TABLE user_identities (
 COMMENT ON TABLE user_identities IS '登录方式：一个账号可绑定多个，(provider, subject) 唯一定位';
 COMMENT ON COLUMN user_identities.id IS '登录方式 ID（user_identities.id），应用层生成的 UUIDv7';
 COMMENT ON COLUMN user_identities.user_id IS '所属账号（users.id），无外键';
-COMMENT ON COLUMN user_identities.provider IS '登录方式：email、phone、github、google、apple、wechat';
+COMMENT ON COLUMN user_identities.provider IS '登录方式：phone、wechat';
 COMMENT ON COLUMN user_identities.subject IS '该 provider 下稳定的唯一 ID：微信是 unionid';
 COMMENT ON COLUMN user_identities.profile IS '第三方的昵称、头像，只作展示；不存第三方邮箱';
 COMMENT ON COLUMN user_identities.last_login_at IS '最近一次用该登录方式登录的时间；NULL 表示绑定后还没用过';

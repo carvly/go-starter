@@ -40,6 +40,7 @@ func operationMiddlewares(mw Middlewares) map[string][]echo.MiddlewareFunc {
 		"refreshSession":    {mw.RateLimit, jsonOnly},
 		"logout":            {mw.RateLimit, jsonOnly},
 		// 已登录。
+		"getMe":                  {mw.Auth},
 		"updateMe":               {jsonOnly, mw.Auth},
 		"listMyIdentities":       {mw.Auth},
 		"listMySessions":         {mw.Auth},

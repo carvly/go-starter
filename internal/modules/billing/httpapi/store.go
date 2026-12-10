@@ -59,7 +59,7 @@ func (h *Handler) GetBillingSubscription(c *echo.Context, id oapi.ID) error {
 
 func (h *Handler) subscriptionForAPI(v *domain.Subscription) oapi.BillingSubscription {
 	return oapi.BillingSubscription{
-		Id: v.ID, ProductCode: v.ProductCode, Channel: v.Channel, Status: oapi.BillingSubscriptionStatus(v.Status),
+		Id: v.ID, ProductCode: v.ProductCode, Channel: oapi.BillingChannel(v.Channel), Status: oapi.BillingSubscriptionStatus(v.Status),
 		AutoRenew: v.AutoRenew, CurrentPeriodStart: v.CurrentPeriodStart, CurrentPeriodEnd: v.CurrentPeriodEnd,
 		GraceUntil: v.GraceUntil, PendingProductCode: optional(v.PendingProductCode),
 		Ownership: oapi.BillingSubscriptionOwnership(v.Ownership), Sandbox: v.Sandbox,
