@@ -1957,7 +1957,6 @@ export interface components {
             /** 状态 */
             status: components["schemas"]["BillingProductStatus"];
         };
-        BillingProductCreateRequest: components["schemas"]["BillingProductInput"];
         BillingProductUpdateRequest: components["schemas"]["BillingProductInput"] & {
             /**
              * 版本号
@@ -2037,7 +2036,6 @@ export interface components {
             /** 价格 */
             prices?: components["schemas"]["BillingPrice"][];
         };
-        BillingListingCreateRequest: components["schemas"]["BillingListingInput"];
         BillingListingUpdateRequest: components["schemas"]["BillingListingInput"] & {
             /**
              * 版本号
@@ -3410,7 +3408,6 @@ export interface components {
             /** 状态 */
             status: components["schemas"]["BillingTrialStatus"];
         };
-        BillingTrialCreateRequest: components["schemas"]["BillingTrialInput"];
         BillingTrialUpdateRequest: components["schemas"]["BillingTrialInput"] & {
             /**
              * 版本号
@@ -3513,7 +3510,6 @@ export interface components {
             /** 状态 */
             status: components["schemas"]["BillingPromotionStatus"];
         };
-        BillingPromotionCreateRequest: components["schemas"]["BillingPromotionInput"];
         BillingPromotionUpdateRequest: components["schemas"]["BillingPromotionInput"] & {
             /**
              * 版本号
@@ -4703,7 +4699,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BillingProductCreateRequest"];
+                "application/json": components["schemas"]["BillingProductInput"];
             };
         };
         responses: {
@@ -4790,7 +4786,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BillingListingCreateRequest"];
+                "application/json": components["schemas"]["BillingListingInput"];
             };
         };
         responses: {
@@ -5748,7 +5744,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BillingPromotionCreateRequest"];
+                "application/json": components["schemas"]["BillingPromotionInput"];
             };
         };
         responses: {
@@ -5855,7 +5851,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["BillingTrialCreateRequest"];
+                "application/json": components["schemas"]["BillingTrialInput"];
             };
         };
         responses: {

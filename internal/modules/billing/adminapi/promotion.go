@@ -31,7 +31,7 @@ func (h *Handler) ListBillingPromotions(c *echo.Context, params oapi.ListBilling
 }
 
 func (h *Handler) CreateBillingPromotion(c *echo.Context) error {
-	var req oapi.BillingPromotionCreateRequest
+	var req oapi.BillingPromotionInput
 	if err := c.Bind(&req); err != nil {
 		return err
 	}

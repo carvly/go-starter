@@ -62,7 +62,7 @@ func (h *Handler) ListBillingProducts(c *echo.Context, params oapi.ListBillingPr
 }
 
 func (h *Handler) CreateBillingProduct(c *echo.Context) error {
-	var req oapi.BillingProductCreateRequest
+	var req oapi.BillingProductInput
 	if err := c.Bind(&req); err != nil {
 		return err
 	}
@@ -122,7 +122,7 @@ func (h *Handler) UpdateBillingProduct(c *echo.Context, id oapi.ID) error {
 }
 
 func (h *Handler) CreateBillingListing(c *echo.Context, id oapi.ID) error {
-	var req oapi.BillingListingCreateRequest
+	var req oapi.BillingListingInput
 	if err := c.Bind(&req); err != nil {
 		return err
 	}

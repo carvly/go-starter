@@ -139,7 +139,9 @@ tags:
           A->>API: POST /roles
           API-->>A: 角色
           A->>API: PUT /roles/{id}/permissions
+          API-->>A: 200 角色（含权限）
           A->>API: PUT /accounts/{id}/roles
+          API-->>A: 204
           Note over API: 员工的下一个请求起按新权限检查
       ```
 
@@ -974,7 +976,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/BillingProductCreateRequest" }
+            schema: { $ref: "#/components/schemas/BillingProductInput" }
       responses:
         "200":
           description: 已新建
@@ -1040,7 +1042,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/BillingListingCreateRequest" }
+            schema: { $ref: "#/components/schemas/BillingListingInput" }
       responses:
         "200":
           description: 已新建
@@ -1731,7 +1733,7 @@ paths:
       x-permission: billing_promotion:write
       requestBody:
         required: true
-        content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotionCreateRequest" } } }
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingPromotionInput" } } }
       responses:
         "200":
           description: 已新建
@@ -1796,7 +1798,7 @@ paths:
       x-permission: billing_catalog:write
       requestBody:
         required: true
-        content: { application/json: { schema: { $ref: "#/components/schemas/BillingTrialCreateRequest" } } }
+        content: { application/json: { schema: { $ref: "#/components/schemas/BillingTrialInput" } } }
       responses:
         "200":
           description: 已新建
@@ -2878,10 +2880,6 @@ components:
           $ref: "#/components/schemas/BillingProductStatus"
           x-oapi-codegen-extra-tags: { validate: "required" }
 
-    BillingProductCreateRequest:
-      allOf:
-        - $ref: "#/components/schemas/BillingProductInput"
-
     BillingProductUpdateRequest:
       allOf:
         - $ref: "#/components/schemas/BillingProductInput"
@@ -2978,10 +2976,6 @@ components:
           type: array
           maxItems: 20
           items: { $ref: "#/components/schemas/BillingPrice" }
-
-    BillingListingCreateRequest:
-      allOf:
-        - $ref: "#/components/schemas/BillingListingInput"
 
     BillingListingUpdateRequest:
       allOf:
@@ -3900,9 +3894,6 @@ components:
         conditions: { title: 谁能领, $ref: "#/components/schemas/BillingConditions", x-oapi-codegen-extra-tags: { validate: "required" } }
         status: { title: 状态, $ref: "#/components/schemas/BillingTrialStatus", x-oapi-codegen-extra-tags: { validate: "required" } }
 
-    BillingTrialCreateRequest:
-      allOf: [{ $ref: "#/components/schemas/BillingTrialInput" }]
-
     BillingTrialUpdateRequest:
       allOf:
         - $ref: "#/components/schemas/BillingTrialInput"
@@ -3978,9 +3969,6 @@ components:
         starts_at: { title: 开始时间, type: string, format: date-time }
         ends_at: { title: 结束时间, type: string, format: date-time }
         status: { title: 状态, $ref: "#/components/schemas/BillingPromotionStatus", x-oapi-codegen-extra-tags: { validate: "required" } }
-
-    BillingPromotionCreateRequest:
-      allOf: [{ $ref: "#/components/schemas/BillingPromotionInput" }]
 
     BillingPromotionUpdateRequest:
       allOf:

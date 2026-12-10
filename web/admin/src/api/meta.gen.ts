@@ -499,19 +499,6 @@ export const billingProductInputMeta = {
     purchase_requires: { title: "谁能买" },
     status: { title: "状态", labels: billingProductStatusMeta.labels },
   },
-} as const;
-
-export const billingProductCreateRequestMeta = {
-  fields: {
-    code: { title: "编码", max: 64 },
-    kind: { title: "类型", labels: billingProductKindMeta.labels },
-    title: { title: "名称", max: 100 },
-    description: { title: "说明", max: 1000 },
-    period: { title: "计费周期" },
-    grants: { title: "权益声明", min: 1, max: 50 },
-    purchase_requires: { title: "谁能买" },
-    status: { title: "状态", labels: billingProductStatusMeta.labels },
-  },
   form: z.object({
     code: textInput({ title: "编码", required: true, max: 64 }),
     kind: enumInput(billingProductKindMeta.values, { title: "类型", required: true }),
@@ -581,21 +568,6 @@ export const billingExternalRefMeta = {
 } as const;
 
 export const billingListingInputMeta = {
-  fields: {
-    channel: { title: "渠道" },
-    channel_app: { title: "渠道应用" },
-    external_ref: { title: "渠道商品标识" },
-    price_source: { title: "价格来源", labels: billingPriceSourceMeta.labels },
-    audience: { title: "可见范围" },
-    starts_at: { title: "上架时间" },
-    ends_at: { title: "下架时间" },
-    sort: { title: "排序" },
-    status: { title: "状态", labels: billingListingStatusMeta.labels },
-    prices: { title: "价格", max: 20 },
-  },
-} as const;
-
-export const billingListingCreateRequestMeta = {
   fields: {
     channel: { title: "渠道" },
     channel_app: { title: "渠道应用" },
@@ -1374,15 +1346,6 @@ export const billingTrialInputMeta = {
     conditions: { title: "谁能领" },
     status: { title: "状态", labels: billingTrialStatusMeta.labels },
   },
-} as const;
-
-export const billingTrialCreateRequestMeta = {
-  fields: {
-    product_id: { title: "试用内容" },
-    duration: { title: "试用时长" },
-    conditions: { title: "谁能领" },
-    status: { title: "状态", labels: billingTrialStatusMeta.labels },
-  },
   form: z.object({
     product_id: uuidInput({ title: "试用内容", required: true }),
     duration: textInput({ title: "试用时长", required: true }),
@@ -1441,21 +1404,6 @@ export const billingDiscountMeta = {
 } as const;
 
 export const billingPromotionInputMeta = {
-  fields: {
-    name: { title: "名称", max: 100 },
-    code: { title: "优惠码（留空表示自动适用）", max: 32 },
-    product_ids: { title: "适用商品 ID", min: 1 },
-    discount: { title: "减价方式" },
-    conditions: { title: "谁能用" },
-    total_limit: { title: "总名额（0 表示不限）", min: 0 },
-    once_per_user: { title: "每人一次" },
-    starts_at: { title: "开始时间" },
-    ends_at: { title: "结束时间" },
-    status: { title: "状态", labels: billingPromotionStatusMeta.labels },
-  },
-} as const;
-
-export const billingPromotionCreateRequestMeta = {
   fields: {
     name: { title: "名称", max: 100 },
     code: { title: "优惠码（留空表示自动适用）", max: 32 },

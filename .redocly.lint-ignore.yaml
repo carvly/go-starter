@@ -3,7 +3,8 @@
 api/openapi.yaml:
   # 浏览器整页跳转的 OAuth 接口：authorize 把浏览器送去第三方授权页，callback 由第三方把
   # 浏览器送回来、处理完再跳回前端，成功和业务失败都是 302，请求本身有问题时 400、限流 429，
-  # 不会有 2xx。
+  # 不会有 2xx。callback 的 GET（查询串）和 POST（response_mode=form_post 的表单）是同一个回调。
   operation-2xx-response:
     - '#/paths/~1auth~1oauth~1{provider}~1authorize/get/responses'
     - '#/paths/~1auth~1oauth~1{provider}~1callback/get/responses'
+    - '#/paths/~1auth~1oauth~1{provider}~1callback/post/responses'

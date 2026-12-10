@@ -1144,9 +1144,6 @@ type BillingListing struct {
 	Version     int64                 `json:"version"`
 }
 
-// BillingListingCreateRequest defines model for BillingListingCreateRequest.
-type BillingListingCreateRequest = BillingListingInput
-
 // BillingListingInput defines model for BillingListingInput.
 type BillingListingInput struct {
 	// Audience 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
@@ -1371,9 +1368,6 @@ type BillingProduct struct {
 	Version          int64                `json:"version"`
 }
 
-// BillingProductCreateRequest defines model for BillingProductCreateRequest.
-type BillingProductCreateRequest = BillingProductInput
-
 // BillingProductDetail defines model for BillingProductDetail.
 type BillingProductDetail struct {
 	Code        string             `json:"code" validate:"required,max=64"`
@@ -1505,9 +1499,6 @@ type BillingPromotion struct {
 	Used        int64                  `json:"used"`
 	Version     int64                  `json:"version"`
 }
-
-// BillingPromotionCreateRequest defines model for BillingPromotionCreateRequest.
-type BillingPromotionCreateRequest = BillingPromotionInput
 
 // BillingPromotionInput defines model for BillingPromotionInput.
 type BillingPromotionInput struct {
@@ -1931,9 +1922,6 @@ type BillingTrial struct {
 	Version   int64     `json:"version"`
 }
 
-// BillingTrialCreateRequest defines model for BillingTrialCreateRequest.
-type BillingTrialCreateRequest = BillingTrialInput
-
 // BillingTrialInput defines model for BillingTrialInput.
 type BillingTrialInput struct {
 	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
@@ -2282,16 +2270,16 @@ type CreateBillingMeterRateJSONRequestBody = BillingRateCreateRequest
 type CreateBillingRefundJSONRequestBody = BillingRefundCreateRequest
 
 // CreateBillingProductJSONRequestBody defines body for CreateBillingProduct for application/json ContentType.
-type CreateBillingProductJSONRequestBody = BillingProductCreateRequest
+type CreateBillingProductJSONRequestBody = BillingProductInput
 
 // UpdateBillingProductJSONRequestBody defines body for UpdateBillingProduct for application/json ContentType.
 type UpdateBillingProductJSONRequestBody = BillingProductUpdateRequest
 
 // CreateBillingListingJSONRequestBody defines body for CreateBillingListing for application/json ContentType.
-type CreateBillingListingJSONRequestBody = BillingListingCreateRequest
+type CreateBillingListingJSONRequestBody = BillingListingInput
 
 // CreateBillingPromotionJSONRequestBody defines body for CreateBillingPromotion for application/json ContentType.
-type CreateBillingPromotionJSONRequestBody = BillingPromotionCreateRequest
+type CreateBillingPromotionJSONRequestBody = BillingPromotionInput
 
 // UpdateBillingPromotionJSONRequestBody defines body for UpdateBillingPromotion for application/json ContentType.
 type UpdateBillingPromotionJSONRequestBody = BillingPromotionUpdateRequest
@@ -2309,7 +2297,7 @@ type LookupBillingRedeemCodeJSONRequestBody = BillingRedeemLookupRequest
 type VoidBillingRedeemCodeJSONRequestBody = BillingRedeemVoidRequest
 
 // CreateBillingTrialJSONRequestBody defines body for CreateBillingTrial for application/json ContentType.
-type CreateBillingTrialJSONRequestBody = BillingTrialCreateRequest
+type CreateBillingTrialJSONRequestBody = BillingTrialInput
 
 // UpdateBillingTrialJSONRequestBody defines body for UpdateBillingTrial for application/json ContentType.
 type UpdateBillingTrialJSONRequestBody = BillingTrialUpdateRequest

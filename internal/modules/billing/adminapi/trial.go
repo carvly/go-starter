@@ -35,7 +35,7 @@ func (h *Handler) ListBillingTrials(c *echo.Context) error {
 }
 
 func (h *Handler) CreateBillingTrial(c *echo.Context) error {
-	var req oapi.BillingTrialCreateRequest
+	var req oapi.BillingTrialInput
 	if err := c.Bind(&req); err != nil {
 		return err
 	}

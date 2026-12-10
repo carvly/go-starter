@@ -131,8 +131,12 @@ tags:
           autonumber
           participant C as 客户端
           participant API as API
+          participant SMS as 短信
+          C->>C: 人机验证，取得 captcha_token
           C->>API: POST /me/identities/otp/send（新号码）
+          API->>SMS: 发送验证码到新号码
           API-->>C: 200 expires_in + resend_after
+          SMS-->>C: 用户收到 6 位验证码
           C->>API: PUT /me/identities/phone
           API-->>C: 200 绑定后的登录方式
       ```
@@ -165,10 +169,14 @@ tags:
           autonumber
           participant C as 客户端
           participant API as API
+          participant SMS as 短信
           C->>API: † 操作
           API-->>C: 403 recent_auth_required
+          C->>C: 人机验证，取得 captcha_token
           C->>API: POST /me/reauthenticate/otp/send
+          API->>SMS: 发送验证码到已绑定的号码
           API-->>C: 200 expires_in + resend_after
+          SMS-->>C: 用户收到 6 位验证码
           C->>API: POST /me/reauthenticate/otp
           API-->>C: 204
           C->>API: 重试 † 操作
@@ -303,6 +311,7 @@ tags:
           WX-->>B: 302 回调地址
           B->>API: GET /auth/oauth/wechat-web/callback
           API->>WX: 用 code 换取用户身份
+          WX-->>API: unionid
           API-->>B: 302 /auth/complete?intent=login&code=兑换码
           B->>API: POST /auth/oauth/exchange
           API-->>B: 200 access_token，refresh token 写入 HttpOnly Cookie
@@ -418,11 +427,31 @@ tags:
           participant P as 支付渠道
           C->>API: GET /billing/catalog
           API-->>C: 商品与上架项
-          C->>API: POST /billing/orders
-          API->>P: 预下单
+          opt 小程序虚拟支付
+              C->>P: wx.login
+              P-->>C: code
+          end
+          C->>API: POST /billing/orders（小程序虚拟支付带 wechat_login_code）
+          alt 微信支付、支付宝
+              API->>P: 预下单
+              P-->>API: 预下单结果
+          else 小程序虚拟支付
+              API->>P: code2session（用 code 换 session_key）
+              P-->>API: openid + session_key
+              API->>API: 核对付款人，签名生成调起参数
+          end
           API-->>C: 201 订单 + client_payload
-          C->>P: 调起支付
-          P-->>API: 支付通知，入账
+          C->>P: 调起支付（小程序虚拟支付是 wx.requestVirtualPayment）
+          alt 微信支付、支付宝
+              P->>API: 支付结果通知
+              API-->>P: 已收到（之后异步入账）
+          else 小程序虚拟支付
+              P->>API: 发货推送
+              API->>P: 查询订单
+              P-->>API: 支付状态
+              API->>API: 入账、发放权益
+              API-->>P: 发货成功
+          end
           loop 直到 status 不是 pending
               C->>API: GET /billing/orders/{id}
               API-->>C: 订单

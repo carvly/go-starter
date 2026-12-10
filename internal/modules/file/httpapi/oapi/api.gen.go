@@ -40,7 +40,8 @@ type CreateFileUploadRequest struct {
 type Error struct {
 	// Code 机器可读的错误码，如 `product_not_found`、`invalid_cursor`。各接口会返回的业务错误码写在接口和接入场景的说明里。
 	// 通用取值：`invalid_request`（请求字段校验失败，message 列出 JSON 字段和规则）、`http_error`（请求格式错误、
-	// 路径参数格式不对、请求体过大、通用限流等框架层错误）、`internal_error`（500）；网关鉴权部署下还有
+	// 路径参数格式不对、请求体过大等框架层错误）、`rate_limited`（429，请求太频繁，按 `retry_after` 等待）、
+	// `internal_error`（500）；网关鉴权部署下还有
 	// `auth_unavailable`（503，登录状态暂时无法校验，见顶部说明）。
 	//
 	//
@@ -52,7 +53,9 @@ type Error struct {
 	// Examples: 商品不存在
 	Message string `json:"message"`
 
-	// RetryAfter 多少秒之后可以再试，和 Retry-After 响应头相同；只在部分 429 里出现（如 `otp_send_limited`）。
+	// RetryAfter 多少秒之后可以再试，和 Retry-After 响应头相同；在 429 `rate_limited`、`otp_send_limited` 里出现（按自然日计的
+	// 配额如 `file_upload_quota_exceeded` 不带）。
+	//
 	//
 	// Examples: 120
 	RetryAfter *int `json:"retry_after,omitempty"`
