@@ -152,6 +152,13 @@
   | 普通索引 | `idx_<表>_<列...>` | `CREATE INDEX idx_invoices_created_at_id ON invoices (created_at DESC, id DESC)` |
   | CHECK | `ck_<表>_<列>` | `CONSTRAINT ck_products_price_cents CHECK (price_cents > 0)` |
 
+  CHECK 和 `uk_`、`idx_` 不同，名字里只有一个列：每列最多一条 CHECK，这一列的取值规则（包括依赖
+  其它列的）合写在一条里，用 `AND` 连接。涉及多列时，名字取规则约束的那一列：一列的取值受其它列
+  限制时取这一列（`ck_orders_refunded_cents CHECK (refunded_cents >= 0 AND refunded_cents <= amount_cents)`、
+  `ck_orders_delivery_confirmed_at`）；一个标志列决定其它几列取值时取标志列（`ck_orders_amount_known`）。
+  不起描述语义的名字，也不把参与的列全部拼进名字。可空列合写时先放 `col IS NULL OR (...)`：
+  `NULL AND false` 的结果是 `false`，CHECK 会拒绝本该允许的 NULL。
+
   Postgres 自动生成的名字是后缀风格（`users_pkey`、`users_email_key`），不写 `CONSTRAINT
   <名字>` 就会混进这种风格，所以主键、唯一、CHECK 都要显式写名字。例外是 `NOT NULL`：PG18
   起它也是 `pg_constraint` 里的具名约束，每个列一个，沿用自动名 `<表>_<列>_not_null`，

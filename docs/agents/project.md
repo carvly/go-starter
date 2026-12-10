@@ -47,6 +47,16 @@ starter 所有的文件由两处推出，不再另列：`starter-owned.txt` 的�
 `schema.d.ts`）、锁文件（`go.sum`、`pnpm-lock.yaml`），以及项目自己的 CI 工作流——业务项目新增的工作流
 命名为 `.github/workflows/project-*.yml`。
 
+项目身份文件（`README.md`、`AGENTS.project.md`、`docs/PROJECT.md`、`docs/diagrams/`）归项目所有，starter 仓库里也各有一份，
+描述的是 starter 自己。升级时它们和项目代码一样三方合并（不取目标版本），所以两边的改动按内容来源分开：
+
+- 描述 starter 模块的内容（模块清单和链路里的 starter 模块、架构图里的 starter 模块和它们之间的连线）先在 starter 改、
+  提交、发版，业务项目经 `make starter-upgrade` 合并进来，急需时 `git cherry-pick` 那个提交；不在项目里另写一份，
+  否则两边改同一段，升级时冲突，项目的说法也会和 starter 分叉；
+- 项目模块的内容只写在项目里，不提交到 starter；
+- 合并冲突时保留项目新增的内容，采纳 starter 对 starter 模块的修改。`docs/diagrams/` 是整张 SVG，按行合并不了：以项目
+  版本为准，对照 starter 这次对图的改动，把 starter 模块的变化画进项目的图。
+
 两份 spec 是共享文件，其中 starter 模块的 tag 下的操作、它们引用的 schema 和 tag 定义（含描述里的场景指南）归 starter
 所有。业务场景写在业务模块自己的 tag 描述里，需要时链接到 starter 的场景，不改 starter tag 的描述。
 

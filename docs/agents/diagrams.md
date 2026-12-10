@@ -13,7 +13,8 @@
 | `docs/diagrams/architecture-modules.html` | 模块之间怎么协作、各模块有哪些表 | `internal/app/modules.go`、`internal/app/` 下的 `adapters_*.go`、各模块 `postgres/tables.go` |
 | `docs/diagrams/architecture-runtime.html` | 进程、端口、存储和外部依赖怎么连 | `internal/app/api.go`、`internal/app/worker.go`、`internal/app/infra.go`、`deploy/docker-compose.yml` |
 
-改了事实来源里的代码，同一个改动里检查对应的图。图里的每个节点、每条边、每个标签都要能在
+改了事实来源里的代码，同一个改动里检查对应的图。业务项目的图归项目所有：starter 模块的变化先改 starter 的图、经升级合并
+进来，项目模块只画在项目的图里，见 [project.md](project.md) 的"所有权"。图里的每个节点、每条边、每个标签都要能在
 代码里找到依据；为了简洁省略的边，写进图下方的说明文字，不要悄悄丢掉。
 
 ## 视觉约定
