@@ -8,9 +8,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useCan } from "@/lib/session";
 
-import { PromotionFormDialog } from "../promotions/form";
+import { PromotionFormDrawer } from "../promotions/form";
 import { billingPromotionsQuery, billingRedeemBatchesQuery } from "../queries";
-import { CreateRedeemBatchDialog } from "../redeem/forms";
+import { CreateRedeemBatchDrawer } from "../redeem/forms";
 
 // 商品详情页下方的相关配置：适用这个商品的优惠、兑换这个商品的兑换码批次。各显示最新的几条，可以直接从这里新建，
 // 商品自动带上。没有对应权限的员工看不到。
@@ -28,7 +28,7 @@ export function ProductPromotionsCard({ productId }: { productId: string }) {
             <CardTitle>优惠</CardTitle>
             <CardDescription>用户买这个商品时可以用的优惠。</CardDescription>
           </div>
-          {canWrite && <PromotionFormDialog productId={productId} trigger={<Button variant="outline">给这个商品新建优惠</Button>} />}
+          {canWrite && <PromotionFormDrawer productId={productId} trigger={<Button variant="outline">给这个商品新建优惠</Button>} />}
         </div>
       </CardHeader>
       <CardContent>
@@ -89,7 +89,7 @@ export function ProductRedeemCard({ productId, published }: { productId: string;
             <CardDescription>{published ? "兑换后得到这个商品的兑换码批次。" : "商品发布后才能生成兑换码。"}</CardDescription>
           </div>
           {canWrite && published && (
-            <CreateRedeemBatchDialog productId={productId} trigger={<Button variant="outline">生成兑换码</Button>} />
+            <CreateRedeemBatchDrawer productId={productId} trigger={<Button variant="outline">生成兑换码</Button>} />
           )}
         </div>
       </CardHeader>

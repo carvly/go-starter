@@ -4,7 +4,7 @@ import type { z } from "zod";
 import { billingListingStatusMeta, billingListingUpdateRequestMeta, billingPriceSourceMeta } from "@/api/meta.gen";
 import { useAppForm } from "@/components/form";
 import { InfoTip } from "@/components/info-tip";
-import { FormDialog, useDialog } from "@/components/overlay";
+import { FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
@@ -12,6 +12,7 @@ import { centsToYuan } from "@/lib/money";
 
 import { billingChannelsQuery, billingProductQuery, type Channel, type Listing, useSaveListing } from "../queries";
 import { ConditionsField, conditionsValue } from "../shared/conditions";
+import { useDefinitions } from "../shared/definitions";
 import { listingTips } from "./help";
 
 const schema = billingListingUpdateRequestMeta.form;
@@ -30,8 +31,10 @@ function fitChannel(value: FormValue, ch: Channel): FormValue {
   };
 }
 
-function defaults(listing?: Listing): FormValue {
-  return {
+// defaults 是表单打开时的内容。新建时只有一个能卖这种商品的渠道，就直接选上并带出它要求的字段：预填写在默认值里，
+// 打开后不再改值，否则管理员什么都没做，关闭时也会被问是否放弃修改。
+function defaults(listing: Listing | undefined, usable: Channel[]): FormValue {
+  const value: FormValue = {
     channel: listing?.channel ?? "",
     channel_app: listing?.channel_app ?? "",
     external_ref: listing?.external_ref ?? [],
@@ -44,23 +47,26 @@ function defaults(listing?: Listing): FormValue {
     prices: listing ? (listing.prices ?? []).map((p) => ({ currency: p.currency, amount_cents: centsToYuan(p.amount_cents) })) : [],
     version: listing?.version ?? 1,
   };
+  return !listing && usable.length === 1 ? fitChannel(value, usable[0]) : value;
 }
 
 const priceSourceLabels: Record<string, string> = billingPriceSourceMeta.labels;
 
-export function ListingFormDialog({ productId, productKind, listing }: { productId: string; productKind: string; listing?: Listing }) {
-  const dialog = useDialog();
+// ListingFormDrawer 添加或编辑商品的上架项。
+export function ListingFormDrawer({ productId, productKind, listing }: { productId: string; productKind: string; listing?: Listing }) {
+  const drawer = useFormOpen();
   const save = useSaveListing();
   const queryClient = useQueryClient();
   const { data: channels } = useQuery(billingChannelsQuery());
+  const defs = useDefinitions();
   const usable = (channels?.items ?? []).filter((c) => c.product_kinds.includes(productKind as Channel["product_kinds"][number]));
   const form = useAppForm({
-    defaultValues: defaults(listing),
+    defaultValues: defaults(listing, usable),
     validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
       const body = schema.parse(value);
       await save.mutateAsync({ id: listing?.id, productId, body });
-      dialog.close();
+      drawer.close();
       toast.add({ title: listing ? "上架项已保存" : "上架项已添加" });
     },
   });
@@ -73,27 +79,24 @@ export function ListingFormDialog({ productId, productKind, listing }: { product
     form.setFieldValue("external_ref", fit.external_ref);
     form.setFieldValue("prices", fit.prices);
   };
-  const reset = (l?: Listing) => {
-    form.reset(defaults(l));
-    if (!l && usable.length === 1) applyChannel(usable[0]);
-  };
   return (
-    <FormDialog
+    <FormDrawer
       trigger={<Button variant={listing ? "outline" : "default"}>{listing ? "编辑" : "添加上架项"}</Button>}
       title={listing ? "编辑上架项" : "添加上架项"}
       description="设置这个商品在哪里卖、卖多少钱、给哪些用户看。"
       submitText="保存"
       form={form}
-      open={dialog.open}
-      onOpenChange={dialog.onOpenChange}
-      onOpen={() => reset(listing)}
+      open={drawer.open}
+      onOpenChange={drawer.onOpenChange}
+      loading={!channels || !defs.loaded}
+      onOpen={() => form.reset(defaults(listing, usable))}
       onConflict={
         listing
           ? async () => {
               const latest = await queryClient.fetchQuery({ ...billingProductQuery(productId), staleTime: 0 });
               const current = latest.listings.find((item) => item.id === listing.id);
               if (!current) throw new Error("listing not found");
-              form.reset(defaults(current));
+              form.reset(defaults(current, usable));
             }
           : undefined
       }
@@ -108,27 +111,20 @@ export function ListingFormDialog({ productId, productKind, listing }: { product
           const ch = channels?.items.find((c) => c.name === name);
           return (
             <>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <form.AppField name="channel">
-                  {(f) => (
-                    <f.SelectField
-                      label={fields.channel.title}
-                      tip={listingTips.channel}
-                      options={usable.map((c) => ({ value: c.name, label: c.enabled ? c.title : `${c.title}（未开通）` }))}
-                      disabled={listing !== undefined}
-                      onChange={(v) => {
-                        const next = usable.find((c) => c.name === v);
-                        if (next) applyChannel(next);
-                      }}
-                    />
-                  )}
-                </form.AppField>
-                <form.AppField name="status">
-                  {(f) => (
-                    <f.SelectField label={fields.status.title} tip={listingTips.status} options={enumOptions(billingListingStatusMeta)} />
-                  )}
-                </form.AppField>
-              </div>
+              <form.AppField name="channel">
+                {(f) => (
+                  <f.SelectField
+                    label={fields.channel.title}
+                    tip={listingTips.channel}
+                    options={usable.map((c) => ({ value: c.name, label: c.enabled ? c.title : `${c.title}（未开通）` }))}
+                    disabled={listing !== undefined}
+                    onChange={(v) => {
+                      const next = usable.find((c) => c.name === v);
+                      if (next) applyChannel(next);
+                    }}
+                  />
+                )}
+              </form.AppField>
               {ch && (
                 <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
                   价格：{priceSourceLabels[ch.price_source]}
@@ -167,7 +163,7 @@ export function ListingFormDialog({ productId, productKind, listing }: { product
                       })}
                     >
                       {(index) => (
-                        <div className="grid gap-4 sm:grid-cols-2">
+                        <div className="grid gap-4 @md:grid-cols-2">
                           <form.AppField name={`prices[${index}].currency`}>
                             {(child) => <child.SelectField label="币种" options={ch.currencies.map((c) => ({ value: c, label: c }))} />}
                           </form.AppField>
@@ -184,18 +180,21 @@ export function ListingFormDialog({ productId, productKind, listing }: { product
           );
         }}
       </form.Subscribe>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <form.AppField name="status">
+        {(f) => <f.SelectField label={fields.status.title} tip={listingTips.status} options={enumOptions(billingListingStatusMeta)} />}
+      </form.AppField>
+      <div className="grid gap-4 @md:grid-cols-2">
         <form.AppField name="starts_at">
           {(f) => <f.DateTimeField label={fields.starts_at.title} tip={listingTips.startsAt} placeholder="不限" />}
         </form.AppField>
         <form.AppField name="ends_at">
           {(f) => <f.DateTimeField label={fields.ends_at.title} tip={listingTips.endsAt} placeholder="不限" />}
         </form.AppField>
-        <form.AppField name="sort">{(f) => <f.NumberField label="显示顺序" tip={listingTips.sort} />}</form.AppField>
       </div>
+      <form.AppField name="sort">{(f) => <f.NumberField label="显示顺序" tip={listingTips.sort} />}</form.AppField>
       <form.AppField name="audience">
         {() => <ConditionsField label="给哪些用户看" tip={listingTips.audience} parts={["client"]} />}
       </form.AppField>
-    </FormDialog>
+    </FormDrawer>
   );
 }

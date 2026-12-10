@@ -16,7 +16,7 @@ import { conditionsText } from "../shared/conditions";
 import { useDefinitions } from "../shared/definitions";
 import { ProductName, useProductTitles } from "../shared/products";
 import { BillingPageHeader } from "../shared/guides";
-import { PromotionFormDialog } from "./form";
+import { PromotionFormDrawer } from "./form";
 import { billingPromotionQuery, billingPromotionsQuery, type Promotion, type PromotionFilters } from "../queries";
 
 function Discount({ promotion }: { promotion: Promotion }) {
@@ -77,7 +77,7 @@ export function PromotionListPage({ filters, onChange }: { filters: PromotionFil
   ]);
   return (
     <div className="flex flex-col gap-4">
-      <BillingPageHeader page="promotions">{useCan("billing_promotion:write") && <PromotionFormDialog />}</BillingPageHeader>
+      <BillingPageHeader page="promotions">{useCan("billing_promotion:write") && <PromotionFormDrawer />}</BillingPageHeader>
       <FilterBar>
         <EnumFilter
           label="状态"
@@ -130,7 +130,7 @@ export function PromotionDetailPage({ id }: { id: string }) {
               <CardDescription>{v.code || "自动适用"}</CardDescription>
             </div>
             {useCan("billing_promotion:write") && (
-              <PromotionFormDialog promotion={v} trigger={<Button variant="outline">编辑优惠</Button>} />
+              <PromotionFormDrawer promotion={v} trigger={<Button variant="outline">编辑优惠</Button>} />
             )}
           </div>
         </CardHeader>

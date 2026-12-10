@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { PromotionFormDialog } from "./form";
+import { PromotionFormDrawer } from "./form";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -15,14 +15,24 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-describe("PromotionFormDialog", () => {
+describe("PromotionFormDrawer", () => {
   it("减价方式只保留对应字段，金额从空行开始", async () => {
     const client = new QueryClient();
+    client.setQueryData(["billing", "definitions"], {
+      features: [],
+      quotas: [],
+      tier_groups: [],
+      meters: [],
+      eligibility_rules: [],
+      platforms: [],
+      os: [],
+    });
+    client.setQueryData(["billing", "channels"], { items: [] });
     root = createRoot(document.body.appendChild(document.createElement("div")));
     act(() =>
       root?.render(
         <QueryClientProvider client={client}>
-          <PromotionFormDialog />
+          <PromotionFormDrawer />
         </QueryClientProvider>,
       ),
     );

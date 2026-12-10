@@ -87,7 +87,7 @@ export const {{.Hook "create"}} = () =>
 {{- end}}
 {{- if .HasUpdate}}
 
-// {{.N.Resource}}_conflict 由 FormDialog 显示在表单顶部并刷新表单。
+// {{.N.Resource}}_conflict 由 FormDrawer 显示在固定的头部并刷新表单。
 export const {{.Hook "update"}} = () =>
   use{{.N.Type}}Mutation(
     ({ id, ...body }: { id: string } & components["schemas"]["Update{{.N.Type}}Request"]) =>

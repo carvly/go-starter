@@ -12,7 +12,7 @@ import {
   billingRefundPolicyMeta,
 } from "@/api/meta.gen";
 import { useAppForm } from "@/components/form";
-import { FormDialog, useDialog } from "@/components/overlay";
+import { FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
@@ -90,8 +90,9 @@ function defaults(defs: DefinitionsView, product?: Product): FormValue {
   };
 }
 
-export function ProductFormDialog({ product, trigger }: { product?: Product; trigger?: ReactElement }) {
-  const dialog = useDialog();
+// ProductFormDrawer 新建或编辑商品；新建成功后进入商品详情，提示添加上架项。
+export function ProductFormDrawer({ product, trigger }: { product?: Product; trigger?: ReactElement }) {
+  const drawer = useFormOpen();
   const save = useSaveProduct();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -102,7 +103,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
     onSubmit: async ({ value }) => {
       const body = schema.parse(value);
       const saved = await save.mutateAsync({ id: product?.id, body });
-      dialog.close();
+      drawer.close();
       if (product) {
         toast.add({ title: "商品已保存" });
         return;
@@ -134,7 +135,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                 )}
               </form.AppField>
               {grant.type === "tier" && (
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-4 @md:grid-cols-2">
                   <form.AppField name={`grants[${index}].group`}>
                     {(f) => (
                       <f.SelectField
@@ -161,7 +162,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                 </div>
               )}
               {grant.type === "feature" && (
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid gap-4 @md:grid-cols-2">
                   <form.AppField name={`grants[${index}].key`}>
                     {(f) => (
                       <f.SelectField
@@ -189,21 +190,23 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                 </div>
               )}
               {grant.type === "quota" && (
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <form.AppField name={`grants[${index}].key`}>
-                    {(f) => (
-                      <f.SelectField
-                        label="额度"
-                        tip={productTips.quotaKey}
-                        options={withCurrent(defs.quotaOptions, grant.key)}
-                        description={defs.loaded && defs.quotaOptions.length === 0 ? missing("额度") : undefined}
-                        disabled={disabled}
-                      />
-                    )}
-                  </form.AppField>
-                  <form.AppField name={`grants[${index}].amount`}>
-                    {(f) => <f.NumberField label="数量" tip={productTips.quotaAmount} placeholder="1000" disabled={disabled} />}
-                  </form.AppField>
+                <>
+                  <div className="grid gap-4 @md:grid-cols-2">
+                    <form.AppField name={`grants[${index}].key`}>
+                      {(f) => (
+                        <f.SelectField
+                          label="额度"
+                          tip={productTips.quotaKey}
+                          options={withCurrent(defs.quotaOptions, grant.key)}
+                          description={defs.loaded && defs.quotaOptions.length === 0 ? missing("额度") : undefined}
+                          disabled={disabled}
+                        />
+                      )}
+                    </form.AppField>
+                    <form.AppField name={`grants[${index}].amount`}>
+                      {(f) => <f.NumberField label="数量" tip={productTips.quotaAmount} placeholder="1000" disabled={disabled} />}
+                    </form.AppField>
+                  </div>
                   {timed(kind) ? (
                     <form.AppField name={`grants[${index}].per`}>
                       {(f) => <f.PeriodField label="多久发一次" tip={productTips.quotaPer} placeholder="1" disabled={disabled} />}
@@ -238,7 +241,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
                       )}
                     </form.AppField>
                   )}
-                </div>
+                </>
               )}
               <form.AppField name={`grants[${index}].on_refund`}>
                 {(f) => (
@@ -259,7 +262,7 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
     );
   };
   return (
-    <FormDialog
+    <FormDrawer
       trigger={trigger ?? <Button>新建商品</Button>}
       title={product ? "编辑商品" : "新建商品"}
       description={
@@ -269,8 +272,9 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
       }
       submitText="保存"
       form={form}
-      open={dialog.open}
-      onOpenChange={dialog.onOpenChange}
+      open={drawer.open}
+      onOpenChange={drawer.onOpenChange}
+      loading={!defs.loaded}
       onOpen={() => form.reset(defaults(defs, product))}
       onConflict={
         product
@@ -282,45 +286,39 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
       }
     >
       <form.Subscribe selector={(state) => state.values.kind}>{(kind) => <NothingToGrant kind={kind} defs={defs} />}</form.Subscribe>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <form.AppField name="code">
-          {(f) => <f.TextField label={fields.code.title} tip={productTips.code} placeholder="pro_monthly" disabled={immutable} />}
-        </form.AppField>
-        <form.AppField name="kind">
-          {(f) => (
-            <f.SelectField
-              label={fields.kind.title}
-              tip={productTips.kind}
-              options={enumOptions(billingProductKindMeta)}
-              disabled={immutable}
-              onChange={(kind) => {
-                form.setFieldValue("grants", fitGrants(form.getFieldValue("grants"), kind));
-                if (!timed(kind)) form.setFieldValue("period", "");
-              }}
-            />
-          )}
-        </form.AppField>
-      </div>
+      <form.AppField name="code">
+        {(f) => <f.TextField label={fields.code.title} tip={productTips.code} placeholder="pro_monthly" disabled={immutable} />}
+      </form.AppField>
+      <form.AppField name="kind">
+        {(f) => (
+          <f.SelectField
+            label={fields.kind.title}
+            tip={productTips.kind}
+            options={enumOptions(billingProductKindMeta)}
+            disabled={immutable}
+            onChange={(kind) => {
+              form.setFieldValue("grants", fitGrants(form.getFieldValue("grants"), kind));
+              if (!timed(kind)) form.setFieldValue("period", "");
+            }}
+          />
+        )}
+      </form.AppField>
       <form.AppField name="title">{(f) => <f.TextField label={fields.title.title} tip={productTips.title} />}</form.AppField>
       <form.AppField name="description">
         {(f) => <f.TextareaField label={fields.description.title} tip={productTips.description} />}
       </form.AppField>
       <form.Subscribe selector={(state) => state.values.kind}>
-        {(kind) => (
-          <div className="grid gap-4 sm:grid-cols-2">
-            {timed(kind) && (
-              <form.AppField name="period">
-                {(f) => <f.PeriodField label={fields.period.title} tip={productTips.period} placeholder="1" disabled={immutable} />}
-              </form.AppField>
-            )}
-            <form.AppField name="status">
-              {(f) => (
-                <f.SelectField label={fields.status.title} tip={productTips.status} options={enumOptions(billingProductStatusMeta)} />
-              )}
+        {(kind) =>
+          timed(kind) && (
+            <form.AppField name="period">
+              {(f) => <f.PeriodField label={fields.period.title} tip={productTips.period} placeholder="1" disabled={immutable} />}
             </form.AppField>
-          </div>
-        )}
+          )
+        }
       </form.Subscribe>
+      <form.AppField name="status">
+        {(f) => <f.SelectField label={fields.status.title} tip={productTips.status} options={enumOptions(billingProductStatusMeta)} />}
+      </form.AppField>
 
       <form.Subscribe selector={(state) => state.values.kind}>
         {(kind) => (
@@ -345,12 +343,12 @@ export function ProductFormDialog({ product, trigger }: { product?: Product; tri
       <form.AppField name="purchase_requires">
         {() => <ConditionsField label="谁能买" tip={productTips.purchaseRequires} parts={["tier", "rules"]} />}
       </form.AppField>
-    </FormDialog>
+    </FormDrawer>
   );
 }
 
 // NothingToGrant 在开发还没添加这类商品能发放的东西时提示：订阅和月卡必须发会员级别，其它商品至少要有功能或额度。
-// 这时保存不了，打开对话框就说明原因，不等填完提交才报错。
+// 这时保存不了，打开表单就说明原因，不等填完提交才报错。
 function NothingToGrant({ kind, defs }: { kind: string; defs: DefinitionsView }) {
   if (!defs.loaded) return null;
   let message = "";

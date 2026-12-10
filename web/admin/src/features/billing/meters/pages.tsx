@@ -13,7 +13,7 @@ import { useCan } from "@/lib/session";
 import { billingCapabilitiesQuery, billingDefinitionsQuery, billingMeterQuery, billingMetersQuery, type Capabilities } from "../queries";
 import { type DefinitionsView, missing, useDefinitions } from "../shared/definitions";
 import { BillingPageHeader } from "../shared/guides";
-import { RateFormDialog } from "./form";
+import { RateFormDrawer } from "./form";
 
 type Meter = { name: string; title: string; unit: string; quota: string; tier_group?: string };
 type Rate = { tier_level?: number; credits: number; per_units: number };
@@ -164,7 +164,7 @@ export function MeterDetailPage({ code }: { code: string }) {
               <CardTitle>价格</CardTitle>
               <CardDescription>按生效时间倒序；价格只追加，不修改。</CardDescription>
             </div>
-            {canWrite && meter && <RateFormDialog code={code} />}
+            {canWrite && meter && <RateFormDrawer code={code} />}
           </div>
         </CardHeader>
         <CardContent>

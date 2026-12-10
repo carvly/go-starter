@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/errors";
 
-import { CreateRedeemBatchDialog } from "./forms";
+import { CreateRedeemBatchDrawer } from "./forms";
 
 const { createMock } = vi.hoisted(() => ({ createMock: vi.fn() }));
 vi.mock("../queries", async (importOriginal) => ({
@@ -41,11 +41,13 @@ async function fill(name: string, value: string) {
 
 async function open() {
   await act(async () => button("新建批次").click());
+  // 渠道（币种选项）取到之前表单显示"加载中"，字段出来再填。
+  await vi.waitFor(() => expect(document.getElementById("name")).not.toBeNull());
   await fill("name", "活动批次");
 }
 
 async function submit() {
-  await act(async () => document.querySelector<HTMLFormElement>('[data-slot="dialog-content"] form')?.requestSubmit());
+  await act(async () => document.querySelector<HTMLFormElement>('[data-slot="form-drawer"] form')?.requestSubmit());
 }
 
 function mount() {
@@ -54,13 +56,13 @@ function mount() {
   act(() =>
     root?.render(
       <QueryClientProvider client={new QueryClient()}>
-        <CreateRedeemBatchDialog productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" />
+        <CreateRedeemBatchDrawer productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" />
       </QueryClientProvider>,
     ),
   );
 }
 
-describe("CreateRedeemBatchDialog", () => {
+describe("CreateRedeemBatchDrawer", () => {
   it("请求完成前禁止重复提交", async () => {
     let resolve!: (value: { codes_unavailable: boolean }) => void;
     createMock.mockReturnValue(new Promise((r) => (resolve = r)));
@@ -76,7 +78,7 @@ describe("CreateRedeemBatchDialog", () => {
     expect(button("关闭")).toBeDefined();
   });
 
-  it("每次打开都换幂等键，同一对话框重试保留它", async () => {
+  it("每次打开都换幂等键，同一次打开里重试保留它", async () => {
     vi.spyOn(crypto, "randomUUID")
       .mockReturnValueOnce("01936f3c-2b3c-7d4e-8f5a-6b7c8d9e0f1a")
       .mockReturnValueOnce("01936f3c-2b3c-7d4e-8f5a-6b7c8d9e0f1b");

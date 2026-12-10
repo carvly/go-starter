@@ -18,6 +18,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { InfoTip } from "@/components/info-tip";
 import { formatDay, parseDay } from "@/lib/format";
 import { type PeriodUnit, periodUnits, simplePeriod } from "@/lib/period";
+import { toggleSelection } from "@/lib/selection";
 
 export const { fieldContext, formContext, useFieldContext, useFormContext } = createFormHookContexts();
 
@@ -535,6 +536,7 @@ export function PickerField({
 export type ChecklistOption = { value: string; label: string; description?: string };
 
 // ChecklistField 是从一组固定的项里多选（如开发登记好的试用条件）：每项显示名称和说明，不能输入列表外的值，空表示不限。
+// 值是集合（见 src/lib/selection.ts），默认值也要用 selection 规范化。
 // 已选的值不在列表里（后来被停用）时仍列出，可以取消勾选。没有可选项时显示 empty。
 export function ChecklistField({
   label,
@@ -555,7 +557,7 @@ export function ChecklistField({
   const values = field.state.value;
   const stale = values.filter((v) => !options.some((o) => o.value === v)).map((v) => ({ value: v, label: unknownLabel(v) }));
   const items: readonly ChecklistOption[] = [...options, ...stale];
-  const toggle = (v: string, checked: boolean) => field.handleChange(checked ? [...values, v] : values.filter((x) => x !== v));
+  const toggle = (v: string, checked: boolean) => field.handleChange(toggleSelection(values, [v], checked));
   const invalid = field.state.meta.isTouched && field.state.meta.errors.length > 0;
   return (
     <FieldShell label={label} description={description} tip={tip} htmlFor={field.name} invalid={invalid} errors={field.state.meta.errors}>

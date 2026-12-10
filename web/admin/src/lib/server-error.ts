@@ -19,6 +19,11 @@ const messages: Record<string, string> = {
   invalid_request: "输入不合法",
 };
 
+// isConflict：编辑时带的 version 已经不是最新（接口返回 409 <资源>_conflict），本地缓存的这份数据过期了。
+// 全局的 mutation 错误处理据此让查询失效（列表、详情、打开中表单的数据来源都换成最新的）；表单容器据此
+// 取回最新数据重置表单。对应的 mutation 要把这个错误码写进 meta.handlesErrors，不再弹统一的错误提示。
+export const isConflict = (error: unknown) => error instanceof ApiError && error.status === 409 && error.code.endsWith("_conflict");
+
 export function registerErrorMessages(entries: Record<string, string>) {
   Object.assign(messages, entries);
 }

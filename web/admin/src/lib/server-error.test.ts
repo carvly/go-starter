@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/api/errors";
 
-import { describeError, errorMessage, fieldError, handledByCaller, registerErrorMessages, serverField } from "./server-error";
+import { describeError, errorMessage, fieldError, handledByCaller, isConflict, registerErrorMessages, serverField } from "./server-error";
 
 describe("describeError", () => {
   it("会话失效去登录，但登录本身的 401 只提示", () => {
@@ -80,5 +80,14 @@ describe("serverField", () => {
   it("其它错误返回 undefined，交给统一错误处理", () => {
     expect(serverField(new ApiError(409, "widget_conflict", ""), fields)).toBeUndefined();
     expect(serverField(new TypeError("Failed to fetch"), fields)).toBeUndefined();
+  });
+});
+
+describe("isConflict", () => {
+  it("只认 409 的 <资源>_conflict：唯一约束冲突等其它 409 不算本地数据过期", () => {
+    expect(isConflict(new ApiError(409, "product_conflict", ""))).toBe(true);
+    expect(isConflict(new ApiError(409, "product_code_taken", ""))).toBe(false);
+    expect(isConflict(new ApiError(400, "thing_conflict", ""))).toBe(false);
+    expect(isConflict(new Error("product_conflict"))).toBe(false);
   });
 });

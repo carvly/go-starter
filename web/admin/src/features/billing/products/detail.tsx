@@ -14,11 +14,11 @@ import { formatPeriod } from "@/lib/period";
 import { useCan } from "@/lib/session";
 
 import { billingChannelsQuery, billingProductQuery, billingTrialsQuery } from "../queries";
-import { ProductFormDialog } from "./form";
+import { ProductFormDrawer } from "./form";
 import { conditionsText } from "../shared/conditions";
 import { useDefinitions } from "../shared/definitions";
 import { grantText, listingAvailability, listingTips, productTips, refundText, timed } from "./help";
-import { ListingFormDialog } from "./listing-form";
+import { ListingFormDrawer } from "./listing-form";
 import { ProductOrdersLink, ProductPromotionsCard, ProductRedeemCard } from "./related";
 
 export function ProductDetailPage({ id }: { id: string }) {
@@ -83,7 +83,7 @@ export function ProductDetailPage({ id }: { id: string }) {
               <CardTitle>{v.title}</CardTitle>
               <CardDescription>编码 {v.code}</CardDescription>
             </div>
-            {canWrite && <ProductFormDialog product={v} trigger={<Button variant="outline">编辑商品</Button>} />}
+            {canWrite && <ProductFormDrawer product={v} trigger={<Button variant="outline">编辑商品</Button>} />}
           </div>
         </CardHeader>
         <CardContent>
@@ -160,7 +160,7 @@ export function ProductDetailPage({ id }: { id: string }) {
               </CardTitle>
               <CardDescription>在哪里卖、卖多少钱、给哪些用户看。</CardDescription>
             </div>
-            {canWrite && <ListingFormDialog productId={id} productKind={v.kind} />}
+            {canWrite && <ListingFormDrawer productId={id} productKind={v.kind} />}
           </div>
         </CardHeader>
         <CardContent>
@@ -225,7 +225,7 @@ export function ProductDetailPage({ id }: { id: string }) {
                       )}
                     </TableCell>
                     <TableCell className="text-right">
-                      {canWrite && <ListingFormDialog productId={id} productKind={v.kind} listing={l} />}
+                      {canWrite && <ListingFormDrawer productId={id} productKind={v.kind} listing={l} />}
                     </TableCell>
                   </TableRow>
                 );

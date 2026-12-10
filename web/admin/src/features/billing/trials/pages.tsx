@@ -12,7 +12,7 @@ import { conditionsText } from "../shared/conditions";
 import { type DefinitionsView, useDefinitions } from "../shared/definitions";
 import { BillingPageHeader } from "../shared/guides";
 import { ProductName } from "../shared/products";
-import { TrialFormDialog } from "./form";
+import { TrialFormDrawer } from "./form";
 
 // 内容商品的名称和状态随列表一起返回，不再按 ID 另查：试用不能删除，历史试用多了也只是一次请求。
 const columns = (defs: DefinitionsView, canWrite: boolean): DataTableColumn<Trial>[] => [
@@ -45,7 +45,7 @@ const columns = (defs: DefinitionsView, canWrite: boolean): DataTableColumn<Tria
     header: "",
     cell: ({ row }) =>
       canWrite && (
-        <TrialFormDialog
+        <TrialFormDrawer
           trial={row.original}
           trigger={
             <Button variant="outline" size="sm">
@@ -63,7 +63,7 @@ export function TrialListPage() {
   const canWrite = useCan("billing_catalog:write");
   return (
     <div className="flex flex-col gap-4">
-      <BillingPageHeader page="trials">{canWrite && <TrialFormDialog />}</BillingPageHeader>
+      <BillingPageHeader page="trials">{canWrite && <TrialFormDrawer />}</BillingPageHeader>
       <DataTable columns={columns(defs, canWrite)} data={data?.items} loading={isLoading} getRowId={(v) => v.id} empty="还没有免费试用" />
     </div>
   );

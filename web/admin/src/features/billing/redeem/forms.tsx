@@ -3,7 +3,7 @@ import { useRef, useState, type ReactElement } from "react";
 
 import { billingRedeemBatchCreateRequestMeta, billingRedeemPurposeMeta, billingRedeemVoidRequestMeta } from "@/api/meta.gen";
 import { useAppForm } from "@/components/form";
-import { FormDialog, useDialog } from "@/components/overlay";
+import { FormDialog, FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
@@ -44,9 +44,9 @@ const createDefaults = {
   settle_currency: "",
 };
 
-// CreateRedeemBatchDialog 新建一批兑换码；从商品详情页发起时传 productId，商品自动带上。
-export function CreateRedeemBatchDialog({ productId, trigger }: { productId?: string; trigger?: ReactElement }) {
-  const dialog = useDialog();
+// CreateRedeemBatchDrawer 新建一批兑换码；从商品详情页发起时传 productId，商品自动带上。
+export function CreateRedeemBatchDrawer({ productId, trigger }: { productId?: string; trigger?: ReactElement }) {
+  const drawer = useFormOpen();
   const { data: channels } = useQuery(billingChannelsQuery());
   const currencies = [...new Set((channels?.items ?? []).flatMap((c) => c.currencies))];
   const create = useCreateRedeemBatch();
@@ -62,7 +62,7 @@ export function CreateRedeemBatchDialog({ productId, trigger }: { productId?: st
       const created = await create.mutateAsync({ key: key.current, body: schema.parse(value) });
       setResult(created);
       setDownloaded(false);
-      dialog.close();
+      drawer.close();
     },
   });
   const closeResult = () => {
@@ -73,14 +73,15 @@ export function CreateRedeemBatchDialog({ productId, trigger }: { productId?: st
   };
   return (
     <>
-      <FormDialog
+      <FormDrawer
         trigger={trigger ?? <Button>新建批次</Button>}
         title="新建兑换码批次"
         description="兑换码只在创建成功时显示一次，请当场下载保存。提交出错时可以放心重试，不会重复创建。"
         submitText="生成兑换码"
         form={form}
-        open={dialog.open}
-        onOpenChange={dialog.onOpenChange}
+        open={drawer.open}
+        onOpenChange={drawer.onOpenChange}
+        loading={!channels}
         onOpen={() => {
           key.current = crypto.randomUUID();
           form.reset({ ...createDefaults, product_id: productId ?? "" });
@@ -89,23 +90,27 @@ export function CreateRedeemBatchDialog({ productId, trigger }: { productId?: st
         <form.AppField name="product_id">
           {(f) => <f.PickerField label="商品" tip={redeemTips.product} useSource={usePublishedProductSource} />}
         </form.AppField>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <form.AppField name="name">{(f) => <f.TextField label={fields.name.title} tip={redeemTips.name} />}</form.AppField>
-          <form.AppField name="purpose">
-            {(f) => <f.SelectField label={fields.purpose.title} tip={redeemTips.purpose} options={enumOptions(billingRedeemPurposeMeta)} />}
-          </form.AppField>
+        <form.AppField name="name">{(f) => <f.TextField label={fields.name.title} tip={redeemTips.name} />}</form.AppField>
+        <form.AppField name="purpose">
+          {(f) => <f.SelectField label={fields.purpose.title} tip={redeemTips.purpose} options={enumOptions(billingRedeemPurposeMeta)} />}
+        </form.AppField>
+        <div className="grid gap-4 @md:grid-cols-2">
           <form.AppField name="code_count">
             {(f) => <f.NumberField label={fields.code_count.title} tip={redeemTips.codeCount} />}
           </form.AppField>
           <form.AppField name="quantity">
             {(f) => <f.NumberField label="每码份数" tip={redeemTips.quantity} placeholder="1" />}
           </form.AppField>
+        </div>
+        <div className="grid gap-4 @md:grid-cols-2">
           <form.AppField name="starts_at">
             {(f) => <f.DateTimeField label={fields.starts_at.title} tip={redeemTips.period} placeholder="立即可用" />}
           </form.AppField>
           <form.AppField name="expires_at">
             {(f) => <f.DateTimeField label={fields.expires_at.title} tip={redeemTips.period} placeholder="一直可用" />}
           </form.AppField>
+        </div>
+        <div className="grid gap-4 @md:grid-cols-2">
           <form.AppField name="settle_price_cents">
             {(f) => <f.MoneyField label={fields.settle_price_cents.title} tip={redeemTips.settle} />}
           </form.AppField>
@@ -123,7 +128,7 @@ export function CreateRedeemBatchDialog({ productId, trigger }: { productId?: st
         <form.AppField name="once_per_user">
           {(f) => <f.SwitchField label={fields.once_per_user.title} tip={redeemTips.oncePerUser} />}
         </form.AppField>
-      </FormDialog>
+      </FormDrawer>
       <Dialog
         open={result !== undefined}
         onOpenChange={(open) => {
@@ -170,7 +175,7 @@ export function VoidRedeemDialog({
   trigger?: ReactElement;
   onVoided?: () => void;
 }) {
-  const dialog = useDialog();
+  const dialog = useFormOpen();
   const voidBatch = useVoidRedeemBatch();
   const voidCode = useVoidRedeemCode();
   const schema = billingRedeemVoidRequestMeta.form;

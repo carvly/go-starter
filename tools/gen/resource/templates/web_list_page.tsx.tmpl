@@ -17,7 +17,7 @@ import { enumOptions } from "@/lib/enum-options";
 
 import { columns } from "./columns";
 {{- if .HasCreate}}
-import { Create{{.N.Type}}Dialog } from "./form";
+import { Create{{.N.Type}}Drawer } from "./form";
 {{- end}}
 import { type {{.FiltersType}}, {{camel .N.Plural}}Query } from "./queries";
 {{- if gt (len .SortFields) 1}}
@@ -47,7 +47,7 @@ export function {{.PageComponent}}({ filters, onChange }: { filters: {{.FiltersT
           {{- end}}
         </h1>
 {{- if .HasCreate}}
-        {canCreate && <Create{{.N.Type}}Dialog />}
+        {canCreate && <Create{{.N.Type}}Drawer />}
 {{- end}}
       </div>
 {{- if .HasFilterBar}}

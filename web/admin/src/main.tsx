@@ -6,7 +6,7 @@ import { createRoot } from "react-dom/client";
 import { ApiError } from "@/api/errors";
 import { RouteError, RouteNotFound } from "@/components/route-error";
 import { toast } from "@/components/ui/toast";
-import { type HandlesErrors, describeError, handledByCaller } from "@/lib/server-error";
+import { type HandlesErrors, describeError, handledByCaller, isConflict } from "@/lib/server-error";
 
 import "./index.css";
 import { routeTree } from "./routeTree.gen";
@@ -39,6 +39,7 @@ const queryClient = new QueryClient({
   queryCache: new QueryCache({ onError: (error) => onServerError(error, "query") }),
   mutationCache: new MutationCache({
     onError: (error, _vars, _ctx, mutation) => {
+      if (isConflict(error)) void queryClient.invalidateQueries();
       if (!handledByCaller(mutation.meta?.handlesErrors, error)) onServerError(error, "mutation");
     },
   }),

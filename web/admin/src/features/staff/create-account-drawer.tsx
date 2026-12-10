@@ -1,9 +1,10 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
+
 import { createAccountRequestMeta } from "@/api/meta.gen";
-import { onFormSubmit, useAppForm } from "@/components/form";
+import { useAppForm } from "@/components/form";
+import { FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 import { fieldError } from "@/lib/server-error";
 
@@ -20,8 +21,8 @@ const schema = createAccountRequestMeta.form.extend({
     .regex(/^[a-z0-9][a-z0-9._-]{1,63}$/, "2–64 个字符：小写字母、数字和 . _ -，以字母或数字开头"),
 });
 
-export function CreateAccountDialog() {
-  const [open, setOpen] = useState(false);
+export function CreateAccountDrawer() {
+  const drawer = useFormOpen();
   const [created, setCreated] = useState<TempPassword>();
   const create = useCreateAccount();
   const form = useAppForm({
@@ -38,8 +39,7 @@ export function CreateAccountDialog() {
         formApi.setFieldMeta("username", (m) => ({ ...m, errorMap: { ...m.errorMap, onServer: message } }));
         return;
       }
-      setOpen(false);
-      formApi.reset();
+      drawer.close();
       setCreated({
         username: res.account.username,
         password: res.temporary_password,
@@ -51,31 +51,28 @@ export function CreateAccountDialog() {
 
   return (
     <>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger render={<Button />}>
-          <Plus />
-          新建员工
-        </DialogTrigger>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>新建员工</DialogTitle>
-          </DialogHeader>
-          <form className="flex flex-col gap-4" onSubmit={onFormSubmit(form)}>
-            <form.AppField name="username">
-              {(f) => <f.TextField label={fields.username.title} autoComplete="off" autoFocus />}
-            </form.AppField>
-            <form.AppField name="display_name">
-              {(f) => <f.TextField label={fields.display_name.title} description="不填时同用户名" />}
-            </form.AppField>
-            <form.AppField name="super_admin">
-              {(f) => <f.SwitchField label={fields.super_admin.title} description="可以管理员工、角色，查看操作日志，并执行所有操作" />}
-            </form.AppField>
-            <form.AppForm>
-              <form.SubmitButton>创建并生成临时密码</form.SubmitButton>
-            </form.AppForm>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <FormDrawer
+        trigger={
+          <Button>
+            <Plus />
+            新建员工
+          </Button>
+        }
+        title="新建员工"
+        submitText="创建并生成临时密码"
+        form={form}
+        open={drawer.open}
+        onOpenChange={drawer.onOpenChange}
+        onOpen={() => form.reset()}
+      >
+        <form.AppField name="username">{(f) => <f.TextField label={fields.username.title} autoComplete="off" autoFocus />}</form.AppField>
+        <form.AppField name="display_name">
+          {(f) => <f.TextField label={fields.display_name.title} description="不填时同用户名" />}
+        </form.AppField>
+        <form.AppField name="super_admin">
+          {(f) => <f.SwitchField label={fields.super_admin.title} description="可以管理员工、角色，查看操作日志，并执行所有操作" />}
+        </form.AppField>
+      </FormDrawer>
       <TempPasswordDialog value={created} onClose={() => setCreated(undefined)} />
     </>
   );

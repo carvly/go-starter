@@ -325,7 +325,7 @@ web/admin/src/features/categories/ 后台页面（只有 admin 时生成，见�
   columns.tsx                       列表的列（display 字段链接到详情页）
   list-page.tsx                     标题、新建按钮、筛选栏（搜索、筛选、排序）、表格、分页
   detail.tsx                        详情：全部字段、修改按钮、动作和删除
-  form.tsx                          新建、修改的对话框（有 create / update 时）
+  form.tsx                          新建、修改的抽屉（`FormDrawer`，有 create / update 时）
   actions.tsx                       动作和删除的按钮（有动作或 delete 时）
 web/admin/src/routes/_authed/categories/
   index.tsx、$id.tsx                列表和详情的路由：权限、菜单（admin.nav）、URL 查询参数的校验
@@ -349,10 +349,11 @@ web/admin/src/routes/_authed/categories/
   URL 里是 `yyyy-mm-dd`，请求前用 `dayRange`（datetime，按浏览器时区的日界）或 `dateRange`（date）
   换算成半开区间；
 - 修改、动作、删除都在详情页：按钮按权限码（`useCan`）显示，有 `when` 的动作只在记录满足条件时
-  显示；没有参数的动作弹确认框（`confirm` 是说明文字），有参数的弹表单；
+  显示；没有参数的动作弹确认框（`confirm` 是说明文字），有参数的弹表单对话框（`FormDialog`）；新建、修改是
+  资源的编辑，用抽屉（`FormDrawer`），两者的分工见 admin.md 的"表单"；
 - 唯一约束冲突、`rules` 和动作声明了 `field` 的错误显示在对应字段下（`queries.ts` 的
-  `*_FIELD_ERRORS`，同时写进 mutation 的 `handlesErrors`）；修改时的 `<资源>_conflict` 由 `FormDialog`
-  提示并刷新表单；其余错误由统一的错误处理弹出提示，message 是后端返回的中文；
+  `*_FIELD_ERRORS`，同时写进 mutation 的 `handlesErrors`）；修改时的 `<资源>_conflict` 由 `FormDrawer`
+  在固定的头部提示并刷新表单；其余错误由统一的错误处理弹出提示，message 是后端返回的中文；
 - 菜单从路由派生（`admin.nav`），不改共享的菜单数据。
 
 **防止漏改的测试**：

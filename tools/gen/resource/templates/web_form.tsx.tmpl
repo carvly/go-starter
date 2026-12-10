@@ -8,7 +8,7 @@ import type { z } from "zod";
 
 import { {{if .HasCreate}}{{.CreateMeta}}{{end}}{{if and .HasCreate .HasUpdate}}, {{end}}{{if .HasUpdate}}{{.UpdateMeta}}{{end}}{{range .EnumMetas (FormFields .)}}, {{.}}{{end}} } from "@/api/meta.gen";
 import { useAppForm } from "@/components/form";
-import { FormDialog, useDialog } from "@/components/overlay";
+import { FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 {{- if UsesEnumOptions (FormFields .)}}
@@ -37,8 +37,8 @@ const blank: z.input<typeof {{.CreateMeta}}.form> = {
 {{- end}}
 };
 
-export function Create{{.N.Type}}Dialog() {
-  const dialog = useDialog();
+export function Create{{.N.Type}}Drawer() {
+  const drawer = useFormOpen();
   const create = {{.Hook "create"}}();
   const { fields, form: schema } = {{.CreateMeta}};
   const form = useAppForm({
@@ -58,12 +58,12 @@ export function Create{{.N.Type}}Dialog() {
       await create.mutateAsync(schema.parse(value));
 {{- end}}
       toast.add({ title: "已创建" });
-      dialog.close();
+      drawer.close();
     },
   });
   return (
-    <FormDialog
-      {...dialog}
+    <FormDrawer
+      {...drawer}
       form={form}
       onOpen={() => form.reset(blank)}
       trigger={
@@ -78,7 +78,7 @@ export function Create{{.N.Type}}Dialog() {
 {{- range $i, $f := .Create}}
       {{$.FormField $f "fields" (eq $i 0)}}
 {{- end}}
-    </FormDialog>
+    </FormDrawer>
   );
 }
 {{- end}}
@@ -92,8 +92,8 @@ const editValues = (v: {{.N.Type}}): z.input<typeof {{.UpdateMeta}}.form> => ({
   version: v.version,
 });
 
-export function Edit{{.N.Type}}Dialog({ {{camel .N.Resource}} }: { {{camel .N.Resource}}: {{.N.Type}} }) {
-  const dialog = useDialog();
+export function Edit{{.N.Type}}Drawer({ {{camel .N.Resource}} }: { {{camel .N.Resource}}: {{.N.Type}} }) {
+  const drawer = useFormOpen();
   const update = {{.Hook "update"}}();
   const queryClient = useQueryClient();
   const { fields, form: schema } = {{.UpdateMeta}};
@@ -114,12 +114,12 @@ export function Edit{{.N.Type}}Dialog({ {{camel .N.Resource}} }: { {{camel .N.Re
       await update.mutateAsync({ id: {{camel .N.Resource}}.id, ...schema.parse(value) });
 {{- end}}
       toast.add({ title: "已保存" });
-      dialog.close();
+      drawer.close();
     },
   });
   return (
-    <FormDialog
-      {...dialog}
+    <FormDrawer
+      {...drawer}
       form={form}
       onOpen={() => form.reset(editValues({{camel .N.Resource}}))}
       onConflict={async () => {
@@ -133,7 +133,7 @@ export function Edit{{.N.Type}}Dialog({ {{camel .N.Resource}} }: { {{camel .N.Re
 {{- range $i, $f := .Update}}
       {{$.FormField $f "fields" (eq $i 0)}}
 {{- end}}
-    </FormDialog>
+    </FormDrawer>
   );
 }
 {{- end}}

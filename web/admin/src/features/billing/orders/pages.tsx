@@ -17,7 +17,7 @@ import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells
 import { DateRangeFilter, EnumFilter, FilterBar, SearchInput, SortSelect } from "@/components/filters";
 import { useAppForm } from "@/components/form";
 import { InfoTip, TitleWithTip } from "@/components/info-tip";
-import { DescriptionItem, DescriptionList, FormDialog, useDialog } from "@/components/overlay";
+import { DescriptionItem, DescriptionList, FormDialog, useFormOpen } from "@/components/overlay";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -143,7 +143,7 @@ export function OrderListPage({ filters, onChange }: { filters: OrderFilters; on
 }
 
 function RefundFormDialog({ orderId, refundable, currency }: { orderId: string; refundable: number; currency: string }) {
-  const dialog = useDialog();
+  const dialog = useFormOpen();
   const create = useCreateRefund();
   const key = useRef("");
   const schema = billingRefundCreateRequestMeta.form;

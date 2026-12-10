@@ -30,12 +30,12 @@ import {
   useFormContext,
 } from "./fields";
 
-export function SubmitButton({ children, className }: { children: string; className?: string }) {
+export function SubmitButton({ children, className, disabled }: { children: string; className?: string; disabled?: boolean }) {
   const form = useFormContext();
   return (
     <form.Subscribe selector={(s) => s.isSubmitting}>
       {(submitting) => (
-        <Button type="submit" disabled={submitting} className={className ?? "w-full"}>
+        <Button type="submit" disabled={submitting || disabled} className={className ?? "w-full"}>
           {submitting ? "提交中…" : children}
         </Button>
       )}
@@ -45,18 +45,21 @@ export function SubmitButton({ children, className }: { children: string; classN
 
 // onFormSubmit 是 <form onSubmit> 的统一写法。onSubmit 里 await 的 mutation 失败时，
 // handleSubmit 会把错误再抛出来：ApiError 已经由统一错误处理提示、或由表单自己显示在字段上，
-// 这里吞掉，不让它变成未捕获的异常；其它异常（代码 bug）照常抛出。
+// 这里吞掉，不让它变成未捕获的异常；其它异常（代码 bug）照常抛出。返回的 Promise 在这次提交结束后
+// 完成，表单容器用它在提交后把出错的字段带到眼前。
 export function onFormSubmit(
   form: { handleSubmit: () => Promise<unknown>; state: { isSubmitting: boolean } },
   onApiError?: (error: ApiError) => void,
 ) {
-  return (e: FormEvent) => {
+  return async (e: FormEvent) => {
     e.preventDefault();
     if (form.state.isSubmitting) return;
-    form.handleSubmit().catch((error: unknown) => {
+    try {
+      await form.handleSubmit();
+    } catch (error: unknown) {
       if (!(error instanceof ApiError)) throw error;
       onApiError?.(error);
-    });
+    }
   };
 }
 

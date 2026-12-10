@@ -11,7 +11,7 @@ import { type Role, RoleFlowGuide, rolesQuery } from "@/features/roles";
 import { formatDateTime } from "@/lib/format";
 
 import { AccountBadges } from "./badges";
-import { CreateAccountDialog } from "./create-account-dialog";
+import { CreateAccountDrawer } from "./create-account-drawer";
 import { type Account, accountsQuery, needsRole } from "./queries";
 
 const { fields } = accountMeta;
@@ -84,7 +84,7 @@ export function AccountsPage() {
         <h1 className="text-lg font-medium">
           <TitleWithTip tip={<RoleFlowGuide />}>员工</TitleWithTip>
         </h1>
-        <CreateAccountDialog />
+        <CreateAccountDrawer />
       </div>
       {supers === 1 && (
         <Alert>

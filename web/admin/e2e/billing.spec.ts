@@ -41,7 +41,7 @@ async function pick(page: Page, label: string, search: string, option: string) {
   await page.getByRole("button", { name: option }).click();
 }
 
-// expectToastOnTop 断言提示出现并且在最上层：对话框打开时，提示不能被对话框挡住。
+// expectToastOnTop 断言提示出现并且在最上层：表单打开时，提示不能被抽屉或对话框挡住。
 async function expectToastOnTop(page: Page, text: string) {
   const toast = page.locator("[data-slot=toast]").filter({ hasText: text });
   await expect(toast).toBeVisible();
@@ -50,7 +50,7 @@ async function expectToastOnTop(page: Page, text: string) {
     ([x, y]) => document.elementFromPoint(x, y)?.closest("[data-slot=toast]") !== null,
     [box.x + box.width / 2, box.y + box.height / 2],
   );
-  expect(onTop, "提示被对话框挡住了").toBe(true);
+  expect(onTop, "提示被表单挡住了").toBe(true);
 }
 
 test("billing 运营主路径与无权限菜单", async ({ page, browser, baseURL }) => {
@@ -120,7 +120,80 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await expect(page.getByText("已发布", { exact: true }).first()).toBeVisible();
   });
 
-  await test.step("新建商品用了已有的编码：报错提示显示在对话框上面", async () => {
+  await test.step("表单抽屉：宽度、成对字段换行、长表单、冲突提示和出错字段都在视口内", async () => {
+    // 另一个页面用地址直接打开；本页在应用里跳转，不整页刷新（侧边栏分组的展开状态在内存里，后面的步骤要用）。
+    const productURL = page.url();
+    const drawer = page.locator("[data-slot=form-drawer]");
+    const body = drawer.locator("[data-slot=form-body]");
+    const box = async (selector: string) => (await page.locator(`[id="${selector}"]`).boundingBox())!;
+    const discard = async () => {
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "放弃修改" }).click();
+      await expect(drawer).toHaveCount(0);
+    };
+
+    // 1280px（Desktop Chrome 的默认宽度）：抽屉 672px 贴着右边；币种和金额成对，在同一行。
+    await page.getByRole("button", { name: "添加上架项" }).click();
+    await page.locator(`[id="channel"]`).click();
+    await page.getByRole("option", { name: /^微信支付/ }).click();
+    // 滑入动画结束后再量；宽度有亚像素误差。
+    await expect.poll(async () => Math.round((await drawer.boundingBox())!.x)).toBe(1280 - 672);
+    expect((await drawer.boundingBox())!.width).toBeCloseTo(672, 0);
+    expect(Math.abs((await box("prices[0].currency")).y - (await box("prices[0].amount_cents")).y)).toBeLessThanOrEqual(1);
+    // 点抽屉左边的遮罩：有修改（选了渠道），先确认。
+    await page.mouse.click(100, 400);
+    await expect(page.getByText("放弃未保存的修改？")).toBeVisible();
+    await page.getByRole("button", { name: "继续编辑" }).click();
+    await expect(drawer).toBeVisible();
+
+    // 375px：抽屉占满宽度，成对的字段上下排。
+    await page.setViewportSize({ width: 375, height: 800 });
+    expect((await drawer.boundingBox())!.width).toBeCloseTo(375, 0);
+    const currency = await box("prices[0].currency");
+    expect((await box("prices[0].amount_cents")).y).toBeGreaterThan(currency.y + currency.height);
+    await discard();
+    await page.setViewportSize({ width: 1280, height: 720 });
+
+    // 无关的字段不并排：商品的类型和状态各占一行。
+    await page.getByRole("button", { name: "编辑商品" }).click();
+    expect((await box("status")).y).toBeGreaterThan((await box("kind")).y + (await box("kind")).height);
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+
+    // 长表单：8 条权益，滚到底部时标题和保存栏仍在视口内；靠上的必填字段没填，保存后它被滚回视口并聚焦。
+    await menu(page, "商品").click();
+    await page.getByRole("button", { name: "新建商品" }).click();
+    for (let i = 0; i < 7; i++) await page.getByRole("button", { name: "添加权益" }).click();
+    await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect(drawer.getByRole("heading", { name: "新建商品" })).toBeInViewport();
+    await expect(drawer.getByRole("button", { name: "保存", exact: true })).toBeInViewport();
+    await drawer.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(page.locator('[id="code"]')).toBeFocused();
+    await expect(page.locator('[id="code"]')).toBeInViewport();
+    await discard();
+
+    // 冲突：打开编辑后，别人在另一个页面改了这个商品；滚到底部保存，冲突提示在视口内，表单换成最新内容。
+    await menu(page, "商品").click();
+    await page.getByRole("row").filter({ hasText: productCode }).getByRole("link", { name: "E2E 月卡" }).click();
+    await page.getByRole("button", { name: "编辑商品" }).click();
+    await page.getByLabel("名称", { exact: true }).fill("E2E 月卡（我改的）");
+    const other = await page.context().newPage();
+    await other.goto(productURL);
+    await other.getByRole("button", { name: "编辑商品" }).click();
+    await other.getByLabel("名称", { exact: true }).fill("E2E 月卡");
+    await other.locator(`[id="description"]`).fill("别人改的说明");
+    await other.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(other.locator("[data-slot=form-drawer]")).toHaveCount(0);
+    await other.close();
+    await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await drawer.getByRole("button", { name: "保存", exact: true }).click();
+    await expect(drawer.getByText("表单已换成最新内容")).toBeInViewport();
+    await expect(page.locator(`[id="description"]`)).toHaveValue("别人改的说明");
+    await page.keyboard.press("Escape");
+    await expect(drawer).toHaveCount(0);
+  });
+
+  await test.step("新建商品用了已有的编码：报错提示显示在抽屉上面", async () => {
     await menu(page, "商品").click();
     await page.getByRole("button", { name: "新建商品" }).click();
     await page.getByLabel("编码", { exact: true }).fill(productCode);
@@ -129,10 +202,11 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await choose(page, "grants[0].group", "会员");
     await choose(page, "grants[0].level", "基础版");
     await page.getByRole("button", { name: "保存", exact: true }).click();
-    // 提示也是 role=dialog，按名称找表单对话框：保存失败后它还开着。
+    // 提示也是 role=dialog，按名称找表单抽屉：保存失败后它还开着。
     await expect(page.getByRole("dialog", { name: "新建商品" })).toBeVisible();
     await expectToastOnTop(page, "商品编码已被使用");
     await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "放弃修改" }).click();
   });
 
   await test.step("给种子用户授予、查看权益并收回", async () => {
@@ -141,6 +215,15 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByLabel("用户 ID").fill(userID);
     await page.getByRole("button", { name: "查看", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/billing/users/${userID}$`));
+    // 动作用居中的对话框：窄屏上左右各留 16px。
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.getByRole("button", { name: "发放权益" }).click();
+    // 打开时有放大动画，等它结束再量。
+    await expect.poll(async () => Math.round((await page.getByRole("dialog", { name: "发放权益" }).boundingBox())!.width)).toBe(343);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    // 跨过窄屏断点时侧边栏重新挂载，手动展开的分组会收起；后面的步骤要用"商品与价格"里的菜单。
+    await menuButton(page, "商品与价格").click();
     await page.getByRole("button", { name: "发放权益" }).click();
     await pick(page, "商品", productCode, `E2E 月卡（${productCode}）`);
     await page.getByLabel("发放原因", { exact: true }).fill("E2E 补偿");

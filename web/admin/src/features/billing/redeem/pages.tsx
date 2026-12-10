@@ -20,7 +20,7 @@ import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
 import { BillingPageHeader } from "../shared/guides";
-import { CreateRedeemBatchDialog, VoidRedeemDialog } from "./forms";
+import { CreateRedeemBatchDrawer, VoidRedeemDialog } from "./forms";
 import {
   billingRedeemBatchQuery,
   billingRedeemBatchesQuery,
@@ -126,7 +126,7 @@ export function RedeemBatchListPage({
   ]);
   return (
     <div className="flex flex-col gap-4">
-      <BillingPageHeader page="redeem">{useCan("billing_redeem:write") && <CreateRedeemBatchDialog />}</BillingPageHeader>
+      <BillingPageHeader page="redeem">{useCan("billing_redeem:write") && <CreateRedeemBatchDrawer />}</BillingPageHeader>
       <FilterBar>
         <EnumFilter
           label="状态"

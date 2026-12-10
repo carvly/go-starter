@@ -11,7 +11,7 @@ import { useCan } from "@/lib/session";
 import { TitleWithTip } from "@/components/info-tip";
 
 import { BillingPageHeader } from "../shared/guides";
-import { ProductFormDialog } from "./form";
+import { ProductFormDrawer } from "./form";
 import { listingTips } from "./help";
 import { billingProductsQuery, billingTrialsQuery, type ProductFilters, type ProductSummary } from "../queries";
 
@@ -66,7 +66,7 @@ export function ProductListPage({ filters, onChange }: { filters: ProductFilters
   const filter = (next: Omit<ProductFilters, "page">) => onChange({ ...filters, ...next, page: undefined });
   return (
     <div className="flex flex-col gap-4">
-      <BillingPageHeader page="products">{useCan("billing_catalog:write") && <ProductFormDialog />}</BillingPageHeader>
+      <BillingPageHeader page="products">{useCan("billing_catalog:write") && <ProductFormDrawer />}</BillingPageHeader>
       <FilterBar>
         <SearchInput value={filters.q} placeholder="按编码或名称搜索" onSearch={(q) => filter({ q })} />
         <EnumFilter label="类型" options={enumOptions(billingProductKindMeta)} value={filters.kind} onChange={(kind) => filter({ kind })} />

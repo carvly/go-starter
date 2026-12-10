@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/errors";
 
-import { ListingFormDialog } from "./listing-form";
-import { ProductFormDialog } from "./form";
+import { ListingFormDrawer } from "./listing-form";
+import { ProductFormDrawer } from "./form";
 import type { Product } from "../queries";
 
 const { saveProductMock } = vi.hoisted(() => ({ saveProductMock: vi.fn() }));
@@ -19,7 +19,12 @@ vi.mock("../queries", async (importOriginal) => ({
 
 let root: Root | undefined;
 
+// 表单要等业务能力和渠道取到才显示字段；测试没准备的，给空清单。
+const emptyDefinitions = { features: [], quotas: [], tier_groups: [], meters: [], eligibility_rules: [], platforms: [], os: [] };
+
 function mount(node: ReactElement, client = new QueryClient()) {
+  if (!client.getQueryData(["billing", "definitions"])) client.setQueryData(["billing", "definitions"], emptyDefinitions);
+  if (!client.getQueryData(["billing", "channels"])) client.setQueryData(["billing", "channels"], { items: [] });
   root = createRoot(document.body.appendChild(document.createElement("div")));
   act(() => root?.render(<QueryClientProvider client={client}>{node}</QueryClientProvider>));
 }
@@ -44,7 +49,7 @@ afterEach(() => {
 
 describe("billing 嵌套表单", () => {
   it("权益按商品类型和权益类型显示对应字段", async () => {
-    mount(<ProductFormDialog />);
+    mount(<ProductFormDrawer />);
     await act(async () => button("新建商品").click());
     expect(document.getElementById("period")).not.toBeNull();
     expect(document.getElementById("grants[0].group")).not.toBeNull();
@@ -80,7 +85,7 @@ describe("billing 嵌套表单", () => {
       platforms: [],
       os: [],
     });
-    mount(<ProductFormDialog />, client);
+    mount(<ProductFormDrawer />, client);
     await act(async () => button("新建商品").click());
     expect(document.body.textContent).toContain("产品里还没有会员级别");
     const input = (id: string) => document.getElementById(id) as HTMLInputElement;
@@ -92,7 +97,7 @@ describe("billing 嵌套表单", () => {
     await fill("code", "pro_monthly");
     await fill("title", "Pro 月卡");
     await fill("period", "1");
-    await act(async () => document.querySelector<HTMLFormElement>('[data-slot="dialog-content"] form')?.requestSubmit());
+    await act(async () => document.querySelector<HTMLFormElement>('[data-slot="form-drawer"] form')?.requestSubmit());
     expect(saveProductMock).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("请选择档位组");
     expect(document.body.textContent).toContain("请选择级别");
@@ -111,7 +116,7 @@ describe("billing 嵌套表单", () => {
     const text = (id: string) => document.getElementById(id)?.querySelector("[data-slot=select-value]")?.textContent;
     const client = new QueryClient();
     client.setQueryData(["billing", "definitions"], definitions([{ level: 1, title: "会员" }]));
-    mount(<ProductFormDialog />, client);
+    mount(<ProductFormDrawer />, client);
     await act(async () => button("新建商品").click());
     expect(text("grants[0].group")).toBe("会员");
     expect(text("grants[0].level")).toBe("会员");
@@ -128,7 +133,7 @@ describe("billing 嵌套表单", () => {
         { level: 2, title: "专业版" },
       ]),
     );
-    mount(<ProductFormDialog />, multi);
+    mount(<ProductFormDrawer />, multi);
     await act(async () => button("新建商品").click());
     expect(text("grants[0].group")).toBe("会员");
     expect(text("grants[0].level")).toBe("请选择");
@@ -162,7 +167,7 @@ describe("billing 嵌套表单", () => {
         },
       ],
     });
-    mount(<ListingFormDialog productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" productKind="consumable" />, client);
+    mount(<ListingFormDrawer productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" productKind="consumable" />, client);
     await act(async () => button("添加上架项").click());
     expect(document.getElementById("prices[0].amount_cents")).not.toBeNull();
     expect(document.getElementById("channel_app")).toBeNull();
@@ -170,13 +175,40 @@ describe("billing 嵌套表单", () => {
     act(() => root?.unmount());
     document.body.innerHTML = "";
 
-    mount(<ListingFormDialog productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" productKind="subscription" />, client);
+    mount(<ListingFormDrawer productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" productKind="subscription" />, client);
     await act(async () => button("添加上架项").click());
     expect(document.getElementById("prices[0].amount_cents")).toBeNull();
     expect(document.getElementById("channel_app")).not.toBeNull();
     expect(document.getElementById("external_ref[0].value")).not.toBeNull();
     expect(document.body.textContent).toContain("App Store 产品 ID");
     expect(document.body.textContent).toContain("渠道定价");
+  });
+
+  it("只有一个可用渠道时打开就选上，没有操作直接关闭不问是否放弃", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["billing", "channels"], {
+      items: [
+        {
+          name: "wechatpay",
+          title: "微信支付",
+          enabled: true,
+          price_source: "merchant",
+          product_kinds: ["consumable"],
+          currencies: ["CNY"],
+          requires_app: false,
+          ref_keys: [],
+          merchant_refund: true,
+        },
+      ],
+    });
+    mount(<ListingFormDrawer productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" productKind="consumable" />, client);
+    await act(async () => button("添加上架项").click());
+    expect(document.getElementById("channel")?.textContent).toContain("微信支付");
+    await act(async () => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.body.textContent).not.toContain("放弃未保存的修改");
+    await vi.waitFor(() => expect(document.querySelector("[data-slot=form-drawer]")).toBeNull());
   });
 
   it("乐观锁冲突后刷新到最新版本", async () => {
@@ -195,10 +227,10 @@ describe("billing 嵌套表单", () => {
     const client = new QueryClient();
     const fetchQuery = vi.spyOn(client, "fetchQuery").mockResolvedValue(latest);
     saveProductMock.mockRejectedValue(new ApiError(409, "product_conflict", "版本冲突"));
-    mount(<ProductFormDialog product={product} trigger={<button>编辑商品</button>} />, client);
+    mount(<ProductFormDrawer product={product} trigger={<button>编辑商品</button>} />, client);
     await act(async () => button("编辑商品").click());
 
-    await act(async () => document.querySelector<HTMLFormElement>('[data-slot="dialog-content"] form')?.requestSubmit());
+    await act(async () => document.querySelector<HTMLFormElement>('[data-slot="form-drawer"] form')?.requestSubmit());
     await vi.waitFor(() => expect(fetchQuery).toHaveBeenCalledOnce());
     expect((document.getElementById("title") as HTMLInputElement).value).toBe("最新商品");
     expect(document.body.textContent).toContain("表单已换成最新内容");

@@ -98,7 +98,7 @@ web/admin/src/
                    accounts、roles…）
   components/      公共组件，按字段类型（generator.md 的"字段类型矩阵"）各提供表单字段、单元格、筛选控件：
                    form/（表单入口和字段）、data-table/（服务端分页表格、cells.tsx 单元格）、
-                   filters/（筛选控件）、overlay/（表单对话框、详情列表）、layout/（布局、
+                   filters/（筛选控件）、overlay/（表单容器、详情列表）、layout/（布局、
                    侧边栏）、confirm-button.tsx（危险操作的确认框）、date-range-picker.tsx
   components/ui/   shadcn CLI 生成，不手改
   hooks/           shadcn CLI 生成，不手改
@@ -197,13 +197,54 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 直接作为 `validators.onSubmit`；表单的初始值写成 `z.input<typeof <请求体>Meta.form>` 类型（输入框里的
 字符串），漏了字段或类型不对时编译报错。
 
-新建、编辑、带输入的动作（如调库存）都用 `src/components/overlay` 的 `FormDialog` +
-`useDialog()`：`onOpen` 在每次打开时把表单重置成当前数据或空白，提交成功后调 `close()`。编辑带
-乐观锁的数据时，表单值里带上 `version`，传 `onConflict`：保存时接口返回 409 `<资源>_conflict`
-（打开表单之后别人改过），`FormDialog` 调 `onConflict` 取回最新数据重置表单（直接读库的详情接口，
-`staleTime: 0`），对话框保持打开并说明发生了什么；这个错误码写进 mutation 的 `meta.handlesErrors`。`<form>` 一律写 `onSubmit={onFormSubmit(form)}`：
-`onSubmit` 里 await 的 mutation 失败时，TanStack Form 会把错误再抛出来，`onFormSubmit` 吞掉已经
-处理过的 `ApiError`，不让它变成未捕获的异常（其它异常照常抛出）。
+表单放在 `src/components/overlay` 的两种容器里，按**操作的性质**选，不按字段多少选（字段会随需求增减，
+按数量定的阈值既没有依据，结论也不稳定）：
+
+| 操作 | 容器 | 怎么判断 | 例子 |
+|---|---|---|---|
+| 对已有对象做一个带输入的动作 | `FormDialog`（居中对话框，最宽 448px，窄屏左右各留 16px） | 提交的结果是"做了一件事"，通常从某一行或某个详情页发起 | 发起退款、作废兑换码、发放 / 收回权益、处理待处理事项 |
+| 新建或编辑一个资源 | `FormDrawer`（右侧抽屉，`sm` 以上 672px、以下占满宽度，撑满视口高度） | 提交后保存的是一份以后还会查看、修改的配置 | 商品、上架项、优惠、兑换码批次、免费试用、计量价格、员工、角色和角色权限 |
+
+抽屉的遮罩比对话框浅、不模糊，背后的列表或详情仍能看清；它的头部（标题、说明、表单级提示）和底部
+（取消、保存）固定，只有中间的字段滚动。不是表单的对话框（临时密码展示、`ConfirmButton` 的确认）不在
+这个范围内。只有编辑状态需要能分享链接或刷新后还在、或者编辑时要对照页面上大块其它内容（如左右分栏
+对比两个版本）时，才改成独立的表单页面；目前没有这样的表单。
+
+两种容器的用法和行为相同，开关状态用 `useFormOpen()`：
+
+- `onOpen` 在每次打开时把表单重置成当前数据或空白，提交成功后调 `close()`（不再确认放弃）；
+- **表单状态就是全部的输入**：会被提交、或影响提交内容的输入（如免费试用里只用来筛选商品的会员）都放进
+  表单值，不放进组件自己的 `useState`；不提交的字段用 `<请求体>Meta.form.extend(...)` 加进校验用的 schema，
+  提交时用请求体的 schema 解析去掉；
+- **打开时的预填写进默认值**：`useAppForm` 的 `defaultValues` 和 `onOpen` 里的 `form.reset` 用同一个函数、
+  同样的参数算出（如上架项只有一个可用渠道时直接选上），不在打开后再 `setFieldValue` 补；
+- **预填或选项依赖的数据没取到时传 `loading`**（如业务能力 `defs.loaded`、渠道、权限目录）：容器显示"加载中…"，
+  不显示字段、不能保存。数据到了以后默认值随之更新，管理员还没填过，表单内容跟着换；先让人填再补默认值，
+  "有没有修改"就不准了；
+- **多选的值是集合**（勾选的权限、端、条件规则）：界面按选项顺序显示勾选状态，看不出值的顺序，所以默认值和
+  每次勾选都经过 `src/lib/selection.ts` 的 `selection` / `toggleSelection`（去重、排序），取消再勾回同一项时值和
+  打开时一样；
+- 这几条保证"有没有修改"可信：容器用 TanStack Form 的 `isDefaultValue` 判断（不用 `isDirty`，它在改了
+  又改回、程序 `setFieldValue` 时也是 true）。有修改时点遮罩、按 Esc、点关闭或取消，先问"放弃未保存的修改？"；
+  提交进行中不接受关闭（取消、关闭按钮不可用），请求可能已经生效，关掉表单不等于没保存；
+- 编辑带乐观锁的数据时，表单值里带上 `version`，传 `onConflict`：保存时接口返回 409 `<资源>_conflict`
+  （打开表单之后别人改过），容器调 `onConflict` 取回最新数据重置表单（直接读库的详情接口，`staleTime: 0`），
+  保持打开并在固定的头部说明发生了什么；这个错误码写进 mutation 的 `meta.handlesErrors`。取回的最新数据要写回
+  **表单默认值的来源**：来源是详情查询时 `fetchQuery` 已经写回；来源是列表里的一行时（免费试用），由数据层一起
+  更新列表缓存（`refreshTrial`），否则页面一重新渲染，没改过的表单就被换回旧版本。另外，全局的 mutation 错误
+  处理遇到 `isConflict`（`src/lib/server-error.ts`）会让全部查询失效：本地缓存过期了，列表和详情也该换成最新的；
+- 提交后有字段出错（前端校验或 `errorMap.onServer`），容器把第一个出错的字段滚到视口中间并聚焦它的输入控件
+  （带 `aria-invalid` 的控件，没有时用标签指向的控件）。校验错误要落在看得见的字段上：只在某个选择之后才出现的
+  字段（如免费试用先选会员才出现试用内容），前面那个选择本身要必填。
+
+两列并排只用于语义上成对的字段（起止时间、币种 + 金额、档位组 + 级别、最低 / 最高版本、"每用多少 + 扣多少"），
+不为了省高度把无关字段凑成两列。并排按**容器**宽度换行：容器的主体带 `@container`，网格写
+`grid gap-4 @md:grid-cols-2`，不写 `sm:grid-cols-2`（它看视口宽度，对话框窄了也照样分两列）。同一段字段
+在对话框里是一列，在抽屉里是两列，手机上自动变一列。
+
+不在容器里的表单（登录、改密等整页表单），`<form>` 写 `onSubmit={onFormSubmit(form)}`：`onSubmit` 里 await
+的 mutation 失败时，TanStack Form 会把错误再抛出来，`onFormSubmit` 吞掉已经处理过的 `ApiError`，不让它变成
+未捕获的异常（其它异常照常抛出）。容器内部也用它。
 
 提交失败时，能归到某个字段的服务端错误（如改密时的 `wrong_password`）写进该字段的
 `errorMap.onServer`，显示在字段下面，用户一改这个字段就消失：这些错误码写成常量（如
@@ -273,8 +314,9 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 - 输入方式贴近管理员的说法：时长用"数字 + 单位"（`PeriodField`），多个短值用标签（`TagsField`，
   带常用值），金额按元（`MoneyField`），时间用 `DateTimeField`，空值说明含义（placeholder 写
   "不限"）。
-- 一次改几个联动字段用 `setFieldValue` 逐个改，不用 `form.reset(values)`：`reset` 会换掉表单的
-  默认值，下一次渲染又被改回来。
+- 管理员改了一个字段、要联动改其它字段时（换渠道带出价格来源），用 `setFieldValue` 逐个改，不用
+  `form.reset(values)`：`reset` 会换掉表单的默认值，下一次渲染又被 `useAppForm` 的 `defaultValues` 改回来。
+  打开时就要有的值不走这条，写进默认值（见上文"表单"）。
 
 ### 列表、详情与空状态
 
@@ -376,11 +418,12 @@ oxlint、oxfmt、knip 都忽略这些文件。主题改 `src/index.css` 里的 C
 ## 测试
 
 - `pnpm test`：vitest + happy-dom，测逻辑和组件行为（权限过滤、错误映射、表单 schema、字段和
-  对话框的交互），文件放在被测代码旁边（`*.test.ts(x)`）。happy-dom 不做布局，宽度、溢出这类
+  表单容器的交互），文件放在被测代码旁边（`*.test.ts(x)`）。happy-dom 不做布局，宽度、溢出这类
   问题放进 e2e；
 - `pnpm e2e`：Playwright（只用 Chromium）跑在真实后端上，访问嵌入了前端的后台 server，不经
   Vite。`e2e/admin.spec.ts` 覆盖首次登录强制改密、员工创建与权限、窄屏宽表格；`e2e/billing.spec.ts`
-  覆盖建商品、上架、发布、种子用户授予与收回、兑换码 CSV 和无权限菜单。两个文件各自用 compose CLI 建独立
+  覆盖建商品、上架、发布、表单容器的布局（抽屉和对话框的宽度、成对字段换行、长表单的头部和保存栏、冲突提示和
+  出错字段在视口内）、种子用户授予与收回、兑换码 CSV 和无权限菜单。两个文件各自用 compose CLI 建独立
   超级管理员，避免共享账号；billing 的种子前台用户由测试经 `psql` 直接插入，不新增生产建号入口。
   首页也列出能进入的页面，菜单链接用 `menu(page, 名称)` 限定在侧边栏里找。测试会改掉超级管理员的
   临时密码，所以每次都要一个刚建的超级管理员（同一个库上换个用户名再建一个即可）：

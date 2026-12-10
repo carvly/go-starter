@@ -10,7 +10,7 @@ import type { z } from "zod";
 {{end}}
 {{- if .InputActions}}
 import { useAppForm } from "@/components/form";
-import { FormDialog, useDialog } from "@/components/overlay";
+import { FormDialog, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 {{- end}}
 import { toast } from "@/components/ui/toast";
@@ -104,7 +104,7 @@ const {{camel $a.Name}}Blank: z.input<typeof {{$.InputMeta $a}}.form> = {
 };
 
 function {{$.ActionDialog $a}}({ {{camel $.N.Resource}}: v }: { {{camel $.N.Resource}}: {{$.N.Type}} }) {
-  const dialog = useDialog();
+  const dialog = useFormOpen();
   const mutation = {{$.ActionHook $a}}();
   const { fields, form: schema } = {{$.InputMeta $a}};
   const form = useAppForm({

@@ -7,7 +7,7 @@ import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
 import { TitleWithTip } from "@/components/info-tip";
 import { EnumFilter, FilterBar } from "@/components/filters";
 import { useAppForm } from "@/components/form";
-import { FormDialog, useDialog } from "@/components/overlay";
+import { FormDialog, useFormOpen } from "@/components/overlay";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
@@ -19,7 +19,7 @@ import { issueTip, UserRef } from "../shared/display";
 import { BillingPageHeader } from "../shared/guides";
 
 function ResolveDialog({ id }: { id: string }) {
-  const dialog = useDialog();
+  const dialog = useFormOpen();
   const resolve = useResolveIssue();
   const schema = billingIssueResolveRequestMeta.form;
   const form = useAppForm({

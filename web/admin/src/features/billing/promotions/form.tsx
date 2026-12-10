@@ -10,7 +10,7 @@ import {
 } from "@/api/meta.gen";
 import { useAppForm } from "@/components/form";
 import { FieldTitle } from "@/components/form/fields";
-import { FormDialog, useDialog } from "@/components/overlay";
+import { FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
@@ -18,7 +18,7 @@ import { centsToYuan } from "@/lib/money";
 
 import { billingChannelsQuery, billingPromotionQuery, type Promotion, useSavePromotion } from "../queries";
 import { ConditionsField, conditionsValue } from "../shared/conditions";
-import { withCurrent } from "../shared/definitions";
+import { useDefinitions, withCurrent } from "../shared/definitions";
 import { useAnyProductSource } from "../shared/products";
 import { promotionTips as tips } from "./help";
 
@@ -47,8 +47,8 @@ function defaults(promotion?: Promotion, productId?: string): FormValue {
   };
 }
 
-// PromotionFormDialog 新建或编辑优惠；从商品详情页新建时传 productId，适用商品自动带上这个商品。
-export function PromotionFormDialog({
+// PromotionFormDrawer 新建或编辑优惠；从商品详情页新建时传 productId，适用商品自动带上这个商品。
+export function PromotionFormDrawer({
   promotion,
   productId,
   trigger,
@@ -57,29 +57,31 @@ export function PromotionFormDialog({
   productId?: string;
   trigger?: ReactElement;
 }) {
-  const dialog = useDialog();
+  const drawer = useFormOpen();
   const save = useSavePromotion();
   const queryClient = useQueryClient();
   const { data: channels } = useQuery(billingChannelsQuery());
+  const defs = useDefinitions();
   const currencies = [...new Set((channels?.items ?? []).flatMap((c) => c.currencies))];
   const form = useAppForm({
     defaultValues: defaults(promotion, productId),
     validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
       await save.mutateAsync({ id: promotion?.id, body: schema.parse(value) });
-      dialog.close();
+      drawer.close();
       toast.add({ title: promotion ? "优惠已保存" : "优惠已新建，确认配置后再启用" });
     },
   });
   return (
-    <FormDialog
+    <FormDrawer
       trigger={trigger ?? <Button>新建优惠</Button>}
       title={promotion ? "编辑优惠" : "新建优惠"}
       description="新优惠默认停用，确认配置后再启用。停用后不能再用于新订单，已下单的金额不受影响。"
       submitText="保存"
       form={form}
-      open={dialog.open}
-      onOpenChange={dialog.onOpenChange}
+      open={drawer.open}
+      onOpenChange={drawer.onOpenChange}
+      loading={!channels || !defs.loaded}
       onOpen={() => form.reset(defaults(promotion, productId))}
       onConflict={
         promotion
@@ -90,10 +92,8 @@ export function PromotionFormDialog({
           : undefined
       }
     >
-      <div className="grid gap-4 sm:grid-cols-2">
-        <form.AppField name="name">{(f) => <f.TextField label={fields.name.title} tip={tips.name} />}</form.AppField>
-        <form.AppField name="code">{(f) => <f.TextField label="优惠码" tip={tips.code} placeholder="留空表示自动适用" />}</form.AppField>
-      </div>
+      <form.AppField name="name">{(f) => <f.TextField label={fields.name.title} tip={tips.name} />}</form.AppField>
+      <form.AppField name="code">{(f) => <f.TextField label="优惠码" tip={tips.code} placeholder="留空表示自动适用" />}</form.AppField>
       <form.AppField name="product_ids" mode="array">
         {(f) => <f.PickerField label="适用商品" tip={tips.products} multiple useSource={useAnyProductSource} />}
       </form.AppField>
@@ -130,7 +130,7 @@ export function PromotionFormDialog({
                   })}
                 >
                   {(index) => (
-                    <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="grid gap-4 @md:grid-cols-2">
                       <form.AppField name={`discount.amounts[${index}].currency`}>
                         {(child) => (
                           <child.SelectField
@@ -183,20 +183,20 @@ export function PromotionFormDialog({
           );
         }}
       </form.Subscribe>
-      <div className="grid gap-4 sm:grid-cols-2">
+      <div className="grid gap-4 @md:grid-cols-2">
         <form.AppField name="starts_at">
           {(f) => <f.DateTimeField label={fields.starts_at.title} tip={tips.period} placeholder="立即开始" />}
         </form.AppField>
         <form.AppField name="ends_at">
           {(f) => <f.DateTimeField label={fields.ends_at.title} tip={tips.period} placeholder="一直有效" />}
         </form.AppField>
-        <form.AppField name="status">
-          {(f) => <f.SelectField label={fields.status.title} tip={tips.status} options={enumOptions(billingPromotionStatusMeta)} />}
-        </form.AppField>
       </div>
+      <form.AppField name="status">
+        {(f) => <f.SelectField label={fields.status.title} tip={tips.status} options={enumOptions(billingPromotionStatusMeta)} />}
+      </form.AppField>
       <form.AppField name="once_per_user">
         {(f) => <f.SwitchField label={fields.once_per_user.title} tip={tips.oncePerUser} />}
       </form.AppField>
-    </FormDialog>
+    </FormDrawer>
   );
 }

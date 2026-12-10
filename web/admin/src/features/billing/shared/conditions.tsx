@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { selection, toggleSelection } from "@/lib/selection";
 
 import { type DefinitionsView, missing, only, staleLabel, useDefinitions, withCurrent } from "./definitions";
 
@@ -28,12 +29,12 @@ export type ConditionsValue = {
 
 export function conditionsValue(c?: Conditions): ConditionsValue {
   return {
-    platforms: c?.platforms ?? [],
-    os: c?.os ?? [],
+    platforms: selection(c?.platforms ?? []),
+    os: selection(c?.os ?? []),
     min_version: c?.min_version ?? "",
     max_version: c?.max_version ?? "",
     min_tier: c?.min_tier ? { group: c.min_tier.group, min_tier_level: String(c.min_tier.min_tier_level) } : undefined,
-    rules: c?.rules ?? [],
+    rules: selection(c?.rules ?? []),
   };
 }
 
@@ -90,7 +91,7 @@ export function ConditionsField({ label, tip, parts }: { label: string; tip?: Re
             empty={defs.loaded ? missing("系统") : "加载中…"}
             inline
           />
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 @md:grid-cols-2">
             <Field>
               <FieldTitle
                 label="最低版本"
@@ -163,7 +164,7 @@ function Checks({
                 <Checkbox
                   id={key}
                   checked={values.includes(o.value)}
-                  onCheckedChange={(checked) => onChange(checked ? [...values, o.value] : values.filter((x) => x !== o.value))}
+                  onCheckedChange={(checked) => onChange(toggleSelection(values, [o.value], checked))}
                 />
                 <FieldContent>
                   <FieldLabel htmlFor={key}>{o.label}</FieldLabel>
@@ -240,7 +241,7 @@ function TierPicker({
       ) : defs.loaded && defs.tierGroupOptions.length === 0 && !value.group ? (
         <p className="text-sm text-muted-foreground">{missing("会员级别")}</p>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid gap-4 @md:grid-cols-2">
           <Choose
             id={`${id}-group`}
             options={withCurrent(defs.tierGroupOptions, value.group)}

@@ -9,18 +9,18 @@ import { Badge } from "@/components/ui/badge";
 import { RoleFlowGuide } from "./role-guide";
 import { formatDateTime } from "@/lib/format";
 
-import { PermissionsDialog } from "./permissions-dialog";
+import { PermissionsDrawer } from "./permissions-drawer";
 import { type Role, rolesQuery, useDeleteRole } from "./queries";
-import { RoleFormDialog } from "./role-form-dialog";
+import { RoleFormDrawer } from "./role-form-drawer";
 
 function RoleActions({ role }: { role: Role }) {
   const remove = useDeleteRole();
   return (
     <div className="flex justify-end gap-2">
-      <PermissionsDialog role={role} />
-      <RoleFormDialog role={role} variant="outline" size="sm">
+      <PermissionsDrawer role={role} />
+      <RoleFormDrawer role={role} variant="outline" size="sm">
         修改
-      </RoleFormDialog>
+      </RoleFormDrawer>
       <ConfirmButton
         title={`删除角色 ${role.name}？`}
         description="已分配这个角色的员工会立即失去它带来的功能。"
@@ -67,10 +67,10 @@ export function RolesPage() {
             角色决定普通员工能用哪些功能。超级管理员拥有全部功能，不需要角色（在员工详情里设为超级管理员）。
           </p>
         </div>
-        <RoleFormDialog>
+        <RoleFormDrawer>
           <Plus />
           新建角色
-        </RoleFormDialog>
+        </RoleFormDrawer>
       </div>
       <DataTable
         columns={columns}

@@ -12,7 +12,7 @@ import { useCan } from "@/lib/session";
 import { formatDateTime } from "@/lib/format";
 
 {{if or .Actions .HasDelete}}import { {{.N.Type}}Actions } from "./actions";
-{{end}}{{if .HasUpdate}}import { Edit{{.N.Type}}Dialog } from "./form";
+{{end}}{{if .HasUpdate}}import { Edit{{.N.Type}}Drawer } from "./form";
 {{end}}import { {{camel .N.Resource}}Query } from "./queries";
 
 const { fields } = {{.EntityMeta}};
@@ -39,7 +39,7 @@ export function {{.DetailComponent}}({ id }: { id: string }) {
 {{- if .HasDetailActions}}
           <div className="flex flex-wrap gap-2">
 {{- if .HasUpdate}}
-            {canUpdate && <Edit{{.N.Type}}Dialog {{camel .N.Resource}}={v} />}
+            {canUpdate && <Edit{{.N.Type}}Drawer {{camel .N.Resource}}={v} />}
 {{- end}}
 {{- if or .Actions .HasDelete}}
             <{{.N.Type}}Actions {{camel .N.Resource}}={v} />

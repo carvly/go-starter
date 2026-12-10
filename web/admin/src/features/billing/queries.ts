@@ -1,4 +1,4 @@
-import { keepPreviousData, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, keepPreviousData, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 
 import { api } from "@/api/client";
@@ -373,6 +373,17 @@ export const billingTrialQuery = (id: string) =>
     queryKey: ["billing", "trials", "detail", id],
     queryFn: () => call(api.GET("/billing/trials/{id}", { params: { path: { id } } })),
   });
+
+// refreshTrial 直接读库取回一份免费试用，同时写回列表里的那一行：编辑表单的内容来自列表的这一行，
+// 冲突后只更新详情的缓存，列表一重新渲染，表单的默认值又变回旧版本。
+export async function refreshTrial(queryClient: QueryClient, id: string) {
+  const latest = await queryClient.fetchQuery({ ...billingTrialQuery(id), staleTime: 0 });
+  queryClient.setQueryData(
+    billingTrialsQuery().queryKey,
+    (list) => list && { ...list, items: list.items.map((t) => (t.id === id ? latest : t)) },
+  );
+  return latest;
+}
 
 export const useSaveTrial = () =>
   useBillingMutation(

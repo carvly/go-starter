@@ -16,7 +16,7 @@ import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
 import { BoolFilter, FilterBar } from "@/components/filters";
 import { useAppForm } from "@/components/form";
 import { InfoTip, TitleWithTip } from "@/components/info-tip";
-import { FormDialog, useDialog } from "@/components/overlay";
+import { FormDialog, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -115,7 +115,7 @@ function ReasonDialog({
   done: string;
   submit: (reason: string) => Promise<unknown>;
 }) {
-  const dialog = useDialog();
+  const dialog = useFormOpen();
   const schema = billingRevokeRequestMeta.form;
   const form = useAppForm({
     defaultValues: { reason: "" },
@@ -149,7 +149,7 @@ function ReasonDialog({
 }
 
 function GrantDialog({ userId }: { userId: string }) {
-  const dialog = useDialog();
+  const dialog = useFormOpen();
   const create = useCreateAward();
   const key = useRef("");
   const schema = billingAwardCreateRequestMeta.form;

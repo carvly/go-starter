@@ -1,10 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Trial } from "../queries";
-import { TrialFormDialog } from "./form";
+import { TrialFormDrawer } from "./form";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -38,20 +38,38 @@ async function open(node: ReactElement, groups: string[], button: string) {
   await act(async () => trigger.click());
 }
 
-const groupText = () => document.getElementById("trial-group")?.querySelector("[data-slot=select-value]")?.textContent;
+const groupText = () => document.getElementById("tier_group")?.querySelector("[data-slot=select-value]")?.textContent;
 
-describe("TrialFormDialog", () => {
+describe("TrialFormDrawer", () => {
   it("只有一种会员时直接选上，能选试用内容；有多种时先选会员", async () => {
-    await open(<TrialFormDialog />, ["plan"], "新建免费试用");
+    await open(<TrialFormDrawer />, ["plan"], "新建免费试用");
     expect(groupText()).toBe("会员");
     expect(document.getElementById("product_id")).not.toBeNull();
     act(() => root?.unmount());
     document.body.innerHTML = "";
 
-    await open(<TrialFormDialog />, ["plan", "team"], "新建免费试用");
+    await open(<TrialFormDrawer />, ["plan", "team"], "新建免费试用");
     expect(groupText()).toBe("请选择");
     expect(document.getElementById("product_id")).toBeNull();
     expect(document.body.textContent).toContain("先选会员，再选试用内容");
+  });
+
+  it("只换了会员也算修改，关闭前确认", async () => {
+    await open(<TrialFormDrawer />, ["plan", "team"], "新建免费试用");
+    await act(async () => document.getElementById("tier_group")?.click());
+    const team = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((v) => v.textContent === "团队版")!;
+    await act(async () => team.click());
+    expect(groupText()).toBe("团队版");
+    const cancel = [...document.querySelectorAll<HTMLButtonElement>("button")].find((v) => v.textContent === "取消")!;
+    await act(async () => cancel.click());
+    await vi.waitFor(() => expect(document.body.textContent).toContain("放弃未保存的修改"));
+  });
+
+  it("没选会员就保存：错误显示在会员上并聚焦，不是落在看不见的试用内容上", async () => {
+    await open(<TrialFormDrawer />, ["plan", "team"], "新建免费试用");
+    await act(async () => document.querySelector<HTMLFormElement>("[data-slot=form-drawer] form")?.requestSubmit());
+    await vi.waitFor(() => expect(document.body.textContent).toContain("请选择会员"));
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.getElementById("tier_group")));
   });
 
   it("编辑时会员不能改", async () => {
@@ -70,11 +88,11 @@ describe("TrialFormDialog", () => {
       created_at: "2026-12-01T00:00:00Z",
       updated_at: "2026-12-01T00:00:00Z",
     };
-    await open(<TrialFormDialog trial={trial} trigger={<button>编辑</button>} />, ["plan", "team"], "编辑");
+    await open(<TrialFormDrawer trial={trial} trigger={<button>编辑</button>} />, ["plan", "team"], "编辑");
     expect(groupText()).toBe("团队版");
     expect(
-      document.getElementById("trial-group")?.hasAttribute("disabled") ||
-        document.getElementById("trial-group")?.dataset.disabled !== undefined,
+      document.getElementById("tier_group")?.hasAttribute("disabled") ||
+        document.getElementById("tier_group")?.dataset.disabled !== undefined,
     ).toBe(true);
   });
 });
