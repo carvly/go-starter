@@ -173,19 +173,30 @@ func compute(repo repository, removed []string) (DeletionSet, error) {
 		}
 	}
 	manifests := map[string]modinfo.Manifest{}
-	webOwners := map[string]string{}
 	for _, module := range modules {
 		manifest, err := modinfo.ReadManifest(repo, module)
 		if err != nil {
 			return DeletionSet{}, fmt.Errorf("starter: %w", err)
 		}
-		for _, webPath := range manifest.WebPaths {
-			if owner, exists := webOwners[webPath]; exists {
-				return DeletionSet{}, fmt.Errorf("starter: web path %s claimed by both %s and %s", webPath, owner, module)
-			}
-			webOwners[webPath] = module
-		}
 		manifests[module] = manifest
+	}
+	owners, err := modinfo.WebOwners(manifests)
+	if err != nil {
+		return DeletionSet{}, fmt.Errorf("starter: %w", err)
+	}
+	if err := modinfo.CheckWebPathsExist(owners, files); err != nil {
+		return DeletionSet{}, fmt.Errorf("starter: %w", err)
+	}
+	parents, err := modinfo.RouteParents(repo, files)
+	if err != nil {
+		return DeletionSet{}, fmt.Errorf("starter: %w", err)
+	}
+	routeDeps, err := modinfo.RouteDependencies(parents, owners)
+	if err != nil {
+		return DeletionSet{}, fmt.Errorf("starter: %w", err)
+	}
+	for module, hosts := range routeDeps {
+		deps[module] = append(deps[module], hosts...)
 	}
 	adminAuth, err := modinfo.AdminAuthProviders(modulesGo)
 	if err != nil {

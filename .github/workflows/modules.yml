@@ -12,6 +12,7 @@ on:
       - "web/admin/scripts/**"
       - "scripts/check-module-removal.sh"
       - "tools/starter/**"
+      - "tools/internal/**"
       - ".github/workflows/modules.yml"
   pull_request:
     paths:
@@ -21,6 +22,7 @@ on:
       - "web/admin/scripts/**"
       - "scripts/check-module-removal.sh"
       - "tools/starter/**"
+      - "tools/internal/**"
       - ".github/workflows/modules.yml"
 
 # GITHUB_TOKEN 只给读权限：这些 job 都不需要写仓库。

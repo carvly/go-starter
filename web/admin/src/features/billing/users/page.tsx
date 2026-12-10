@@ -1,7 +1,5 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
-import { z } from "zod";
+import { useRef } from "react";
 
 import {
   billingAwardCreateRequestMeta,
@@ -18,8 +16,7 @@ import { useAppForm } from "@/components/form";
 import { InfoTip, TitleWithTip } from "@/components/info-tip";
 import { FormDialog, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
@@ -57,52 +54,6 @@ const userTips = {
 };
 
 const bucketKindLabels: Record<string, string> = billingQuotaBucketKindMeta.labels;
-
-export function UserLookupPage() {
-  const [id, setID] = useState("");
-  const [error, setError] = useState<string>();
-  const navigate = useNavigate();
-  return (
-    <Card className="mx-auto max-w-xl">
-      <CardHeader>
-        <CardTitle>
-          <TitleWithTip tip={billingTip("users")}>{billingGuides.users.title}</TitleWithTip>
-        </CardTitle>
-        <CardDescription>{billingGuides.users.summary}</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const value = id.trim().toLowerCase();
-            if (!z.uuid().safeParse(value).success) {
-              setError("请输入合法的用户 UUID");
-              return;
-            }
-            void navigate({ to: "/billing/users/$id", params: { id: value } });
-          }}
-        >
-          <Input
-            value={id}
-            onChange={(e) => {
-              setID(e.target.value);
-              setError(undefined);
-            }}
-            placeholder="用户 UUID"
-            aria-label="用户 ID"
-            aria-invalid={!!error}
-          />
-          <Button type="submit">查看</Button>
-        </form>
-        {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
-        <p className="mt-2 text-sm text-muted-foreground">
-          用户 ID 可以从订单、订阅、退款列表的“用户 ID”一列复制，点那里的链接也能直接打开。
-        </p>
-      </CardContent>
-    </Card>
-  );
-}
 
 function ReasonDialog({
   title,
@@ -286,10 +237,12 @@ export function UserEntitlementPage({
     });
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-lg font-medium">用户权益与授予</h1>
-          <p className="font-mono text-xs text-muted-foreground">{id}</p>
+          <h2 className="text-lg font-medium">
+            <TitleWithTip tip={billingTip("users")}>{billingGuides.users.title}</TitleWithTip>
+          </h2>
+          <p className="text-sm text-muted-foreground">{billingGuides.users.summary}</p>
         </div>
         {canGrant && <GrantDialog userId={id} />}
       </div>

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"app.local/internal/kit/page"
 	"app.local/internal/kit/uow/uowtest"
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/modules/user/domain/domaintest"
@@ -390,5 +391,29 @@ func TestKickSession_NotFound(t *testing.T) {
 	err := svc.KickSession(t.Context(), "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f", "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e60")
 	if !errors.Is(err, domain.ErrSessionNotFound) {
 		t.Fatalf("KickSession(不存在的会话) error = %v, want ErrSessionNotFound", err)
+	}
+}
+
+func TestList_QueryIsUserIDOrNickname(t *testing.T) {
+	svc, fakes := newAccountService()
+	a, b := domaintest.ValidUser(), domaintest.ValidUser()
+	b.DisplayName = "x" + a.ID[:8]
+	for _, u := range []*domain.User{a, b} {
+		if err := fakes.Users.Create(t.Context(), u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := page.New(1, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ q, want string }{
+		{"  " + strings.ToUpper(a.ID) + "\t", a.ID},   // 从工单里贴来的 ID：带空白、大写，只按 ID 命中
+		{" " + strings.ToUpper(a.ID[:8]) + " ", b.ID}, // 不是 UUID：按昵称包含
+	} {
+		r, err := svc.List(t.Context(), domain.UserFilter{Keyword: c.q}, domain.DefaultSort, p)
+		if err != nil || len(r.Items) != 1 || r.Items[0].ID != c.want {
+			t.Fatalf("List(q=%q) = %d 条, %v，期望只有 %s", c.q, len(r.Items), err, c.want)
+		}
 	}
 }

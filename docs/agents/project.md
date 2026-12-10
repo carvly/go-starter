@@ -31,7 +31,9 @@
 模块重名。每个模块都应有独立的迁移、配置和 `module.yaml` 前端归属，能被干净删除。
 
 - 用户数据按 `user_id` 存在业务模块，不建外键；经 `GetPublicProfiles` 读取公开资料，
-  登记 `userM.AddDataCleaner(...)` 并提供每日清扫。
+  登记 `userM.AddDataCleaner(...)` 并提供每日清扫。后台要在"一个用户"的视角下展示本模块的数据时，给用户详情挂一个页签
+  （`routes/_authed/users/$id/<m>.tsx`，`order` 50 起，登记到本模块的 `web_paths`），不另开按用户 ID 查看的页面，也不改 user 的文件
+  （[admin.md](admin.md) 的"详情页的子页签"）。
 - 前台接口挂 `userM.Middleware()`，敏感操作再挂 `RequireRecentAuth()`；后台操作写 `x-permission`。
   前台路径放在模块自己的命名空间下，当前用户的资料写成 `/<模块>/x`，不放进 user 的 `/me/`（[http.md](http.md)）。
 - 业务模块要卖的功能、要扣的额度、要上报的计量项、要用的资格条件，加进 `internal/app/capabilities_billing.go`。
@@ -41,7 +43,7 @@
 
 ## 所有权
 
-starter 所有的文件由两处推出，不再另列：`starter-owned.txt` 的每一行按前缀匹配；其中的模块目录行
+starter 所有的文件由两处推出，不再另列：`starter-owned.txt` 的每一行按路径匹配（以 `/` 结尾的是目录前缀，其余按路径段）；其中的模块目录行
 （`internal/modules/<m>/`）再并入该模块 `module.yaml` 的 `web_paths`。所以 starter 模块的后台页面只写在
 `module.yaml` 里。以下文件即使匹配也不算 starter 所有，升级时不按 starter 版本覆盖：派生文件（`*.gen.*`、
 `schema.d.ts`）、锁文件（`go.sum`、`pnpm-lock.yaml`），以及项目自己的 CI 工作流——业务项目新增的工作流

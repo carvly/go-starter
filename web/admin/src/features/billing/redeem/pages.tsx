@@ -1,5 +1,4 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 
@@ -9,6 +8,7 @@ import {
   billingRedeemLookupRequestMeta,
   listBillingRedeemBatchesMeta,
 } from "@/api/meta.gen";
+import { GuardedLink } from "@/components/guarded-link";
 import { DataTable, PagePager, type DataTableColumn } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
 import { EnumFilter, FilterBar } from "@/components/filters";
@@ -35,9 +35,9 @@ const columns = (productTitle: (id: string) => string): DataTableColumn<RedeemBa
   {
     header: "批次",
     cell: ({ row }) => (
-      <Link to="/billing/redeem/$id" params={{ id: row.original.batch.id }} className="font-medium hover:underline">
+      <GuardedLink to="/billing/redeem/$id" params={{ id: row.original.batch.id }} className="font-medium hover:underline">
         {row.original.batch.name}
-      </Link>
+      </GuardedLink>
     ),
   },
   { header: "商品", cell: ({ row }) => productTitle(row.original.batch.product_id) },
@@ -91,9 +91,9 @@ function RedeemCodeLookup() {
               <span className="break-all font-mono text-xs">{found.hash}</span>
             </DescriptionItem>
             <DescriptionItem label="批次">
-              <Link to="/billing/redeem/$id" params={{ id: found.batch_id }} className="font-mono text-xs hover:underline">
+              <GuardedLink to="/billing/redeem/$id" params={{ id: found.batch_id }} className="font-mono text-xs hover:underline">
                 {found.batch_id}
-              </Link>
+              </GuardedLink>
             </DescriptionItem>
             <DescriptionItem label="兑换用户">{found.redeemed_by || "—"}</DescriptionItem>
             <DescriptionItem label="兑换时间">
@@ -169,10 +169,10 @@ export function RedeemBatchDetailPage({ id }: { id: string }) {
   const productTitle = useProductTitles([b.product_id]);
   return (
     <div className="flex flex-col gap-4">
-      <Link to="/billing/redeem" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <GuardedLink to="/billing/redeem" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         兑换码
-      </Link>
+      </GuardedLink>
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-4">

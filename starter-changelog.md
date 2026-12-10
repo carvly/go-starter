@@ -3,6 +3,45 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.10.0 — 2026-12-11
+
+后台详情页支持子页签：别的模块能在用户详情上挂自己的内容，billing 的用户权益改成用户详情的「权益与额度」页签；用户列表能按
+用户 ID 搜索。`web_paths` 的归属改为按路径段匹配、互不包含，删除模块时从后台路由树推导依赖，不再留下孤儿页面。
+
+### 新增
+
+- 详情页的子页签：子路由写 `page({ permission, tab: { title, order } })`，宿主布局放 `RouteTabs`，宿主不认识挂靠的模块；
+  写法见 `docs/agents/admin.md` 的"详情页的子页签"。
+- `GuardedLink`（`web/admin/src/components/guarded-link.tsx`）：参数与 `Link` 相同，员工进不去目标页时只显示文字；能否进入按目标
+  路由和各层父路由声明的权限判断，调用方不写权限码。billing 页面之间的链接全部改用它，之前点了会进无权限页。
+- 用户详情（`/users/$id`）改为带页签的布局，"基本信息"是 index 子路由，地址不变。
+- `GET /admin/v1/users` 的 `q` 去掉首尾空白后是合法 UUID 时按用户 ID 精确查找，否则仍按昵称包含。
+- `make remove-modules` 在改动工作区之前确认有 pnpm；删除和升级都会重新生成后台前端的 API 类型和路由树，没装依赖时先按锁文件安装。
+- 删除计划校验后台路由树与 `src/routes` 一致、挂在模块路由下的路由都已登记，并从路由树推导模块依赖；`go test ./...`
+  对仓库跑同样的校验（`tools/starter` 的 `TestRepositoryWebOwnership`）。
+
+### 变更
+
+- billing 的「用户权益与授予」菜单和按用户 ID 查看的页面（`/billing/users`、`/billing/users/$id`）移除，改为 `/users/$id/billing`
+  页签；进入要同时有 `user:read` 和 `billing_quota:read`。订单、订阅、退款、待处理里的用户 ID 链到这个页签。
+- `web_paths` 按路径段匹配（`users` 不再覆盖同级的 `users-import.tsx`），各模块登记的路径不能相同或互为上下级；user 的
+  `web_paths` 改为列出具体文件。
+
+### 升级说明
+
+#### 合并前
+
+- 项目代码里指向 `/billing/users`、`/billing/users/$id` 的链接（typed `Link`、`navigate`）改为 `/users/$id/billing`，否则 `tsc` 失败。
+- 项目自己的 `module.yaml`：登记的路径与别的模块重叠（相同、互为上下级）的，改为登记具体文件；挂在别的模块路由下的路由文件
+  都要登记到提供它的模块。不符合时 `go test ./...`、`make remove-modules`、`make check-modules` 报错，按报错改。
+- 项目在用户详情的布局（`routes/_authed/users/$id.tsx`）或 `features/users/detail.tsx` 里加过内容的，改成自己模块的页签
+  （`routes/_authed/users/$id/<m>.tsx`，`order` 50 起）。
+
+#### 部署后
+
+- 只有 `billing_quota:read`、没有 `user:read` 的角色看不到用户权益了：给需要的角色补 `user:read`（它还能看到用户的登录方式，
+  含完整手机号，和登录会话）。
+
 ## v0.9.0 — 2026-12-09
 
 前台用户支持手机号验证码登录、绑定与重新验证，内置阿里云短信；新增文件模块：客户端直传对象存储、服务端检查后发布不可变

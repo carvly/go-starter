@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { redirect } from "@tanstack/react-router";
 
 import { ApiError } from "@/api/errors";
-import { type NavItem, type Permission, hasPermission } from "@/lib/permissions";
+import { type NavItem, type Permission, type RouteTab, hasPermission } from "@/lib/permissions";
 
 import { type Me, meQuery, permissionsQuery } from "@/lib/session";
 
@@ -20,10 +20,10 @@ export async function loadMe(queryClient: QueryClient, href: string): Promise<Me
 
 type GuardContext = { context: { queryClient: QueryClient } };
 
-// page 生成页面路由的 staticData 和 beforeLoad：权限只写一处，侧边栏（staticData.nav）和
-// 路由守卫（beforeLoad）都从这里取。页面挂在 _authed 下，登录和必须改密由它先检查，这里只
+// page 生成页面路由的 staticData 和 beforeLoad：权限只写一处，侧边栏（staticData.nav）、详情页的
+// 子页签（staticData.tab）和路由守卫（beforeLoad）都从这里取。页面挂在 _authed 下，登录和必须改密由它先检查，这里只
 // 判断权限，规则只在 hasPermission 一处。前端校验只是体验，真正的拦截在后端。
-export function page(meta: { permission?: Permission; nav?: NavItem }) {
+export function page(meta: { permission?: Permission; nav?: NavItem; tab?: RouteTab }) {
   return {
     staticData: meta,
     beforeLoad: async ({ context }: GuardContext) => {

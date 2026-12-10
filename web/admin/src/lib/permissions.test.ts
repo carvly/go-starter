@@ -1,7 +1,7 @@
 import { House, Shield, Users } from "lucide-react";
 import { describe, expect, it } from "vitest";
 
-import { hasPermission, isNavActive, visibleNav } from "./permissions";
+import { canVisit, hasPermission, isNavActive, visibleNav, visibleTabs } from "./permissions";
 
 const staff = { id: "1", username: "alice", display_name: "Alice", super_admin: false, must_change_password: false };
 const root = { ...staff, super_admin: true };
@@ -91,5 +91,67 @@ describe("isNavActive", () => {
     expect(isNavActive("/roles", "/roles")).toBe(true);
     expect(isNavActive("/roles/1", "/roles")).toBe(true);
     expect(isNavActive("/roles-audit", "/roles")).toBe(false);
+  });
+});
+
+describe("visibleTabs、canVisit", () => {
+  const authed = { id: "/_authed", fullPath: "/", options: {} };
+  const user = {
+    id: "/_authed/users/$id",
+    fullPath: "/users/$id",
+    parentRoute: authed,
+    options: { staticData: { permission: "user:read" } },
+  };
+  const order = {
+    id: "/_authed/orders/$id",
+    fullPath: "/orders/$id",
+    parentRoute: authed,
+    options: { staticData: { permission: "order:read" } },
+  };
+  const tab = (id: string, parentRoute: typeof user, permission: string, title: string, tabOrder: number) => ({
+    id: parentRoute.id + "/" + id,
+    fullPath: parentRoute.fullPath + "/" + id,
+    parentRoute,
+    options: { staticData: { permission, tab: { title, order: tabOrder } } },
+  });
+  const routes = [
+    authed,
+    user,
+    order,
+    {
+      id: "/_authed/users/$id/",
+      fullPath: "/users/$id/",
+      parentRoute: user,
+      options: { staticData: { permission: "user:read", tab: { title: "基本信息", order: 10 } } },
+    },
+    tab("billing", user, "billing_quota:read", "权益与额度", 20),
+    tab("bazi", user, "bazi:read", "出生资料", 50),
+    tab("archive", user, "user:read", "归档", 50),
+    tab("notes", order, "order:read", "备注", 10),
+    {
+      id: "/_authed/users/$id/hidden",
+      fullPath: "/users/$id/hidden",
+      parentRoute: user,
+      options: { staticData: { permission: "user:read" } },
+    },
+  ];
+
+  it("只列出这个父路由下带 tab 的子路由，按权限过滤，按 order 再按标题排序", () => {
+    const got = visibleTabs(routes, user.id, staff, ["user:read", "billing_quota:read", "bazi:read"]);
+    expect(got.map((t) => [t.title, t.to])).toEqual([
+      ["基本信息", "/users/$id"],
+      ["权益与额度", "/users/$id/billing"],
+      ["出生资料", "/users/$id/bazi"],
+      ["归档", "/users/$id/archive"],
+    ]);
+    expect(visibleTabs(routes, user.id, staff, ["user:read"]).map((t) => t.title)).toEqual(["基本信息", "归档"]);
+  });
+
+  it("canVisit 要求目标路由和每一层父路由的权限", () => {
+    const billing = routes.find((r) => r.id.endsWith("/billing"))!;
+    expect(canVisit(billing, staff, ["billing_quota:read"])).toBe(false);
+    expect(canVisit(billing, staff, ["user:read"])).toBe(false);
+    expect(canVisit(billing, staff, ["user:read", "billing_quota:read"])).toBe(true);
+    expect(canVisit(billing, root, [])).toBe(true);
   });
 });

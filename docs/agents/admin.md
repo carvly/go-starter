@@ -158,7 +158,25 @@ web/admin/src/
   角色（还没有角色时去新建）；员工详情、角色页标出"未分配角色""未设置权限"；首页列出当前员工
   能进入的页面（和侧边栏同一份数据，`useVisibleNav`），一个都没有时说明原因、让他联系超级
   管理员。流程说明只写在 `src/features/roles/role-guide.tsx`，各处共用。
-- 页面里的按钮按权限显隐用 `useCan(权限码)`（`src/lib/session.ts`），规则同路由守卫。
+- 页面里的按钮按权限显隐用 `useCan(权限码)`（`src/lib/session.ts`），规则同路由守卫。页面内容里指向别的页面的链接用
+  `GuardedLink`（`src/components/guarded-link.tsx`，参数与 `Link` 相同、有类型检查）：员工进不去目标页时只显示文字、去掉
+  链接样式。能否进入按目标路由和每一层父路由声明的权限判断（`useCanVisit`、`permissions.ts` 的 `canVisit`），调用方不写
+  权限码。
+
+### 详情页的子页签
+
+一个对象的详情页可以让别的模块挂上自己的内容，例如用户详情（`/users/$id`）挂 billing 的「权益与额度」。宿主不认识挂靠的模块：
+
+- 宿主的详情路由是布局（`routes/_authed/users/$id.tsx`）：头部、`<RouteTabs parent={Route.id} params={...} />`、`<Outlet />`；
+  头部数据由布局的 loader 预加载，各页签共用。宿主自己的内容是 index 子路由（`$id/index.tsx`），详情页地址不变；
+- 每个页签是宿主路由下的一个子路由文件（`routes/_authed/users/$id/billing.tsx`），写法与普通页面相同：
+  `page({ permission, tab: { title, order } })` 加自己的 `loader`、`validateSearch`、`component`；页签不重复宿主的头部。
+  `RouteTabs` 收集 `parent` 下带 `tab` 的子路由（`permissions.ts` 的 `visibleTabs`），按 `canVisit` 过滤，按 `order` 再按
+  标题排序，只有一个页签时不显示页签栏。守卫逐层生效：进页签要同时满足布局和页签的权限；
+- `order` 由宿主约定，写在宿主模块的文档里（用户详情见 `internal/modules/user/docs/user.md`）；
+- 页签文件登记在提供它的模块的 `module.yaml`（`web_paths` 写具体文件），宿主也只登记自己的文件，不登记整个目录。
+  删除宿主时挂在它下面的模块一起删除（依赖从路由树推导），没登记的页签会让删除计划报错——见 [modules.md](modules.md)
+  的"前端文件的归属"。
 - 前端的权限判断只决定显示什么，真正的拦截在后端。
 
 ## 错误处理
@@ -327,8 +345,8 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 - 没有值时显示有含义的词（"不限""所有用户""不提供"），只有确实是空的才显示"—"。
 - 详情页按状态在顶部说明现在的处境和下一步（订单待支付、已关闭，退款失败、异常，订阅宽限期、核对失败），和这个状态无关的字段
   不显示（已关闭的订单不显示支付时间）。
-- 指向别的页面的链接按权限显示：没有目标页权限时只显示文字（`src/features/billing/shared/display.tsx` 的 `UserRef`、
-  `ProductRef`），不把人带到无权限页。多个页面都要用的显示数据（如渠道名）不挂在某个业务权限后面，接口用 `authenticated`。
+- 指向别的页面的链接按权限显示：用 `GuardedLink`，没有目标页权限时只显示文字（如 `src/features/billing/shared/display.tsx`
+  的 `UserRef`、`ProductRef`、`SourceLink`），不把人带到无权限页。多个页面都要用的显示数据（如渠道名）不挂在某个业务权限后面，接口用 `authenticated`。
 - 取值有限的筛选用下拉（渠道用 `ChannelFilter`），不让管理员手输编码；内部 ID 不当作链接文字，写"查看订单"。
 - 只有技术人员才看得懂的原始内容（如渠道原始消息）收进折叠的"原始内容"，配 ⓘ 说明用途。
 
@@ -384,13 +402,13 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | `/accounts`、`/accounts/$id` | superadmin | 员工列表（只剩一个启用的超级管理员时提示）、新建（一次性显示临时密码）、停用 / 启用、重设密码、踢下线、超级管理员标记、分配角色 |
 | `/roles` | superadmin | 角色增删改、按模块勾选权限码（每项显示它允许的操作，取自 `admin.yaml` 的 tag 和操作的 `summary`；spec 里已删除的权限码标为"已失效"）。超级管理员是员工上的标记、不是角色，所以没建角色时列表是空的，页面上写明了这一点 |
 | `/audit-logs` | superadmin | 操作日志，按员工和日期筛选 |
-| `/users`、`/users/$id` | user:read | 前台用户（生成器生成，见 [generator.md](generator.md) 的"后台页面"）：按昵称搜索、按状态和注册日期筛选；详情里停用（user:disable，同时吊销对方的全部会话）、启用（user:enable）；详情里还有生成后手写加的登录方式列表、登录会话列表（user:read）和踢下线（user:kick，吊销指定会话） |
+| `/users`、`/users/$id` | user:read | 前台用户（生成器生成，见 [generator.md](generator.md) 的"后台页面"）：按昵称或完整用户 ID 搜索、按状态和注册日期筛选；详情是带页签的布局（见上文"详情页的子页签"），头部有停用（user:disable，同时吊销对方的全部会话）、启用（user:enable）；"基本信息"页签是资料、生成后手写加的登录方式列表、登录会话列表（user:read）和踢下线（user:kick，吊销指定会话） |
 | `/settings` | 登录 | 个人设置：修改密码、登录设备，从用户菜单进入。登录设备是最近 50 次登录的历史，含已退出、已过期的（不认识的登录即使已失效也值得看到）；状态用接口返回的 `status`（空闲超时只有服务端知道），设备名由 `src/lib/user-agent.ts` 从 User-Agent 换算，只用于展示 |
 | `/billing/orders`、`/billing/orders/$id` | billing_order:read | 订单筛选（渠道下拉）、待支付 / 已关闭 / 测试环境提示、发放 / 退款 / 升级 / 通知 / 待处理 / 收回详情；`billing_order:operate` 同步，`billing_refund:write` 退款（显示最多可退金额；Apple 订单说明只能由用户向 Apple 申请） |
 | `/billing/subscriptions`、`/billing/subscriptions/$id` | billing_subscription:read | 订阅筛选、订单 / 家庭共享撤销 / 通知 / 相关待处理 / 权益与收回详情；`billing_order:operate` 入队同步 |
 | `/billing/refunds`、`/billing/refunds/$id` | billing_refund:read | 退款列表、渠道结果同步和逐笔收回记录 |
 | `/billing/issues` | billing_issue:read | 待处理筛选、卡住通知入口，每种类型的 ⓘ 说明含义和处理办法，链接到相关订单、退款、通知和用户；`billing_issue:write` 处理 |
-| `/billing/users`、`/billing/users/$id` | billing_quota:read | 按用户 ID 查看全部权益、额度、用量、授予和收回；`billing_grant:write` 发放 / 收回（有商品查看权限时从已发布商品里选，否则填商品 ID），`billing_quota:write` 作废剩余额度 |
+| `/users/$id/billing` | user:read + billing_quota:read | 用户详情的「权益与额度」页签：全部权益、额度、用量、授予和收回；`billing_grant:write` 发放 / 收回（有商品查看权限时从已发布商品里选，否则填商品 ID），`billing_quota:write` 作废剩余额度 |
 | `/billing/products`、`/billing/products/$id` | billing_catalog:read | 商品与上架项；列表标出用户还买不到的商品，详情说明每个上架项现在能不能买；上架项的渠道从渠道能力接口选；`billing_catalog:write` 新建（保存后进入详情添加上架项）、编辑、发布 |
 | `/billing/meters`、`/billing/meters/$code` | billing_meter:read | 计量项和只追加的费率；`billing_meter:write` 新建、编辑 |
 | `/billing/promotions`、`/billing/promotions/$id` | billing_promotion:read | 优惠筛选、嵌套减价 / 赠送 / 条件；`billing_promotion:write` 新建、编辑、停用 |
@@ -423,7 +441,8 @@ oxlint、oxfmt、knip 都忽略这些文件。主题改 `src/index.css` 里的 C
 - `pnpm e2e`：Playwright（只用 Chromium）跑在真实后端上，访问嵌入了前端的后台 server，不经
   Vite。`e2e/admin.spec.ts` 覆盖首次登录强制改密、员工创建与权限、窄屏宽表格；`e2e/billing.spec.ts`
   覆盖建商品、上架、发布、表单容器的布局（抽屉和对话框的宽度、成对字段换行、长表单的头部和保存栏、冲突提示和
-  出错字段在视口内）、种子用户授予与收回、兑换码 CSV 和无权限菜单。两个文件各自用 compose CLI 建独立
+  出错字段在视口内）、按用户 ID 搜到种子用户并在用户详情的「权益与额度」里授予与收回、订单详情的用户链接、兑换码 CSV、
+  无权限菜单，以及页签的权限组合（缺用户查看或权益查看任一个都进不去，订单页里的用户退化为文字；角色经 `psql` 授予）。两个文件各自用 compose CLI 建独立
   超级管理员，避免共享账号；billing 的种子前台用户由测试经 `psql` 直接插入，不新增生产建号入口。
   首页也列出能进入的页面，菜单链接用 `menu(page, 名称)` 限定在侧边栏里找。测试会改掉超级管理员的
   临时密码，所以每次都要一个刚建的超级管理员（同一个库上换个用户名再建一个即可）：

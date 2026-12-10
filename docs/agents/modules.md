@@ -187,19 +187,38 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 
 用 `make remove-modules M="<模块>"` 真实删除。`tools/starter` 统一计算依赖闭包、模块目录、
 组合根适配器和 import 它的测试、spec tags 以及 `module.yaml` 的 `web_paths`；执行器删除这些路径、
-组合根里的行、spec 操作和不再被引用的 schemas，再重新生成并运行检查。`--dry-run` 只预览。
+组合根里的行、spec 操作和不再被引用的 schemas，再重新生成（含后台前端的 API 类型和路由树，没装依赖时先安装）并运行检查。`--dry-run` 只预览。
 模块的场景指南写在它的 tag 描述里，随 tag 定义一起删除；同一份 spec 里其他描述指向它的链接
 （`[文字](#/<tag>)`、`[文字](#/<tag>/...)`）退化为纯文字，见 [http.md](http.md) 的"场景指南"。
-依赖它的模块会一起删除：构造参数里引用了 `<m>M` 的模块依赖它；推导不出的依赖（如 A 发布的事件只有 B 消费）在
+依赖它的模块会一起删除：构造参数里引用了 `<m>M` 的模块依赖它；后台路由挂在它的路由下的模块依赖它（见下面的"前端文件的
+归属"）；两者都推导不出的依赖（如 A 发布的事件只有 B 消费）在
 `internal/app/modules.go` 里用可选的 `moduleRequires` 声明，没有这类依赖时不写这个变量（写法见 modules.go 顶部注释）。工具默认把模块名写入 `starter-removed.yaml`，
 数据库里已有的表不会自动删除；所有实例部署后还要执行 `api queue cancel-orphans`。
+
+### 前端文件的归属
+
+`web_paths` 的每一项按路径段匹配（`modinfo.Owns`：`users` 覆盖 `users/…`，不覆盖同级的 `users-import.tsx`；以 `/` 结尾的
+目录前缀照常匹配），各模块登记的路径不能相同，也不能一个是另一个的上级（`modinfo.WebOwners`）；每一项至少覆盖一个文件
+（`modinfo.CheckWebPathsExist`），写错或文件改名后归属不会静默丢失。一个目录里有别的模块的
+文件时（例如详情页的子页签，见 [admin.md](admin.md) 的"详情页的子页签"），只登记自己的具体文件，不登记整个目录。
+
+后台路由的父子关系以生成的路由树 `web/admin/src/routeTree.gen.ts` 为准（`modinfo.RouteParents`；目录、扁平、混用的文件路由
+写法都由生成器解析，工具不按文件名推算）。删除计划据此要求：
+
+- 路由树与 `src/routes` 一致：新增或删除了路由文件却没有重新生成时报错，在 `web/admin` 里运行 `pnpm gen:routes`；
+  不支持只有 `.lazy.tsx`、没有主文件的路由（项目开着 `autoCodeSplitting`，不需要手写）；
+- 挂在某个模块路由下的路由文件必须登记在某个模块的 `web_paths` 里，否则报错——删除宿主时它删不到，生成器会把它改挂到
+  上一层、类型检查照样通过，留下孤儿页面；
+- 路由文件向上最近的有主祖先属于另一个模块时，前者依赖后者，删除宿主时一起删除（`modinfo.RouteDependencies`）。
+
+`tools/starter` 的 `TestRepositoryWebOwnership` 对真实仓库跑这些校验，`go test ./...` 就能发现，生成器换了输出格式也会在这里失败。
 
 删掉提供后台鉴权的模块（`modules.go` 的 `adminAuth()` 里引用的模块，即 staff；`tools/internal/modinfo` 从代码解析）时，后台接入面整体
 去掉：其它模块在 `adminRegistrars` 里的行和 `api/admin.yaml` 里的操作一并删除，它们的
 `adminapi/` 代码保留但不再注册。没有鉴权的后台路由不能注册（`httpserver.NewAdmin` 会拒绝启动）。
 
 `make check-modules` 对每个模块演练一次删除：删完必须 build/vet/test 全绿，后台前端的 typecheck
-也要通过（后台接入面整体去掉时不检查；`web/admin` 没有 `pnpm install` 时本地跳过，CI 里失败）；只删目录、
+也要通过（后台接入面整体去掉时不检查类型，但仍重新生成路由树；`web/admin` 没装依赖时先按锁文件安装）；只删目录、
 保留注册时 build 必须失败（防止退化成 `init()` 隐式注册）。
 
 ## 组合根

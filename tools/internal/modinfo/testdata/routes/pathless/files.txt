@@ -1,0 +1,6 @@
+__root.tsx
+_authed.tsx
+_authed/-components/helper.tsx
+_authed/users/$id.tsx
+_authed/users/$id/_ext.tsx
+_authed/users/$id/_ext/delta.tsx

@@ -10,8 +10,8 @@ const userEntitlementSearch = listBillingUserBucketsMeta.search.omit({ page: tru
   award_page: listBillingUserAwardsMeta.search.shape.page,
 });
 
-export const Route = createFileRoute("/_authed/billing/users/$id")({
-  ...page({ permission: "billing_quota:read" }),
+export const Route = createFileRoute("/_authed/users/$id/billing")({
+  ...page({ permission: "billing_quota:read", tab: { title: "权益与额度", order: 20 } }),
   validateSearch: userEntitlementSearch,
   loader: ({ context, params }) => context.queryClient.ensureQueryData(billingUserEntitlementsQuery(params.id)),
   component: function UserEntitlements() {

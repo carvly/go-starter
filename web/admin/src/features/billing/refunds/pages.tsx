@@ -1,7 +1,7 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowLeft, CircleAlert } from "lucide-react";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { billingRefundInitiatorMeta, billingRefundStatusMeta, listBillingRefundsMeta } from "@/api/meta.gen";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
@@ -32,17 +32,17 @@ const columns: DataTableColumn<Refund>[] = [
   {
     header: "退款单号",
     cell: ({ row }) => (
-      <Link to="/billing/refunds/$id" params={{ id: row.original.id }} className="font-mono text-xs hover:underline">
+      <GuardedLink to="/billing/refunds/$id" params={{ id: row.original.id }} className="font-mono text-xs hover:underline">
         {row.original.number}
-      </Link>
+      </GuardedLink>
     ),
   },
   {
     header: "订单",
     cell: ({ row }) => (
-      <Link to="/billing/orders/$id" params={{ id: row.original.order_id }} className="whitespace-nowrap hover:underline">
+      <GuardedLink to="/billing/orders/$id" params={{ id: row.original.order_id }} className="whitespace-nowrap hover:underline">
         查看订单
-      </Link>
+      </GuardedLink>
     ),
   },
   { header: "用户 ID", cell: ({ row }) => <UserRef id={row.original.user_id} /> },
@@ -141,10 +141,10 @@ export function RefundDetailPage({ id }: { id: string }) {
   const canSync = useCan("billing_refund:write") && (r.status === "pending" || r.status === "abnormal");
   return (
     <div className="flex flex-col gap-4">
-      <Link to="/billing/refunds" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <GuardedLink to="/billing/refunds" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         退款
-      </Link>
+      </GuardedLink>
       <RefundBanner r={r} />
       <Card>
         <CardHeader>
@@ -173,9 +173,9 @@ export function RefundDetailPage({ id }: { id: string }) {
               <EnumCell value={r.status} labels={billingRefundStatusMeta.labels} />
             </DescriptionItem>
             <DescriptionItem label="订单">
-              <Link to="/billing/orders/$id" params={{ id: r.order_id }} className="hover:underline">
+              <GuardedLink to="/billing/orders/$id" params={{ id: r.order_id }} className="hover:underline">
                 查看订单
-              </Link>
+              </GuardedLink>
             </DescriptionItem>
             <DescriptionItem label="用户 ID">
               <UserRef id={r.user_id} />

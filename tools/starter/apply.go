@@ -137,9 +137,16 @@ func recordRemoved(root string, modules []string) error {
 	return os.WriteFile(filepath.Join(root, "starter-removed.yaml"), []byte(line), 0o644)
 }
 
-// generateAndTest 重新生成并跑测试；后台接入面被整体删掉时（adminSurfaceRemoved）没有前端可查。
+// generateAndTest 重新生成并跑测试。前端的派生文件（API 类型、路由树）总是先于 go test 重新生成：删除计划按路由树校验前端
+// 归属，留下旧路由树会让之后的删除和升级报错。后台接入面被整体删掉时（adminSurfaceRemoved）前端不再使用，不做类型检查。
 func generateAndTest(root string, adminSurfaceRemoved bool) error {
-	for _, command := range [][]string{{"go", "generate", "./api/"}, {"go", "vet", "./..."}, {"go", "test", "./..."}} {
+	if err := run(root, "go", "generate", "./api/"); err != nil {
+		return err
+	}
+	if err := regenerateAdmin(root); err != nil {
+		return err
+	}
+	for _, command := range [][]string{{"go", "vet", "./..."}, {"go", "test", "./..."}} {
 		if err := run(root, command...); err != nil {
 			return err
 		}
@@ -147,14 +154,35 @@ func generateAndTest(root string, adminSurfaceRemoved bool) error {
 	if adminSurfaceRemoved {
 		return nil
 	}
-	if _, err := os.Stat(filepath.Join(root, "web/admin/node_modules")); os.IsNotExist(err) && os.Getenv("CI") != "" {
-		return fmt.Errorf("web/admin dependencies are required in CI")
+	return run(filepath.Join(root, "web/admin"), "pnpm", "typecheck")
+}
+
+// requireAdminTools 在改动工作区之前确认能重新生成后台前端：没有 pnpm 时 apply 删完文件才在 regenerateAdmin 失败，
+// 工作区停在删了一半的状态。
+func requireAdminTools(root string) error {
+	if !exists(filepath.Join(root, "web/admin/package.json")) {
+		return nil
 	}
-	if _, err := os.Stat(filepath.Join(root, "web/admin/node_modules")); err == nil {
-		for _, command := range [][]string{{"pnpm", "gen:api"}, {"pnpm", "gen:routes"}, {"pnpm", "typecheck"}} {
-			if err := run(filepath.Join(root, "web/admin"), command...); err != nil {
-				return err
-			}
+	if _, err := exec.LookPath("pnpm"); err != nil {
+		return fmt.Errorf("删除模块后要重新生成后台前端的 API 类型和路由树，需要 pnpm：%w", err)
+	}
+	return nil
+}
+
+// regenerateAdmin 重新生成后台前端的派生文件（API 类型、路由树）；没装依赖时先按锁文件安装。删除模块和升级 starter 共用。
+func regenerateAdmin(root string) error {
+	admin := filepath.Join(root, "web/admin")
+	if !exists(filepath.Join(admin, "package.json")) {
+		return nil
+	}
+	if !exists(filepath.Join(admin, "node_modules")) {
+		if err := run(admin, "pnpm", "install", "--frozen-lockfile"); err != nil {
+			return err
+		}
+	}
+	for _, command := range [][]string{{"pnpm", "gen:api"}, {"pnpm", "gen:routes"}} {
+		if err := run(admin, command...); err != nil {
+			return err
 		}
 	}
 	return nil

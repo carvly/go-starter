@@ -1,7 +1,7 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { billingDiscountTypeMeta, billingPromotionStatusMeta, listBillingPromotionsMeta } from "@/api/meta.gen";
 import { DataTable, PagePager, type DataTableColumn } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
@@ -36,9 +36,9 @@ const columns = (productTitle: (id: string) => string): DataTableColumn<Promotio
   {
     header: "名称",
     cell: ({ row }) => (
-      <Link to="/billing/promotions/$id" params={{ id: row.original.id }} className="font-medium hover:underline">
+      <GuardedLink to="/billing/promotions/$id" params={{ id: row.original.id }} className="font-medium hover:underline">
         {row.original.name}
-      </Link>
+      </GuardedLink>
     ),
   },
   { header: "优惠码", cell: ({ row }) => row.original.code || "自动适用" },
@@ -118,10 +118,10 @@ export function PromotionDetailPage({ id }: { id: string }) {
   const productTitle = useProductTitles(v.product_ids);
   return (
     <div className="flex flex-col gap-4">
-      <Link to="/billing/promotions" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <GuardedLink to="/billing/promotions" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         优惠
-      </Link>
+      </GuardedLink>
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-4">

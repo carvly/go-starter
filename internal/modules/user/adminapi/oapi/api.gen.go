@@ -260,7 +260,7 @@ type Unauthorized = Error
 
 // ListUsersParams defines parameters for ListUsers.
 type ListUsersParams struct {
-	// Q 昵称包含这个关键字（不区分大小写）
+	// Q 去掉首尾空白后是用户 ID（UUID，不区分大小写）时按 ID 精确查找；否则是昵称包含这个关键字（不区分大小写）
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
 
 	// Status 状态，多个用逗号分隔，满足任一即可

@@ -1,8 +1,8 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { DataTable, type DataTableColumn } from "@/components/data-table";
 import { DateTimeCell } from "@/components/data-table/cells";
 import { DescriptionItem, DescriptionList } from "@/components/overlay";
@@ -52,9 +52,9 @@ export function MeterListPage() {
     {
       header: "计量项",
       cell: ({ row: { original: r } }) => (
-        <Link to="/billing/meters/$code" params={{ code: r.meter.name }} className="font-medium hover:underline">
+        <GuardedLink to="/billing/meters/$code" params={{ code: r.meter.name }} className="font-medium hover:underline">
           {r.meter.title}
-        </Link>
+        </GuardedLink>
       ),
     },
     { header: "扣哪种额度", cell: ({ row }) => defs.quotaTitle(row.original.meter.quota) },
@@ -111,10 +111,10 @@ export function MeterDetailPage({ code }: { code: string }) {
   const current = v.rates.filter((r) => new Date(r.effective_from).getTime() <= now);
   return (
     <div className="flex flex-col gap-4">
-      <Link to="/billing/meters" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <GuardedLink to="/billing/meters" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         用量计费
-      </Link>
+      </GuardedLink>
       <Card>
         <CardHeader>
           <CardTitle>{defs.meterTitle(code)}</CardTitle>
@@ -135,9 +135,9 @@ export function MeterDetailPage({ code }: { code: string }) {
                     : sellers(caps, meter.quota).map((r, i) => (
                         <span key={r.id}>
                           {i > 0 && "、"}
-                          <Link to="/billing/products/$id" params={{ id: r.id }} className="hover:underline">
+                          <GuardedLink to="/billing/products/$id" params={{ id: r.id }} className="hover:underline">
                             {r.title}
-                          </Link>
+                          </GuardedLink>
                         </span>
                       ))}
                 </DescriptionItem>

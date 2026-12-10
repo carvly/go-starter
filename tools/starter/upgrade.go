@@ -214,17 +214,8 @@ func upgrade(options upgradeOptions) error {
 			if err := run(options.projectRoot, "go", "generate", "./..."); err != nil {
 				return err
 			}
-			if exists(filepath.Join(options.projectRoot, "web/admin/package.json")) {
-				if !exists(filepath.Join(options.projectRoot, "web/admin/node_modules")) {
-					if err := run(filepath.Join(options.projectRoot, "web/admin"), "pnpm", "install", "--frozen-lockfile"); err != nil {
-						return err
-					}
-				}
-				for _, command := range [][]string{{"pnpm", "gen:api"}, {"pnpm", "gen:routes"}} {
-					if err := run(filepath.Join(options.projectRoot, "web/admin"), command...); err != nil {
-						return err
-					}
-				}
+			if err := regenerateAdmin(options.projectRoot); err != nil {
+				return err
 			}
 			state.Stage = "build"
 		case "build":

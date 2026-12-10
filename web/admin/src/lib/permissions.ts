@@ -19,10 +19,15 @@ export type NavItem = {
   order?: number;
 };
 
+// RouteTab 是详情页的一个子页签：写在宿主详情页的子路由上，宿主布局用 visibleTabs 收集，宿主不认识挂靠的模块。
+// order 由宿主约定（写在宿主模块的文档里），小的在前。
+export type RouteTab = { title: string; order: number };
+
 declare module "@tanstack/react-router" {
   interface StaticDataRouteOption {
     permission?: Permission;
     nav?: NavItem;
+    tab?: RouteTab;
   }
 }
 
@@ -46,7 +51,12 @@ const groupRank = (title: string) => {
 export type NavSection = { title: string; items: NavEntry[] };
 export type NavGroup = { title: string; items: NavEntry[]; sections: NavSection[] };
 
-type RouteLike = { fullPath: string; options: { staticData?: { permission?: Permission; nav?: NavItem } } };
+type RouteLike = {
+  id?: string;
+  fullPath: string;
+  parentRoute?: unknown;
+  options: { staticData?: { permission?: Permission; nav?: NavItem; tab?: RouteTab } };
+};
 type NavGroupBuilder = { items: NavEntry[]; sections: Map<string, NavEntry[]> };
 
 const byOrder = (a: NavEntry, b: NavEntry) => (a.order ?? 0) - (b.order ?? 0) || a.title.localeCompare(b.title, "zh-CN");
@@ -85,4 +95,24 @@ export function visibleNav(routes: readonly RouteLike[], me: Me, permissions: re
 export function isNavActive(pathname: string, to: string): boolean {
   if (to === "/") return pathname === "/";
   return pathname === to || pathname.startsWith(to + "/");
+}
+
+export type TabEntry = RouteTab & { to: string };
+
+const parentOf = (route: RouteLike) => route.parentRoute as RouteLike | undefined;
+
+// canVisit 是员工能否进入这个路由：它和每一层父路由声明的权限都要满足（守卫逐层生效）。
+export function canVisit(route: RouteLike, me: Me, permissions: readonly string[]): boolean {
+  for (let r: RouteLike | undefined = route; r; r = parentOf(r)) {
+    if (!hasPermission(me, permissions, r.options.staticData?.permission)) return false;
+  }
+  return true;
+}
+
+// visibleTabs 是 parentId 路由下带 tab 的子路由，按权限过滤，按 order 再按标题排序。to 是路由的 fullPath（index 子路由去掉末尾的 /）。
+export function visibleTabs(routes: readonly RouteLike[], parentId: string, me: Me, permissions: readonly string[]): TabEntry[] {
+  return routes
+    .filter((r) => parentOf(r)?.id === parentId && r.options.staticData?.tab && canVisit(r, me, permissions))
+    .map((r) => ({ ...r.options.staticData!.tab!, to: r.fullPath.replace(/\/$/, "") }))
+    .sort((a, b) => a.order - b.order || a.title.localeCompare(b.title, "zh-CN"));
 }

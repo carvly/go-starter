@@ -1,13 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { billingIssueKindMeta, billingIssueStatusMeta, billingNotificationStatusMeta, billingSourceTypeMeta } from "@/api/meta.gen";
 import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
 import { SelectFilter } from "@/components/filters";
 import { TitleWithTip } from "@/components/info-tip";
+import { GuardedLink } from "@/components/guarded-link";
 import { formatPeriod } from "@/lib/period";
-import { useCan } from "@/lib/session";
 
 import { billingChannelsQuery, type Issue, type Notification } from "../queries";
 
@@ -32,24 +31,21 @@ export function ChannelFilter({ value, onChange }: { value: string | undefined; 
   return <SelectFilter label="渠道" options={options} value={value} onChange={onChange} />;
 }
 
-// UserRef、ProductRef 在有权限打开目标页时显示成链接，没有权限时只显示文字，避免点进去看到无权限页。
+// UserRef 链到用户详情的「权益与额度」页签；进不去（缺用户查看或权益查看权限）时只显示 ID（GuardedLink）。
 export function UserRef({ id }: { id: string }) {
-  const can = useCan("billing_quota:read");
-  if (!can) return <span className="font-mono text-xs">{id}</span>;
   return (
-    <Link to="/billing/users/$id" params={{ id }} className="font-mono text-xs hover:underline">
+    <GuardedLink to="/users/$id/billing" params={{ id }} className="font-mono text-xs hover:underline">
       {id}
-    </Link>
+    </GuardedLink>
   );
 }
 
 export function ProductRef({ id, code }: { id: string; code: string }) {
-  const can = useCan("billing_catalog:read");
-  if (!can || !id) return <span>{code}</span>;
+  if (!id) return <span>{code}</span>;
   return (
-    <Link to="/billing/products/$id" params={{ id }} className="hover:underline">
+    <GuardedLink to="/billing/products/$id" params={{ id }} className="hover:underline">
       {code}
-    </Link>
+    </GuardedLink>
   );
 }
 
@@ -75,15 +71,15 @@ export function SourceLink({ type, id }: { type: string; id: string }) {
   const label = sourceLabels[type] ?? type;
   if (type === "order")
     return (
-      <Link to="/billing/orders/$id" params={{ id }} className="hover:underline">
+      <GuardedLink to="/billing/orders/$id" params={{ id }} className="hover:underline">
         {label}
-      </Link>
+      </GuardedLink>
     );
   if (type === "subscription")
     return (
-      <Link to="/billing/subscriptions/$id" params={{ id }} className="hover:underline">
+      <GuardedLink to="/billing/subscriptions/$id" params={{ id }} className="hover:underline">
         {label}
-      </Link>
+      </GuardedLink>
     );
   return <span>{label}</span>;
 }
@@ -110,15 +106,15 @@ export function CauseLink({ type, id }: { type: string; id: string }) {
   const label = causeLabels[type] ?? type;
   if (type === "refund")
     return (
-      <Link to="/billing/refunds/$id" params={{ id }} className="hover:underline">
+      <GuardedLink to="/billing/refunds/$id" params={{ id }} className="hover:underline">
         {label}
-      </Link>
+      </GuardedLink>
     );
   if (type === "redeem_batch_void")
     return (
-      <Link to="/billing/redeem/$id" params={{ id }} className="hover:underline">
+      <GuardedLink to="/billing/redeem/$id" params={{ id }} className="hover:underline">
         {label}
-      </Link>
+      </GuardedLink>
     );
   return <span>{label}</span>;
 }
@@ -177,9 +173,9 @@ export function RelatedIssues({ issues, notifications }: { issues: Issue[]; noti
       ))}
       {notifications.map((n) => (
         <div key={n.id} className="flex items-center gap-2">
-          <Link to="/billing/notifications/$id" params={{ id: n.id }} className="hover:underline">
+          <GuardedLink to="/billing/notifications/$id" params={{ id: n.id }} className="hover:underline">
             渠道通知{n.notification_type ? ` ${n.notification_type}` : ""}
-          </Link>
+          </GuardedLink>
           <EnumCell value={n.status} labels={billingNotificationStatusMeta.labels} />
           <span className="text-muted-foreground">
             <DateTimeCell value={n.received_at} />

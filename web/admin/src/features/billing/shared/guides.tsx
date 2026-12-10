@@ -1,15 +1,15 @@
-import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
+import { GuardedLink, type RoutePath } from "@/components/guarded-link";
 import { TitleWithTip } from "@/components/info-tip";
 
 // billing 各页的标题、一句话说明和 ⓘ 里的使用说明。说法与 internal/modules/billing/docs/billing.md 的术语表一致，只写在这里。
 
-function To({ to, children }: { to: string; children: ReactNode }) {
+function To({ to, children }: { to: RoutePath; children: ReactNode }) {
   return (
-    <Link to={to} className="mx-0.5 underline underline-offset-4">
+    <GuardedLink to={to} className="mx-0.5 underline underline-offset-4">
       {children}
-    </Link>
+    </GuardedLink>
   );
 }
 
@@ -17,7 +17,7 @@ function List({ children }: { children: ReactNode }) {
   return <ul className="list-disc space-y-1 pl-5">{children}</ul>;
 }
 
-// BillingFlowGuide 是"计费怎么运作"：几个配置页之间的关系。商品与价格下的页面和用户权益页的 ⓘ 都带上它。
+// BillingFlowGuide 是"计费怎么运作"：几个配置页之间的关系。商品与价格下的页面和用户详情的"权益与额度"页签的 ⓘ 都带上它。
 export function BillingFlowGuide() {
   return (
     <div className="flex flex-col gap-1 border-t pt-2">
@@ -35,8 +35,8 @@ export function BillingFlowGuide() {
           、输入
           <To to="/billing/redeem">兑换码</To>
           、员工在
-          <To to="/billing/users">用户权益与授予</To>
-          里直接发放。后三种不收钱，得到的东西和购买一样（试用只是时长按试用设置）。
+          <To to="/users">用户</To>
+          详情的“权益与额度”里直接发放。后三种不收钱，得到的东西和购买一样（试用只是时长按试用设置）。
         </li>
         <li>
           用户每使用一次功能，按
@@ -119,8 +119,8 @@ export const billingGuides = {
     ),
   },
   users: {
-    title: "用户权益与授予",
-    summary: "按用户 ID 查看会员档位、已开通的功能、额度余额和使用记录；也可以直接给用户发放（授予）某个商品的权益，或收回。",
+    title: "权益与额度",
+    summary: "这个用户的会员档位、已开通的功能、额度余额和使用记录；也可以直接给用户发放（授予）某个商品的权益，或收回。",
     flow: true,
     tip: (
       <List>

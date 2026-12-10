@@ -448,9 +448,9 @@ postgres 18 起官方镜像的 `PGDATA` 是 `/var/lib/postgresql/<大版本>/doc
 | compose-integration | 起完整栈，等 api `/readyz` 与 worker 健康；按 `starter-removed.yaml` 跑 starter 通用冒烟（`scripts/ci-staff-smoke.sh`：CLI 建管理员、登录、改密、员工与角色、操作日志；worker 启动时执行 user 清理任务），再跑项目的 `project/ci/smoke.sh`（存在时） |
 
 `.github/workflows/modules.yml`：只在 `internal/**`、`api/**`、`web/admin/src/**`、
-`web/admin/scripts/**`、`tools/starter/**`（删除演练的执行器）变化时跑 `scripts/check-module-removal.sh`（约 1 分钟）。它先装好后台前端的
-依赖：演练要删掉模块的后台页面再做类型检查，CI 里（设置了 `CI` 环境变量）没装依赖时脚本直接失败，
-不会悄悄跳过。
+`web/admin/scripts/**`、`tools/starter/**`（删除演练的执行器）、`tools/internal/**`（模块和归属的解析）变化时跑 `scripts/check-module-removal.sh`（约 1 分钟）。它先装好后台前端的
+依赖：演练删掉模块的后台页面后，先重新生成前端的派生文件（API 类型、路由树），再跑 `go test` 和类型检查；
+没装依赖时按锁文件安装（`tools/starter` 的 `regenerateAdmin`，升级流程也用它），不会跳过前端。
 
 `.github/workflows/admin-web.yml`：后台前端的检查和 compose 栈上的端到端测试，只在
 `web/admin/**`、`api/admin.yaml`、`internal/modules/*/adminapi/**`、`internal/modules/*/domain/**`、

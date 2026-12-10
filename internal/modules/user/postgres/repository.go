@@ -96,6 +96,9 @@ func (r *Repository) TouchLogin(ctx context.Context, id string) (*domain.User, e
 
 func (r *Repository) List(ctx context.Context, f domain.UserFilter, s page.Sort, p page.Request) (page.Result[*domain.User], error) {
 	var w platformpg.Where
+	if f.ID != "" {
+		w.Eq("id", f.ID)
+	}
 	w.Contains(f.Keyword, "display_name")
 	w.In("status", strs(f.Status))
 	w.Range("created_at", f.CreatedAtFrom, f.CreatedAtTo)

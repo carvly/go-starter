@@ -1,5 +1,5 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, Outlet } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 
 import {
@@ -12,6 +12,7 @@ import {
 } from "@/api/meta.gen";
 import { DateTimeCell, EnumCell, TextCell } from "@/components/data-table/cells";
 import { ConfirmButton } from "@/components/confirm-button";
+import { RouteTabs } from "@/components/layout/route-tabs";
 import { DescriptionItem, DescriptionList } from "@/components/overlay";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -24,12 +25,10 @@ import { useKickUserSession, userIdentitiesQuery, userQuery, userSessionsQuery }
 
 const { fields } = userMeta;
 
-export function UserDetailPage({ id }: { id: string }) {
+// UserDetailLayout 是用户详情的布局：用户头部、页签栏和当前页签。页签是 /users/$id 下带 staticData.tab 的子路由，
+// 基本信息由 user 提供，其他模块各自挂自己的页签（见 docs/agents/admin.md 的"详情页的子页签"）。
+export function UserDetailLayout({ id, routeId }: { id: string; routeId: string }) {
   const { data: v } = useSuspenseQuery(userQuery(id));
-  const { data: identities } = useSuspenseQuery(userIdentitiesQuery(id));
-  const { data: sessions } = useSuspenseQuery(userSessionsQuery(id));
-  const canKick = useCan("user:kick");
-  const kick = useKickUserSession(id);
   return (
     <div className="flex flex-col gap-4">
       <Link to="/users" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -40,13 +39,34 @@ export function UserDetailPage({ id }: { id: string }) {
         <CardHeader>
           <CardTitle>{v.display_name}</CardTitle>
           <CardDescription>
-            创建于 {formatDateTime(v.created_at)} · 更新于 {formatDateTime(v.updated_at)}
+            <EnumCell value={v.status} labels={userStatusMeta.labels} /> · 创建于 {formatDateTime(v.created_at)} · 更新于{" "}
+            {formatDateTime(v.updated_at)}
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <div className="flex flex-wrap gap-2">
-            <UserActions user={v} />
-          </div>
+        <CardContent className="flex flex-wrap gap-2">
+          <UserActions user={v} />
+        </CardContent>
+      </Card>
+      <RouteTabs parent={routeId} params={{ id }} />
+      <Outlet />
+    </div>
+  );
+}
+
+// UserProfileTab 是"基本信息"页签：资料、登录方式和登录会话。
+export function UserProfileTab({ id }: { id: string }) {
+  const { data: v } = useSuspenseQuery(userQuery(id));
+  const { data: identities } = useSuspenseQuery(userIdentitiesQuery(id));
+  const { data: sessions } = useSuspenseQuery(userSessionsQuery(id));
+  const canKick = useCan("user:kick");
+  const kick = useKickUserSession(id);
+  return (
+    <div className="flex flex-col gap-4">
+      <Card>
+        <CardHeader>
+          <CardTitle>资料</CardTitle>
+        </CardHeader>
+        <CardContent>
           <DescriptionList>
             <DescriptionItem label={fields.display_name.title}>
               <TextCell value={v.display_name} />

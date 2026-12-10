@@ -81,7 +81,8 @@ type PublicProfile struct {
 
 // UserFilter 是后台列表的筛选条件，零值表示不筛选。
 type UserFilter struct {
-	Keyword                        string // 搜昵称
+	ID                             string // 按用户 ID 精确匹配（规范的小写形式）；为空不限
+	Keyword                        string // 昵称包含这个关键字，不区分大小写
 	Status                         []UserStatus
 	CreatedAtFrom, CreatedAtTo     *time.Time // 半开区间 [From, To)
 	LastLoginAtFrom, LastLoginAtTo *time.Time // 半开区间 [From, To)

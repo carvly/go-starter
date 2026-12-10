@@ -102,6 +102,9 @@ func (f *Repository) List(_ context.Context, flt domain.UserFilter, s page.Sort,
 }
 
 func match(v *domain.User, f domain.UserFilter) bool {
+	if f.ID != "" && v.ID != f.ID {
+		return false
+	}
 	if f.Keyword != "" && !containsAny(f.Keyword, v.DisplayName) {
 		return false
 	}

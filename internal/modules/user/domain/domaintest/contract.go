@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -63,6 +64,26 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) domain.Repos
 					t.Errorf("按 %s 排序（倒序 %v）的顺序不对", field, desc)
 				}
 			}
+		}
+	})
+
+	t.Run("List 按用户 ID 精确匹配、不按昵称命中；按昵称不区分大小写包含匹配", func(t *testing.T) {
+		repo := newRepo(t)
+		a := create(t, repo, ValidUser())
+		b := ValidUser()
+		b.DisplayName = "x" + a.ID[:8]
+		create(t, repo, b)
+		p, err := page.New(1, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := repo.List(ctx, domain.UserFilter{ID: a.ID}, domain.DefaultSort, p)
+		if err != nil || len(r.Items) != 1 || r.Items[0].ID != a.ID {
+			t.Fatalf("按 ID 过滤 = %d 条, %v，期望只有 a", len(r.Items), err)
+		}
+		r, err = repo.List(ctx, domain.UserFilter{Keyword: strings.ToUpper(a.ID[:8])}, domain.DefaultSort, p)
+		if err != nil || len(r.Items) != 1 || r.Items[0].ID != b.ID {
+			t.Fatalf("按昵称过滤 = %d 条, %v，期望只有 b", len(r.Items), err)
 		}
 	})
 

@@ -16,7 +16,11 @@
   手写代码，不再对 user 模块重新 `gen apply`，见 `docs/agents/generator.md`）。生成之后
   手写加了用户详情页的登录方式列表（`listUserIdentities`）、会话列表（`listUserSessions`，
   都是 `user:read`）和踢下线（`kickUserSession`，`user:kick`）。账号只能经登录创建，
-  后台不能新建或编辑。停用
+  后台不能新建或编辑。列表的搜索词 `q` 在 `Service.List` 里解释：去掉首尾空白后是合法 UUID 时按用户 ID 精确查找
+  （`UserFilter.ID`，规范成小写），否则按昵称不区分大小写包含（`UserFilter.Keyword`），管理员可以直接贴工单里的用户 ID。
+  后台用户详情是带页签的布局（`routes/_authed/users/$id.tsx`）："基本信息"（资料、登录方式、会话）是 user 自己的 index
+  子路由，其它模块按 `docs/agents/admin.md` 的"详情页的子页签"挂自己的页签（如 billing 的「权益与额度」），user 不认识它们。
+  页签的 `order`：基本信息 10，starter 模块 20–49，业务项目 50 起。停用
   （`Service.Disable`）在同一个事务里先改状态、再用另一条语句吊销该用户全部未吊销的会话
   （`user_sessions`），会话校验每次都查库，停用立即生效。吊销不能和改状态写进同一条语句（数据修改的 CTE），
   原因见 `docs/agents/transactions.md` 的例子。

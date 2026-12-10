@@ -617,7 +617,7 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 ## 后台
 
 后台接口以 `/admin/v1/billing/` 开头，全部使用 `billing` tag；页面在 `web/admin/src/features/billing/`，路由和 E2E 由
-`module.yaml` 的 `web_paths` 一并登记。侧边栏分两组：“订单与售后”是订单、订阅、退款、待处理、用户权益与授予、渠道通知（日常处理与
+`module.yaml` 的 `web_paths` 一并登记。侧边栏分两组：“订单与售后”是订单、订阅、退款、待处理、渠道通知（日常处理与
 排查）；“商品与价格”是商品、优惠、免费试用、兑换码、用量计费（计量项与费率）（售卖配置）。「业务能力」放在“系统”组：内容由开发在业务能力
 清单里维护，后台只读，是配置商品时的参考。菜单名“用量计费”指计量项和费率这一块，对象仍叫计量项。
 各列表页标题旁的 ⓘ 和一句话说明写在 `web/admin/src/features/billing/shared/guides.tsx`，商品与上架项的字段说明写在
@@ -628,7 +628,12 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 选商品、把商品 ID 显示成名称在 `shared/products.tsx`（经 `GET /admin/v1/billing/product-options`，登录即可读取，没有商品页
 权限的员工也能在优惠、兑换码、发放权益里选商品；按状态、类型、档位组在后端先筛再取最新 20 个，免费试用的内容商品用
 `trialContentSource` 只列该档位组已发布或已归档的订阅、月卡），表单里不出现手填的商品 ID；
-商品与价格下的页面和用户权益页的 ⓘ 还带"计费怎么运作"（`BillingFlowGuide`）：商品决定权益，购买、免费试用、兑换码、授予（含业务发放）几种途径发放，
+用户的权益不单独占菜单：它是用户详情的「权益与额度」页签（`routes/_authed/users/$id/billing.tsx`，order 20，挂法见
+`docs/agents/admin.md` 的"详情页的子页签"），从「用户」列表按昵称或用户 ID 找到人进入；订单、订阅、退款、待处理里的用户 ID
+（`UserRef`）直接链到这个页签，员工进不去（缺 `user:read` 或 `billing_quota:read`）时只显示文字；计费页面之间的链接（来源订单、
+退款、兑换码批次等）同样用 `GuardedLink`，进不去的只显示文字。删除 user 时 billing 一起删除
+（构造行引用了 `userM`，页签也挂在 user 的路由下）。
+商品与价格下的页面和「权益与额度」页签的 ⓘ 还带"计费怎么运作"（`BillingFlowGuide`）：商品决定权益，购买、免费试用、兑换码、授予（含业务发放）几种途径发放，
 优惠只在购买时减价，计量项决定用量扣多少额度。
 
 | 区域 | 读取权限 | 写操作权限 | 页面与操作 |
@@ -641,7 +646,7 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 | 退款 | `billing_refund:read` | `billing_refund:write` | 发起、列表、详情、同步；表单区分用户可见原因与内部说明，每笔退款详情带自己的收回记录 |
 | 待处理 | `billing_issue:read` | `billing_issue:write` | 默认看未处理；处理后再次发生会重新打开，重复处理返回成功 |
 | 渠道通知 | `billing_notification:read` | `billing_order:operate` | 收件箱与卡住筛选；`failed` 和超过一小时的 `pending` 可以重新入队 |
-| 用户权益、回收桶 | `billing_quota:read` | `billing_quota:write` | 全部时段、余额 / 计划 / 欠额、桶分页、cursor 用量；回收只作废当前桶，周期计划下期照常发放 |
+| 用户权益（用户详情的页签，另需 `user:read`）、回收桶 | `billing_quota:read` | `billing_quota:write` | 全部时段、余额 / 计划 / 欠额、桶分页、cursor 用量；回收只作废当前桶，周期计划下期照常发放 |
 | 授予 | 经用户权益读取 | `billing_grant:write` | 按商品发放、收回，授予分页；授予与收回都有原因，收回写记录 |
 | 优惠 | `billing_promotion:read` | `billing_promotion:write` | 状态 / 有无码 / 商品筛选，搜索选择适用商品，减价、币种（从渠道币种选）和条件；新建默认停用，编辑带乐观锁 |
 | 兑换码 | `billing_redeem:read` | `billing_redeem:write` | 批次（按商品筛选，选已发布的商品）、一次性 CSV、作废进度、按码查询、按哈希作废；重放不返回明文 |
@@ -659,7 +664,7 @@ tombstone 和财务记录、删除权益数据；迟到交易只补订单 / 退�
 
 退款、授予和新建批次由前端在每次打开表单时生成 `Idempotency-Key`，同一次打开里的重试复用它。CSV 由浏览器 Blob
 生成，带 BOM；只有首次创建响应带明文和 `Cache-Control: no-store`，下载前关闭结果对话框要再次确认。作废批次收回是异步的，
-页面显示“已收回数 / 已兑换数”。用户权益页只按用户 ID 进入，不与 user 模块页面互相链接，两个模块仍可分别删除。
+页面显示“已收回数 / 已兑换数”。
 
 ### 最终效果验收
 

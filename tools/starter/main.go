@@ -68,6 +68,11 @@ func runRemove(args []string) error {
 	if err != nil {
 		return err
 	}
+	if !*dryRun {
+		if err := requireAdminTools(*root); err != nil {
+			return err
+		}
+	}
 	if err := apply(*root, plan, applyOptions{NoRecord: *noRecord || *target != "", DryRun: *dryRun}); err != nil {
 		return err
 	}

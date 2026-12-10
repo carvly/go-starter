@@ -14,6 +14,23 @@ function compose(args: string[]) {
   });
 }
 
+function sql(statement: string) {
+  compose([
+    "exec",
+    "-T",
+    "postgres",
+    "psql",
+    "-U",
+    process.env.POSTGRES_USER ?? "app",
+    "-d",
+    process.env.POSTGRES_DB ?? "app",
+    "-v",
+    "ON_ERROR_STOP=1",
+    "-c",
+    statement,
+  ]);
+}
+
 const menu = (page: Page, name: string) => page.locator("[data-slot=sidebar]").getByRole("link", { name });
 const menuButton = (page: Page, name: string) => page.locator("[data-slot=sidebar]").getByRole("button", { name });
 
@@ -63,20 +80,14 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
   await firstLogin(page, rootUser, rootTemp!, "billing-root-password");
 
   const userID = randomUUID();
-  compose([
-    "exec",
-    "-T",
-    "postgres",
-    "psql",
-    "-U",
-    process.env.POSTGRES_USER ?? "app",
-    "-d",
-    process.env.POSTGRES_DB ?? "app",
-    "-v",
-    "ON_ERROR_STOP=1",
-    "-c",
-    `INSERT INTO users (id, display_name, last_login_at, signup_client) VALUES ('${userID}', '计费 E2E', now(), 'web');`,
-  ]);
+  const orderID = randomUUID();
+  // 种子：一位用户和他一笔已关闭的订单（订单详情里的用户链接要用）。
+  sql(
+    `INSERT INTO users (id, display_name, last_login_at, signup_client) VALUES ('${userID}', '计费 E2E', now(), 'web');` +
+      `INSERT INTO orders (id, user_id, product_id, product_code, listing_id, channel, quantity, list_amount_cents, amount_cents, ` +
+      `currency, status, idempotency_key, expires_at, closed_at) VALUES ('${orderID}', '${userID}', '${randomUUID()}', 'e2e-order', ` +
+      `'${randomUUID()}', 'wechatpay', 1, 100, 100, 'CNY', 'closed', 'e2e-${suffix}', now(), now());`,
+  );
 
   const productCode = `e2e_month_${suffix}`;
   await test.step("新建月卡、添加上架项并发布", async () => {
@@ -209,12 +220,18 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByRole("button", { name: "放弃修改" }).click();
   });
 
-  await test.step("给种子用户授予、查看权益并收回", async () => {
-    await menuButton(page, "订单与售后").click();
-    await menu(page, "用户权益与授予").click();
-    await page.getByLabel("用户 ID").fill(userID);
-    await page.getByRole("button", { name: "查看", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/billing/users/${userID}$`));
+  await test.step("从用户列表按用户 ID 找到种子用户，在用户详情的「权益与额度」里授予、查看并收回", async () => {
+    await menuButton(page, "用户管理").click();
+    await menu(page, "用户").click();
+    // 从工单里贴来的 ID：大写、带空白，按 ID 精确查找。
+    await page.getByLabel("按昵称或用户 ID 搜索").fill(`  ${userID.toUpperCase()} `);
+    await page.getByRole("button", { name: "搜索" }).click();
+    // 以前的运行留下了同名用户：按 ID 查找只剩这一位。
+    await expect(page.getByRole("link", { name: "计费 E2E" })).toHaveCount(1);
+    await page.getByRole("link", { name: "计费 E2E" }).click();
+    await expect(page).toHaveURL(new RegExp(`/users/${userID}$`));
+    await page.getByRole("link", { name: "权益与额度" }).click();
+    await expect(page).toHaveURL(new RegExp(`/users/${userID}/billing$`));
     // 动作用居中的对话框：窄屏上左右各留 16px。
     await page.setViewportSize({ width: 375, height: 800 });
     await page.getByRole("button", { name: "发放权益" }).click();
@@ -258,6 +275,13 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByRole("button", { name: "关闭", exact: true }).click();
   });
 
+  await test.step("订单详情里的用户链接直达用户详情的「权益与额度」", async () => {
+    await page.goto(`/billing/orders/${orderID}`);
+    await page.getByRole("link", { name: userID }).click();
+    await expect(page).toHaveURL(new RegExp(`/users/${userID}/billing$`));
+    await expect(page.getByRole("heading", { name: /权益与额度/ })).toBeVisible();
+  });
+
   await test.step("没有权限的员工看不到计费菜单", async () => {
     const staff = `billing-staff-${suffix}`;
     await page.goto("/accounts");
@@ -277,5 +301,61 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await other.goto("/billing/products");
     await expect(other).toHaveURL(/\/forbidden/);
     await context.close();
+  });
+
+  await test.step("「权益与额度」页签要同时有用户查看和权益查看权限", async () => {
+    // 每位员工一个角色，经 psql 直接授予：组合出缺一个权限、两个都有的情况。
+    const cases = [
+      { name: "user", permissions: ["user:read"] },
+      { name: "quota", permissions: ["billing_quota:read"] },
+      { name: "order", permissions: ["billing_order:read", "billing_quota:read"] },
+      { name: "both", permissions: ["user:read", "billing_quota:read"] },
+    ];
+    const temps: Record<string, string> = {};
+    for (const c of cases) {
+      const username = `billing-${c.name}-${suffix}`;
+      await page.goto("/accounts");
+      await page.getByRole("button", { name: "新建员工" }).click();
+      await page.getByLabel("用户名").fill(username);
+      await page.getByRole("button", { name: "创建并生成临时密码" }).click();
+      temps[c.name] = (await page.locator("code").last().innerText()).trim();
+      await page.keyboard.press("Escape");
+      const role = randomUUID();
+      sql(
+        `INSERT INTO staff_roles (id, name) VALUES ('${role}', 'E2E ${c.name} ${suffix}');` +
+          c.permissions.map((p) => `INSERT INTO staff_role_permissions (role_id, permission) VALUES ('${role}', '${p}');`).join("") +
+          `INSERT INTO staff_account_roles (staff_id, role_id) SELECT id, '${role}' FROM staff_accounts WHERE username = '${username}';`,
+      );
+    }
+    const login = async (name: string) => {
+      const context = await browser.newContext({ baseURL });
+      const other = await context.newPage();
+      await firstLogin(other, `billing-${name}-${suffix}`, temps[name], `billing-${name}-password`);
+      return { context, other };
+    };
+
+    const onlyUser = await login("user");
+    await onlyUser.other.goto(`/users/${userID}`);
+    await expect(onlyUser.other.getByText("计费 E2E").first()).toBeVisible();
+    await expect(onlyUser.other.getByRole("link", { name: "权益与额度" })).toHaveCount(0);
+    await onlyUser.other.goto(`/users/${userID}/billing`);
+    await expect(onlyUser.other).toHaveURL(/\/forbidden/);
+    await onlyUser.context.close();
+
+    const onlyQuota = await login("quota");
+    await onlyQuota.other.goto(`/users/${userID}/billing`);
+    await expect(onlyQuota.other).toHaveURL(/\/forbidden/);
+    await onlyQuota.context.close();
+
+    const orders = await login("order");
+    await orders.other.goto(`/billing/orders/${orderID}`);
+    await expect(orders.other.getByText(userID).first()).toBeVisible();
+    await expect(orders.other.getByRole("link", { name: userID })).toHaveCount(0);
+    await orders.context.close();
+
+    const both = await login("both");
+    await both.other.goto(`/users/${userID}/billing`);
+    await expect(both.other.getByRole("heading", { name: /权益与额度/ })).toBeVisible();
+    await both.context.close();
   });
 });

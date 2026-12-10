@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { billingIssueKindMeta, billingIssueResolveRequestMeta, billingIssueStatusMeta, listBillingIssuesMeta } from "@/api/meta.gen";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
@@ -61,19 +61,19 @@ function ResolveDialog({ id }: { id: string }) {
 function IssueRefs({ issue }: { issue: Issue }) {
   const links = [
     issue.order_id && (
-      <Link key="order" to="/billing/orders/$id" params={{ id: issue.order_id }} className="hover:underline">
+      <GuardedLink key="order" to="/billing/orders/$id" params={{ id: issue.order_id }} className="hover:underline">
         订单
-      </Link>
+      </GuardedLink>
     ),
     issue.refund_id && (
-      <Link key="refund" to="/billing/refunds/$id" params={{ id: issue.refund_id }} className="hover:underline">
+      <GuardedLink key="refund" to="/billing/refunds/$id" params={{ id: issue.refund_id }} className="hover:underline">
         退款
-      </Link>
+      </GuardedLink>
     ),
     issue.notification_id && (
-      <Link key="notification" to="/billing/notifications/$id" params={{ id: issue.notification_id }} className="hover:underline">
+      <GuardedLink key="notification" to="/billing/notifications/$id" params={{ id: issue.notification_id }} className="hover:underline">
         渠道通知
-      </Link>
+      </GuardedLink>
     ),
   ].filter(Boolean);
   if (links.length === 0 && !issue.user_id) return "—";
@@ -115,9 +115,9 @@ export function IssueListPage({ filters, onChange }: { filters: IssueFilters; on
         <Alert>
           <AlertDescription>
             有 {data?.stuck_notifications} 条渠道通知超过一小时还没处理完，相关订单可能还没更新。
-            <Link to="/billing/notifications" search={{ stuck: true }} className="ml-1 underline">
+            <GuardedLink to="/billing/notifications" search={{ stuck: true }} className="ml-1 underline">
               查看并重试
-            </Link>
+            </GuardedLink>
           </AlertDescription>
         </Alert>
       )}

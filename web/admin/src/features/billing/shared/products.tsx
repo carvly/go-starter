@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { billingProductKindMeta, billingProductStatusMeta } from "@/api/meta.gen";
 import type { PickerSource } from "@/components/form/fields";
 import { useCan } from "@/lib/session";
@@ -67,8 +67,8 @@ export function ProductName({ id, title }: { id: string; title?: (id: string) =>
   const text = (title ?? own)(id);
   if (!canRead) return <span>{text}</span>;
   return (
-    <Link to="/billing/products/$id" params={{ id }} className="hover:underline">
+    <GuardedLink to="/billing/products/$id" params={{ id }} className="hover:underline">
       {text}
-    </Link>
+    </GuardedLink>
   );
 }

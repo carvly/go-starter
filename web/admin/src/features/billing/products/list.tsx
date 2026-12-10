@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { billingProductKindMeta, billingProductStatusMeta, listBillingProductsMeta } from "@/api/meta.gen";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
@@ -19,16 +19,16 @@ import { billingProductsQuery, billingTrialsQuery, type ProductFilters, type Pro
 function ListingsCell({ v, trialOnly }: { v: ProductSummary; trialOnly: boolean }) {
   if (trialOnly) {
     return (
-      <Link to="/billing/trials" className="underline underline-offset-4">
+      <GuardedLink to="/billing/trials" className="underline underline-offset-4">
         只用于试用
-      </Link>
+      </GuardedLink>
     );
   }
   if (v.status === "active" && v.on_sale_count === 0) {
     return (
-      <Link to="/billing/products/$id" params={{ id: v.id }} className="text-amber-700 underline underline-offset-4">
+      <GuardedLink to="/billing/products/$id" params={{ id: v.id }} className="text-amber-700 underline underline-offset-4">
         {v.listing_count === 0 ? "用户买不到：还没有上架项" : "用户买不到：查看原因"}
-      </Link>
+      </GuardedLink>
     );
   }
   if (v.listing_count === 0) return <span className="text-muted-foreground">未添加</span>;
@@ -43,9 +43,9 @@ const columns = (trials: readonly Trial[] | undefined): DataTableColumn<ProductS
   {
     header: "名称",
     cell: ({ row }) => (
-      <Link to="/billing/products/$id" params={{ id: row.original.id }} className="font-medium underline underline-offset-4">
+      <GuardedLink to="/billing/products/$id" params={{ id: row.original.id }} className="font-medium underline underline-offset-4">
         {row.original.title}
-      </Link>
+      </GuardedLink>
     ),
   },
   { header: "编码", cell: ({ row }) => <span className="text-muted-foreground">{row.original.code}</span> },

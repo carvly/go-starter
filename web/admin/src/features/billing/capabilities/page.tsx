@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { Copy } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -21,29 +21,29 @@ function RefLink({ r }: { r: CapabilityRef }) {
   const suffix = statusText[r.status] ? `（${statusText[r.status]}）` : "";
   if (r.kind === "product")
     return (
-      <Link to="/billing/products/$id" params={{ id: r.id }} className="hover:underline">
+      <GuardedLink to="/billing/products/$id" params={{ id: r.id }} className="hover:underline">
         {r.title}
         {suffix}
-      </Link>
+      </GuardedLink>
     );
   if (r.kind === "promotion")
     return (
-      <Link to="/billing/promotions/$id" params={{ id: r.id }} className="hover:underline">
+      <GuardedLink to="/billing/promotions/$id" params={{ id: r.id }} className="hover:underline">
         {r.title}
         {suffix}
-      </Link>
+      </GuardedLink>
     );
   if (r.kind === "trial")
     return (
-      <Link to="/billing/trials" className="hover:underline">
+      <GuardedLink to="/billing/trials" className="hover:underline">
         {r.title}
         {suffix}
-      </Link>
+      </GuardedLink>
     );
   return (
-    <Link to="/billing/meters/$code" params={{ code: r.id }} className="hover:underline">
+    <GuardedLink to="/billing/meters/$code" params={{ code: r.id }} className="hover:underline">
       {r.title}
-    </Link>
+    </GuardedLink>
   );
 }
 

@@ -4467,7 +4467,7 @@ export interface operations {
     listUsers: {
         parameters: {
             query?: {
-                /** @description 昵称包含这个关键字（不区分大小写） */
+                /** @description 去掉首尾空白后是用户 ID（UUID，不区分大小写）时按 ID 精确查找；否则是昵称包含这个关键字（不区分大小写） */
                 q?: string;
                 /** @description 状态，多个用逗号分隔，满足任一即可 */
                 status?: components["schemas"]["UserStatus"][];

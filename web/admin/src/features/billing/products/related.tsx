@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { billingPromotionStatusMeta, billingRedeemBatchStatusMeta } from "@/api/meta.gen";
 import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
 import { Button } from "@/components/ui/button";
@@ -45,9 +45,9 @@ export function ProductPromotionsCard({ productId }: { productId: string }) {
             {data?.items.map((p) => (
               <TableRow key={p.id}>
                 <TableCell>
-                  <Link to="/billing/promotions/$id" params={{ id: p.id }} className="hover:underline">
+                  <GuardedLink to="/billing/promotions/$id" params={{ id: p.id }} className="hover:underline">
                     {p.name}
-                  </Link>
+                  </GuardedLink>
                 </TableCell>
                 <TableCell>{p.code || "自动适用"}</TableCell>
                 <TableCell>{`${p.used} / ${p.total_limit || "不限"}`}</TableCell>
@@ -66,9 +66,9 @@ export function ProductPromotionsCard({ productId }: { productId: string }) {
           </TableBody>
         </Table>
         {data && data.total > data.items.length && (
-          <Link to="/billing/promotions" search={{ product_id: productId }} className="mt-2 block text-sm hover:underline">
+          <GuardedLink to="/billing/promotions" search={{ product_id: productId }} className="mt-2 block text-sm hover:underline">
             查看全部 {data.total} 个优惠
-          </Link>
+          </GuardedLink>
         )}
       </CardContent>
     </Card>
@@ -107,9 +107,9 @@ export function ProductRedeemCard({ productId, published }: { productId: string;
             {data?.items.map(({ batch: b, stats }) => (
               <TableRow key={b.id}>
                 <TableCell>
-                  <Link to="/billing/redeem/$id" params={{ id: b.id }} className="hover:underline">
+                  <GuardedLink to="/billing/redeem/$id" params={{ id: b.id }} className="hover:underline">
                     {b.name}
-                  </Link>
+                  </GuardedLink>
                 </TableCell>
                 <TableCell>{`${stats.redeemed} / ${b.code_count}`}</TableCell>
                 <TableCell>
@@ -130,9 +130,9 @@ export function ProductRedeemCard({ productId, published }: { productId: string;
           </TableBody>
         </Table>
         {data && data.total > data.items.length && (
-          <Link to="/billing/redeem" search={{ product_id: productId }} className="mt-2 block text-sm hover:underline">
+          <GuardedLink to="/billing/redeem" search={{ product_id: productId }} className="mt-2 block text-sm hover:underline">
             查看全部 {data.total} 个批次
-          </Link>
+          </GuardedLink>
         )}
       </CardContent>
     </Card>
@@ -143,8 +143,8 @@ export function ProductRedeemCard({ productId, published }: { productId: string;
 export function ProductOrdersLink({ productId }: { productId: string }) {
   if (!useCan("billing_order:read")) return null;
   return (
-    <Link to="/billing/orders" search={{ product_id: productId }} className="text-sm hover:underline">
+    <GuardedLink to="/billing/orders" search={{ product_id: productId }} className="text-sm hover:underline">
       查看这个商品的订单
-    </Link>
+    </GuardedLink>
   );
 }

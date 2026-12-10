@@ -1,5 +1,4 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowLeft, CircleAlert } from "lucide-react";
 
 import {
@@ -9,6 +8,7 @@ import {
   billingSubscriptionStatusMeta,
   listBillingSubscriptionsMeta,
 } from "@/api/meta.gen";
+import { GuardedLink } from "@/components/guarded-link";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { BoolCell, DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
 import { BoolFilter, DateRangeFilter, EnumFilter, FilterBar, SearchInput } from "@/components/filters";
@@ -50,9 +50,9 @@ function subscriptionColumns(channelTitle: (name: string) => string): DataTableC
     {
       header: "商品",
       cell: ({ row }) => (
-        <Link to="/billing/subscriptions/$id" params={{ id: row.original.id }} className="hover:underline">
+        <GuardedLink to="/billing/subscriptions/$id" params={{ id: row.original.id }} className="hover:underline">
           {row.original.product_code}
-        </Link>
+        </GuardedLink>
       ),
     },
     { header: "用户 ID", cell: ({ row }) => <UserRef id={row.original.user_id} /> },
@@ -155,10 +155,10 @@ export function SubscriptionDetailPage({ id }: { id: string }) {
   const canOperate = useCan("billing_order:operate");
   return (
     <div className="flex flex-col gap-4">
-      <Link to="/billing/subscriptions" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <GuardedLink to="/billing/subscriptions" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         订阅
-      </Link>
+      </GuardedLink>
       <SubscriptionBanner sub={sub} />
       <Card>
         <CardHeader>
@@ -252,9 +252,9 @@ export function SubscriptionDetailPage({ id }: { id: string }) {
               {d.orders.map((o) => (
                 <TableRow key={o.id}>
                   <TableCell>
-                    <Link to="/billing/orders/$id" params={{ id: o.id }} className="font-mono text-xs hover:underline">
+                    <GuardedLink to="/billing/orders/$id" params={{ id: o.id }} className="font-mono text-xs hover:underline">
                       {o.number}
-                    </Link>
+                    </GuardedLink>
                   </TableCell>
                   <TableCell>
                     <EnumCell value={o.kind} labels={billingOrderKindMeta.labels} />
@@ -293,9 +293,9 @@ export function SubscriptionDetailPage({ id }: { id: string }) {
           <CardContent className="space-y-2 text-sm">
             {d.revocations.map((r) => (
               <div key={r.id}>
-                <Link to="/billing/orders/$id" params={{ id: r.order_id }} className="hover:underline">
+                <GuardedLink to="/billing/orders/$id" params={{ id: r.order_id }} className="hover:underline">
                   查看被撤销的订单
-                </Link>
+                </GuardedLink>
                 ，<DateTimeCell value={r.revoked_at} /> 起生效
               </div>
             ))}

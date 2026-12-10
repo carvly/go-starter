@@ -72,6 +72,7 @@ func TestStarterOwnedPathsIncludesModuleWebPaths(t *testing.T) {
 		"web/admin/src/features/crew/page.tsx":         "",
 		"web/admin/src/features/crew/meta.gen.ts":      "",
 		"web/admin/src/features/project-only/page.tsx": "",
+		"web/admin/src/features/crew-extra/page.tsx":   "",
 	}
 	for name, content := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
@@ -88,7 +89,29 @@ func TestStarterOwnedPathsIncludesModuleWebPaths(t *testing.T) {
 	}
 	want := []string{"Makefile", "internal/modules/crew/module.go", "internal/modules/crew/module.yaml", "web/admin/src/features/crew/page.tsx"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("starterOwnedPaths = %v, want %v（模块的 web_paths 计入，派生文件和项目自己的页面不计入）", got, want)
+		t.Fatalf("starterOwnedPaths = %v, want %v（模块的 web_paths 按路径段计入，派生文件、项目自己的页面和同名前缀的目录不计入）", got, want)
+	}
+}
+
+func TestStarterOwnedPathsExcludesRemovedModules(t *testing.T) {
+	root := t.TempDir()
+	writeFiles(t, root, map[string]string{
+		"starter-owned.txt":                    "internal/modules/crew/\ninternal/modules/ship/\n",
+		"internal/app/modules.go":              "package app\nfunc build() {\n\tcrewM := crew.New()\n\tshipM := ship.New()\n}\n",
+		"internal/modules/crew/module.go":      "package crew\n",
+		"internal/modules/crew/module.yaml":    "web_paths:\n  - web/admin/src/features/crew\n",
+		"internal/modules/crew/domain/x.go":    "package domain\n",
+		"web/admin/src/features/crew/page.tsx": "",
+		"internal/modules/ship/module.go":      "package ship\n",
+		"internal/modules/ship/module.yaml":    "web_paths: []\n",
+	})
+	got, err := starterOwnedPaths(root, "", []string{"crew"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"internal/modules/ship/module.go", "internal/modules/ship/module.yaml"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("starterOwnedPaths = %v, want %v（已删除模块的目录和页面不算 starter 文件）", got, want)
 	}
 }
 

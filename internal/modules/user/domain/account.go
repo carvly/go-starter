@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"uuid"
 
 	"app.local/internal/kit/page"
 	"app.local/internal/modules/user/events"
@@ -57,6 +58,9 @@ var (
 
 func (s *Service) List(ctx context.Context, f UserFilter, sort page.Sort, p page.Request) (page.Result[*User], error) {
 	f.Keyword = strings.TrimSpace(f.Keyword)
+	if id, err := uuid.Parse(f.Keyword); err == nil {
+		f.ID, f.Keyword = id.String(), "" // 管理员从工单里贴来的用户 ID，按 ID 精确查找
+	}
 	r, err := s.users.List(ctx, f, sort, p)
 	if err != nil {
 		return page.Result[*User]{}, fmt.Errorf("list users: %w", err)

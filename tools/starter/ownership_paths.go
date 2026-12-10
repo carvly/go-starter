@@ -8,7 +8,7 @@ import (
 	"app.local/tools/internal/modinfo"
 )
 
-// starterOwnedPaths 是 target 版本里 starter 所有的文件：starter-owned.txt 的每一行按前缀匹配，模块目录行
+// starterOwnedPaths 是 target 版本里 starter 所有的文件：starter-owned.txt 的每一行按 modinfo.Owns 匹配，模块目录行
 // 再并入该模块 module.yaml 的 web_paths。清单和文件都取自同一个版本。removed 里的模块（及其依赖闭包）
 // 已被项目删除，它们的路径不算。派生文件和锁文件不算（见 docs/agents/project.md 的"所有权"）。
 func starterOwnedPaths(root, target string, removed []string) ([]string, error) {
@@ -39,7 +39,7 @@ func starterOwnedPaths(root, target string, removed []string) ([]string, error) 
 	}
 	var out []string
 	for _, file := range files {
-		if !hasAnyPrefix(file, prefixes) || derivedOrLock(file) || hasAnyPrefix(file, excluded) {
+		if !ownedByAny(file, prefixes) || derivedOrLock(file) || ownedByAny(file, excluded) {
 			continue
 		}
 		out = append(out, file)
@@ -58,13 +58,9 @@ func ownedPrefixes(owned string) []string {
 	return out
 }
 
-func hasAnyPrefix(file string, prefixes []string) bool {
-	for _, p := range prefixes {
-		if strings.HasPrefix(file, p) {
-			return true
-		}
-	}
-	return false
+// ownedByAny 报告 file 是否属于任一登记路径（规则见 modinfo.Owns：目录前缀或路径段）。
+func ownedByAny(file string, paths []string) bool {
+	return slices.ContainsFunc(paths, func(p string) bool { return modinfo.Owns(p, file) })
 }
 
 // derivedOrLock 是从来源重新生成的文件、锁文件，以及项目自己的 CI 工作流（.github/workflows/project-*）。

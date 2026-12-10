@@ -1,7 +1,7 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowLeft, CircleAlert } from "lucide-react";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { billingGrantTypeMeta, billingListingStatusMeta, billingProductKindMeta, billingProductStatusMeta } from "@/api/meta.gen";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
 import { TitleWithTip } from "@/components/info-tip";
@@ -35,10 +35,10 @@ export function ProductDetailPage({ id }: { id: string }) {
   const trialOnly = isTrialOnly(id, v.listings.length, trials?.items);
   return (
     <div className="flex flex-col gap-4">
-      <Link to="/billing/products" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <GuardedLink to="/billing/products" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         商品
-      </Link>
+      </GuardedLink>
       {v.status === "draft" && (
         <Alert>
           <CircleAlert />
@@ -50,9 +50,9 @@ export function ProductDetailPage({ id }: { id: string }) {
           <CircleAlert />
           <AlertDescription>
             只用于试用：用户买不到这个商品，但可以在
-            <Link to="/billing/trials" className="mx-0.5 underline underline-offset-4">
+            <GuardedLink to="/billing/trials" className="mx-0.5 underline underline-offset-4">
               免费试用
-            </Link>
+            </GuardedLink>
             里领取它的权益。
           </AlertDescription>
         </Alert>
@@ -108,9 +108,9 @@ export function ProductDetailPage({ id }: { id: string }) {
                 {usedBy.length === 0 ? (
                   "没有免费试用用它"
                 ) : (
-                  <Link to="/billing/trials" className="underline underline-offset-4">
+                  <GuardedLink to="/billing/trials" className="underline underline-offset-4">
                     {usedBy.map((t) => `${formatPeriod(t.duration)}试用（${t.status === "active" ? "启用" : "停用"}）`).join("、")}
-                  </Link>
+                  </GuardedLink>
                 )}
               </DescriptionItem>
             )}

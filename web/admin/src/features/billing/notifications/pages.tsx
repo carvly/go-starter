@@ -1,8 +1,8 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { useState } from "react";
 
+import { GuardedLink } from "@/components/guarded-link";
 import { billingChannelRefundStateMeta, billingNotificationStatusMeta, listBillingNotificationsMeta } from "@/api/meta.gen";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
@@ -63,9 +63,9 @@ function notificationTypeText(type: string | undefined): string {
 function OrderNumberLink({ number }: { number?: string }) {
   if (!number) return "—";
   return (
-    <Link to="/billing/orders" search={{ order_number: number }} className="font-mono text-xs hover:underline">
+    <GuardedLink to="/billing/orders" search={{ order_number: number }} className="font-mono text-xs hover:underline">
       {number}
-    </Link>
+    </GuardedLink>
   );
 }
 
@@ -98,9 +98,9 @@ export function NotificationListPage({
     {
       header: "接收时间",
       cell: ({ row }) => (
-        <Link to="/billing/notifications/$id" params={{ id: row.original.id }} className="whitespace-nowrap hover:underline">
+        <GuardedLink to="/billing/notifications/$id" params={{ id: row.original.id }} className="whitespace-nowrap hover:underline">
           <DateTimeCell value={row.original.received_at} />
-        </Link>
+        </GuardedLink>
       ),
     },
     { header: "渠道", cell: ({ row }) => <span className="whitespace-nowrap">{channelTitle(row.original.channel)}</span> },
@@ -159,10 +159,10 @@ export function NotificationDetailPage({ id }: { id: string }) {
     (n.status === "failed" || (n.status === "pending" && now - new Date(n.received_at).getTime() >= 3600000));
   return (
     <div className="flex flex-col gap-4">
-      <Link to="/billing/notifications" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <GuardedLink to="/billing/notifications" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         渠道通知
-      </Link>
+      </GuardedLink>
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-4">

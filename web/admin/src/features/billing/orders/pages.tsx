@@ -1,5 +1,4 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { ArrowLeft, CircleAlert } from "lucide-react";
 import { useRef } from "react";
 
@@ -12,6 +11,7 @@ import {
   billingRefundStatusMeta,
   listBillingOrdersMeta,
 } from "@/api/meta.gen";
+import { GuardedLink } from "@/components/guarded-link";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
 import { DateRangeFilter, EnumFilter, FilterBar, SearchInput, SortSelect } from "@/components/filters";
@@ -53,9 +53,9 @@ function orderColumns(channelTitle: (name: string) => string): DataTableColumn<O
     {
       header: "订单号",
       cell: ({ row }) => (
-        <Link to="/billing/orders/$id" params={{ id: row.original.id }} className="font-mono text-xs hover:underline">
+        <GuardedLink to="/billing/orders/$id" params={{ id: row.original.id }} className="font-mono text-xs hover:underline">
           {row.original.number}
-        </Link>
+        </GuardedLink>
       ),
     },
     { header: "用户 ID", cell: ({ row }) => <UserRef id={row.original.user_id} /> },
@@ -232,10 +232,10 @@ export function OrderDetailPage({ id }: { id: string }) {
   const merchantRefund = channel?.merchant_refund ?? false;
   return (
     <div className="flex flex-col gap-4">
-      <Link to="/billing/orders" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
+      <GuardedLink to="/billing/orders" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" />
         订单
-      </Link>
+      </GuardedLink>
       <OrderBanner o={o} />
       {o.sandbox && (
         <Alert>
@@ -335,9 +335,9 @@ export function OrderDetailPage({ id }: { id: string }) {
             )}
             {o.subscription_id && (
               <DescriptionItem label="所属订阅">
-                <Link to="/billing/subscriptions/$id" params={{ id: o.subscription_id }} className="hover:underline">
+                <GuardedLink to="/billing/subscriptions/$id" params={{ id: o.subscription_id }} className="hover:underline">
                   查看订阅
-                </Link>
+                </GuardedLink>
               </DescriptionItem>
             )}
             {o.period_start && (
@@ -383,9 +383,9 @@ export function OrderDetailPage({ id }: { id: string }) {
               {d.refunds.map((r) => (
                 <TableRow key={r.id}>
                   <TableCell>
-                    <Link to="/billing/refunds/$id" params={{ id: r.id }} className="font-mono text-xs hover:underline">
+                    <GuardedLink to="/billing/refunds/$id" params={{ id: r.id }} className="font-mono text-xs hover:underline">
                       {r.number}
-                    </Link>
+                    </GuardedLink>
                   </TableCell>
                   <TableCell>{r.amount_known ? <MoneyCell cents={r.amount_cents} currency={r.currency} /> : "渠道未提供"}</TableCell>
                   <TableCell>

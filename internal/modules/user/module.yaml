@@ -1,3 +1,5 @@
 web_paths:
   - web/admin/src/features/users
-  - web/admin/src/routes/_authed/users
+  - web/admin/src/routes/_authed/users/index.tsx
+  - web/admin/src/routes/_authed/users/$id.tsx
+  - web/admin/src/routes/_authed/users/$id/index.tsx

@@ -23,7 +23,7 @@ export function UsersPage({ filters, onChange }: { filters: UserFilters; onChang
         </h1>
       </div>
       <FilterBar>
-        <SearchInput value={filters.q} placeholder="按昵称搜索" onSearch={(q) => filter({ q })} />
+        <SearchInput value={filters.q} placeholder="按昵称或用户 ID 搜索" onSearch={(q) => filter({ q })} />
         <EnumFilter label="状态" options={enumOptions(userStatusMeta)} value={filters.status} onChange={(status) => filter({ status })} />
         <DateRangeFilter
           id="users-created_at"
