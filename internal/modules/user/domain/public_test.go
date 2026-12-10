@@ -39,3 +39,21 @@ func TestWeChatOpenID(t *testing.T) {
 		t.Fatalf("不存在 error = %v, want ErrNotFound", err)
 	}
 }
+
+func TestSignedUpAt(t *testing.T) {
+	svc, fakes := newService()
+	u := domaintest.ValidUser()
+	if err := fakes.Users.Create(t.Context(), u); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := fakes.Users.GetByID(t.Context(), u.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.SignedUpAt(t.Context(), u.ID); err != nil || !got.Equal(stored.CreatedAt) || got.IsZero() {
+		t.Fatalf("SignedUpAt = %v, %v, want %v", got, err, stored.CreatedAt)
+	}
+	if _, err := svc.SignedUpAt(t.Context(), "0199f1a2-3b4c-7d5e-8f60-718293a4b5c6"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("不存在 error = %v, want ErrNotFound", err)
+	}
+}

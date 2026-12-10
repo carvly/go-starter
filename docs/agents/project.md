@@ -17,7 +17,8 @@
 4. 照 `configs/.env.example` 写 `.env`，只填保留模块的必需配置。执行 `make setup`、
    `go run ./cmd/api migrate up`；保留 staff 时执行 `api staff create -username <名字>`。
 5. 保留 billing 时，按产品修改业务能力清单 `internal/app/capabilities_billing.go`（项目所有）：starter 预置了会员
-   （基础版、专业版）和积分，后台搭好就能建商品；会员分几级、额度叫什么照产品改，不需要的删掉。之后每做一个要收费的
+   （基础版、专业版）、积分和三条资格条件（从没付过款、付过款但现在不是会员、注册 7 天内），后台搭好就能建商品、试用和
+   优惠；会员分几级、额度叫什么、条件的口径照产品改，不需要的删掉。之后每做一个要收费的
    功能、要按用量扣费的能力或资格条件，都在这里加一行，运营才能在后台选到它。写法见文件注释和
    [billing.md](../../internal/modules/billing/docs/billing.md) 的"业务登记的名字"。
 6. 项目模块的 CI 配置放 `project/ci/env`，业务冒烟放 `project/ci/smoke.sh`，E2E 放

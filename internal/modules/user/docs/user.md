@@ -373,12 +373,14 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 ## 业务怎么扩展用户
 
 业务自己的用户资料放在业务模块里，按 `user_id` 关联，不建外键，需要时惰性初始化；
-不要修改 user 的表或 Repository。user 提供两个组合根扩展点：
+不要修改 user 的表或 Repository。user 提供三个组合根扩展点：
 
 - `Service.GetPublicProfiles(ctx, ids) (map[string]PublicProfile, error)` 批量返回
   `id`、`display_name`、`avatar_url`、`status`，不存在的 ID 不在结果里；业务列表不要逐行查用户；
 - `Service.WeChatOpenID(ctx, userID, appid) (string, error)` 查询指定微信应用下的 openid，
-  供支付和订阅消息使用；不存在时返回 `domain.ErrNotFound`。
+  供支付和订阅消息使用；不存在时返回 `domain.ErrNotFound`；
+- `Service.SignedUpAt(ctx, userID) (time.Time, error)` 是注册时间，供"注册 N 天内的新用户"这类资格条件使用；不存在时返回
+  `domain.ErrNotFound`。
 
 持有用户数据的模块还要同时提供两种幂等清理：
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"app.local/internal/kit/errs"
+	"app.local/internal/kit/uow"
 	"app.local/internal/modules/billing/domain"
 )
 
@@ -275,5 +276,51 @@ func TestProductOptions_FilterBeforeLimit(t *testing.T) {
 	all, err := e.svc.ProductOptions(ctx, domain.ProductFilter{}, nil)
 	if err != nil || len(all) != 20 {
 		t.Fatalf("不筛时最多 20 个：%d %v", len(all), err)
+	}
+}
+
+// 资格规则是业务回调，可能读别的模块：领取试用时在开事务之前判断，规则拿到的 ctx 不在 billing 的事务里。
+func TestTrial_RulesRunOutsideTransaction(t *testing.T) {
+	e := newEnv(t)
+	var calls, inTx int
+	e.svc.AddEligibilityRule(domain.Definition{Name: "new_user", Title: "新用户"}, func(ctx context.Context, _ domain.EligibilityQuery) (bool, error) {
+		calls++
+		if uow.InTransaction(ctx) {
+			inTx++
+		}
+		return true, nil
+	})
+	e.trial(e.product(proMonthCard()), "P3D", "new_user")
+	if _, err := e.svc.StartTrial(t.Context(), newUser(), "plan", webClient); err != nil {
+		t.Fatal(err)
+	}
+	if calls == 0 || inTx != 0 {
+		t.Fatalf("规则调用 %d 次，其中在事务里 %d 次", calls, inTx)
+	}
+}
+
+// 判断条件之后、锁住试用之前，后台改了试用：按锁住的新版本重新判断条件，不按旧版本的判断结果发放。
+func TestTrial_ChangedAfterRulesRechecked(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	var tr *domain.Trial
+	e.svc.AddEligibilityRule(domain.Definition{Name: "new_user", Title: "新用户"}, func(ctx context.Context, _ domain.EligibilityQuery) (bool, error) {
+		if len(tr.Conditions.Rules) == 1 {
+			tr.Conditions.Rules = []string{"new_user", "never_paid"}
+			if err := e.svc.UpdateTrial(ctx, tr); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	})
+	e.svc.AddEligibilityRule(domain.Definition{Name: "never_paid", Title: "没付过款"}, func(context.Context, domain.EligibilityQuery) (bool, error) {
+		return false, nil
+	})
+	tr = e.trial(e.product(proMonthCard()), "P3D", "new_user")
+	_, err := e.svc.StartTrial(ctx, newUser(), "plan", webClient)
+	wantIs(t, err, domain.ErrTrialUnavailable)
+	claims, err := e.svc.TrialClaims(ctx, []string{tr.ID})
+	if err != nil || claims[tr.ID] != 0 {
+		t.Fatalf("没有发放：%v %v", claims, err)
 	}
 }

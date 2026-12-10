@@ -54,6 +54,12 @@ describe("TrialFormDrawer", () => {
     expect(document.body.textContent).toContain("先选会员，再选试用内容");
   });
 
+  it("开发没有登记条件时“谁能领”显示不限，不把可选项当成缺失", async () => {
+    await open(<TrialFormDrawer />, ["plan"], "新建免费试用");
+    expect(document.body.textContent).toContain("暂无可选的条件，不限。");
+    expect(document.body.textContent).not.toContain("暂无可选的条件。产品已有的能力");
+  });
+
   it("只换了会员也算修改，关闭前确认", async () => {
     await open(<TrialFormDrawer />, ["plan", "team"], "新建免费试用");
     await act(async () => document.getElementById("tier_group")?.click());

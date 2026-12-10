@@ -27,7 +27,7 @@ const columns = (defs: DefinitionsView, canWrite: boolean): DataTableColumn<Tria
     ),
   },
   { header: "试用时长", cell: ({ row }) => formatPeriod(row.original.duration) },
-  { header: "谁能领", cell: ({ row }) => conditionsText(row.original.conditions, defs, "没领过的用户") },
+  { header: "谁能领", cell: ({ row }) => conditionsText(row.original.conditions, defs, "没领过、级别低于试用的用户") },
   { header: "领取人数", cell: ({ row }) => row.original.claimed_count },
   {
     header: "状态",

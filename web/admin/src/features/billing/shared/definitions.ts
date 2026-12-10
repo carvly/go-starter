@@ -25,6 +25,9 @@ export const staleLabel = (name: string) => `已停用（${name}）`;
 // 说明发给开发。
 export const missing = (what: string) => `暂无可选的${what}。产品已有的能力见「系统 › 业务能力」，需要新的可以在那里复制说明发给开发。`;
 
+// noneToChoose 是不选也行的一类没有可选项时的提示：不选就是不限，不用先找开发；需要按它限定时才去「业务能力」页。
+export const noneToChoose = (what: string) => `暂无可选的${what}，不限。需要按${what}限定时，可以在「系统 › 业务能力」复制说明发给开发。`;
+
 const toOption = (d: Definition): Option => ({ value: d.name, label: d.title });
 
 // withCurrent 把当前值补进选项：已保存的值后来不再登记时，下拉框里仍显示它（标为已停用），而不是变成空白。

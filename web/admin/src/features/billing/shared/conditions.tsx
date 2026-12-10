@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { selection, toggleSelection } from "@/lib/selection";
 
-import { type DefinitionsView, missing, only, staleLabel, useDefinitions, withCurrent } from "./definitions";
+import { type DefinitionsView, missing, noneToChoose, only, staleLabel, useDefinitions, withCurrent } from "./definitions";
 
 // 上架项的可见范围、商品的购买资格和试用、优惠共用同一种条件（后端 domain.Conditions），各处只允许其中一部分：
 // client 是端、小程序所在系统、版本，tier 是最低会员级别，rules 是开发添加的条件。表单、显示都经过这里。
@@ -78,7 +78,7 @@ export function ConditionsField({ label, tip, parts }: { label: string; tip?: Re
             options={defs.platformOptions}
             values={v.platforms}
             onChange={(platforms) => set({ platforms })}
-            empty={defs.loaded ? missing("端") : "加载中…"}
+            empty={defs.loaded ? noneToChoose("端") : "加载中…"}
             inline
           />
           <Checks
@@ -88,7 +88,7 @@ export function ConditionsField({ label, tip, parts }: { label: string; tip?: Re
             options={defs.osOptions}
             values={v.os}
             onChange={(os) => set({ os })}
-            empty={defs.loaded ? missing("系统") : "加载中…"}
+            empty={defs.loaded ? noneToChoose("系统") : "加载中…"}
             inline
           />
           <div className="grid gap-4 @md:grid-cols-2">
@@ -121,7 +121,7 @@ export function ConditionsField({ label, tip, parts }: { label: string; tip?: Re
           options={defs.ruleOptions}
           values={v.rules}
           onChange={(rules) => set({ rules })}
-          empty={defs.loaded ? missing("条件") : "加载中…"}
+          empty={defs.loaded ? noneToChoose("条件") : "加载中…"}
         />
       )}
       {invalid && <FieldError errors={field.state.meta.errors.map((e) => (typeof e === "string" ? { message: e } : e))} />}

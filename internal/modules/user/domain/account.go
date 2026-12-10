@@ -78,6 +78,15 @@ func (s *Service) Get(ctx context.Context, id string) (*User, error) {
 	return v, nil
 }
 
+// SignedUpAt 是用户的注册时间，用户不存在时返回 ErrNotFound。
+func (s *Service) SignedUpAt(ctx context.Context, id string) (time.Time, error) {
+	v, err := s.users.GetByID(ctx, id)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("get user: %w", err)
+	}
+	return v.CreatedAt, nil
+}
+
 // Disable 在同一个事务里停用账号并吊销全部会话。
 // Disable 停用账号并吊销它全部的会话，两者在同一个事务里。吊销必须是改状态之后的另一条语句：改状态会等并发登录
 // 释放用户行锁，只有之后开始的语句才看得到那次登录刚提交的会话（同一条语句里的数据修改 CTE 用的是语句开始时的

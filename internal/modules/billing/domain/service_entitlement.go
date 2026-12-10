@@ -304,6 +304,12 @@ func (s *Service) Entitlements(ctx context.Context, userID string) ([]Entitlemen
 	return out, nil
 }
 
+// HasPaid 报告用户有没有付款成功过（有一笔已支付的订单，后来退款了也算；兑换、试用、员工发放不算）。资格规则用它
+// 判断首单、老用户等，"谁算新用户"这类策略由业务决定。
+func (s *Service) HasPaid(ctx context.Context, userID string) (bool, error) {
+	return s.orders.HasPaid(ctx, userID)
+}
+
 // TierLevel 是用户当前在档位组里的级别，没有时为 0。
 func (s *Service) TierLevel(ctx context.Context, userID, group string) (int, error) {
 	if _, err := s.requireTierGroup(group); err != nil {

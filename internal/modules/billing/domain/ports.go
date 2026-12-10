@@ -98,6 +98,8 @@ type OrderRepository interface {
 	DueOrders(ctx context.Context, now time.Time, limit int) ([]*Order, error)
 	// AddRefunded 把退款成功的金额累加到订单的已退金额。
 	AddRefunded(ctx context.Context, id string, cents int64) error
+	// HasPaid 报告用户有没有付款成功过的订单（status = paid，后来退款了也算）。
+	HasPaid(ctx context.Context, userID string) (bool, error)
 	// PageByUser 按 created_at、id 倒序分页；cursor 非法返回 ErrInvalidCursor。
 	PageByUser(ctx context.Context, userID, cursor string, limit int) (items []*Order, nextCursor string, err error)
 	ListOrders(ctx context.Context, f OrderFilter, s page.Sort, p page.Request) (page.Result[*Order], error)

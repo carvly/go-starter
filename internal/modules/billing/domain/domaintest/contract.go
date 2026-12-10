@@ -49,9 +49,18 @@ func StoresFrom(d domain.Deps) Stores {
 // FakeStores 是一套共用一个 Store 的内存实现。
 func FakeStores() Stores { return StoresFrom(NewStore().Deps()) }
 
+// immediate 不开真事务，但和 dbtx 一样把事务标记进 ctx（uow.InTransaction 为真），成功后执行 AfterCommit：事务里不该做的
+// 调用（如资格规则）在内存测试里也能发现。
 type immediate struct{}
 
-func (immediate) Run(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+func (immediate) Run(ctx context.Context, fn func(context.Context) error) error {
+	txCtx, hooks := uow.WithHooks(ctx)
+	if err := fn(txCtx); err != nil {
+		return err
+	}
+	hooks.Committed(ctx)
+	return nil
+}
 
 var base = time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
 
@@ -397,6 +406,9 @@ func orderContract(t *testing.T, s Stores) {
 		t.Fatalf("SetInvocation 写入调起参数、付款人和环境：%+v", got)
 	}
 
+	if paid, err := s.Orders.HasPaid(ctx, user); err != nil || paid {
+		t.Fatalf("只有待支付订单不算付过款：%v %v", paid, err)
+	}
 	paidAt := base.Add(time.Minute)
 	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
 		if _, err := s.Orders.Lock(ctx, o.ID); err != nil {
@@ -404,6 +416,12 @@ func orderContract(t *testing.T, s Stores) {
 		}
 		return s.Orders.MarkPaid(ctx, o.ID, "txn-1", paidAt, domain.FulfillmentDelivered)
 	}))
+	if paid, err := s.Orders.HasPaid(ctx, user); err != nil || !paid {
+		t.Fatalf("有一笔付款成功的订单就算付过款：%v %v", paid, err)
+	}
+	if paid, err := s.Orders.HasPaid(ctx, id()); err != nil || paid {
+		t.Fatalf("别人的订单不算：%v %v", paid, err)
+	}
 	got, err = s.Orders.Get(ctx, o.ID)
 	check(t, err)
 	if got.Status != domain.OrderPaid || got.ChannelTxnID != "txn-1" || !got.PaidAt.Equal(paidAt) ||

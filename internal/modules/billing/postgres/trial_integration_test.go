@@ -10,6 +10,7 @@ import (
 	"time"
 	"uuid"
 
+	"app.local/internal/kit/uow"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/modules/billing/postgres"
 )
@@ -145,21 +146,16 @@ func TestService_TrialUpdateWaitsForClaim(t *testing.T) {
 		{"换商品和时长", func(tr *domain.Trial, maxCard *domain.Product) { tr.ProductID, tr.Duration = maxCard.ID, "P1D" }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			e := newPGService(t)
-			ctx := t.Context()
 			inside, release := make(chan struct{}, 1), make(chan struct{})
 			// 失败时也放行领取：否则它的事务一直不提交，测试清理时关库会卡住。
 			unblock := sync.OnceFunc(func() { close(release) })
 			t.Cleanup(unblock)
-			// 规则在领取的事务里、锁住试用之后调用：用它让领取停在持锁的状态。
-			e.svc.AddEligibilityRule(domain.Definition{Name: "gate", Title: "测试用"}, func(context.Context, domain.EligibilityQuery) (bool, error) {
-				inside <- struct{}{}
-				<-release
-				return true, nil
-			})
+			// 领取在事务里锁住试用之后查"试用过"：让它停在那里，保持持锁的状态。
+			e := newPGService(t, func(d *domain.Deps) { d.Awards = gatedAwards{d.Awards, inside, release} })
+			ctx := t.Context()
 			pro := e.product(t, proCard())
 			maxCard := e.product(t, maxCardProduct())
-			tr := e.trial(t, pro, "P3D", "gate")
+			tr := e.trial(t, pro, "P3D")
 			user := uuid.NewV7().String()
 
 			claimed := make(chan error, 1)
@@ -267,4 +263,19 @@ func TestService_TrialClaimsCountRevoked(t *testing.T) {
 	if err != nil || claims[tr.ID] != 2 {
 		t.Fatalf("领取人数：%v %v", claims, err)
 	}
+}
+
+// gatedAwards 在事务里查"试用过"时先通知 inside，等 release 关闭再继续。
+type gatedAwards struct {
+	domain.AwardRepository
+	inside  chan<- struct{}
+	release <-chan struct{}
+}
+
+func (g gatedAwards) TrialGroups(ctx context.Context, userID string) ([]string, error) {
+	if uow.InTransaction(ctx) {
+		g.inside <- struct{}{}
+		<-g.release
+	}
+	return g.AwardRepository.TrialGroups(ctx, userID)
 }

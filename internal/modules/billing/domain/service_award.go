@@ -8,11 +8,21 @@ import (
 	"strings"
 
 	"app.local/internal/kit/page"
+	"app.local/internal/kit/uow"
 	"app.local/internal/modules/billing/events"
 )
 
+// errEligibilityInTransaction 是在事务里调用了资格规则，是 billing 自己的编程错误。
+var errEligibilityInTransaction = errors.New("billing: eligibility rules must be checked before the transaction")
+
 // eligible 依次判断资格规则，全部通过才算有资格。规则已不再登记时（组合根删掉了）按没有资格处理并记日志。
+//
+// 规则是业务回调，可能读别的模块（经组合根适配器），所以不能在事务里调用：别的模块的 Repository 会经 ctx 加入 billing 的
+// 事务，拆成独立服务后就没有这个保证了。调用方在开事务之前判断，事务里只重新判断 billing 自己的事实。
 func (s *Service) eligible(ctx context.Context, rules []string, q EligibilityQuery) (bool, error) {
+	if len(rules) > 0 && uow.InTransaction(ctx) {
+		return false, errEligibilityInTransaction
+	}
 	for _, name := range rules {
 		rule, ok := s.defs.rules[name]
 		if !ok {

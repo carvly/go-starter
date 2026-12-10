@@ -740,6 +740,17 @@ func pageDesc[T any](all []T, key func(T) (time.Time, string), cursor string, li
 	return out, next, nil
 }
 
+func (f *Store) HasPaid(_ context.Context, userID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, o := range f.orders {
+		if o.UserID == userID && o.Status == domain.OrderPaid {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (f *Store) PageByUser(_ context.Context, userID, cursor string, limit int) ([]*domain.Order, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

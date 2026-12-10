@@ -269,6 +269,15 @@ func (r *OrderRepository) AddRefunded(ctx context.Context, id string, cents int6
 	return nil
 }
 
+func (r *OrderRepository) HasPaid(ctx context.Context, userID string) (bool, error) {
+	var paid bool
+	err := r.handle.Resolve(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM orders WHERE user_id = $1 AND status = 'paid')`, userID).Scan(&paid)
+	if err != nil {
+		return false, fmt.Errorf("postgres: has paid order: %w", err)
+	}
+	return paid, nil
+}
+
 func (r *OrderRepository) PageByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Order, string, error) {
 	limit = pageLimit(limit)
 	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)

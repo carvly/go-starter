@@ -26,7 +26,7 @@ type pgEnv struct {
 	ch  *domaintest.Checkout
 }
 
-func newPGService(t *testing.T) *pgEnv {
+func newPGService(t *testing.T, wrap ...func(*domain.Deps)) *pgEnv {
 	t.Helper()
 	h := pgtest.Handle(t, billing.Migrations)
 	pub := &domaintest.Publisher{}
@@ -39,6 +39,9 @@ func newPGService(t *testing.T) *pgEnv {
 	d.Users, d.Publisher = domaintest.Users{}, pub
 	d.Channels = domain.NewChannels([]domain.Channel{ch}, []string{"wechatpay"})
 	d.Config = domain.Config{Location: loc, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
+	for _, w := range wrap {
+		w(&d)
+	}
 	svc := domain.NewService(d)
 	domaintest.Define(svc)
 	return &pgEnv{h: h, svc: svc, pub: pub, ch: ch}

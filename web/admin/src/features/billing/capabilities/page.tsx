@@ -261,7 +261,7 @@ export function CapabilitiesPage() {
       />
       <Section
         title="条件"
-        description="判断用户能不能试用、能不能用优惠的条件，由开发实现。"
+        description="判断用户能不能购买、试用、用优惠的条件，由开发实现，在商品的购买资格、免费试用和优惠里勾选。"
         what="条件"
         items={d.eligibility_rules}
         refs={caps?.eligibility_rules}
