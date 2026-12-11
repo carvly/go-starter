@@ -1322,8 +1322,8 @@ paths:
           in: query
           required: false
           description: |
-            客户端能调起的支付渠道，逗号分隔，取值见 BillingChannel；不传时用服务端给这个端（X-Client-Platform）配置的默认
-            渠道，没有配置时是全部已开通的渠道。
+            客户端能调起的支付渠道，逗号分隔；不传时用服务端给这个端（X-Client-Platform）配置的默认渠道，没有配置时是
+            全部已开通的渠道。
           style: form
           explode: false
           schema:
@@ -1832,7 +1832,6 @@ components:
       name: channel
       in: path
       required: true
-      description: 渠道编码，取值见 BillingChannel。
       schema:
         $ref: "#/components/schemas/BillingChannel"
     NotifySignature:
@@ -2645,7 +2644,8 @@ components:
         - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
         - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
 
-        其它渠道没有支付场景，不传。
+        下单时传的场景要属于所选上架项的渠道，不传时按端选默认的；订单返回下单时解析出的场景。其它渠道没有支付场景，下单
+        不传，订单也不返回。
 
     BillingCatalogOption:
       type: object
@@ -2746,9 +2746,6 @@ components:
             validate: "omitempty,len=3"
         payment_scene:
           $ref: "#/components/schemas/BillingPaymentScene"
-          description: |
-            支付场景，取值见 BillingPaymentScene，要属于所选上架项的渠道；不传时按端选默认的。渠道不支持或没有配置时返回 400
-            payment_scene_unavailable；iOS 上的小程序虚拟支付单价低于 1 元时返回 400 payment_amount_too_low。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=32"
         wechat_login_code:
@@ -3018,7 +3015,6 @@ components:
           description: pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
         payment_scene:
           $ref: "#/components/schemas/BillingPaymentScene"
-          description: 下单时解析出的支付场景；没有场景之分的渠道不返回。
         client_payload:
           type: object
           additionalProperties: true

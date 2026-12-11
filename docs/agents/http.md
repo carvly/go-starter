@@ -55,7 +55,10 @@
   `BillingChannel` 对应 `channel.Defs`，登录入口 `OAuthProvider`、`NativeProvider` 对应 `providers.go` 的注册表），
   在 schema 里定义一次、各字段引用，并由所属模块的测试用 `internal/platform/spectest` 核对 spec 与登记一致、字段都
   引用了它（`internal/modules/billing/channel/spec_test.go`、`internal/modules/user/spec_test.go`）。enum 只写代码真的
-  会产生或接受的取值，不预留没实现的；
+  会产生或接受的取值，不预留没实现的。直接引用 schema 的字段（属性的 `$ref`、参数的 `schema.$ref`）不写自己的
+  `description`：Redoc 只显示字段的描述，schema 里的取值说明就看不到了；字段特有的说明写进 schema 的描述或操作描述，
+  由 `api/refdesc_test.go` 检查。数组字段的 `items` 引用不受影响。描述里也不写“取值见 <schema 名>”：Redoc 没有 schema
+  目录可以跳过去；
 - CI 用 redocly 校验 spec 本身是合法的 OpenAPI 3.2，按推荐规则集检查，警告也要修掉：
   接口实际会返回的状态码都写进 `responses`（挂了限流的写 429，`#/components/responses/TooManyRequests`），
   示例要满足字段约束。规则确实不适用的（如只会 302 的 OAuth 跳转接口没有 2xx），逐条豁免在

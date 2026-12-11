@@ -251,7 +251,21 @@
 
 `internal/modules/billing/domain/service_award.go`。授予（`awards`）是不经支付的一次发放：按一个商品的 grants，派生的时段、
 发放计划、额度桶与买了这件商品完全一样（来源 `award`），带时长的同样首尾相接；一次性额度的桶种类是 `award`（不是 `addon` /
-`topup`，不算用户花钱买的）。来源有五种：`trial`（免费试用）、`redeem`（兑换码）、`admin`（运营发放）、`compensation`（补偿）、`business`（业务发放）。
+`topup`，不算用户花钱买的）。
+
+和订单的区别只在没有付款：授予总是引用一个商品，用户得到的就是这个商品的权益（级别、时长、额度、功能开关），不能脱离商品
+单独发一个级别或一笔额度；没有金额，所以没有部分退款，收回时一律全部收回。来源有五种（`AwardSource`）：
+
+| 来源 | 例子 | 谁发起、从哪里 |
+|---|---|---|
+| `trial` 免费试用 | 新用户领 7 天会员 | 用户，`POST /v1/billing/trials`（`StartTrial`） |
+| `redeem` 兑换码 | 输入运营发的码，换一张月卡 | 用户，`POST /v1/billing/redeem`（`Redeem`） |
+| `admin` 运营发放 | 运营给某个用户送一个月会员 | 员工，后台用户详情（`GrantAward`） |
+| `compensation` 补偿 | 服务故障，给受影响的用户补 3 天 | 员工，同上 |
+| `business` 业务发放 | 邀请好友成功送会员 | 业务模块，入站事件 `billing_grant_requested`（`HandleGrantRequested`） |
+
+- 用户领到试用、兑换成功时，接口返回这一笔授予（`BillingAward`）；前台没有授予列表，后台在用户详情的“授予记录”里查看；
+- 任何来源的授予都能在后台收回（`RevokeAward`，见下面的“收回”）；作废兑换码批次时，已兑换的授予随之收回（`redeem_batch_void`）。
 
 - **运营发放、补偿**：`GrantAward`（后台），商品不能是草稿（草稿能改权益声明），用户必须存在且没有注销。补偿送时长、送额度
   还是送优惠码是业务的决定，这里只负责发放并留下记录（员工、原因）。按 `(员工, Idempotency-Key)` 去重，重放返回原授予，

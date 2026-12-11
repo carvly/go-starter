@@ -700,7 +700,14 @@ type BillingOrder struct {
 	// Examples: 2026-11-06T08:01:00Z
 	PaidAt *time.Time `json:"paid_at,omitempty"`
 
-	// PaymentScene 下单时解析出的支付场景；没有场景之分的渠道不返回。
+	// PaymentScene 支付场景，按渠道（BillingChannel）分：
+	// - wechatpay：`native`（电脑网页扫码，web 的默认）、`h5`（手机浏览器）、`jsapi`（微信内打开的网页，要求用户用服务号登录过）、`app`（App 支付，android 的默认）
+	// - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
+	// - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
+	//
+	// 下单时传的场景要属于所选上架项的渠道，不传时按端选默认的；订单返回下单时解析出的场景。其它渠道没有支付场景，下单
+	// 不传，订单也不返回。
+	//
 	//
 	// Examples: native
 	PaymentScene *BillingPaymentScene `json:"payment_scene,omitempty"`
@@ -774,7 +781,8 @@ type BillingOrderList struct {
 // - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
 // - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
 //
-// 其它渠道没有支付场景，不传。
+// 下单时传的场景要属于所选上架项的渠道，不传时按端选默认的；订单返回下单时解析出的场景。其它渠道没有支付场景，下单
+// 不传，订单也不返回。
 //
 // Examples: native
 type BillingPaymentScene string
@@ -1025,8 +1033,13 @@ type CreateBillingOrderRequest struct {
 	// ListingId Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	ListingId string `json:"listing_id" validate:"required,uuid"`
 
-	// PaymentScene 支付场景，取值见 BillingPaymentScene，要属于所选上架项的渠道；不传时按端选默认的。渠道不支持或没有配置时返回 400
-	// payment_scene_unavailable；iOS 上的小程序虚拟支付单价低于 1 元时返回 400 payment_amount_too_low。
+	// PaymentScene 支付场景，按渠道（BillingChannel）分：
+	// - wechatpay：`native`（电脑网页扫码，web 的默认）、`h5`（手机浏览器）、`jsapi`（微信内打开的网页，要求用户用服务号登录过）、`app`（App 支付，android 的默认）
+	// - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
+	// - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
+	//
+	// 下单时传的场景要属于所选上架项的渠道，不传时按端选默认的；订单返回下单时解析出的场景。其它渠道没有支付场景，下单
+	// 不传，订单也不返回。
 	//
 	//
 	// Examples: native
@@ -1163,8 +1176,8 @@ type Unauthorized = Error
 
 // GetBillingCatalogParams defines parameters for GetBillingCatalog.
 type GetBillingCatalogParams struct {
-	// Channels 客户端能调起的支付渠道，逗号分隔，取值见 BillingChannel；不传时用服务端给这个端（X-Client-Platform）配置的默认
-	// 渠道，没有配置时是全部已开通的渠道。
+	// Channels 客户端能调起的支付渠道，逗号分隔；不传时用服务端给这个端（X-Client-Platform）配置的默认渠道，没有配置时是
+	// 全部已开通的渠道。
 	Channels *[]BillingChannel `form:"channels,omitempty" json:"channels,omitempty"`
 
 	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
