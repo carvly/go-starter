@@ -48,8 +48,9 @@ if grep -nE '^[^#]*(@latest|version:[[:space:]]*latest)' Makefile .github/workfl
 	err "上面这些地方用了 latest：必须固定版本，否则 CI 会因为上游发版而变色"
 fi
 
-# Go：以 go.mod 为准。CI 直接读 go.mod：只写 major.minor 时 setup-go 会用 runner 上缓存的旧补丁版本，
-# 低于 go.mod 要求的补丁版本就无法构建。Dockerfile 的镜像标签按 major.minor 校验。
+# Go：以 go.mod 为准，go 指令是最低版本。只写 major.minor 时 runner 和本地镜像缓存里可能是旧补丁版本，
+# 低于 go.mod 就无法构建：CI 直接读 go.mod；Dockerfile 的镜像按 major.minor 校验，构建阶段用
+# GOTOOLCHAIN=auto 按 go.mod 补齐补丁版本。
 go_ver="$(extract go.mod 's/^go ([0-9]+\.[0-9]+).*/\1/p')"
 for wf in .github/workflows/*.yml; do
 	if grep -nE '^[^#]*go-version:' "$wf"; then
@@ -60,6 +61,8 @@ for wf in .github/workflows/*.yml; do
 	[ "$setups" = "$files" ] || err "$wf: 有 $setups 处 setup-go，只有 $files 处写了 go-version-file: go.mod"
 done
 expect Go "$go_ver" deploy/Dockerfile "$(extract deploy/Dockerfile 's/^FROM golang:([0-9]+\.[0-9]+)[-.].*/\1/p')"
+grep -qE '^ENV GOTOOLCHAIN=auto$' deploy/Dockerfile ||
+	err "deploy/Dockerfile: Go 构建阶段要设 ENV GOTOOLCHAIN=auto，镜像里的 Go 低于 go.mod 时按 go.mod 下载工具链"
 
 # govulncheck、golangci-lint：以 Makefile 为准
 vuln_ver="$(extract Makefile 's/.*govulncheck@(v[0-9.]+).*/\1/p' | head -1)"

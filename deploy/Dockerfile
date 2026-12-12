@@ -29,6 +29,10 @@ RUN pnpm build
 # ---- Go 构建 ----
 FROM golang:1.27-alpine AS builder
 
+# go.mod 的 go 指令是最低版本：镜像里的 Go 低于它时（比如本地缓存的是旧补丁版本）按 go.mod 下载工具链，
+# 不用跟着补丁版本改镜像标签。官方镜像默认 local，版本不够直接失败。
+ENV GOTOOLCHAIN=auto
+
 WORKDIR /src
 
 # 依赖层单独缓存，源码没变时不用重新下载模块
