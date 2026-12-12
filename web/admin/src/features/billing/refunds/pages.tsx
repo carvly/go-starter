@@ -18,7 +18,7 @@ import { useCan } from "@/lib/session";
 import { billingRefundQuery, billingRefundsQuery, type Refund, type RefundFilters, useSyncRefund } from "../queries";
 import { ChannelFilter, UserRef, useChannelTitle } from "../shared/display";
 import { BillingPageHeader } from "../shared/guides";
-import { ReclaimLogs } from "../shared/reclaim";
+import { ChangesCard } from "../shared/membership";
 
 const refundTips = {
   status:
@@ -116,7 +116,7 @@ export function RefundListPage({ filters, onChange }: { filters: RefundFilters; 
 
 const bannerText: Record<string, string> = {
   pending: "已提交给支付渠道，正在等渠道的结果。商户在渠道的余额不足时会一直停在这里，补足余额后系统自动重试。",
-  failed: "渠道拒绝了这笔退款，没有退钱，也没有收回用户的权益。查看下面的失败原因，到渠道商户后台处理，或在订单里重新发起退款。",
+  failed: "渠道拒绝了这笔退款，没有退钱，也没有收回用户的会员时长。查看下面的失败原因，到渠道商户后台处理，或在订单里重新发起退款。",
   abnormal: "渠道退款异常（如用户的银行卡已注销），需要到渠道的商户平台人工处理，处理后这里会自动更新。",
   reversed: "渠道撤销了这笔退款，钱没有退给用户，这部分金额在订单里重新可退。",
 };
@@ -196,7 +196,7 @@ export function RefundDetailPage({ id }: { id: string }) {
               <span className="font-mono text-xs">{r.channel_refund_id || "—"}</span>
             </DescriptionItem>
             {r.failure && <DescriptionItem label="失败或异常原因">{r.failure}</DescriptionItem>}
-            {r.revokes_access && <DescriptionItem label="权益">渠道要求立即收回这笔订单的全部权益</DescriptionItem>}
+            {r.revokes_access && <DescriptionItem label="会员">渠道要求立即收回这笔订单的会员时长</DescriptionItem>}
             <DescriptionItem label="发起时间">
               <DateTimeCell value={r.created_at} />
             </DescriptionItem>
@@ -213,10 +213,15 @@ export function RefundDetailPage({ id }: { id: string }) {
           </DescriptionList>
         </CardContent>
       </Card>
-      <ReclaimLogs
-        logs={d.reclaim_logs}
+      <ChangesCard
+        changes={d.changes}
         title="这笔退款收回了什么"
-        empty={r.status === "succeeded" ? "按商品设置，这笔退款没有收回任何东西" : "退款成功后，按商品设置收回的档位、功能和额度会列在这里"}
+        showCause={false}
+        empty={
+          r.status === "succeeded"
+            ? "这笔退款没有收回会员时长：部分退款只退钱，订阅的退款以 Apple 的状态为准"
+            : "全额退款成功后，收回的会员时长会列在这里"
+        }
       />
     </div>
   );

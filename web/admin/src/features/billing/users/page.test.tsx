@@ -2,26 +2,73 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { UserEntitlementPage } from "./page";
+import { UserMembershipPage } from "./page";
 
-const { queryKeys } = vi.hoisted(() => ({ queryKeys: [] as unknown[][] }));
+const membership = {
+  level: 2,
+  valid_until: "2026-12-31T00:00:00Z",
+  current: [
+    {
+      id: "s1",
+      user_id: "u",
+      level: 2,
+      source_type: "order",
+      source_id: "o1",
+      term_id: "t1",
+      starts_at: "2026-12-01T00:00:00Z",
+      ends_at: "2026-12-31T00:00:00Z",
+      created_at: "2026-12-01T00:00:00Z",
+    },
+  ],
+  queued: [
+    {
+      term: {
+        id: "t2",
+        user_id: "u",
+        level: 1,
+        source_type: "award",
+        source_id: "a1",
+        granted_at: "2026-11-01T00:00:00Z",
+        duration: "P1M",
+        count: 1,
+        remaining_seconds: 3 * 86400 + 4 * 3600,
+        created_at: "2026-11-01T00:00:00Z",
+      },
+      starts_at: "2026-12-31T00:00:00Z",
+      ends_at: "2027-01-03T04:00:00Z",
+      waiting_for: "membership",
+    },
+  ],
+  subscriptions: [],
+};
+
+const { queryKeys, mutateMock, can } = vi.hoisted(() => ({ queryKeys: [] as unknown[][], mutateMock: vi.fn(), can: { grant: false } }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal()),
   useSuspenseQuery: (query: { queryKey: readonly unknown[] }) => {
     queryKeys.push([...query.queryKey]);
-    const section = query.queryKey[3];
-    if (section === "entitlements") return { data: { segments: [], reclaim_logs: [] } };
-    if (section === "quota") return { data: { balances: [], allowances: [], debts: [] } };
+    if (query.queryKey[3] === "membership") return { data: membership };
     return { data: { items: [], total: 1000, total_capped: false } };
   },
   useQuery: (query: { queryKey: readonly unknown[] }) =>
     query.queryKey[1] === "definitions"
-      ? { data: { features: [], quotas: [], tier_groups: [], meters: [], eligibility_rules: [], platforms: [], os: [], regions: [] } }
-      : { data: { items: [], next_cursor: undefined } },
+      ? {
+          data: {
+            levels: [
+              { level: 1, title: "基础版" },
+              { level: 2, title: "专业版" },
+            ],
+            eligibility_rules: [],
+            platforms: [],
+            os: [],
+          },
+        }
+      : { data: undefined },
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
-  useMutation: () => ({ mutateAsync: vi.fn() }),
+  useMutation: () => ({ mutateAsync: mutateMock }),
 }));
-vi.mock("@/lib/session", () => ({ useCan: () => false }));
+vi.mock("@/lib/session", () => ({ useCan: (permission: string) => permission === "billing_grant:write" && can.grant }));
+vi.mock("@/components/guarded-link", () => ({ GuardedLink: ({ children }: { children: unknown }) => children }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,31 +79,90 @@ afterEach(() => {
   root = undefined;
   document.body.innerHTML = "";
   queryKeys.length = 0;
+  mutateMock.mockReset();
+  can.grant = false;
 });
 
-describe("UserEntitlementPage", () => {
-  it("额度桶和授予记录使用独立页码", async () => {
+const options = () => [...document.querySelectorAll<HTMLElement>("[role=option]")];
+
+async function choose(id: string, option: string) {
+  await act(async () => document.getElementById(id)?.click());
+  await act(async () =>
+    options()
+      .find((v) => v.textContent === option)!
+      .click(),
+  );
+}
+
+describe("UserMembershipPage", () => {
+  it("显示现在的级别和排队的时长，授予记录按页码翻页", async () => {
+    const onChange = vi.fn();
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() =>
+      root?.render(<UserMembershipPage id="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" filters={{ award_page: 3 }} onChange={onChange} />),
+    );
+
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("专业版");
+    expect(text).toContain("剩余 3 天 4 小时");
+    expect(text).toContain("等前面的会员时长用完");
+    expect(text).not.toContain("额度");
+
+    expect(queryKeys.find((key) => key[3] === "awards")?.[4]).toMatchObject({ page: 3 });
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!.click());
+    expect(onChange).toHaveBeenLastCalledWith({ award_page: 4 });
+  });
+
+  it("全部时段和变动记录各自按页码翻页，页码放在各自的参数里", async () => {
     const onChange = vi.fn();
     root = createRoot(document.body.appendChild(document.createElement("div")));
     act(() =>
       root?.render(
-        <UserEntitlementPage
+        <UserMembershipPage
           id="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"
-          filters={{ remaining_only: true, bucket_page: 2, award_page: 3 }}
+          filters={{ award_page: 2, segment_page: 3, change_page: 5 }}
           onChange={onChange}
         />,
       ),
     );
 
-    const buckets = queryKeys.find((key) => key[3] === "buckets");
-    const awards = queryKeys.find((key) => key[3] === "awards");
-    expect(buckets?.[4]).toMatchObject({ page: 2, remaining_only: true });
-    expect(awards?.[4]).toMatchObject({ page: 3 });
-
-    const next = document.querySelectorAll<HTMLButtonElement>('button[aria-label="下一页"]');
-    await act(async () => next[0].click());
-    expect(onChange).toHaveBeenLastCalledWith({ remaining_only: true, bucket_page: 3, award_page: 3 });
+    expect(queryKeys.find((key) => key[3] === "segments")?.[4]).toMatchObject({ page: 3, size: 20 });
+    expect(queryKeys.find((key) => key[3] === "changes")?.[4]).toMatchObject({ page: 5, size: 20 });
+    const next = [...document.querySelectorAll<HTMLButtonElement>('button[aria-label="下一页"]')];
+    expect(next).toHaveLength(3);
     await act(async () => next[1].click());
-    expect(onChange).toHaveBeenLastCalledWith({ remaining_only: true, bucket_page: 2, award_page: 4 });
+    expect(onChange).toHaveBeenLastCalledWith({ award_page: 2, segment_page: 4, change_page: 5 });
+    await act(async () => next[2].click());
+    expect(onChange).toHaveBeenLastCalledWith({ award_page: 2, segment_page: 3, change_page: 6 });
+  });
+
+  it("发放会员：提交的级别是数字，带时长，类型只能选运营发放或补偿", async () => {
+    can.grant = true;
+    const userId = "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f";
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root?.render(<UserMembershipPage id={userId} filters={{}} onChange={vi.fn()} />));
+    const trigger = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "发放会员")!;
+    await act(async () => trigger.click());
+
+    await choose("level", "专业版");
+    await act(async () => document.getElementById("source")?.click());
+    const labels = options().map((o) => o.textContent);
+    expect(labels).toEqual(expect.arrayContaining(["运营发放", "补偿"]));
+    for (const other of ["免费试用", "兑换码", "业务发放"]) expect(labels).not.toContain(other);
+    await act(async () =>
+      options()
+        .find((o) => o.textContent === "补偿")!
+        .click(),
+    );
+    const reason = document.getElementById("reason") as HTMLTextAreaElement;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(reason, "工单 1234 服务中断补偿");
+    act(() => reason.dispatchEvent(new Event("input", { bubbles: true })));
+    const submit = [...document.querySelectorAll<HTMLButtonElement>("button[type=submit]")].find((b) => b.textContent === "发放")!;
+    await act(async () => submit.click());
+
+    expect(mutateMock).toHaveBeenCalledTimes(1);
+    const { key, body } = mutateMock.mock.calls[0][0];
+    expect(key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(body).toEqual({ user_id: userId, level: 2, duration: "P7D", source: "compensation", reason: "工单 1234 服务中断补偿" });
   });
 });

@@ -228,7 +228,7 @@ components:
           type: object
           required: [group]
           properties:
-            group: { title: 档位组, type: string }
+            group: { title: 分组, type: string }
         rules:
           title: 规则
           type: array
@@ -248,7 +248,7 @@ components:
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`requirement: z.object({ group: textInput({ title: "档位组", required: true }), }).optional()`,
+		`requirement: z.object({ group: textInput({ title: "分组", required: true }), }).optional()`,
 		`rules: z.array(z.object({ name: textInput({ title: "规则名", required: true }), currency: currencyInput({ title: "币种", required: true }), id: uuidInput({ title: "记录 ID" }), limit: intInput({ title: "上限", min: 1 }), })).min(1).max(3)`,
 		`optional_rules: z.array(z.object({ enabled: z.boolean(), }))`,
 	} {

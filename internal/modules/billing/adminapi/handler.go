@@ -4,6 +4,7 @@ package adminapi
 import (
 	"cmp"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/labstack/echo/v5"
@@ -85,17 +86,12 @@ func (h *Handler) GetBillingProduct(c *echo.Context, id oapi.ID) error {
 	if err != nil {
 		return err
 	}
+	p := toProduct(v)
 	resp := oapi.BillingProductDetail{
-		Id: v.ID, Code: v.Code, Kind: oapi.BillingProductKind(v.Kind), Title: v.Title, Description: nonEmpty(v.Description),
-		Period: nonEmpty(v.Period), Status: oapi.BillingProductStatus(v.Status), Version: v.Version,
-		CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt, Grants: make([]oapi.BillingGrant, 0, len(v.Grants)),
+		Id: p.Id, Code: p.Code, Kind: p.Kind, Title: p.Title, Description: p.Description, Level: p.Level, Duration: p.Duration,
+		Status: p.Status, Version: p.Version, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		Listings: make([]oapi.BillingListing, 0, len(listings)),
 	}
-	for _, g := range v.Grants {
-		resp.Grants = append(resp.Grants, toGrant(g))
-	}
-	requires := toConditions(v.PurchaseRequires)
-	resp.PurchaseRequires = &requires
 	for _, l := range listings {
 		resp.Listings = append(resp.Listings, toListing(l))
 	}
@@ -111,8 +107,8 @@ func (h *Handler) UpdateBillingProduct(c *echo.Context, id oapi.ID) error {
 		return err
 	}
 	v := fromProductInput(oapi.BillingProductInput{
-		Code: req.Code, Kind: req.Kind, Title: req.Title, Description: req.Description, Period: req.Period,
-		Grants: req.Grants, PurchaseRequires: req.PurchaseRequires, Status: req.Status,
+		Code: req.Code, Kind: req.Kind, Title: req.Title, Description: req.Description, Level: req.Level, Duration: req.Duration,
+		Status: req.Status,
 	})
 	v.ID, v.Version = id.String(), req.Version
 	if err := h.service.UpdateProduct(c.Request().Context(), v); err != nil {
@@ -146,8 +142,8 @@ func (h *Handler) UpdateBillingListing(c *echo.Context, id oapi.ID) error {
 		return err
 	}
 	v := fromListingInput(oapi.BillingListingInput{
-		Channel: req.Channel, ChannelApp: req.ChannelApp, ExternalRef: req.ExternalRef, PriceSource: req.PriceSource,
-		Audience: req.Audience, StartsAt: req.StartsAt, EndsAt: req.EndsAt, Sort: req.Sort, Status: req.Status, Prices: req.Prices,
+		Channel: req.Channel, ChannelApp: req.ChannelApp, ExternalRef: req.ExternalRef, PriceSource: req.PriceSource, AmountCents: req.AmountCents,
+		Audience: req.Audience, StartsAt: req.StartsAt, EndsAt: req.EndsAt, Sort: req.Sort, Status: req.Status,
 	})
 	v.ID, v.Version = id.String(), req.Version
 	if err := h.service.UpdateListing(c.Request().Context(), v); err != nil {
@@ -160,12 +156,12 @@ var _ oapi.ServerInterface = (*Handler)(nil)
 
 func (h *Handler) ListBillingChannels(c *echo.Context) error {
 	opts := h.service.ChannelOptions()
-	resp := oapi.BillingChannelList{Items: make([]oapi.BillingChannel, 0, len(opts))}
+	resp := oapi.BillingChannelList{Items: make([]oapi.BillingChannel, 0, len(opts)), Currency: h.service.Currency()}
 	for _, o := range opts {
 		ch := oapi.BillingChannel{
 			Name: o.Name, Title: o.Title, Enabled: o.Enabled, PriceSource: oapi.BillingPriceSource(o.PriceSource),
-			ProductKinds: make([]oapi.BillingProductKind, 0, len(o.ProductKinds)), Currencies: nonNil(o.Currencies),
-			RequiresApp: o.RequiresApp, RefKeys: make([]oapi.BillingChannelRefKey, 0, len(o.RefKeys)),
+			ProductKinds: make([]oapi.BillingProductKind, 0, len(o.ProductKinds)),
+			RequiresApp:  o.RequiresApp, RefKeys: make([]oapi.BillingChannelRefKey, 0, len(o.RefKeys)),
 			MerchantRefund: o.MerchantRefund, RefundGuide: nonEmpty(o.RefundGuide),
 		}
 		for _, k := range o.RefKeys {
@@ -182,22 +178,11 @@ func (h *Handler) ListBillingChannels(c *echo.Context) error {
 func (h *Handler) GetBillingDefinitions(c *echo.Context) error {
 	d := h.service.Definitions()
 	resp := oapi.BillingDefinitions{
-		Features: toDefinitions(d.Features), Quotas: toDefinitions(d.Quotas), EligibilityRules: toDefinitions(d.EligibilityRules),
+		Levels: make([]oapi.BillingLevelDefinition, 0, len(d.Levels)), EligibilityRules: toDefinitions(d.EligibilityRules),
 		Platforms: toDefinitions(d.Platforms), Os: toDefinitions(d.OS),
-		TierGroups: make([]oapi.BillingTierGroupDefinition, 0, len(d.TierGroups)),
-		Meters:     make([]oapi.BillingMeterDefinition, 0, len(d.Meters)),
 	}
-	for _, g := range d.TierGroups {
-		levels := make([]oapi.BillingTierLevelDefinition, 0, len(g.Levels))
-		for _, l := range g.Levels {
-			levels = append(levels, oapi.BillingTierLevelDefinition{Level: l.Level, Title: l.Title})
-		}
-		resp.TierGroups = append(resp.TierGroups, oapi.BillingTierGroupDefinition{Name: g.Name, Title: g.Title, Description: g.Description, Levels: levels})
-	}
-	for _, m := range d.Meters {
-		resp.Meters = append(resp.Meters, oapi.BillingMeterDefinition{
-			Name: m.Name, Title: m.Title, Description: m.Description, Unit: m.Unit, Quota: m.Quota, TierGroup: nonEmpty(m.TierGroup),
-		})
+	for _, l := range d.Levels {
+		resp.Levels = append(resp.Levels, oapi.BillingLevelDefinition{Level: l.Level, Title: l.Title})
 	}
 	return c.JSON(http.StatusOK, resp)
 }
@@ -207,9 +192,12 @@ func (h *Handler) GetBillingCapabilities(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
+	levels := make(map[string][]domain.CapabilityRef, len(v.Levels))
+	for level, refs := range v.Levels {
+		levels[strconv.Itoa(level)] = refs
+	}
 	return c.JSON(http.StatusOK, oapi.BillingCapabilities{
-		Features: toCapabilityRefs(v.Features), Quotas: toCapabilityRefs(v.Quotas),
-		TierGroups: toCapabilityRefs(v.TierGroups), EligibilityRules: toCapabilityRefs(v.EligibilityRules),
+		Levels: toCapabilityRefs(levels), EligibilityRules: toCapabilityRefs(v.EligibilityRules),
 	})
 }
 
@@ -220,7 +208,7 @@ func toCapabilityRefs(m map[string][]domain.CapabilityRef) oapi.BillingCapabilit
 		for _, r := range refs {
 			items = append(items, oapi.BillingCapabilityRef{
 				Kind: oapi.BillingCapabilityRefKind(r.Kind), Id: r.ID, Title: r.Title, Status: r.Status,
-				Relation: oapi.BillingCapabilityRefRelation(r.Relation), Level: r.Level,
+				Relation: oapi.BillingCapabilityRefRelation(r.Relation),
 			})
 		}
 		out[name] = items
@@ -233,7 +221,7 @@ func (h *Handler) ListBillingProductOptions(c *echo.Context, params oapi.ListBil
 	if v := strings.TrimSpace(value(params.Ids)); v != "" {
 		ids = strings.Split(v, ",")
 	}
-	f := domain.ProductFilter{Keyword: strings.TrimSpace(value(params.Q)), TierGroup: strings.TrimSpace(value(params.TierGroup))}
+	f := domain.ProductFilter{Keyword: strings.TrimSpace(value(params.Q))}
 	for _, v := range value(params.Status) {
 		f.Status = append(f.Status, domain.ProductStatus(v))
 	}
@@ -247,7 +235,7 @@ func (h *Handler) ListBillingProductOptions(c *echo.Context, params oapi.ListBil
 	resp := oapi.BillingProductOptionList{Items: make([]oapi.BillingProductOption, 0, len(items))}
 	for _, p := range items {
 		resp.Items = append(resp.Items, oapi.BillingProductOption{
-			Id: p.ID, Code: p.Code, Title: p.Title, Kind: oapi.BillingProductKind(p.Kind), Status: oapi.BillingProductStatus(p.Status),
+			Id: p.ID, Code: p.Code, Title: p.Title, Kind: oapi.BillingProductKind(p.Kind), Level: p.Level, Status: oapi.BillingProductStatus(p.Status),
 		})
 	}
 	return c.JSON(http.StatusOK, resp)

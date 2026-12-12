@@ -8,18 +8,29 @@ import { FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
-import { centsToYuan } from "@/lib/money";
+import { moneyInput } from "@/lib/field-schemas";
+import { moneyToInput } from "@/lib/money";
 
 import { billingChannelsQuery, billingProductQuery, type Channel, type Listing, useSaveListing } from "../queries";
 import { ConditionsField, conditionsValue } from "../shared/conditions";
 import { useDefinitions } from "../shared/definitions";
 import { listingTips } from "./help";
 
-const schema = billingListingUpdateRequestMeta.form;
 const fields = billingListingUpdateRequestMeta.fields;
-type FormValue = z.input<typeof schema>;
 
-// fitChannel 换渠道时带出这个渠道要求的价格来源、渠道商品标识和可用币种，旧渠道填的内容不保留。
+// listingSchema 按项目币种换算价格；我方定价时价格必填：生成的 schema 里价格是可选的（渠道定价时不填）。
+function listingSchema(currency: string | undefined) {
+  return billingListingUpdateRequestMeta.form
+    .extend({ amount_cents: moneyInput({ ...fields.amount_cents, currency }) })
+    .superRefine((value, ctx) => {
+      if (value.price_source === "merchant" && value.amount_cents === undefined) {
+        ctx.addIssue({ code: "custom", path: ["amount_cents"], message: "请填写价格" });
+      }
+    });
+}
+type FormValue = z.input<ReturnType<typeof listingSchema>>;
+
+// fitChannel 换渠道时带出这个渠道要求的价格来源和渠道商品标识，旧渠道填的内容不保留；渠道定价时不填价格。
 function fitChannel(value: FormValue, ch: Channel): FormValue {
   return {
     ...value,
@@ -27,13 +38,13 @@ function fitChannel(value: FormValue, ch: Channel): FormValue {
     channel_app: ch.requires_app ? value.channel_app : "",
     price_source: ch.price_source,
     external_ref: ch.ref_keys.map(({ key }) => ({ key, value: value.external_ref?.find((r) => r.key === key)?.value ?? "" })),
-    prices: ch.price_source === "channel" ? [] : [{ currency: ch.currencies[0] ?? "CNY", amount_cents: "" }],
+    amount_cents: ch.price_source === "channel" ? "" : value.amount_cents,
   };
 }
 
 // defaults 是表单打开时的内容。新建时只有一个能卖这种商品的渠道，就直接选上并带出它要求的字段：预填写在默认值里，
 // 打开后不再改值，否则管理员什么都没做，关闭时也会被问是否放弃修改。
-function defaults(listing: Listing | undefined, usable: Channel[]): FormValue {
+function defaults(listing: Listing | undefined, usable: Channel[], currency: string | undefined): FormValue {
   const value: FormValue = {
     channel: listing?.channel ?? "",
     channel_app: listing?.channel_app ?? "",
@@ -44,7 +55,7 @@ function defaults(listing: Listing | undefined, usable: Channel[]): FormValue {
     ends_at: listing?.ends_at ?? "",
     sort: listing === undefined ? "0" : String(listing.sort),
     status: listing?.status ?? "draft",
-    prices: listing ? (listing.prices ?? []).map((p) => ({ currency: p.currency, amount_cents: centsToYuan(p.amount_cents) })) : [],
+    amount_cents: listing?.amount_cents === undefined ? "" : moneyToInput(listing.amount_cents, currency),
     version: listing?.version ?? 1,
   };
   return !listing && usable.length === 1 ? fitChannel(value, usable[0]) : value;
@@ -58,10 +69,12 @@ export function ListingFormDrawer({ productId, productKind, listing }: { product
   const save = useSaveListing();
   const queryClient = useQueryClient();
   const { data: channels } = useQuery(billingChannelsQuery());
+  const currency = channels?.currency;
   const defs = useDefinitions();
   const usable = (channels?.items ?? []).filter((c) => c.product_kinds.includes(productKind as Channel["product_kinds"][number]));
+  const schema = listingSchema(currency);
   const form = useAppForm({
-    defaultValues: defaults(listing, usable),
+    defaultValues: defaults(listing, usable, currency),
     validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
       const body = schema.parse(value);
@@ -77,7 +90,7 @@ export function ListingFormDrawer({ productId, productKind, listing }: { product
     form.setFieldValue("channel_app", fit.channel_app);
     form.setFieldValue("price_source", fit.price_source);
     form.setFieldValue("external_ref", fit.external_ref);
-    form.setFieldValue("prices", fit.prices);
+    form.setFieldValue("amount_cents", fit.amount_cents);
   };
   return (
     <FormDrawer
@@ -89,14 +102,14 @@ export function ListingFormDrawer({ productId, productKind, listing }: { product
       open={drawer.open}
       onOpenChange={drawer.onOpenChange}
       loading={!channels || !defs.loaded}
-      onOpen={() => form.reset(defaults(listing, usable))}
+      onOpen={() => form.reset(defaults(listing, usable, currency))}
       onConflict={
         listing
           ? async () => {
               const latest = await queryClient.fetchQuery({ ...billingProductQuery(productId), staleTime: 0 });
               const current = latest.listings.find((item) => item.id === listing.id);
               if (!current) throw new Error("listing not found");
-              form.reset(defaults(current, usable));
+              form.reset(defaults(current, usable, currency));
             }
           : undefined
       }
@@ -104,6 +117,12 @@ export function ListingFormDrawer({ productId, productKind, listing }: { product
       {channels && usable.length === 0 && (
         <p className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
           目前没有能卖这种商品类型的支付渠道。例如订阅只能通过 Apple 应用内购买销售。
+        </p>
+      )}
+      {productKind === "subscription" && (
+        <p className="flex items-start gap-1.5 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+          App Store Connect 里订阅组内的级别顺序要和会员级别的大小一致：级别越高的订阅，在组里排得越高。
+          <InfoTip label="级别顺序的说明">{listingTips.appleRank}</InfoTip>
         </p>
       )}
       <form.Subscribe selector={(state) => state.values.channel}>
@@ -150,30 +169,8 @@ export function ListingFormDrawer({ productId, productKind, listing }: { product
                 }
               </form.Subscribe>
               {ch && ch.price_source === "merchant" && (
-                <form.AppField name="prices" mode="array">
-                  {(f) => (
-                    <f.ArrayField
-                      label={fields.prices.title}
-                      tip={listingTips.prices}
-                      itemLabel="价格"
-                      max={Math.min(fields.prices.max ?? 20, ch.currencies.length)}
-                      createItem={() => ({
-                        currency: ch.currencies.find((c) => !form.state.values.prices?.some((p) => p.currency === c)) ?? "",
-                        amount_cents: "",
-                      })}
-                    >
-                      {(index) => (
-                        <div className="grid gap-4 @md:grid-cols-2">
-                          <form.AppField name={`prices[${index}].currency`}>
-                            {(child) => <child.SelectField label="币种" options={ch.currencies.map((c) => ({ value: c, label: c }))} />}
-                          </form.AppField>
-                          <form.AppField name={`prices[${index}].amount_cents`}>
-                            {(child) => <child.MoneyField label="金额" />}
-                          </form.AppField>
-                        </div>
-                      )}
-                    </f.ArrayField>
-                  )}
+                <form.AppField name="amount_cents">
+                  {(f) => <f.MoneyField label={fields.amount_cents.title} currency={currency} tip={listingTips.price} />}
                 </form.AppField>
               )}
             </>

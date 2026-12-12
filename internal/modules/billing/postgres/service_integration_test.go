@@ -13,7 +13,6 @@ import (
 	"app.local/internal/modules/billing"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/modules/billing/domain/domaintest"
-	"app.local/internal/modules/billing/events"
 	"app.local/internal/modules/billing/postgres"
 	"app.local/internal/platform/dbtx"
 	"app.local/internal/platform/postgres/pgtest"
@@ -38,7 +37,7 @@ func newPGService(t *testing.T, wrap ...func(*domain.Deps)) *pgEnv {
 	d := postgres.Deps(h)
 	d.Users, d.Publisher = domaintest.Users{}, pub
 	d.Channels = domain.NewChannels([]domain.Channel{ch}, []string{"wechatpay"})
-	d.Config = domain.Config{Location: loc, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
+	d.Config = domain.Config{Location: loc, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}, Currency: "CNY"}
 	for _, w := range wrap {
 		w(&d)
 	}
@@ -54,7 +53,7 @@ func (e *pgEnv) sell(t *testing.T, p domain.Product, amount int64) *domain.Listi
 		t.Fatal(err)
 	}
 	l := &domain.Listing{ProductID: p.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-		Prices: []domain.Price{{Currency: "CNY", AmountCents: amount}}}
+		AmountCents: amount}
 	if err := e.svc.CreateListing(t.Context(), l); err != nil {
 		t.Fatal(err)
 	}
@@ -98,10 +97,42 @@ func noErrors(t *testing.T, errs []error) {
 }
 
 func proCard() domain.Product {
-	return domain.Product{Code: "plan_pro_card", Kind: domain.ProductNonRenewing, Title: "Pro 月卡", Period: "P1M", Grants: []domain.Grant{
-		{Type: domain.GrantTier, Group: "plan", Level: 2},
-		{Type: domain.GrantQuota, Key: "credits", Amount: 3000, Per: "P1M"},
-	}}
+	return domain.Product{Code: "pro_card", Kind: domain.ProductMembershipCard, Title: "专业版会员卡", Level: 2, Duration: "P1M"}
+}
+
+// terms 数用户的会员时长；segments 是用户的会员卡时段，按开始时间排序。
+func (e *pgEnv) terms(t *testing.T, user string) int { return e.count(t, "membership_terms", user) }
+
+func (e *pgEnv) cardSegments(t *testing.T, user string) [][2]time.Time {
+	t.Helper()
+	rows, err := e.h.Resolve(t.Context()).Query(t.Context(), `SELECT starts_at, ends_at FROM membership_segments
+		WHERE user_id = $1 AND term_id IS NOT NULL ORDER BY starts_at`, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out [][2]time.Time
+	for rows.Next() {
+		var s [2]time.Time
+		if err := rows.Scan(&s[0], &s[1]); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// chained 检查卡的时段首尾相接、不重叠、不留空档。
+func chained(t *testing.T, segs [][2]time.Time) {
+	t.Helper()
+	for i := 1; i < len(segs); i++ {
+		if !segs[i][0].Equal(segs[i-1][1]) {
+			t.Fatalf("第 %d 段从 %s 开始，上一段在 %s 结束：时段重叠或有空档", i+1, segs[i][0], segs[i-1][1])
+		}
+	}
 }
 
 // 并发确认同一笔支付只入账一次：订单行锁让后来的确认看到 paid，什么也不做。
@@ -112,113 +143,36 @@ func TestService_ConcurrentConfirmFulfillsOnce(t *testing.T) {
 	noErrors(t, parallel(8, func(int) error {
 		return e.svc.ConfirmPayment(t.Context(), "wechatpay", o.ID, domain.PaymentResult{ChannelTxnID: "t1", AmountCents: 5800, Currency: "CNY", PaidAt: time.Now()})
 	}))
-	bs, err := e.svc.Balances(t.Context(), user)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(bs) != 1 || bs[0].Total != 3000 {
-		t.Fatalf("只发放一次：%+v", bs)
+	if n := e.terms(t, user); n != 1 {
+		t.Fatalf("只放一份时长：%d", n)
 	}
 	if len(e.pub.Events) != 1 || e.pub.Events[0].Version != 1 {
-		t.Fatalf("权益事件只发一次：%+v", e.pub.Events)
+		t.Fatalf("级别事件只发一次：%+v", e.pub.Events)
 	}
 }
 
-func setupMeter(t *testing.T, e *pgEnv) {
-	t.Helper()
-	keys := domain.Product{Code: "meter_keys", Kind: domain.ProductNonRenewing, Title: "计量项引用的额度与档位组", Period: "P1M",
-		Status: domain.ProductDraft, Grants: []domain.Grant{
-			{Type: domain.GrantTier, Group: "plan", Level: 1},
-			{Type: domain.GrantQuota, Key: "credits", Amount: 1, Per: "P1M"},
-		}}
-	if err := e.svc.CreateProduct(t.Context(), &keys); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.svc.CreateRate(t.Context(), &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1, EffectiveFrom: time.Now().Add(-time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// 同一个 usage_id 并发投递只扣一次；不同用量并发扣减，桶不会扣成负数，扣不到的记为欠额，总量守恒。
-func TestService_ConcurrentUsage(t *testing.T) {
-	e := newPGService(t)
-	setupMeter(t, e)
-	user := uuid.NewV7().String()
-	e.pay(t, e.order(t, user, e.sell(t, proCard(), 5800), 1))
-
-	dup := events.UsageRecorded{UsageID: uuid.NewV7().String(), UserID: user, Meter: "chat_tokens", Quantity: 100, OccurredAt: time.Now()}
-	noErrors(t, parallel(10, func(int) error { return e.svc.RecordUsage(t.Context(), dup) }))
-	bs, _ := e.svc.Balances(t.Context(), user)
-	if bs[0].Total != 2900 {
-		t.Fatalf("重复投递只扣一次：%+v", bs)
-	}
-
-	noErrors(t, parallel(40, func(int) error {
-		return e.svc.RecordUsage(t.Context(), events.UsageRecorded{UsageID: uuid.NewV7().String(), UserID: user, Meter: "chat_tokens", Quantity: 100, OccurredAt: time.Now()})
-	}))
-	bs, _ = e.svc.Balances(t.Context(), user)
-	if bs[0].Total != 0 || bs[0].Debt != 1100 {
-		t.Fatalf("2900 被扣完，其余 1100 记为欠额：%+v", bs)
-	}
-	var allocated, overdraft int64
-	if err := e.h.Resolve(t.Context()).QueryRow(t.Context(), `SELECT coalesce(sum(amount), 0) FROM quota_allocations`).Scan(&allocated); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.h.Resolve(t.Context()).QueryRow(t.Context(), `SELECT coalesce(sum(overdraft), 0) FROM quota_usages`).Scan(&overdraft); err != nil {
-		t.Fatal(err)
-	}
-	if allocated != 3000 || overdraft != 1100 {
-		t.Fatalf("扣减明细 %d + 欠额 %d 应当等于 3000 + 1100", allocated, overdraft)
-	}
-	// 新额度入账先还欠额。
-	e.pay(t, e.order(t, user, e.sell(t, domain.Product{Code: "addon", Kind: domain.ProductConsumable, Title: "加油包",
-		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 2000}}}, 2500), 1))
-	bs, _ = e.svc.Balances(t.Context(), user)
-	if bs[0].Debt != 0 || bs[0].Total != 900 {
-		t.Fatalf("加油包 2000 先还 1100 欠额：%+v", bs)
-	}
-}
-
-// 定时任务的多个实例和入账同时发放同一个周期，周期桶按 (计划, 周期起点) 唯一，只发一次。
-func TestService_ConcurrentAllowanceIssuesOncePerPeriod(t *testing.T) {
-	e := newPGService(t)
-	user := uuid.NewV7().String()
-	e.pay(t, e.order(t, user, e.sell(t, proCard(), 5800), 3))
-	noErrors(t, parallel(6, func(int) error {
-		_, err := e.svc.IssueDueAllowances(t.Context())
-		return err
-	}))
-	var n int
-	if err := e.h.Resolve(t.Context()).QueryRow(t.Context(), `SELECT count(*) FROM quota_buckets WHERE kind = 'period'`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 1 {
-		t.Fatalf("三个月的月卡此刻只发第一个周期：%d", n)
-	}
-}
-
-// 同一用户并发买不同档位的月卡：快照行锁让重新计算排队，版本单调、最终级别是最高的。
+// 同一用户并发买不同级别的卡：用户锁让重排排队，版本单调、最终级别是最高的，卡的时段首尾相接。
 func TestService_ConcurrentPurchasesKeepSnapshotConsistent(t *testing.T) {
 	e := newPGService(t)
 	user := uuid.NewV7().String()
 	var listings []*domain.Listing
-	for level := 1; level <= 4; level++ {
+	for level := 1; level <= 3; level++ {
 		p := proCard()
-		p.Code = "plan_card_" + string(rune('0'+level))
-		p.Grants[0].Level = level
+		p.Code, p.Level = "card_"+string(rune('0'+level)), level
 		listings = append(listings, e.sell(t, p, int64(1000*level)))
 	}
 	var orders []*domain.Order
 	for _, l := range listings {
 		orders = append(orders, e.order(t, user, l, 1))
 	}
+	// 低级别的卡在高级别生效之后入账会被判断拒绝（自动退款），这里只看快照和时间线的一致。
 	noErrors(t, parallel(len(orders), func(i int) error {
 		o := orders[i]
 		return e.svc.ConfirmPayment(t.Context(), "wechatpay", o.ID, domain.PaymentResult{ChannelTxnID: "t-" + o.ID, AmountCents: o.AmountCents, Currency: "CNY", PaidAt: time.Now()})
 	}))
-	level, err := e.svc.TierLevel(t.Context(), user, "plan")
-	if err != nil || level != 4 {
-		t.Fatalf("最终档位 = %d %v", level, err)
+	level, err := e.svc.Level(t.Context(), user)
+	if err != nil || level != 3 {
+		t.Fatalf("最终级别 = %d %v", level, err)
 	}
 	last := int64(0)
 	for _, ev := range e.pub.Events {
@@ -227,9 +181,10 @@ func TestService_ConcurrentPurchasesKeepSnapshotConsistent(t *testing.T) {
 		}
 		last = ev.Version
 	}
-	if e.pub.Events[len(e.pub.Events)-1].Level != 4 {
+	if e.pub.Events[len(e.pub.Events)-1].Level != 3 {
 		t.Fatalf("最后一个事件是最终级别：%+v", e.pub.Events)
 	}
+	chained(t, e.cardSegments(t, user))
 }
 
 // 通知和客户端轮询触发的查单同时确认同一笔支付：订单行锁让它们排队，只入账一次，通知照常记为 done。
@@ -251,9 +206,8 @@ func TestService_NotificationAndSyncFulfillOnce(t *testing.T) {
 		}
 		return e.svc.HandleChannelNotification(t.Context(), e.pub.ChannelNotifications[i/2])
 	}))
-	bs, err := e.svc.Balances(t.Context(), user)
-	if err != nil || len(bs) != 1 || bs[0].Total != 3000 {
-		t.Fatalf("只入账一次：%+v %v", bs, err)
+	if n := e.terms(t, user); n != 1 {
+		t.Fatalf("只入账一次：%d 份时长", n)
 	}
 	var done int
 	if err := e.h.Resolve(t.Context()).QueryRow(t.Context(), `SELECT count(*) FROM channel_notifications WHERE status = 'done'`).Scan(&done); err != nil {
@@ -287,9 +241,8 @@ func TestService_MismatchedNotificationIsFailedNotPaid(t *testing.T) {
 	}
 }
 
-// 同一用户同时买几张同档位的月卡：读时段、算续接起点之前先锁住这个档位组，几张卡首尾相接、不重叠，每张卡的发放计划
-// 在自己的时段里发，此刻只发第一张卡的第一个周期。
-func TestService_ConcurrentSameTierCardsChain(t *testing.T) {
+// 同一用户同时买几张同级的卡：放置在用户锁里，几张卡首尾相接、不重叠。
+func TestService_ConcurrentSameLevelCardsChain(t *testing.T) {
 	e := newPGService(t)
 	user := uuid.NewV7().String()
 	l := e.sell(t, proCard(), 5800)
@@ -301,30 +254,11 @@ func TestService_ConcurrentSameTierCardsChain(t *testing.T) {
 		o := orders[i]
 		return e.svc.ConfirmPayment(t.Context(), "wechatpay", o.ID, domain.PaymentResult{ChannelTxnID: "t-" + o.ID, AmountCents: o.AmountCents, Currency: "CNY", PaidAt: time.Now()})
 	}))
-	rows, err := e.h.Resolve(t.Context()).Query(t.Context(), `SELECT starts_at, ends_at FROM entitlement_segments WHERE user_id = $1 ORDER BY starts_at`, user)
-	if err != nil {
-		t.Fatal(err)
+	segs := e.cardSegments(t, user)
+	if len(segs) != 4 {
+		t.Fatalf("四张卡四个时段：%d", len(segs))
 	}
-	defer rows.Close()
-	var prevEnd time.Time
-	n := 0
-	for rows.Next() {
-		var start, end time.Time
-		if err := rows.Scan(&start, &end); err != nil {
-			t.Fatal(err)
-		}
-		if n > 0 && !start.Equal(prevEnd) {
-			t.Fatalf("第 %d 张卡从 %s 开始，上一张在 %s 结束：时段重叠或有空档", n+1, start, prevEnd)
-		}
-		prevEnd, n = end, n+1
-	}
-	if err := rows.Err(); err != nil || n != 4 {
-		t.Fatalf("四张卡四个时段：%d %v", n, err)
-	}
-	bs, err := e.svc.Balances(t.Context(), user)
-	if err != nil || len(bs) != 1 || bs[0].Total != 3000 {
-		t.Fatalf("此刻只发第一张卡的第一个周期：%+v %v", bs, err)
-	}
+	chained(t, segs)
 }
 
 // count 数 user 在表里的行。
@@ -337,7 +271,7 @@ func (e *pgEnv) count(t *testing.T, table, user string) int {
 	return n
 }
 
-// 入账事务中途失败（最后一步发布权益事件失败）时整体回滚：订单仍是 pending，时段、发放计划、额度桶都没写进去；
+// 入账事务中途失败（发布级别事件失败）时整体回滚：订单仍是 pending，时长、时段、快照、变动记录都没写进去；
 // 通知仍是 pending，重试后正常入账。
 func TestService_ConfirmRollsBackOnFailure(t *testing.T) {
 	e := newPGService(t)
@@ -359,7 +293,7 @@ func TestService_ConfirmRollsBackOnFailure(t *testing.T) {
 	if err := e.h.Resolve(t.Context()).QueryRow(t.Context(), `SELECT status FROM channel_notifications`).Scan(&notification); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"entitlement_segments", "entitlement_states", "quota_allowances", "quota_buckets"} {
+	for _, table := range []string{"membership_terms", "membership_segments", "membership_states", "membership_changes"} {
 		if n := e.count(t, table, user); n != 0 {
 			t.Errorf("回滚后 %s 还有 %d 行", table, n)
 		}
@@ -372,9 +306,8 @@ func TestService_ConfirmRollsBackOnFailure(t *testing.T) {
 	if err := e.svc.HandleChannelNotification(t.Context(), e.pub.ChannelNotifications[0]); err != nil {
 		t.Fatal(err)
 	}
-	bs, err := e.svc.Balances(t.Context(), user)
-	if err != nil || len(bs) != 1 || bs[0].Total != 3000 || e.count(t, "entitlement_segments", user) != 1 {
-		t.Fatalf("重试后正常发放：%+v %v", bs, err)
+	if e.terms(t, user) != 1 || e.count(t, "membership_segments", user) != 1 {
+		t.Fatal("重试后正常发放")
 	}
 }
 
@@ -444,7 +377,7 @@ func (e *pgEnv) payWhileUserLocked(t *testing.T, user string, orders ...*domain.
 	held := make(chan error, 1)
 	go func() {
 		held <- e.h.Run(t.Context(), func(ctx context.Context) error {
-			if err := postgres.NewEntitlementRepository(e.h).LockUser(ctx, user); err != nil {
+			if err := postgres.NewMembershipRepository(e.h).LockUser(ctx, user); err != nil {
 				return err
 			}
 			close(locked)
@@ -486,15 +419,23 @@ func (e *pgEnv) systemRefunds(t *testing.T, orders ...*domain.Order) int {
 	return n
 }
 
-// 同一用户的两笔订单并发入账：校验和发放都在用户锁里，后一笔看到前一笔发放的结果。同一个买断商品只发放一次，另一笔自动退款。
-func TestService_ConcurrentNonConsumableDeliversOnce(t *testing.T) {
+// 同一用户的两笔订单并发入账：判断和放置都在用户锁里，后一笔看到前一笔放置的结果。先付的高级别卡生效后，同时入账的低级别卡
+// 判断不通过，不发放、自动退款；不管谁先拿到锁，都不会出现低级别卡与高级别卡同时生效的时间线。
+func TestService_ConcurrentLowerCardRechecksUnderUserLock(t *testing.T) {
 	e := newPGService(t)
 	user := uuid.NewV7().String()
-	l := e.sell(t, domain.Product{Code: "templates", Kind: domain.ProductNonConsumable, Title: "模板包",
-		Grants: []domain.Grant{{Type: domain.GrantFeature, Key: "templates"}}}, 1200)
-	a, b := e.order(t, user, l, 1), e.order(t, user, l, 1)
-	e.payWhileUserLocked(t, user, a, b)
-	if n := e.systemRefunds(t, a, b); n != 1 {
-		t.Fatalf("只发放一笔，另一笔自动退款：系统退款 %d 笔", n)
+	low, high := proCard(), proCard()
+	low.Code, low.Level = "basic_card", 1
+	lowOrder, highOrder := e.order(t, user, e.sell(t, low, 1000), 1), e.order(t, user, e.sell(t, high, 5800), 1)
+	e.payWhileUserLocked(t, user, lowOrder, highOrder)
+	refunds := e.systemRefunds(t, lowOrder, highOrder)
+	level, err := e.svc.Level(t.Context(), user)
+	if err != nil || level != 2 {
+		t.Fatalf("高级别生效：%d %v", level, err)
 	}
+	// 低级别先入账：两张都发放，低级别排到高级别之后；高级别先入账：低级别不发放、退款。
+	if n := e.terms(t, user); n+refunds != 2 {
+		t.Fatalf("每笔要么放进时间线、要么退款：时长 %d 份，系统退款 %d 笔", n, refunds)
+	}
+	chained(t, e.cardSegments(t, user))
 }

@@ -1,6 +1,6 @@
 // 字段组件按 0005 的字段类型矩阵一种类型一个，经 useAppForm 的 form.AppField 使用。
 // 表单里的值一律是字符串（开关是布尔值）：输入框里的内容先原样保存，提交时再由 zod schema
-// 校验并转换（整数、元 → 分，见 src/lib/field-schemas.ts）。
+// 校验并转换（整数、金额换成最小货币单位，见 src/lib/field-schemas.ts）。
 import { createFormHookContexts } from "@tanstack/react-form";
 import { CalendarIcon, X } from "lucide-react";
 import { type ComponentProps, type ReactNode, useState } from "react";
@@ -17,6 +17,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { InfoTip } from "@/components/info-tip";
 import { formatDay, parseDay } from "@/lib/format";
+import { currencyUnit, minorDigits } from "@/lib/money";
 import { type PeriodUnit, periodUnits, simplePeriod } from "@/lib/period";
 import { toggleSelection } from "@/lib/selection";
 
@@ -107,8 +108,15 @@ export function NumberField(props: Omit<TextFieldProps, "type" | "inputMode">) {
   return <TextField inputMode="numeric" autoComplete="off" {...props} />;
 }
 
-// MoneyField 按元输入（最多两位小数），schema 用 moneyInput() 换成分提交。
-export function MoneyField({ label, description, tip, ...props }: Omit<TextFieldProps, "type" | "inputMode">) {
+// MoneyField 按币种的主单位输入（人民币是元），后面显示单位；schema 用同一币种的 moneyInput() 换成最小单位提交。
+// 不传币种按人民币（见 lib/money.ts）。
+export function MoneyField({
+  label,
+  description,
+  tip,
+  currency,
+  ...props
+}: Omit<TextFieldProps, "type" | "inputMode"> & { currency?: string }) {
   const { field, invalid, change } = useStringField();
   return (
     <FieldShell label={label} description={description} tip={tip} htmlFor={field.name} invalid={invalid} errors={field.state.meta.errors}>
@@ -116,7 +124,7 @@ export function MoneyField({ label, description, tip, ...props }: Omit<TextField
         <Input
           id={field.name}
           name={field.name}
-          inputMode="decimal"
+          inputMode={minorDigits(currency) > 0 ? "decimal" : "numeric"}
           autoComplete="off"
           value={field.state.value}
           onBlur={field.handleBlur}
@@ -124,7 +132,7 @@ export function MoneyField({ label, description, tip, ...props }: Omit<TextField
           aria-invalid={invalid || undefined}
           {...props}
         />
-        <span className="shrink-0 text-sm text-muted-foreground">元</span>
+        <span className="shrink-0 text-sm text-muted-foreground">{currencyUnit(currency)}</span>
       </div>
     </FieldShell>
   );

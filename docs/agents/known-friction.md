@@ -10,9 +10,9 @@
 
 ## 条目
 
-- **cursor 分页的代码有四份，limit 兜底不一致**（2026-11-28，信号：文档和代码对不上）。billing 的订单、用量和 user 的
+- **cursor 分页的代码有四份，limit 兜底不一致**（2026-11-28，信号：文档和代码对不上）。billing 的订单、订阅和 user 的
   身份、会话各自写了一遍"解析 cursor → 多取一行 → 生成下一页 cursor"；`database.md` 要求 Repository 里再兜底一次 limit，
-  billing 两处已补（`internal/modules/billing/postgres/tx.go` 的 `pageLimit`），user 的两处还没有，limit 为 0 时会越界 panic。
+  billing 两处已补（`internal/modules/billing/postgres/page.go` 的 `pageLimit`），user 的两处还没有，limit 为 0 时会越界 panic。
   影响：新增 cursor 分页时照着抄，兜底又会漏。建议的反哺去向：在 `internal/platform/postgres/pagination.go` 提供一个
   cursor 分页的通用函数（含 limit 兜底），四处改用它，同时改 `database.md` 的写法；涉及 user 模块，单独做一次改动。
 
@@ -27,6 +27,14 @@
   review 才发现。影响：读者看不懂这些编号，changelog 还会被升级工具原样打印给业务项目。建议的反哺去向：
   `scripts/check-docs.sh` 对代码注释、spec 和 Markdown 加一条检查，拦"P1a/P2…""§数字""修订 数字"，并在
   `tools/internal/scripttest/check_docs_test.go` 补用例；改检查脚本属于规则变更，按 workflow.md 的"规则变更的标记"处理。
+- **`tools/starter` 的升级集成测试在本机 colima 下并行跑会随机失败**（2026-12-12，信号：工具和环境的坑）。
+  `scripts/test-integration.sh ./tools/starter/` 默认并行时，几个 `TestUpgrade*` 的 `git clone` 偶发 `unable to read tree`、
+  `failed to copy file`，每次失败的用例不同；加 `-parallel=1` 串行跑全部通过。与改动无关时按串行结果判断；根因（临时目录在
+  `~/.cache/go-starter-integration` 上并发 clone）还没查。
+- **生成的后台表单金额按人民币**（2026-12-12，信号：读代码时发现的局限）。`web/admin/src/lib/money.ts` 的小数位按币种
+  （`minorDigits`），`MoneyField`、`moneyInput`、`moneyToInput` 都接收 `currency`；但 `tools/gen/meta` 生成的 `moneyInput`
+  不带币种，`tools/gen/resource` 生成的表单也不传币种，按人民币换算。billing 的表单用 `.extend()` 传项目币种。影响：生成的
+  资源若存非人民币金额，换算差 10 的幂。建议的反哺去向：生成器给 money 字段带上币种来源，同时改 `generator.md` 的字段类型矩阵。
 - **`specmap` 不处理块标量的显式缩进指示符**（2026-12-03，信号：读代码时发现的潜在缺陷）。`tools/internal/specmap` 按第一个
   非空行的缩进判断块标量（`|`、`>`）的内容范围；写成 `|2` 这类显式缩进、且第一行比指示的缩进更深时，后面缩进较浅的内容行
   会被当作块标量之外，其中以 `#` 开头的行又会被当成注释，生成器插入位置和删除模块的范围随之错位。两份 spec 目前没有这种

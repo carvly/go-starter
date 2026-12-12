@@ -48,7 +48,8 @@ func (s *Service) ListPromotions(ctx context.Context, f PromotionFilter, p page.
 	return s.promotions.ListPromotions(ctx, f, p)
 }
 
-// preparePromotion 规范化并校验优惠：声明合法，适用的商品都存在，引用的资格规则都已登记。
+// preparePromotion 规范化并校验优惠：声明合法，适用的商品都存在并且都是会员卡（订阅只在商店卖，不用我方优惠），引用的
+// 资格规则都已登记。
 func (s *Service) preparePromotion(ctx context.Context, p *Promotion) error {
 	p.normalize()
 	if err := p.validate(); err != nil {
@@ -61,13 +62,16 @@ func (s *Service) preparePromotion(ctx context.Context, p *Promotion) error {
 	if len(products) != len(p.ProductIDs) {
 		return invalidPromotion("适用的商品不存在")
 	}
+	if slices.ContainsFunc(products, func(v *Product) bool { return v.Kind != ProductMembershipCard }) {
+		return ErrPromotionProductNotCard
+	}
 	if err := s.requireConditions(p.Conditions); err != nil {
 		return invalidPromotion(err.Error())
 	}
 	return nil
 }
 
-// PromotionQuote 是一个币种下适用的优惠：每件减多少。
+// PromotionQuote 是适用的优惠：每件减多少。
 type PromotionQuote struct {
 	Promotion *Promotion
 	UnitOff   int64
@@ -83,16 +87,16 @@ func (s *Service) applicable(ctx context.Context, p *Promotion, userID string, p
 	if err != nil || p.OncePerUser && used[p.ID] {
 		return false, err
 	}
-	return s.satisfied(ctx, p.Conditions, EligibilityQuery{UserID: userID, ProductID: product.ID, PromotionID: p.ID, Client: client}, h)
+	return s.satisfied(ctx, p.Conditions, EligibilityQuery{UserID: userID, ProductID: product.ID, PromotionID: p.ID, Client: client}, h.level)
 }
 
-// autoPromotionQuotes 是上架项每个币种下自动适用的优惠：减得最多的那个，一样多时取先建的。没有时返回 nil。
-func (s *Service) autoPromotionQuotes(ctx context.Context, userID string, l *Listing, p *Product, client ClientContext, h *holdings, now time.Time) (map[string]*PromotionQuote, error) {
+// autoPromotionQuote 是上架项自动适用的优惠：减得最多的那个，一样多时取先建的。没有时返回 nil。
+func (s *Service) autoPromotionQuote(ctx context.Context, userID string, l *Listing, p *Product, client ClientContext, h *holdings, now time.Time) (*PromotionQuote, error) {
 	autos, err := h.autoPromotions(ctx, s)
 	if err != nil {
 		return nil, err
 	}
-	var out map[string]*PromotionQuote
+	var out *PromotionQuote
 	for _, promo := range autos {
 		if promo.exhausted() {
 			continue
@@ -104,22 +108,17 @@ func (s *Service) autoPromotionQuotes(ctx context.Context, userID string, l *Lis
 		if !ok {
 			continue
 		}
-		for _, price := range l.Prices {
-			off := promo.Discount.unitOff(price)
-			if off == 0 || out[price.Currency] != nil && out[price.Currency].UnitOff >= off {
-				continue
-			}
-			if out == nil {
-				out = map[string]*PromotionQuote{}
-			}
-			out[price.Currency] = &PromotionQuote{Promotion: promo, UnitOff: off}
+		off := promo.Discount.unitOff(l.AmountCents)
+		if off == 0 || out != nil && out.UnitOff >= off {
+			continue
 		}
+		out = &PromotionQuote{Promotion: promo, UnitOff: off}
 	}
 	return out, nil
 }
 
 // codePromotion 是下单时输入的优惠码在这个价格上的优惠；码不存在、不适用或减不了钱时返回 ErrPromotionInvalid。
-func (s *Service) codePromotion(ctx context.Context, userID, code string, p *Product, price Price, client ClientContext, h *holdings, now time.Time) (*PromotionQuote, error) {
+func (s *Service) codePromotion(ctx context.Context, userID, code string, p *Product, price int64, client ClientContext, h *holdings, now time.Time) (*PromotionQuote, error) {
 	promo, err := s.promotions.PromotionByCode(ctx, code)
 	if errors.Is(err, ErrPromotionNotFound) {
 		return nil, ErrPromotionInvalid
@@ -190,4 +189,20 @@ func (h *holdings) usedPromotions(ctx context.Context, s *Service, userID string
 		}
 	}
 	return h.used, nil
+}
+
+// holdings 是计算多个上架项的报价时共用的读取：判断函数的输入（standing），以及懒加载的自动适用的优惠和用户占用着的优惠。
+type holdings struct {
+	standing
+	autos []*Promotion
+	used  map[string]bool
+}
+
+// holdings 读出用户现在的判断输入。
+func (s *Service) holdings(ctx context.Context, userID string, now time.Time) (*holdings, error) {
+	st, err := s.standing(ctx, userID, now)
+	if err != nil {
+		return nil, err
+	}
+	return &holdings{standing: st}, nil
 }

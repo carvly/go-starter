@@ -60,7 +60,7 @@ func (e *env) drain() error {
 func TestNotification_PaysOnceAndAcks(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	o := e.order(user, e.listing(e.product(topup100()), 100), 3)
+	o := e.order(user, e.listing(e.product(payCard()), 100), 3)
 	r := e.paidBy(o, "t1")
 	for range 2 {
 		if ack := e.notify("evt-1", o, r); ack.Status != http.StatusNoContent {
@@ -81,8 +81,8 @@ func TestNotification_PaysOnceAndAcks(t *testing.T) {
 	if err := e.drain(); err != nil {
 		t.Fatal("处理完的通知再执行什么也不做：", err)
 	}
-	if e.orderStatus(o) != domain.OrderPaid || e.balance(user, "credits").Total != 300 {
-		t.Fatalf("入账一次：%+v", e.balance(user, "credits"))
+	if e.orderStatus(o) != domain.OrderPaid || e.cards(user) != 3 {
+		t.Fatalf("入账一次：%+v", e.cards(user))
 	}
 	for _, ev := range e.store.ChannelNotifications() {
 		if ev.Status != domain.NotificationDone || ev.ProcessedAt == nil {
@@ -93,7 +93,7 @@ func TestNotification_PaysOnceAndAcks(t *testing.T) {
 
 func TestNotification_InvalidSignatureIsNotStored(t *testing.T) {
 	e := newEnv(t)
-	o := e.order(newUser(), e.listing(e.product(topup100()), 100), 1)
+	o := e.order(newUser(), e.listing(e.product(payCard()), 100), 1)
 	ack, err := e.svc.ReceiveNotification(t.Context(), "wechatpay",
 		e.pay.Notify(domain.Notification{NotificationID: "evt-1", OrderNumber: o.Number(), Payment: new(e.paidBy(o, "t1"))}, false))
 	if err != nil || ack.Status != http.StatusInternalServerError {
@@ -110,7 +110,7 @@ func TestNotification_InvalidSignatureIsNotStored(t *testing.T) {
 func TestNotification_MismatchNeedsManualHandling(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	o := e.order(user, l, 1)
 	wrong := e.paidBy(o, "t1")
 	wrong.AmountCents = 1
@@ -149,7 +149,7 @@ func TestNotification_MismatchNeedsManualHandling(t *testing.T) {
 func TestConfirmQueried_DuplicatePaymentIsRecorded(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	o := e.order(user, e.listing(e.product(topup100()), 100), 1)
+	o := e.order(user, e.listing(e.product(payCard()), 100), 1)
 	if err := e.svc.ConfirmPayment(t.Context(), "wechatpay", o.ID, e.paidBy(o, "t1")); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestNotification_UnknownOrderRetriesThenFails(t *testing.T) {
 
 func TestNotification_NonPaymentIsDone(t *testing.T) {
 	e := newEnv(t)
-	o := e.order(newUser(), e.listing(e.product(topup100()), 100), 1)
+	o := e.order(newUser(), e.listing(e.product(payCard()), 100), 1)
 	if _, err := e.svc.ReceiveNotification(t.Context(), "wechatpay", e.pay.Notify(domain.Notification{NotificationID: "evt-1", OrderNumber: o.Number()}, true)); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestNotification_NonPaymentIsDone(t *testing.T) {
 func TestPurgeChannelNotifications_KeepsFailedAndRecent(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	old, bad := e.order(user, l, 1), e.order(user, l, 1)
 	e.notify("evt-old", old, e.paidBy(old, "t1"))
 	wrong := e.paidBy(bad, "t2")
@@ -223,7 +223,7 @@ func TestPurgeChannelNotifications_KeepsFailedAndRecent(t *testing.T) {
 func TestCloseExpiredOrders(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	unpaid, unpaid2, paid := e.order(user, l, 1), e.order(user, l, 3), e.order(user, l, 2)
 	e.pay.Pay(paid.Number(), e.paidBy(paid, "t-paid"))
 	e.advance(31 * time.Minute)
@@ -240,15 +240,15 @@ func TestCloseExpiredOrders(t *testing.T) {
 	if len(e.pay.Closed) != 2 || e.pay.Queries != 3 {
 		t.Fatalf("每笔过期订单查一次单，未付的再关一次：关单 %v，查单 %d 次", e.pay.Closed, e.pay.Queries)
 	}
-	if e.balance(user, "credits").Total != 200 {
-		t.Fatalf("已付的入账：%+v", e.balance(user, "credits"))
+	if e.cards(user) != 2 {
+		t.Fatalf("已付的入账：%+v", e.cards(user))
 	}
 }
 
 // 渠道里没有这笔订单（预下单没成功）时不调关单，只关本地订单。
 func TestCloseExpiredOrders_SkipsOrdersUnknownToChannel(t *testing.T) {
 	e := newEnv(t)
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	e.pay.Err = errors.New("timeout")
 	_, err := e.svc.CreateOrder(t.Context(), newUser(), domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k", Client: webClient})
 	wantIs(t, err, domain.ErrPaymentFailed)
@@ -262,7 +262,7 @@ func TestCloseExpiredOrders_SkipsOrdersUnknownToChannel(t *testing.T) {
 func TestCloseExpiredOrders_PaidWhileClosing(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	o := e.order(user, e.listing(e.product(topup100()), 100), 1)
+	o := e.order(user, e.listing(e.product(payCard()), 100), 1)
 	e.pay.PayDuringClose = new(e.paidBy(o, "t-late"))
 	e.advance(31 * time.Minute)
 	if n, err := e.runOrderSweep(); err == nil || n != 0 || e.orderStatus(o) != domain.OrderPending {
@@ -272,14 +272,14 @@ func TestCloseExpiredOrders_PaidWhileClosing(t *testing.T) {
 	if n, err := e.runOrderSweep(); err != nil || n != 1 {
 		t.Fatalf("下一轮：%d %v", n, err)
 	}
-	if e.orderStatus(o) != domain.OrderPaid || e.balance(user, "credits").Total != 100 {
+	if e.orderStatus(o) != domain.OrderPaid || e.cards(user) != 1 {
 		t.Fatal("下一轮重新查单，查到已支付就入账")
 	}
 }
 
 func TestCloseExpiredOrders_SkipsFailures(t *testing.T) {
 	e := newEnv(t)
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	o := e.order(newUser(), l, 1)
 	e.pay.QueryErr = errors.New("timeout")
 	e.advance(31 * time.Minute)
@@ -300,7 +300,7 @@ func TestCloseExpiredOrders_SkipsFailures(t *testing.T) {
 // 一直核对失败的订单按次数退避、连续失败多次记一条待处理，不再每一轮占着批次挡住后面的订单。
 func TestCloseExpiredOrders_PersistentFailureBacksOff(t *testing.T) {
 	e := newEnv(t)
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	o := e.order(newUser(), l, 1)
 	e.pay.QueryErr = errors.New("rejected")
 	e.advance(31 * time.Minute)
@@ -324,7 +324,7 @@ func TestCloseExpiredOrders_PersistentFailureBacksOff(t *testing.T) {
 func TestOrder_PollingTriggersSync(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	o := e.order(user, e.listing(e.product(topup100()), 100), 1)
+	o := e.order(user, e.listing(e.product(payCard()), 100), 1)
 	e.orderStatus(o)
 	if len(e.pub.OrderSyncs) != 0 {
 		t.Fatal("刚下单不查单，等通知")
@@ -346,7 +346,7 @@ func TestOrder_PollingTriggersSync(t *testing.T) {
 // 重试用完时记为 failed，最后的错误作为原因；已经处理完的不改，收件箱里没有的什么也不做。
 func TestFailChannelNotification(t *testing.T) {
 	e := newEnv(t)
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	stuck, done := e.order(newUser(), l, 1), e.order(newUser(), l, 1)
 	e.notify("evt-stuck", stuck, e.paidBy(stuck, "t1"))
 	e.notify("evt-done", done, e.paidBy(done, "t2"))
@@ -387,7 +387,7 @@ func (brokenCheckout) QueryPayment(context.Context, domain.PaymentQuery) (domain
 // 渠道报已支付却没给结果时报错：查单任务不 panic，关单扫描不把它当未支付关掉。
 func TestQueryPayment_PaidWithoutResultIsAnError(t *testing.T) {
 	e := newEnv(t)
-	o := e.order(newUser(), e.listing(e.product(topup100()), 100), 1)
+	o := e.order(newUser(), e.listing(e.product(payCard()), 100), 1)
 	broken := brokenCheckout{e.pay}
 	e.withChannels(domain.NewChannels([]domain.Channel{broken}, []string{"wechatpay"}))
 	if err := e.svc.SyncOrder(t.Context(), o.ID); err == nil {
@@ -403,7 +403,7 @@ func TestQueryPayment_PaidWithoutResultIsAnError(t *testing.T) {
 func TestNotification_PaysClosedOrder(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	o := e.order(user, e.listing(e.product(topup100()), 100), 1)
+	o := e.order(user, e.listing(e.product(payCard()), 100), 1)
 	e.advance(31 * time.Minute)
 	if _, err := e.runOrderSweep(); err != nil || e.orderStatus(o) != domain.OrderClosed {
 		t.Fatalf("先关单：%v", err)
@@ -412,7 +412,7 @@ func TestNotification_PaysClosedOrder(t *testing.T) {
 	if err := e.drain(); err != nil {
 		t.Fatal(err)
 	}
-	if e.orderStatus(o) != domain.OrderPaid || e.balance(user, "credits").Total != 100 {
+	if e.orderStatus(o) != domain.OrderPaid || e.cards(user) != 1 {
 		t.Fatal("关单后收到的支付照常入账")
 	}
 }
@@ -420,7 +420,7 @@ func TestNotification_PaysClosedOrder(t *testing.T) {
 // 同一个渠道交易号报到两笔订单上：第二笔不入账，记为 failed 人工处理。
 func TestNotification_TxnReportedForTwoOrders(t *testing.T) {
 	e := newEnv(t)
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	a, b := e.order(newUser(), l, 1), e.order(newUser(), l, 1)
 	e.notify("evt-a", a, e.paidBy(a, "t-same"))
 	e.notify("evt-b", b, e.paidBy(b, "t-same"))
@@ -440,7 +440,7 @@ func TestNotification_TxnReportedForTwoOrders(t *testing.T) {
 // 订单所在的渠道已经停用（凭证撤下）：关单扫描只关本地订单，不调渠道，也不挡住扫描。
 func TestCloseExpiredOrders_DisabledChannel(t *testing.T) {
 	e := newEnv(t)
-	o := e.order(newUser(), e.listing(e.product(topup100()), 100), 1)
+	o := e.order(newUser(), e.listing(e.product(payCard()), 100), 1)
 	e.withChannels(domain.NewChannels([]domain.Channel{e.pay}, nil))
 	e.advance(31 * time.Minute)
 	if n, err := e.runOrderSweep(); err != nil || n != 1 || e.orderStatus(o) != domain.OrderClosed || len(e.pay.Closed) != 0 {

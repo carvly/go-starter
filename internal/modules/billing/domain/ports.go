@@ -15,14 +15,12 @@ type ProductFilter struct {
 	Keyword string
 	Kind    []ProductKind
 	Status  []ProductStatus
-	// TierGroup 非空时只列发放这个档位组的商品（订阅、月卡）。
-	TierGroup string
 }
 
 // ProductSortFields 是后台商品列表允许排序的字段。
 var ProductSortFields = []string{"created_at", "code"}
 
-// CatalogRepository 管 products、product_listings、listing_prices。
+// CatalogRepository 管 products、product_listings。
 type CatalogRepository interface {
 	// CreateProduct 时编码已被使用返回 ErrProductCodeTaken。
 	CreateProduct(ctx context.Context, v *Product) error
@@ -38,9 +36,9 @@ type CatalogRepository interface {
 	// ProductsByStatus 是这些状态的全部商品，按创建时间排序。
 	ProductsByStatus(ctx context.Context, statuses []ProductStatus) ([]*Product, error)
 
-	// CreateListing 时同一 (渠道, 渠道应用, 渠道商品标识) 已有上架项返回 ErrListingTaken。价格随上架项一起写入。
+	// CreateListing 时同一 (渠道, 渠道应用, 渠道商品标识) 已有上架项返回 ErrListingTaken。
 	CreateListing(ctx context.Context, v *Listing) error
-	// UpdateListing 是乐观锁更新，价格整体替换；错误同 UpdateProduct（ErrListingNotFound、ErrListingConflict）。
+	// UpdateListing 是乐观锁更新；错误同 UpdateProduct（ErrListingNotFound、ErrListingConflict）。
 	UpdateListing(ctx context.Context, v *Listing) error
 	GetListing(ctx context.Context, id string) (*Listing, error)
 	// ListingByExternalRef 包含已下架和归档上架项，供历史商店交易恢复商品映射。
@@ -51,13 +49,6 @@ type CatalogRepository interface {
 	ListingsByProducts(ctx context.Context, productIDs []string) ([]*Listing, error)
 	// ActiveListings 是全部 active 的上架项（商品列表据此按端过滤），按 sort、创建时间排序。
 	ActiveListings(ctx context.Context) ([]*Listing, error)
-}
-
-// MeterRepository 管 meter_rates（计量项本身由业务在代码里登记）。
-type MeterRepository interface {
-	CreateRate(ctx context.Context, v *Rate) error
-	// Rates 是计量项的全部费率版本，按生效时间倒序。
-	Rates(ctx context.Context, meterCode string) ([]*Rate, error)
 }
 
 // OrderRepository 管 orders。
@@ -141,7 +132,8 @@ type IssueRepository interface {
 
 // AwardRepository 管 awards。
 type AwardRepository interface {
-	// CreateAward 时同一用户在同一档位组已经试用过返回 ErrTrialUsed。
+	// CreateAward 时用户已经领过免费试用返回 ErrTrialUsed（每人只能领一次，含已收回的）；员工或业务发放的幂等键已被
+	// 使用返回 ErrAwardKeyTaken。
 	CreateAward(ctx context.Context, v *Award) error
 	// GetAward 不存在返回 ErrAwardNotFound。
 	GetAward(ctx context.Context, id string) (*Award, error)
@@ -149,31 +141,23 @@ type AwardRepository interface {
 	LockAward(ctx context.Context, id string) (*Award, error)
 	// RevokeAward 记下收回的时间、员工和原因。
 	RevokeAward(ctx context.Context, id string, at time.Time, staffID, reason string) error
-	// TrialGroups 是用户试用过的档位组。
-	TrialGroups(ctx context.Context, userID string) ([]string, error)
-	// TrialClaims 是每份试用的领取人数（含已收回的，与每人一次同口径），按试用 ID；没人领的不出现。
-	TrialClaims(ctx context.Context, trialIDs []string) (map[string]int64, error)
+	// TrialClaimed 报告用户领过免费试用（含已收回的）。
+	TrialClaimed(ctx context.Context, userID string) (bool, error)
+	// TrialClaims 是领过免费试用的人数（含已收回的，与每人一次同口径）。
+	TrialClaims(ctx context.Context) (int64, error)
 	PageAwardsByUser(ctx context.Context, userID string, p page.Request) (page.Result[*Award], error)
 	// AwardByKey 按员工和幂等键查授予；不存在返回 ErrAwardNotFound。
 	AwardByKey(ctx context.Context, staffID, key string) (*Award, error)
 }
 
-// TrialRepository 管 trials。
+// TrialRepository 管 trials：全项目一行。
 type TrialRepository interface {
-	// CreateTrial 时同一档位组已经有启用的试用返回 ErrTrialGroupTaken。
-	CreateTrial(ctx context.Context, v *Trial) error
-	// UpdateTrial 是乐观锁更新：不存在返回 ErrTrialNotFound，版本不是最新返回 ErrTrialConflict，启用时同一档位组已经有
-	// 启用的试用返回 ErrTrialGroupTaken。
-	UpdateTrial(ctx context.Context, v *Trial) error
-	// GetTrial 不存在返回 ErrTrialNotFound。
-	GetTrial(ctx context.Context, id string) (*Trial, error)
-	// AllTrials 是全部试用，按创建时间排序。
-	AllTrials(ctx context.Context) ([]*Trial, error)
-	// ActiveTrials 是全部启用的试用，按档位组排序。
-	ActiveTrials(ctx context.Context) ([]*Trial, error)
-	// LockActiveTrial 读出档位组启用的试用并加共享锁，必须在事务里调用：领取期间试用不能被修改或停用，修改等领取提交后
-	// 再执行。没有启用的返回 ErrTrialNotFound。
-	LockActiveTrial(ctx context.Context, tierGroup string) (*Trial, error)
+	// GetTrial 读设置；从没保存过时返回未启用、版本 0 的设置。
+	GetTrial(ctx context.Context) (*Trial, error)
+	// SaveTrial 是乐观锁保存（upsert）：v.Version 是读到的版本，成功后加 1；版本不是最新返回 ErrTrialConflict。
+	SaveTrial(ctx context.Context, v *Trial) error
+	// LockTrial 读出设置并加共享锁，必须在事务里调用：领取期间设置不能被修改，修改等领取提交后再执行。
+	LockTrial(ctx context.Context) (*Trial, error)
 }
 
 // RedeemRepository 管 redeem_batches、redeem_codes、redeem_claims。
@@ -194,6 +178,8 @@ type RedeemRepository interface {
 	InsertRedeemClaim(ctx context.Context, batchID, userID string) (bool, error)
 	// SetRedeemCodeAward 记下兑换产生的授予。
 	SetRedeemCodeAward(ctx context.Context, hash, awardID string) error
+	// ActiveRedeemBatches 是全部没作废的批次，按创建时间排序。
+	ActiveRedeemBatches(ctx context.Context) ([]*RedeemBatch, error)
 	// VoidRedeemBatch 把批次和其中没兑换的码作废，记下员工和原因；不存在返回 ErrRedeemBatchNotFound。
 	VoidRedeemBatch(ctx context.Context, id, staffID, reason string) error
 	// VoidRedeemCode 作废一个码（没兑换的、已兑换的都可以），返回作废前的码；不存在返回 ErrRedeemCodeInvalid。
@@ -252,91 +238,6 @@ type ChannelNotificationRepository interface {
 	NotificationsByOriginalTransaction(ctx context.Context, channel, originalTransactionID string) ([]*ChannelNotification, error)
 }
 
-// EntitlementRepository 管 entitlement_segments、entitlement_states。
-type EntitlementRepository interface {
-	// LockUser 在事务里锁住用户的时段：同一用户的发放和收回串行执行。用 advisory lock，锁得住还不存在的时段。
-	LockUser(ctx context.Context, userID string) error
-	InsertSegment(ctx context.Context, v *Segment) error
-	// Segments 是用户在某个档位组或功能开关上的全部时段。
-	Segments(ctx context.Context, userID, typ, name string) ([]*Segment, error)
-	// UserSegments 是用户的全部时段，包括已截断的，后台只读不加锁。
-	UserSegments(ctx context.Context, userID string) ([]*Segment, error)
-	// SegmentsBySource 是一个来源写的全部时段。
-	SegmentsBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*Segment, error)
-	// OwnedProducts 是用户在 at 仍然有效或还没开始的时段（ends_at 为空或晚于 at）来自的商品 ID，去重。
-	OwnedProducts(ctx context.Context, userID string, at time.Time) ([]string, error)
-	// PendingSegments 是用户在 at 还没开始（starts_at 晚于 at）的全部时段，按 starts_at、id 排序：同一条链上就是接上的先后。
-	PendingSegments(ctx context.Context, userID string, at time.Time) ([]*Segment, error)
-	// EndSegment 把时段的结束时间改为 endsAt。
-	EndSegment(ctx context.Context, id string, endsAt time.Time) error
-	DeleteSegment(ctx context.Context, id string) error
-	// LockState 读出快照并加行锁，没有时先建一行（级别 0、版本 0）。必须在事务里调用：同一用户同一权益的重新计算排队执行。
-	LockState(ctx context.Context, userID, typ, name string) (*EntitlementState, error)
-	// SaveState 保存 LockState 读出的快照；快照不存在时报错。
-	SaveState(ctx context.Context, v *EntitlementState) error
-	// States 是用户的全部快照。
-	States(ctx context.Context, userID string) ([]*EntitlementState, error)
-	// DueStates 是 ValidUntil 已到、需要重新计算的快照，最多 limit 条。
-	DueStates(ctx context.Context, now time.Time, limit int) ([]*EntitlementState, error)
-}
-
-// QuotaRepository 管 quota_allowances、quota_buckets、quota_usages、quota_allocations、quota_debts。
-type QuotaRepository interface {
-	// LockAccount 在事务里锁住 (用户, 额度 key)：同一个 (用户, 额度 key) 的扣减、入账、欠额抵扣串行执行。
-	LockAccount(ctx context.Context, userID, key string) error
-
-	CreateAllowance(ctx context.Context, v *Allowance) error
-	// LockAllowance 读出发放计划并加行锁，不存在返回 ErrAllowanceNotFound。
-	LockAllowance(ctx context.Context, id string) (*Allowance, error)
-	// SaveAllowance 保存发放进度、结束时间、暂停状态。
-	SaveAllowance(ctx context.Context, v *Allowance) error
-	// DueAllowances 是有周期到期要发的计划 ID，最多 limit 个。
-	DueAllowances(ctx context.Context, now time.Time, limit int) ([]string, error)
-	// AllowancesBySource 是一个来源的全部发放计划，按 ID 排序、加行锁；必须在事务里调用。
-	AllowancesBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*Allowance, error)
-	// ReadAllowancesBySource 是后台只读查询，不加锁，可以在事务外调用。
-	ReadAllowancesBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*Allowance, error)
-	GetAllowance(ctx context.Context, id string) (*Allowance, error)
-	AllowancesByUser(ctx context.Context, userID string) ([]*Allowance, error)
-	DeleteAllowance(ctx context.Context, id string) error
-
-	// InsertBucket 时同一计划同一周期已发过返回 false，不报错。
-	InsertBucket(ctx context.Context, v *Bucket) (bool, error)
-	// UsableBuckets 是发生在 at 的用量能扣的桶（见 Bucket.usableAt），加行锁；必须在事务里调用，调用方已经 LockAccount。
-	UsableBuckets(ctx context.Context, userID, key string, at time.Time) ([]*Bucket, error)
-	SetBucketRemaining(ctx context.Context, id string, remaining int64) error
-	// Buckets 是用户在 now 还可能有余额的桶（未收回、未到期、剩余大于 0），全部 key。
-	Buckets(ctx context.Context, userID string, now time.Time) ([]*Bucket, error)
-	// BucketsBySources 是这些来源发放的全部桶（含已收回、已到期、已用完的），按 ID 排序、加行锁；必须在事务里调用，
-	// 调用方已经 LockAccount。
-	BucketsBySources(ctx context.Context, sourceType SourceType, sourceIDs []string) ([]*Bucket, error)
-	// ReadBucketsBySources 是后台只读查询，不加锁，可以在事务外调用。
-	ReadBucketsBySources(ctx context.Context, sourceType SourceType, sourceIDs []string) ([]*Bucket, error)
-	// RevokeBucket 把桶标记为在 at 收回，剩余量原样保留（收回了多少）。
-	RevokeBucket(ctx context.Context, id string, at time.Time) error
-	// SaveSubscriptionBucket 保存订阅投影改动的到期、冻结、撤销和关联退款，不改已用数量。
-	SaveSubscriptionBucket(ctx context.Context, v *Bucket) error
-	// BucketsByRefund 是因该退款收回的桶，按 ID 排序并加行锁。
-	BucketsByRefund(ctx context.Context, refundID string) ([]*Bucket, error)
-	GetBucket(ctx context.Context, id string) (*Bucket, error)
-	RevokeBucketByStaff(ctx context.Context, id string, at time.Time, staffID, reason string) error
-	UserBuckets(ctx context.Context, userID string, remainingOnly bool, p page.Request) (page.Result[*Bucket], error)
-	DebtsByUser(ctx context.Context, userID string) ([]*Debt, error)
-
-	// InsertUsage 时 UsageID 已存在返回 false，不报错：重复投递只扣一次。
-	InsertUsage(ctx context.Context, v *Usage) (bool, error)
-	InsertAllocations(ctx context.Context, v []Allocation) error
-	// InsertDebt 时这笔用量已经有欠额返回错误：一笔用量只有一条欠额。
-	InsertDebt(ctx context.Context, v *Debt) error
-	// OpenDebts 是还没抵扣完的欠额，按产生的先后排序，加行锁；必须在事务里调用。
-	OpenDebts(ctx context.Context, userID, key string) ([]*Debt, error)
-	SetDebtRemaining(ctx context.Context, usageID string, remaining int64) error
-	// DebtTotals 是用户每个 key 未抵扣的欠额合计，没有欠额的 key 不出现。
-	DebtTotals(ctx context.Context, userID string) (map[string]int64, error)
-	// PageUsages 按 created_at、usage_id 倒序分页；cursor 非法返回 ErrInvalidCursor。
-	PageUsages(ctx context.Context, userID, cursor string, limit int) (items []*Usage, nextCursor string, err error)
-}
-
 // SubscriptionRepository 管 subscriptions 和 subscription_revocations。
 type SubscriptionRepository interface {
 	CreateSubscription(ctx context.Context, v *Subscription) error
@@ -354,8 +255,8 @@ type SubscriptionRepository interface {
 	RevocationsBySubscription(ctx context.Context, subscriptionID string) ([]*StoreRevocation, error)
 }
 
-// UserDataStore 是 billing 里按用户存的、注销时要删除的数据：档位与功能时段、权益快照、发放计划、额度桶、欠额。
-// 订单和用量记录是财务记录，只存 user_id，注销后保留。
+// UserDataStore 是 billing 里按用户存的、注销时要删除的数据：会员时长、时段、快照和变动记录。
+// 订单是财务记录，只存 user_id，注销后保留。
 type UserDataStore interface {
 	DeleteUserData(ctx context.Context, userID string) error
 	// UserIDsAfter 按 user_id 升序返回有这类数据的用户，供每日清扫分批遍历。
@@ -369,7 +270,7 @@ type UserDirectory interface {
 
 // Publisher 发布 billing 的事件、入队 billing 自己的任务，必须在写入相关数据的同一个事务里调用。
 type Publisher interface {
-	PublishEntitlementChanged(ctx context.Context, evt events.EntitlementChanged) error
+	PublishMembershipChanged(ctx context.Context, evt events.MembershipChanged) error
 	// EnqueueChannelNotification 入队处理收件箱里的一条通知，id 是收件箱那一行的 ID。
 	EnqueueChannelNotification(ctx context.Context, id string) error
 	// EnqueueOrderSync 入队查一次单；同一订单短时间内重复入队只执行一次。
@@ -390,7 +291,6 @@ type SubscriptionMetrics interface {
 // Deps 是 Service 的全部依赖，由 module.go 组装。
 type Deps struct {
 	Catalog       CatalogRepository
-	Meters        MeterRepository
 	Orders        OrderRepository
 	Refunds       RefundRepository
 	Issues        IssueRepository
@@ -400,9 +300,7 @@ type Deps struct {
 	Promotions    PromotionRepository
 	Notifications ChannelNotificationRepository
 	Subscriptions SubscriptionRepository
-	Reclaims      ReclaimRepository
-	Entitlements  EntitlementRepository
-	Quota         QuotaRepository
+	Memberships   MembershipRepository
 	UserData      UserDataStore
 	Users         UserDirectory
 	Publisher     Publisher
@@ -417,7 +315,7 @@ type Deps struct {
 
 // Config 是 billing 的可调参数，来自 billing.Config（module.go 转换），合法性由 billing.LoadConfig 保证，这里不再兜底。
 type Config struct {
-	// Location 是日历计算的时区：月份、额度周期的锚点按它算。
+	// Location 是日历计算的时区：会员时长按它算日历上的月份。
 	Location *time.Location
 	// OrderTTL 是 pending 订单的有效期。
 	OrderTTL time.Duration
@@ -425,4 +323,7 @@ type Config struct {
 	DefaultChannels map[string][]string
 	// RedeemPlatforms 是能用兑换码的端（X-Client-Platform）。
 	RedeemPlatforms []string
+	// Currency 是项目的币种（ISO 4217，大写）：上架项价格、优惠的减价金额、兑换码结算价都按它，我方定价的新订单记下它。
+	// 每个启用的我方定价渠道都能收这个币种，由配置校验保证。
+	Currency string
 }

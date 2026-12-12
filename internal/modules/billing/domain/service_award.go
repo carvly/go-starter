@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
+	"app.local/internal/kit/errs"
 	"app.local/internal/kit/page"
 	"app.local/internal/kit/uow"
 	"app.local/internal/modules/billing/events"
@@ -40,50 +42,42 @@ func (s *Service) eligible(ctx context.Context, rules []string, q EligibilityQue
 	return true, nil
 }
 
-// AwardInput 是员工发放的参数。
+// AwardInput 是员工发放、业务发放的参数。
 type AwardInput struct {
-	UserID    string
-	ProductID string
-	// Quantity 为 0 时按 1。
-	Quantity int64
-	// Source 只能是 admin 或 compensation；试用和兑换码有自己的入口。
+	UserID   string
+	Level    int
+	Duration string
+	// Source 只能是 admin、compensation（员工）或 business（业务发放）；试用和兑换码有自己的入口。
 	Source  AwardSource
 	StaffID string
 	Reason  string
-	// IdempotencyKey 在同一员工内唯一；空串只用于试用、兑换等非员工操作。
+	// IdempotencyKey 在同一员工内唯一；业务发放是 GrantID。
 	IdempotencyKey string
 }
 
-// GrantAward 是员工给用户发放一份商品的权益（后台）：不经支付，派生的权益与买了这件商品相同，带时长的接在同级时长之后。
-// 补偿送时长还是送优惠码、送多少，是业务的决定；这里只负责发放并留下记录。
+// GrantAward 是员工给用户发放一段会员（后台）：直接给“级别 + 时长”，不经支付，按放置规则排队，不拒绝。补偿送时长还是
+// 送优惠码、送多少，是业务的决定；这里只负责发放并留下记录。
 func (s *Service) GrantAward(ctx context.Context, in AwardInput) (*Award, error) {
-	if in.Quantity == 0 {
-		in.Quantity = 1
-	}
 	if in.Source != AwardAdmin && in.Source != AwardCompensation {
 		return nil, ErrAwardSourceInvalid
 	}
-	in.Reason = strings.TrimSpace(in.Reason)
+	return s.grant(ctx, in)
+}
+
+// grant 按 in 发放：级别已登记、时长合法，用户必须存在且没有注销；幂等键已用过且内容相同时返回已有的授予。
+func (s *Service) grant(ctx context.Context, in AwardInput) (*Award, error) {
+	in.Reason, in.Duration = strings.TrimSpace(in.Reason), strings.TrimSpace(in.Duration)
 	if in.IdempotencyKey != "" {
 		a, ok, err := s.replayAward(ctx, in)
 		if ok || err != nil {
 			return a, err
 		}
 	}
-	p, err := s.catalog.GetProduct(ctx, in.ProductID)
-	if err != nil {
-		return nil, err
+	if err := s.requireLevel(in.Level); err != nil {
+		return nil, invalidAward(err.Error())
 	}
-	return s.grant(ctx, in, p)
-}
-
-// grant 按 in 发放商品 p：草稿不能发（权益声明还会改），用户必须存在且没有注销；幂等键冲突时返回已有的授予。
-func (s *Service) grant(ctx context.Context, in AwardInput, p *Product) (*Award, error) {
-	if p.Status == ProductDraft {
-		return nil, ErrAwardProductInvalid
-	}
-	if in.Quantity < 1 || in.Quantity > maxQuantity || p.Kind == ProductNonConsumable && in.Quantity != 1 {
-		return nil, ErrQuantityInvalid
+	if _, err := parseDuration(in.Duration); err != nil {
+		return nil, invalidAward(err.Error())
 	}
 	live, err := s.users.LiveUsers(ctx, []string{in.UserID})
 	if err != nil {
@@ -93,57 +87,53 @@ func (s *Service) grant(ctx context.Context, in AwardInput, p *Product) (*Award,
 		return nil, ErrUserNotFound
 	}
 	a := &Award{
-		ID: newID(), UserID: in.UserID, Source: in.Source, ProductID: p.ID, Quantity: in.Quantity,
+		ID: newID(), UserID: in.UserID, Source: in.Source, Level: in.Level, Duration: in.Duration,
 		StaffID: in.StaffID, Reason: in.Reason, IdempotencyKey: in.IdempotencyKey,
 	}
-	if err := s.uow.Run(ctx, func(ctx context.Context) error { return s.award(ctx, a, p) }); err != nil {
-		if errors.Is(err, ErrAwardKeyTaken) {
-			if existing, ok, replayErr := s.replayAward(ctx, in); ok || replayErr != nil {
-				return existing, replayErr
-			}
+	err = s.uow.Run(ctx, func(ctx context.Context) error {
+		if err := s.memberships.LockUser(ctx, a.UserID); err != nil {
+			return err
 		}
+		return s.award(ctx, a, s.now())
+	})
+	if errors.Is(err, ErrAwardKeyTaken) {
+		if existing, ok, replayErr := s.replayAward(ctx, in); ok || replayErr != nil {
+			return existing, replayErr
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	return a, nil
 }
 
-// HandleGrantRequested 处理业务模块请求的发放（入站事件），按 GrantID 幂等。事件本身不合法、商品不存在或是草稿、
-// 用户不存在或已注销、同一个 GrantID 内容变了时记错误日志后丢弃（重试也不会变好）；其它错误交给队列重试。
+// invalidAward 是授予的级别或时长不合法；文字给运营看。
+func invalidAward(msg string) error {
+	return errs.New(errs.KindInvalid, awardInvalidCode, msg)
+}
+
+const awardInvalidCode = "billing_award_invalid"
+
+// HandleGrantRequested 处理业务模块请求的发放（入站事件），按 GrantID 幂等（比较用户、级别、时长）。事件本身不合法、
+// 级别没登记、时长不合法、用户不存在或已注销、同一个 GrantID 内容变了时记错误日志后丢弃（重试也不会变好）；其它错误交给
+// 队列重试。
 func (s *Service) HandleGrantRequested(ctx context.Context, e events.GrantRequested) error {
 	grantID, okID := normalizeUUID(e.GrantID)
 	userID, okUser := normalizeUUID(e.UserID)
 	drop := func(why string) error {
 		s.log().ErrorContext(ctx, "billing: dropped grant request", slog.String("reason", why),
-			slog.String("grant_id", e.GrantID), slog.String("product_code", e.ProductCode), slog.Int64("quantity", e.Quantity))
+			slog.String("grant_id", e.GrantID), slog.Int("membership_level", e.Level), slog.String("duration", e.Duration))
 		return nil
 	}
-	if !okID || !okUser || e.ProductCode == "" || e.Quantity < 0 {
+	if !okID || !okUser {
 		return drop("invalid event")
 	}
-	if e.Quantity == 0 {
-		e.Quantity = 1
+	_, err := s.grant(ctx, AwardInput{UserID: userID, Level: e.Level, Duration: e.Duration, Source: AwardBusiness,
+		Reason: e.Reason, IdempotencyKey: grantID})
+	if e, ok := errs.As(err); ok && e.Code == awardInvalidCode {
+		return drop(e.Message)
 	}
-	p, err := s.catalog.ProductByCode(ctx, e.ProductCode)
-	if errors.Is(err, ErrProductNotFound) {
-		return drop("product not found")
-	}
-	if err != nil {
-		return err
-	}
-	in := AwardInput{UserID: userID, ProductID: p.ID, Quantity: e.Quantity, Source: AwardBusiness,
-		Reason: strings.TrimSpace(e.Reason), IdempotencyKey: grantID}
-	if _, ok, err := s.replayAward(ctx, in); ok || err != nil {
-		if errors.Is(err, ErrIdempotencyKeyReused) {
-			return drop("grant id reused with different content")
-		}
-		return err
-	}
-	_, err = s.grant(ctx, in, p)
 	switch {
-	case errors.Is(err, ErrAwardProductInvalid):
-		return drop("product is a draft")
-	case errors.Is(err, ErrQuantityInvalid):
-		return drop("invalid quantity")
 	case errors.Is(err, ErrUserNotFound):
 		return drop("user not found or deleted")
 	case errors.Is(err, ErrIdempotencyKeyReused):
@@ -152,6 +142,7 @@ func (s *Service) HandleGrantRequested(ctx context.Context, e events.GrantReques
 	return err
 }
 
+// replayAward 是幂等键已用过时的已有授予：用户、级别、时长、来源相同才算同一次（员工发放还比较原因）。
 func (s *Service) replayAward(ctx context.Context, in AwardInput) (*Award, bool, error) {
 	a, err := s.awards.AwardByKey(ctx, in.StaffID, in.IdempotencyKey)
 	if errors.Is(err, ErrAwardNotFound) {
@@ -160,40 +151,63 @@ func (s *Service) replayAward(ctx context.Context, in AwardInput) (*Award, bool,
 	if err != nil {
 		return nil, false, err
 	}
-	if a.UserID != in.UserID || a.ProductID != in.ProductID || a.Quantity != in.Quantity || a.Source != in.Source || a.Reason != in.Reason {
+	if a.UserID != in.UserID || a.Level != in.Level || a.Duration != in.Duration || a.Source != in.Source ||
+		in.Source != AwardBusiness && a.Reason != in.Reason {
 		return nil, false, ErrIdempotencyKeyReused
 	}
 	return a, true, nil
 }
 
-// award 记下授予并发放，必须在事务里调用。
-func (s *Service) award(ctx context.Context, a *Award, p *Product) error {
+// award 记下授予并放进时间线，必须在事务里、LockUser 之后调用。
+func (s *Service) award(ctx context.Context, a *Award, now time.Time) error {
 	if err := s.awards.CreateAward(ctx, a); err != nil {
 		return err
 	}
-	return s.fulfill(ctx, a.source(), p)
+	return s.addTerm(ctx, &Term{
+		UserID: a.UserID, Level: a.Level, SourceType: SourceAward, SourceID: a.ID, Duration: a.Duration, Count: 1,
+	}, now, cause{Cause: awardCause(a.Source), CauseID: a.ID, Reason: events.ReasonAward})
 }
 
-// RevokeAward 收回一次授予（后台）：时段截到现在，还没开始的删除，周期额度停发，发出的额度作废剩余，后面还没开始的时长
-// 前移补上。用掉的额度不追扣。已经收回过的什么也不做。
+func awardCause(src AwardSource) ChangeCause {
+	switch src {
+	case AwardTrial:
+		return CauseTrial
+	case AwardRedeem:
+		return CauseRedeem
+	}
+	return CauseAward
+}
+
+// RevokeAward 收回一次授予（后台）：生效中的截到现在，排队的删除，后面的时长接上。已经收回过的什么也不做。
 func (s *Service) RevokeAward(ctx context.Context, id, staffID, reason string) error {
-	return s.uow.Run(ctx, func(ctx context.Context) error { return s.revokeAwardByID(ctx, id, staffID, reason) })
+	return s.revokeAward(ctx, id, staffID, reason, cause{Cause: CauseAwardRevoke, CauseID: id, Reason: events.ReasonRevoked})
 }
 
-// revokeAward 收回已加锁、还没收回的授予。
-func (s *Service) revokeAward(ctx context.Context, a *Award, staffID, reason string) error {
-	return s.revokeAwardWithCause(ctx, a, staffID, reason, "award_revoke", a.ID)
-}
-
-func (s *Service) revokeAwardWithCause(ctx context.Context, a *Award, staffID, reason, causeType, causeID string) error {
-	p, err := s.catalog.GetProduct(ctx, a.ProductID)
+// revokeAward 在一个事务里先锁用户、再锁授予，还没收回的收回。
+func (s *Service) revokeAward(ctx context.Context, id, staffID, reason string, c cause) error {
+	a, err := s.awards.GetAward(ctx, id)
 	if err != nil {
 		return err
 	}
-	if err := s.awards.RevokeAward(ctx, a.ID, s.now(), staffID, reason); err != nil {
+	return s.uow.Run(ctx, func(ctx context.Context) error {
+		if err := s.memberships.LockUser(ctx, a.UserID); err != nil {
+			return err
+		}
+		return s.revokeLockedAward(ctx, id, staffID, reason, c)
+	})
+}
+
+// revokeLockedAward 在用户锁里加锁读出授予并收回，已经收回过的什么也不做。
+func (s *Service) revokeLockedAward(ctx context.Context, id, staffID, reason string, c cause) error {
+	a, err := s.awards.LockAward(ctx, id)
+	if err != nil || a.RevokedAt != nil {
 		return err
 	}
-	return s.reclaimSource(ctx, a.source(), p, Reclaim{RevokesAccess: true}, events.ReasonRevoked, causeType, causeID)
+	now := s.now()
+	if err := s.awards.RevokeAward(ctx, a.ID, now, staffID, strings.TrimSpace(reason)); err != nil {
+		return err
+	}
+	return s.revokeTerm(ctx, SourceAward, a.ID, now, c)
 }
 
 // Awards 是用户的授予记录（后台），页码分页。

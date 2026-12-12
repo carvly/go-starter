@@ -77,6 +77,15 @@ describe("moneyInput", () => {
       "金额的范围是 ¥0.00 到 ¥100.00",
     );
   });
+
+  it("按币种的小数位换算：CNY 的 12.34 是 1234，JPY 的 1000 是 1000", () => {
+    expect(moneyInput({ title: "价格", currency: "CNY" }).parse("12.34")).toBe(1234);
+    const yen = moneyInput({ title: "价格", required: true, min: 0, max: 5000, currency: "JPY" });
+    expect(yen.parse("1000")).toBe(1000);
+    expect(message(yen.safeParse("10.5"))).toBe("价格按 JPY 填写，只能填整数");
+    expect(message(yen.safeParse("6000"))).toBe("价格的范围是 JPY 0 到 JPY 5,000");
+    expect(message(moneyInput({ title: "价格", currency: "USD" }).safeParse("1.234"))).toBe("价格按 USD 填写，最多两位小数");
+  });
 });
 
 describe("enumInput / dateInput / dateTimeInput", () => {

@@ -1,8 +1,10 @@
 package domaintest
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"app.local/internal/modules/billing/domain"
@@ -117,5 +119,20 @@ func (f *Store) RedeemedAwards(_ context.Context, batchID string) ([]string, err
 		}
 	}
 	slices.Sort(out)
+	return out, nil
+}
+
+func (f *Store) ActiveRedeemBatches(context.Context) ([]*domain.RedeemBatch, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := []*domain.RedeemBatch{}
+	for _, b := range f.redeemBatches {
+		if b.Status == domain.RedeemBatchActive {
+			out = append(out, clone(b))
+		}
+	}
+	slices.SortFunc(out, func(a, b *domain.RedeemBatch) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
 	return out, nil
 }

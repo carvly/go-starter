@@ -43,7 +43,7 @@ func (h *Handler) GetBillingSubscription(c *echo.Context, id oapi.ID) error {
 	}
 	out := oapi.BillingSubscriptionDetail{Subscription: toSubscription(detail.Subscription), Orders: []oapi.BillingOrder{}, Revocations: []oapi.BillingStoreRevocation{},
 		Notifications: []oapi.BillingNotification{}, Issues: []oapi.BillingIssue{}, Segments: []oapi.BillingSegment{},
-		Allowances: []oapi.BillingAllowance{}, Buckets: []oapi.BillingBucket{}, ReclaimLogs: []oapi.BillingReclaimLog{}}
+		Changes: toChanges(detail.Changes)}
 	for _, item := range detail.Orders {
 		out.Orders = append(out.Orders, toOrder(item))
 	}
@@ -61,15 +61,6 @@ func (h *Handler) GetBillingSubscription(c *echo.Context, id oapi.ID) error {
 	for _, item := range detail.Segments {
 		out.Segments = append(out.Segments, toSegment(item))
 	}
-	for _, item := range detail.Allowances {
-		out.Allowances = append(out.Allowances, toAllowance(item))
-	}
-	for _, item := range detail.Buckets {
-		out.Buckets = append(out.Buckets, toBucket(item))
-	}
-	for _, item := range detail.ReclaimLogs {
-		out.ReclaimLogs = append(out.ReclaimLogs, toReclaimLog(item))
-	}
 	return c.JSON(http.StatusOK, out)
 }
 
@@ -82,7 +73,7 @@ func (h *Handler) SyncBillingSubscription(c *echo.Context, id oapi.ID) error {
 
 func toSubscription(v *domain.Subscription) oapi.BillingSubscription {
 	return oapi.BillingSubscription{
-		Id: v.ID, UserId: v.UserID, ProductId: v.ProductID, ProductCode: v.ProductCode, TierGroup: v.TierGroup,
+		Id: v.ID, UserId: v.UserID, ProductId: v.ProductID, ProductCode: v.ProductCode,
 		Channel: v.Channel, ChannelApp: v.ChannelApp, ChannelRef: v.ChannelRef, ChannelGroup: v.ChannelGroup,
 		Status: oapi.BillingSubscriptionStatus(v.Status), AutoRenew: v.AutoRenew, Ownership: oapi.BillingOwnership(v.Ownership),
 		Sandbox: v.Sandbox, CurrentTransactionId: v.CurrentTransactionID, CurrentPeriodStart: v.CurrentPeriodStart,

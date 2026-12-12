@@ -32,18 +32,18 @@ type OrderKind string
 
 const (
 	OrderKindPurchase OrderKind = "purchase"
-	// OrderKindRenewal 是同商品的商店订阅续费；首购和档位变化仍是 purchase。
+	// OrderKindRenewal 是同商品的商店订阅续费；首购和级别变化仍是 purchase。
 	OrderKindRenewal OrderKind = "renewal"
 )
 
-// Order 是一笔订单：一单一渠道，一单一个商品。权益在订单变为 paid 的同一事务里发放，不另设发放状态。
+// Order 是一笔订单：一单一渠道，一单一个商品。会员卡的时长在订单变为 paid 的同一事务里放进时间线，不另设发放状态。
 type Order struct {
 	ID          string
 	UserID      string
 	ProductID   string
 	ProductCode string
 	ListingID   string
-	// Kind 是购买、月卡升级补差价或订阅续费。
+	// Kind 是购买或订阅续费。
 	Kind       OrderKind
 	Channel    string
 	ChannelApp string
@@ -60,7 +60,7 @@ type Order struct {
 	// Payer 是渠道预下单时核对过的付款人标识（如小程序的 openid），渠道查单、确认发货用它，不再向用户模块查询；不需要付款人的
 	// 渠道为空。
 	Payer string
-	// Quantity 是件数：加油包、充值可以多件；月卡是几个计费周期。
+	// Quantity 是件数：会员卡可以一次买多件（时长 × 件数），订阅是 1。
 	Quantity int64
 	// ListAmountCents 是原价 × 件数；AmountCents 是下单金额（我方定价时由服务端算出）= 原价 × 件数 − DiscountCents。
 	ListAmountCents int64

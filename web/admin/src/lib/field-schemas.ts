@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { formatCents, parseYuan } from "./money";
+import { currencyUnit, formatMoney, minorDigits, parseMoney } from "./money";
 
 // 表单字段的 zod 规则，和 src/components/form 的字段组件一一对应：组件里的值是用户输入的字符串，
 // 这里校验并转换成接口要的类型。src/api/meta.gen.ts 按 spec 里的约束调用它们，提示文字统一写在
@@ -75,10 +75,17 @@ export function intInput({ title, required, min, max }: Common & Range): z.ZodTy
   });
 }
 
-// moneyInput 对应 MoneyField：按元输入（最多两位小数），转换成分；min、max 的单位是分。
-export function moneyInput(o: Common & Range & { required: true }): z.ZodType<number, string>;
-export function moneyInput(o: Common & Range): z.ZodType<number | undefined, string>;
-export function moneyInput({ title, required, min, max }: Common & Range): z.ZodType<number | undefined, string> {
+// moneyInput 对应 MoneyField：按币种的主单位输入（人民币是元），小数位按币种（见 lib/money.ts），转换成最小单位；
+// min、max 的单位也是最小单位。生成的表单不传币种（按人民币），项目币种可能不是人民币的表单用 .extend() 传入 currency。
+export function moneyInput(o: Common & Range & { required: true; currency?: string }): z.ZodType<number, string>;
+export function moneyInput(o: Common & Range & { currency?: string }): z.ZodType<number | undefined, string>;
+export function moneyInput({
+  title,
+  required,
+  min,
+  max,
+  currency,
+}: Common & Range & { currency?: string }): z.ZodType<number | undefined, string> {
   return z.string().transform((raw, ctx) => {
     const fail = (message: string) => {
       ctx.addIssue({ code: "custom", message });
@@ -86,13 +93,20 @@ export function moneyInput({ title, required, min, max }: Common & Range): z.Zod
     };
     const v = raw.trim();
     if (v === "") return required ? fail(`请输入${title}`) : undefined;
-    const cents = parseYuan(v);
-    if (cents === undefined) return fail(`${title}按元填写，最多两位小数`);
-    if (!inRange(cents, min, max))
-      return fail(min === 1 && max === undefined ? `${title}要大于 0` : rangeMessage(title, min, max, formatCents));
-    return cents;
+    const amount = parseMoney(v, currency);
+    if (amount === undefined) {
+      const unit = currencyUnit(currency);
+      const digits = minorDigits(currency);
+      const rule = digits > 0 ? `最多${digitWords[digits] ?? ` ${digits} 位`}小数` : "只能填整数";
+      return fail(`${title}按${unit === "元" ? unit : ` ${unit} `}填写，${rule}`);
+    }
+    if (!inRange(amount, min, max))
+      return fail(min === 1 && max === undefined ? `${title}要大于 0` : rangeMessage(title, min, max, (n) => formatMoney(n, currency)));
+    return amount;
   });
 }
+
+const digitWords: Record<number, string> = { 1: "一位", 2: "两位", 3: "三位" };
 
 function inRange(n: number, min: number | undefined, max: number | undefined) {
   return (min === undefined || n >= min) && (max === undefined || n <= max);

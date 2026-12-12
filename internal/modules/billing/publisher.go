@@ -13,7 +13,7 @@ type publisher struct {
 	q *queue.Inserter
 }
 
-func (p publisher) PublishEntitlementChanged(ctx context.Context, evt events.EntitlementChanged) error {
+func (p publisher) PublishMembershipChanged(ctx context.Context, evt events.MembershipChanged) error {
 	return p.q.InsertTx(ctx, evt)
 }
 

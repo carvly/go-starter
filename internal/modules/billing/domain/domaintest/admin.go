@@ -3,7 +3,6 @@ package domaintest
 import (
 	"cmp"
 	"context"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -170,74 +169,4 @@ func (f *Store) RequeueNotification(_ context.Context, id string) error {
 	}
 	v.Status, v.Error, v.ProcessedAt = domain.NotificationPending, "", nil
 	return nil
-}
-
-func (f *Store) ReadAllowancesBySource(ctx context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.Allowance, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []*domain.Allowance
-	for _, id := range slices.Sorted(maps.Keys(f.allowances)) {
-		a := f.allowances[id]
-		if a.SourceType == sourceType && a.SourceID == sourceID {
-			out = append(out, clone(a))
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) ReadBucketsBySources(_ context.Context, sourceType domain.SourceType, sourceIDs []string) ([]*domain.Bucket, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.Bucket{}
-	for _, id := range slices.Sorted(maps.Keys(f.buckets)) {
-		b := f.buckets[id]
-		if b.SourceType == sourceType && slices.Contains(sourceIDs, b.SourceID) {
-			out = append(out, clone(b))
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) CreateReclaimLog(_ context.Context, v *domain.ReclaimLog) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	v.CreatedAt = f.now()
-	f.reclaims = append(f.reclaims, clone(v))
-	return nil
-}
-
-func (f *Store) ReclaimLogsBySource(_ context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.ReclaimLog, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []*domain.ReclaimLog
-	for _, v := range f.reclaims {
-		if v.SourceType == sourceType && v.SourceID == sourceID {
-			out = append(out, clone(v))
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) ReclaimLogsByCause(_ context.Context, causeType, causeID string) ([]*domain.ReclaimLog, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []*domain.ReclaimLog
-	for _, v := range f.reclaims {
-		if v.CauseType == causeType && v.CauseID == causeID {
-			out = append(out, clone(v))
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) ReclaimLogsByUser(_ context.Context, userID string) ([]*domain.ReclaimLog, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []*domain.ReclaimLog
-	for _, v := range f.reclaims {
-		if v.UserID == userID {
-			out = append(out, clone(v))
-		}
-	}
-	return out, nil
 }

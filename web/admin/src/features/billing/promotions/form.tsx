@@ -14,20 +14,29 @@ import { FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
-import { centsToYuan } from "@/lib/money";
+import { moneyInput } from "@/lib/field-schemas";
+import { moneyToInput } from "@/lib/money";
+import { fieldError } from "@/lib/server-error";
 
-import { billingChannelsQuery, billingPromotionQuery, type Promotion, useSavePromotion } from "../queries";
+import { billingChannelsQuery, billingPromotionQuery, PROMOTION_PRODUCT_ERRORS, type Promotion, useSavePromotion } from "../queries";
 import { ConditionsField, conditionsValue } from "../shared/conditions";
-import { useDefinitions, withCurrent } from "../shared/definitions";
-import { useAnyProductSource } from "../shared/products";
+import { useDefinitions } from "../shared/definitions";
+import { useCardProductSource } from "../shared/products";
 import { promotionTips as tips } from "./help";
 
-const schema = billingPromotionUpdateRequestMeta.form;
 const fields = billingPromotionUpdateRequestMeta.fields;
 const discountFields = billingDiscountMeta.fields;
-type FormValue = z.input<typeof schema>;
 
-function defaults(promotion?: Promotion, productId?: string): FormValue {
+// promotionSchema 按项目币种换算每件减多少。
+function promotionSchema(currency: string | undefined) {
+  const form = billingPromotionUpdateRequestMeta.form;
+  return form.extend({
+    discount: form.shape.discount.extend({ amount_cents: moneyInput({ ...discountFields.amount_cents, currency }) }),
+  });
+}
+type FormValue = z.input<ReturnType<typeof promotionSchema>>;
+
+function defaults(currency: string | undefined, promotion?: Promotion, productId?: string): FormValue {
   return {
     name: promotion?.name ?? "",
     code: promotion?.code ?? "",
@@ -35,7 +44,7 @@ function defaults(promotion?: Promotion, productId?: string): FormValue {
     discount: {
       type: promotion?.discount.type ?? "percent",
       percent: promotion?.discount.percent === undefined ? "20" : String(promotion.discount.percent),
-      amounts: promotion?.discount.amounts?.map((v) => ({ currency: v.currency, amount_cents: centsToYuan(v.amount_cents) })) ?? [],
+      amount_cents: promotion?.discount.amount_cents === undefined ? "" : moneyToInput(promotion.discount.amount_cents, currency),
     },
     conditions: conditionsValue(promotion?.conditions),
     total_limit: promotion === undefined ? "0" : String(promotion.total_limit),
@@ -62,12 +71,20 @@ export function PromotionFormDrawer({
   const queryClient = useQueryClient();
   const { data: channels } = useQuery(billingChannelsQuery());
   const defs = useDefinitions();
-  const currencies = [...new Set((channels?.items ?? []).flatMap((c) => c.currencies))];
+  const currency = channels?.currency;
+  const schema = promotionSchema(currency);
   const form = useAppForm({
-    defaultValues: defaults(promotion, productId),
+    defaultValues: defaults(currency, promotion, productId),
     validators: { onSubmit: schema },
-    onSubmit: async ({ value }) => {
-      await save.mutateAsync({ id: promotion?.id, body: schema.parse(value) });
+    onSubmit: async ({ value, formApi }) => {
+      try {
+        await save.mutateAsync({ id: promotion?.id, body: schema.parse(value) });
+      } catch (e) {
+        const message = fieldError(e, PROMOTION_PRODUCT_ERRORS);
+        if (!message) throw e;
+        formApi.setFieldMeta("product_ids", (m) => ({ ...m, errorMap: { ...m.errorMap, onServer: message } }));
+        return;
+      }
       drawer.close();
       toast.add({ title: promotion ? "优惠已保存" : "优惠已新建，确认配置后再启用" });
     },
@@ -82,12 +99,12 @@ export function PromotionFormDrawer({
       open={drawer.open}
       onOpenChange={drawer.onOpenChange}
       loading={!channels || !defs.loaded}
-      onOpen={() => form.reset(defaults(promotion, productId))}
+      onOpen={() => form.reset(defaults(currency, promotion, productId))}
       onConflict={
         promotion
           ? async () => {
               const latest = await queryClient.fetchQuery({ ...billingPromotionQuery(promotion.id), staleTime: 0 });
-              form.reset(defaults(latest));
+              form.reset(defaults(currency, latest));
             }
           : undefined
       }
@@ -95,7 +112,7 @@ export function PromotionFormDrawer({
       <form.AppField name="name">{(f) => <f.TextField label={fields.name.title} tip={tips.name} />}</form.AppField>
       <form.AppField name="code">{(f) => <f.TextField label="优惠码" tip={tips.code} placeholder="留空表示自动适用" />}</form.AppField>
       <form.AppField name="product_ids" mode="array">
-        {(f) => <f.PickerField label="适用商品" tip={tips.products} multiple useSource={useAnyProductSource} />}
+        {(f) => <f.PickerField label="适用商品" tip={tips.products} multiple useSource={useCardProductSource} />}
       </form.AppField>
       <form.AppField name="discount.type">
         {(f) => (
@@ -104,7 +121,7 @@ export function PromotionFormDrawer({
             tip={tips.discountType}
             options={enumOptions(billingDiscountTypeMeta)}
             onChange={(type) => {
-              if (type === "percent") form.setFieldValue("discount.amounts", []);
+              if (type === "percent") form.setFieldValue("discount.amount_cents", "");
               else form.setFieldValue("discount.percent", "");
             }}
           />
@@ -117,44 +134,14 @@ export function PromotionFormDrawer({
               {(f) => <f.NumberField label="减去百分之几" description="1 到 99，填 20 表示打八折。" />}
             </form.AppField>
           ) : (
-            <form.AppField name="discount.amounts" mode="array">
-              {(f) => (
-                <f.ArrayField
-                  label={discountFields.amounts.title}
-                  tip={tips.amounts}
-                  itemLabel="金额"
-                  max={Math.min(discountFields.amounts.max ?? 20, Math.max(currencies.length, 1))}
-                  createItem={() => ({
-                    currency: currencies.find((c) => !form.state.values.discount.amounts?.some((a) => a.currency === c)) ?? "",
-                    amount_cents: "",
-                  })}
-                >
-                  {(index) => (
-                    <div className="grid gap-4 @md:grid-cols-2">
-                      <form.AppField name={`discount.amounts[${index}].currency`}>
-                        {(child) => (
-                          <child.SelectField
-                            label="币种"
-                            options={withCurrent(
-                              currencies.map((c) => ({ value: c, label: c })),
-                              form.state.values.discount.amounts?.[index]?.currency,
-                            )}
-                          />
-                        )}
-                      </form.AppField>
-                      <form.AppField name={`discount.amounts[${index}].amount_cents`}>
-                        {(child) => <child.MoneyField label="金额" />}
-                      </form.AppField>
-                    </div>
-                  )}
-                </f.ArrayField>
-              )}
+            <form.AppField name="discount.amount_cents">
+              {(f) => <f.MoneyField label="每件减多少" currency={currency} tip={tips.amount} />}
             </form.AppField>
           )
         }
       </form.Subscribe>
       <form.AppField name="conditions">
-        {() => <ConditionsField label="谁能用" tip={tips.conditions} parts={["client", "tier", "rules"]} />}
+        {() => <ConditionsField label="谁能用" tip={tips.conditions} parts={["client", "level", "rules"]} />}
       </form.AppField>
       <form.Subscribe selector={(state) => state.values.total_limit}>
         {(limit) => {

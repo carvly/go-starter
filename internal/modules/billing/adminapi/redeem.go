@@ -2,7 +2,6 @@ package adminapi
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/labstack/echo/v5"
 
@@ -16,7 +15,7 @@ func (h *Handler) ListBillingRedeemBatches(c *echo.Context, params oapi.ListBill
 	if err != nil {
 		return err
 	}
-	f := domain.RedeemBatchFilter{ProductID: value(params.ProductId)}
+	var f domain.RedeemBatchFilter
 	for _, v := range value(params.Status) {
 		f.Status = append(f.Status, domain.RedeemBatchStatus(v))
 	}
@@ -44,9 +43,9 @@ func (h *Handler) CreateBillingRedeemBatch(c *echo.Context, params oapi.CreateBi
 		return err
 	}
 	batch, codes, err := h.service.CreateRedeemBatch(c.Request().Context(), domain.RedeemBatchInput{
-		Name: req.Name, Purpose: domain.RedeemPurpose(req.Purpose), ProductID: strings.ToLower(req.ProductId), Quantity: value(req.Quantity),
+		Name: req.Name, Purpose: domain.RedeemPurpose(req.Purpose), Level: req.Level, Duration: req.Duration,
 		CodeCount: req.CodeCount, OncePerUser: req.OncePerUser, StartsAt: req.StartsAt, ExpiresAt: req.ExpiresAt,
-		SettlePriceCents: value(req.SettlePriceCents), SettleCurrency: value(req.SettleCurrency), StaffID: staff.StaffID,
+		SettlePriceCents: value(req.SettlePriceCents), StaffID: staff.StaffID,
 		IdempotencyKey: string(params.IdempotencyKey),
 	})
 	if err != nil {

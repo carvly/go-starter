@@ -27,28 +27,27 @@ type Store struct {
 	mu            sync.Mutex
 	products      map[string]*domain.Product
 	listings      map[string]*domain.Listing
-	rates         []*domain.Rate
 	orders        map[string]*domain.Order
 	refunds       map[string]*domain.Refund
 	issues        map[string]*domain.Issue
-	segments      []*domain.Segment
-	states        map[string]*domain.EntitlementState
-	allowances    map[string]*domain.Allowance
-	buckets       map[string]*domain.Bucket
-	usages        map[string]*domain.Usage
-	allocations   []domain.Allocation
-	debts         map[string]*domain.Debt
 	notifications map[string]*domain.ChannelNotification
 	subscriptions map[string]*domain.Subscription
 	revocations   map[string]*domain.StoreRevocation
 	awards        map[string]*domain.Award
-	trials        map[string]*domain.Trial
-	redeemBatches map[string]*domain.RedeemBatch
-	redeemCodes   map[string]*domain.RedeemCode
-	redeemClaims  map[string]bool
-	promotions    map[string]*domain.Promotion
-	redemptions   map[string]*domain.Redemption
-	reclaims      []*domain.ReclaimLog
+	trial         *domain.Trial
+	terms         map[string]*domain.Term
+	segments      []*domain.Segment
+	states        map[string]*domain.MembershipState
+	changes       []*domain.MembershipChange
+	// LockedUsers 记下 LockUser 的调用（按顺序），测试据此检查先锁用户。
+	LockedUsers []string
+	// SegmentWrites、StateWrites 数时段和快照的写入次数，测试据此检查重排没有变化时不写库。
+	SegmentWrites, StateWrites int
+	redeemBatches              map[string]*domain.RedeemBatch
+	redeemCodes                map[string]*domain.RedeemCode
+	redeemClaims               map[string]bool
+	promotions                 map[string]*domain.Promotion
+	redemptions                map[string]*domain.Redemption
 	// Now 是 fake 写 created_at 用的时钟，为 nil 时用 time.Now；测试让它和 Service 的时钟一致。
 	Now func() time.Time
 }
@@ -56,13 +55,12 @@ type Store struct {
 func NewStore() *Store {
 	return &Store{
 		products: map[string]*domain.Product{}, listings: map[string]*domain.Listing{}, orders: map[string]*domain.Order{},
-		states: map[string]*domain.EntitlementState{}, allowances: map[string]*domain.Allowance{},
-		buckets: map[string]*domain.Bucket{}, usages: map[string]*domain.Usage{}, debts: map[string]*domain.Debt{},
+		states: map[string]*domain.MembershipState{}, terms: map[string]*domain.Term{},
 		notifications: map[string]*domain.ChannelNotification{}, subscriptions: map[string]*domain.Subscription{}, revocations: map[string]*domain.StoreRevocation{},
 		refunds: map[string]*domain.Refund{}, issues: map[string]*domain.Issue{},
 		awards:        map[string]*domain.Award{},
 		redeemBatches: map[string]*domain.RedeemBatch{}, redeemCodes: map[string]*domain.RedeemCode{}, redeemClaims: map[string]bool{},
-		promotions: map[string]*domain.Promotion{}, redemptions: map[string]*domain.Redemption{}, trials: map[string]*domain.Trial{},
+		promotions: map[string]*domain.Promotion{}, redemptions: map[string]*domain.Redemption{},
 	}
 }
 
@@ -79,8 +77,8 @@ func clone[T any](v *T) *T { return new(*v) }
 // 发布方、渠道和配置由调用方补上。
 func (f *Store) Deps() domain.Deps {
 	return domain.Deps{
-		Catalog: f, Meters: f, Orders: f, Refunds: f, Issues: f, Awards: f, Trials: f, Redeem: f, Promotions: f,
-		Notifications: f, Subscriptions: f, Reclaims: f, Entitlements: f, Quota: f, UserData: f,
+		Catalog: f, Orders: f, Refunds: f, Issues: f, Awards: f, Trials: f, Redeem: f, Promotions: f,
+		Notifications: f, Subscriptions: f, Memberships: f, UserData: f,
 		Users: Users{}, UoW: immediate{}, Now: f.Now,
 	}
 }
@@ -103,8 +101,6 @@ func (f *Store) CreateProduct(_ context.Context, v *domain.Product) error {
 
 func cloneProduct(v *domain.Product) *domain.Product {
 	c := clone(v)
-	c.Grants = slices.Clone(v.Grants)
-	c.PurchaseRequires = cloneConditions(v.PurchaseRequires)
 	return c
 }
 
@@ -112,9 +108,6 @@ func cloneProduct(v *domain.Product) *domain.Product {
 func cloneConditions(v domain.Conditions) domain.Conditions {
 	c := v
 	c.Platforms, c.OS, c.Rules = slices.Clone(v.Platforms), slices.Clone(v.OS), slices.Clone(v.Rules)
-	if v.MinTier != nil {
-		c.MinTier = clone(v.MinTier)
-	}
 	return c
 }
 
@@ -199,9 +192,6 @@ func (f *Store) ListProducts(_ context.Context, flt domain.ProductFilter, s page
 		if len(flt.Kind) > 0 && !slices.Contains(flt.Kind, v.Kind) || len(flt.Status) > 0 && !slices.Contains(flt.Status, v.Status) {
 			continue
 		}
-		if group, _, _ := v.Tier(); flt.TierGroup != "" && group != flt.TierGroup {
-			continue
-		}
 		all = append(all, cloneProduct(v))
 	}
 	slices.SortFunc(all, func(a, b *domain.Product) int {
@@ -229,7 +219,6 @@ func (f *Store) ListProducts(_ context.Context, flt domain.ProductFilter, s page
 func cloneListing(v *domain.Listing) *domain.Listing {
 	c := clone(v)
 	c.ExternalRef = maps.Clone(v.ExternalRef)
-	c.Prices = slices.Clone(v.Prices)
 	c.Audience = cloneConditions(v.Audience)
 	return c
 }
@@ -317,39 +306,6 @@ func (f *Store) ActiveListings(context.Context) ([]*domain.Listing, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.sortedListings(func(l *domain.Listing) bool { return l.Status == domain.ListingActive }), nil
-}
-
-// ---- MeterRepository ----
-
-func cloneRate(v *domain.Rate) *domain.Rate {
-	c := clone(v)
-	if v.TierLevel != nil {
-		c.TierLevel = new(*v.TierLevel)
-	}
-	return c
-}
-
-func (f *Store) CreateRate(_ context.Context, v *domain.Rate) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	v.CreatedAt = f.now()
-	f.rates = append(f.rates, cloneRate(v))
-	return nil
-}
-
-func (f *Store) Rates(_ context.Context, meterCode string) ([]*domain.Rate, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.Rate{}
-	for _, r := range f.rates {
-		if r.MeterCode == meterCode {
-			out = append(out, cloneRate(r))
-		}
-	}
-	slices.SortFunc(out, func(a, b *domain.Rate) int {
-		return cmp.Or(b.EffectiveFrom.Compare(a.EffectiveFrom), strings.Compare(b.ID, a.ID))
-	})
-	return out, nil
 }
 
 // ---- OrderRepository ----
@@ -763,440 +719,6 @@ func (f *Store) PageByUser(_ context.Context, userID, cursor string, limit int) 
 	return pageDesc(all, func(o *domain.Order) (time.Time, string) { return o.CreatedAt, o.ID }, cursor, limit)
 }
 
-// ---- EntitlementRepository ----
-
-func cloneSegment(v *domain.Segment) *domain.Segment {
-	c := clone(v)
-	if v.EndsAt != nil {
-		c.EndsAt = new(*v.EndsAt)
-	}
-	return c
-}
-
-func (f *Store) InsertSegment(_ context.Context, v *domain.Segment) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	v.CreatedAt = f.now()
-	f.segments = append(f.segments, cloneSegment(v))
-	return nil
-}
-
-func (f *Store) Segments(_ context.Context, userID, typ, name string) ([]*domain.Segment, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.Segment{}
-	for _, s := range f.segments {
-		if s.UserID == userID && s.Type == typ && s.Name == name {
-			out = append(out, cloneSegment(s))
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) LockUser(context.Context, string) error { return nil }
-
-func (f *Store) SegmentsBySource(_ context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.Segment, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.Segment{}
-	for _, s := range f.segments {
-		if s.SourceType == sourceType && s.SourceID == sourceID {
-			out = append(out, cloneSegment(s))
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) OwnedProducts(_ context.Context, userID string, at time.Time) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	seen := map[string]bool{}
-	for _, s := range f.segments {
-		if s.UserID == userID && (s.EndsAt == nil || s.EndsAt.After(at)) {
-			seen[s.ProductID] = true
-		}
-	}
-	return slices.Sorted(maps.Keys(seen)), nil
-}
-
-func (f *Store) PendingSegments(_ context.Context, userID string, at time.Time) ([]*domain.Segment, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.Segment{}
-	for _, s := range f.segments {
-		if s.UserID == userID && s.StartsAt.After(at) {
-			out = append(out, cloneSegment(s))
-		}
-	}
-	slices.SortFunc(out, func(a, b *domain.Segment) int {
-		return cmp.Or(a.StartsAt.Compare(b.StartsAt), strings.Compare(a.ID, b.ID))
-	})
-	return out, nil
-}
-
-func (f *Store) EndSegment(_ context.Context, id string, endsAt time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, s := range f.segments {
-		if s.ID == id {
-			s.EndsAt = &endsAt
-		}
-	}
-	return nil
-}
-
-func (f *Store) DeleteSegment(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.segments = slices.DeleteFunc(f.segments, func(s *domain.Segment) bool { return s.ID == id })
-	return nil
-}
-
-func stateKey(userID, typ, name string) string { return userID + "|" + typ + "|" + name }
-
-func cloneState(v *domain.EntitlementState) *domain.EntitlementState {
-	c := clone(v)
-	if v.ValidUntil != nil {
-		c.ValidUntil = new(*v.ValidUntil)
-	}
-	return c
-}
-
-func (f *Store) LockState(_ context.Context, userID, typ, name string) (*domain.EntitlementState, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	k := stateKey(userID, typ, name)
-	st, ok := f.states[k]
-	if !ok {
-		st = &domain.EntitlementState{UserID: userID, Type: typ, Name: name, UpdatedAt: f.now()}
-		f.states[k] = st
-	}
-	return cloneState(st), nil
-}
-
-func (f *Store) SaveState(_ context.Context, v *domain.EntitlementState) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := f.states[stateKey(v.UserID, v.Type, v.Name)]; !ok {
-		return fmt.Errorf("fake: save entitlement state %s/%s/%s: no such state", v.UserID, v.Type, v.Name)
-	}
-	v.UpdatedAt = f.now()
-	f.states[stateKey(v.UserID, v.Type, v.Name)] = cloneState(v)
-	return nil
-}
-
-func (f *Store) States(_ context.Context, userID string) ([]*domain.EntitlementState, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.EntitlementState{}
-	for _, k := range slices.Sorted(maps.Keys(f.states)) {
-		if st := f.states[k]; st.UserID == userID {
-			out = append(out, cloneState(st))
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) DueStates(_ context.Context, now time.Time, limit int) ([]*domain.EntitlementState, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.EntitlementState{}
-	for _, k := range slices.Sorted(maps.Keys(f.states)) {
-		st := f.states[k]
-		if st.ValidUntil != nil && !st.ValidUntil.After(now) && len(out) < limit {
-			out = append(out, cloneState(st))
-		}
-	}
-	return out, nil
-}
-
-// ---- QuotaRepository ----
-
-func (f *Store) LockAccount(context.Context, string, string) error { return nil }
-
-func (f *Store) CreateAllowance(_ context.Context, v *domain.Allowance) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	now := f.now()
-	v.CreatedAt, v.UpdatedAt = now, now
-	f.allowances[v.ID] = clone(v)
-	return nil
-}
-
-func (f *Store) LockAllowance(_ context.Context, id string) (*domain.Allowance, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	v, ok := f.allowances[id]
-	if !ok {
-		return nil, domain.ErrAllowanceNotFound
-	}
-	return clone(v), nil
-}
-
-func (f *Store) SaveAllowance(_ context.Context, v *domain.Allowance) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	cur, ok := f.allowances[v.ID]
-	if !ok {
-		return domain.ErrAllowanceNotFound
-	}
-	cur.Amount, cur.Per, cur.AnchorAt, cur.Issued, cur.NextAt, cur.EndsAt, cur.Suspended, cur.UpdatedAt = v.Amount, v.Per, v.AnchorAt, v.Issued, v.NextAt, v.EndsAt, v.Suspended, f.now()
-	return nil
-}
-
-func (f *Store) DueAllowances(_ context.Context, now time.Time, limit int) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var due []*domain.Allowance
-	for _, a := range f.allowances {
-		if !a.Suspended && !a.NextAt.After(now) && a.NextAt.Before(a.EndsAt) {
-			due = append(due, a)
-		}
-	}
-	slices.SortFunc(due, func(a, b *domain.Allowance) int {
-		return cmp.Or(a.NextAt.Compare(b.NextAt), strings.Compare(a.ID, b.ID))
-	})
-	out := []string{}
-	for _, a := range due[:min(limit, len(due))] {
-		out = append(out, a.ID)
-	}
-	return out, nil
-}
-
-func (f *Store) AllowancesBySource(_ context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.Allowance, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.Allowance{}
-	for _, id := range slices.Sorted(maps.Keys(f.allowances)) {
-		if a := f.allowances[id]; a.SourceType == sourceType && a.SourceID == sourceID {
-			out = append(out, clone(a))
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) DeleteAllowance(_ context.Context, id string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.allowances, id)
-	return nil
-}
-
-func cloneBucket(v *domain.Bucket) *domain.Bucket {
-	c := clone(v)
-	for _, p := range []**time.Time{&c.PeriodStart, &c.ExpiresAt, &c.FrozenAt, &c.RevokedAt} {
-		if *p != nil {
-			*p = new(**p)
-		}
-	}
-	return c
-}
-
-func (f *Store) InsertBucket(_ context.Context, v *domain.Bucket) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if v.PeriodStart != nil {
-		for _, b := range f.buckets {
-			if b.SourceID == v.SourceID && b.PeriodStart != nil && b.PeriodStart.Equal(*v.PeriodStart) {
-				return false, nil
-			}
-		}
-	}
-	v.CreatedAt = f.now()
-	f.buckets[v.ID] = cloneBucket(v)
-	return true, nil
-}
-
-func usableAt(b *domain.Bucket, t time.Time) bool {
-	return b.Remaining > 0 && b.RevokedAt == nil && !t.Before(b.StartsAt) &&
-		(b.ExpiresAt == nil || t.Before(*b.ExpiresAt)) && (b.FrozenAt == nil || t.Before(*b.FrozenAt))
-}
-
-func (f *Store) sortedBuckets(keep func(*domain.Bucket) bool) []*domain.Bucket {
-	out := []*domain.Bucket{}
-	for _, id := range slices.Sorted(maps.Keys(f.buckets)) {
-		if b := f.buckets[id]; keep(b) {
-			out = append(out, cloneBucket(b))
-		}
-	}
-	return out
-}
-
-func (f *Store) UsableBuckets(_ context.Context, userID, key string, at time.Time) ([]*domain.Bucket, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.sortedBuckets(func(b *domain.Bucket) bool { return b.UserID == userID && b.Key == key && usableAt(b, at) }), nil
-}
-
-func (f *Store) SetBucketRemaining(_ context.Context, id string, remaining int64) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.buckets[id].Remaining = remaining
-	return nil
-}
-
-func (f *Store) Buckets(_ context.Context, userID string, now time.Time) ([]*domain.Bucket, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.sortedBuckets(func(b *domain.Bucket) bool {
-		return b.UserID == userID && b.Remaining > 0 && b.RevokedAt == nil && (b.ExpiresAt == nil || b.ExpiresAt.After(now))
-	}), nil
-}
-
-func (f *Store) BucketsBySources(_ context.Context, sourceType domain.SourceType, sourceIDs []string) ([]*domain.Bucket, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.sortedBuckets(func(b *domain.Bucket) bool {
-		return b.SourceType == sourceType && slices.Contains(sourceIDs, b.SourceID)
-	}), nil
-}
-
-func (f *Store) RevokeBucket(_ context.Context, id string, at time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.buckets[id].RevokedAt = &at
-	return nil
-}
-
-func (f *Store) InsertUsage(_ context.Context, v *domain.Usage) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := f.usages[v.UsageID]; ok {
-		return false, nil
-	}
-	v.CreatedAt = f.now()
-	f.usages[v.UsageID] = clone(v)
-	return true, nil
-}
-
-func (f *Store) InsertAllocations(_ context.Context, v []domain.Allocation) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.allocations = append(f.allocations, v...)
-	return nil
-}
-
-func (f *Store) InsertDebt(_ context.Context, v *domain.Debt) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if _, ok := f.debts[v.UsageID]; ok {
-		return fmt.Errorf("fake: insert quota debt: usage %s already has a debt", v.UsageID)
-	}
-	v.CreatedAt = f.now()
-	f.debts[v.UsageID] = clone(v)
-	return nil
-}
-
-func (f *Store) OpenDebts(_ context.Context, userID, key string) ([]*domain.Debt, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []*domain.Debt{}
-	for _, d := range f.debts {
-		if d.UserID == userID && d.Key == key && d.Remaining > 0 {
-			out = append(out, clone(d))
-		}
-	}
-	slices.SortFunc(out, func(a, b *domain.Debt) int {
-		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.UsageID, b.UsageID))
-	})
-	return out, nil
-}
-
-func (f *Store) SetDebtRemaining(_ context.Context, usageID string, remaining int64) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.debts[usageID].Remaining = remaining
-	return nil
-}
-
-func (f *Store) DebtTotals(_ context.Context, userID string) (map[string]int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := map[string]int64{}
-	for _, d := range f.debts {
-		if d.UserID == userID && d.Remaining > 0 {
-			out[d.Key] += d.Remaining
-		}
-	}
-	return out, nil
-}
-
-func (f *Store) PageUsages(_ context.Context, userID, cursor string, limit int) ([]*domain.Usage, string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var all []*domain.Usage
-	for _, u := range f.usages {
-		if u.UserID == userID {
-			all = append(all, clone(u))
-		}
-	}
-	return pageDesc(all, func(u *domain.Usage) (time.Time, string) { return u.CreatedAt, u.UsageID }, cursor, limit)
-}
-
-// BucketsOf 是用户的全部额度桶（含已到期、已用完的），按开始时间排序，测试断言用。
-func (f *Store) BucketsOf(userID string) []*domain.Bucket {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := f.sortedBuckets(func(b *domain.Bucket) bool { return b.UserID == userID })
-	slices.SortStableFunc(out, func(a, b *domain.Bucket) int { return a.StartsAt.Compare(b.StartsAt) })
-	return out
-}
-
-// Allocations 是全部扣减明细，测试断言用。
-func (f *Store) Allocations() []domain.Allocation {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return slices.Clone(f.allocations)
-}
-
-// ---- UserDataStore ----
-
-func (f *Store) DeleteUserData(_ context.Context, userID string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.reclaims = slices.DeleteFunc(f.reclaims, func(v *domain.ReclaimLog) bool { return v.UserID == userID })
-	f.segments = slices.DeleteFunc(f.segments, func(s *domain.Segment) bool { return s.UserID == userID })
-	maps.DeleteFunc(f.states, func(_ string, s *domain.EntitlementState) bool { return s.UserID == userID })
-	maps.DeleteFunc(f.allowances, func(_ string, a *domain.Allowance) bool { return a.UserID == userID })
-	maps.DeleteFunc(f.buckets, func(_ string, b *domain.Bucket) bool { return b.UserID == userID })
-	maps.DeleteFunc(f.debts, func(_ string, d *domain.Debt) bool { return d.UserID == userID })
-	return nil
-}
-
-func (f *Store) UserIDsAfter(_ context.Context, after string, limit int) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	set := map[string]bool{}
-	for _, v := range f.reclaims {
-		set[v.UserID] = true
-	}
-	for _, s := range f.segments {
-		set[s.UserID] = true
-	}
-	for _, s := range f.states {
-		set[s.UserID] = true
-	}
-	for _, a := range f.allowances {
-		set[a.UserID] = true
-	}
-	for _, b := range f.buckets {
-		set[b.UserID] = true
-	}
-	for _, d := range f.debts {
-		set[d.UserID] = true
-	}
-	for _, sub := range f.subscriptions {
-		set[sub.UserID] = true
-	}
-	out := []string{}
-	for _, id := range slices.Sorted(maps.Keys(set)) {
-		if id > after && len(out) < limit {
-			out = append(out, id)
-		}
-	}
-	return out, nil
-}
-
 // ---- ChannelNotificationRepository ----
 
 func cloneNotification(v *domain.ChannelNotification) *domain.ChannelNotification {
@@ -1277,11 +799,11 @@ func (f *Store) PurgeNotifications(_ context.Context, before time.Time, limit in
 
 // ---- 其它替身 ----
 
-// Publisher 记录发布的事件和入队的任务；Err 不为空时发布权益事件失败（测试事务回滚用）。
+// Publisher 记录发布的事件和入队的任务；Err 不为空时发布会员事件失败（测试事务回滚用）。
 type Publisher struct {
 	Err                  error
 	mu                   sync.Mutex
-	Events               []events.EntitlementChanged
+	Events               []events.MembershipChanged
 	ChannelNotifications []string
 	OrderSyncs           []string
 	Refunds              []string
@@ -1331,7 +853,7 @@ func (p *Publisher) EnqueueOrderSync(_ context.Context, orderID string) error {
 	return nil
 }
 
-func (p *Publisher) PublishEntitlementChanged(_ context.Context, e events.EntitlementChanged) error {
+func (p *Publisher) PublishMembershipChanged(_ context.Context, e events.MembershipChanged) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.Err != nil {
@@ -1468,7 +990,6 @@ func (c *Checkout) ResolveScene(_ domain.ClientContext, scene string) (string, s
 }
 
 // Currencies 是替身能收的币种：人民币和美元。
-func (c *Checkout) Currencies() []string { return []string{"CNY", "USD"} }
 
 func (c *Checkout) CreatePayment(_ context.Context, req domain.PaymentRequest) (*domain.Invocation, error) {
 	c.mu.Lock()

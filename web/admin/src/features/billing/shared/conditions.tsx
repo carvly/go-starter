@@ -9,13 +9,13 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { selection, toggleSelection } from "@/lib/selection";
 
-import { type DefinitionsView, missing, noneToChoose, only, staleLabel, useDefinitions, withCurrent } from "./definitions";
+import { type DefinitionsView, missing, noneToChoose, staleLabel, useDefinitions, withCurrent } from "./definitions";
 
-// 上架项的可见范围、商品的购买资格和试用、优惠共用同一种条件（后端 domain.Conditions），各处只允许其中一部分：
-// client 是端、小程序所在系统、版本，tier 是最低会员级别，rules 是开发添加的条件。表单、显示都经过这里。
+// 上架项的可见范围、免费试用、优惠共用同一种条件（后端 domain.Conditions），各处只允许其中一部分：
+// client 是端、小程序所在系统、版本，level 是最低会员级别，rules 是开发添加的条件。表单、显示都经过这里。
 
 type Conditions = components["schemas"]["BillingConditions"];
-export type ConditionPart = "client" | "tier" | "rules";
+export type ConditionPart = "client" | "level" | "rules";
 
 // ConditionsValue 是表单里的条件：输入框里的值都是字符串，提交时由 schema 转换。
 export type ConditionsValue = {
@@ -23,7 +23,8 @@ export type ConditionsValue = {
   os: string[];
   min_version: string;
   max_version: string;
-  min_tier?: { group: string; min_tier_level: string };
+  // min_level 为空表示不限会员级别。
+  min_level: string;
   rules: string[];
 };
 
@@ -33,7 +34,7 @@ export function conditionsValue(c?: Conditions): ConditionsValue {
     os: selection(c?.os ?? []),
     min_version: c?.min_version ?? "",
     max_version: c?.max_version ?? "",
-    min_tier: c?.min_tier ? { group: c.min_tier.group, min_tier_level: String(c.min_tier.min_tier_level) } : undefined,
+    min_level: c?.min_level ? String(c.min_level) : "",
     rules: selection(c?.rules ?? []),
   };
 }
@@ -47,14 +48,14 @@ export function conditionsText(c: Conditions | undefined, defs: DefinitionsView,
   if (c.min_version && c.max_version) parts.push(`版本 ${c.min_version}–${c.max_version}`);
   else if (c.min_version) parts.push(`版本 ≥ ${c.min_version}`);
   else if (c.max_version) parts.push(`版本 ≤ ${c.max_version}`);
-  if (c.min_tier) parts.push(`${defs.tierText(c.min_tier.group, c.min_tier.min_tier_level)}及以上`);
+  if (c.min_level) parts.push(`${defs.levelTitle(c.min_level)}及以上会员`);
   if (c.rules?.length) parts.push(c.rules.map(defs.ruleTitle).join("、"));
   return parts.length ? parts.join("；") : none;
 }
 
 const partTips: Record<ConditionPart, string> = {
   client: "按用户所在的端、小程序所在系统和 App 版本限定，不选不限。端由客户端上报，只决定展示，不是安全限制。",
-  tier: "只有当前会员级别不低于这一级的用户满足，更高的级别也满足。",
+  level: "只有现在的会员级别不低于这一级的用户满足，更高的级别也满足，例如“会员专享价”。不限时所有用户都满足，包括不是会员的。",
   rules: "由开发添加的条件，例如“注册 7 天内的新用户”。勾选多个时要同时满足，都不勾表示不限。",
 };
 
@@ -112,7 +113,7 @@ export function ConditionsField({ label, tip, parts }: { label: string; tip?: Re
           </div>
         </>
       )}
-      {parts.includes("tier") && <TierPicker id={id} value={v.min_tier} defs={defs} onChange={(min_tier) => set({ min_tier })} />}
+      {parts.includes("level") && <LevelPicker id={id} value={v.min_level} defs={defs} onChange={(min_level) => set({ min_level })} />}
       {parts.includes("rules") && (
         <Checks
           id={`${id}-rules`}
@@ -179,84 +180,36 @@ function Checks({
   );
 }
 
-function Choose({
-  id,
-  options,
-  value,
-  placeholder,
-  onChange,
-}: {
-  id: string;
-  options: readonly { value: string; label: string }[];
-  value: string;
-  placeholder: string;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <Select items={[...options]} value={value || null} onValueChange={(x) => onChange(x ?? "")}>
-      <SelectTrigger id={id} className="w-full">
-        <SelectValue placeholder={placeholder} />
-      </SelectTrigger>
-      <SelectContent>
-        {options.map((o) => (
-          <SelectItem key={o.value} value={o.value}>
-            {o.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
-  );
-}
-
-function tierValue(defs: DefinitionsView, group: string): NonNullable<ConditionsValue["min_tier"]> {
-  return { group, min_tier_level: group ? only(defs.levelOptions(group)) : "" };
-}
-
-function TierPicker({
-  id,
-  value,
-  defs,
-  onChange,
-}: {
-  id: string;
-  value: ConditionsValue["min_tier"];
-  defs: DefinitionsView;
-  onChange: (v: ConditionsValue["min_tier"]) => void;
-}) {
+function LevelPicker({ id, value, defs, onChange }: { id: string; value: string; defs: DefinitionsView; onChange: (v: string) => void }) {
+  const limited = value !== "";
+  // 限定时先选上最低的级别：选最低一级时含全部会员，管理员再按需要调高。
+  const first = defs.levelOptions[0]?.value ?? "";
+  const options = withCurrent(defs.levelOptions, value).map((o) => ({ ...o, label: `${o.label}及以上` }));
   return (
     <Field>
       <div className="flex items-center justify-between">
-        <FieldTitle label="最低会员级别" tip={partTips.tier} />
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => onChange(value ? undefined : tierValue(defs, only(defs.tierGroupOptions)))}
-        >
-          {value ? "不限会员级别" : "限定会员级别"}
+        <FieldTitle label="最低会员级别" tip={partTips.level} htmlFor={limited ? `${id}-level` : undefined} />
+        <Button type="button" variant="outline" size="sm" disabled={!limited && !first} onClick={() => onChange(limited ? "" : first)}>
+          {limited ? "不限会员级别" : "限定会员级别"}
         </Button>
       </div>
-      {!value ? (
-        <p className="text-sm text-muted-foreground">不限会员级别。</p>
-      ) : defs.loaded && defs.tierGroupOptions.length === 0 && !value.group ? (
-        <p className="text-sm text-muted-foreground">{missing("会员级别")}</p>
+      {!limited ? (
+        <p className="text-sm text-muted-foreground">
+          {defs.loaded && defs.levelOptions.length === 0 ? missing("会员级别") : "不限会员级别。"}
+        </p>
       ) : (
-        <div className="grid gap-4 @md:grid-cols-2">
-          <Choose
-            id={`${id}-group`}
-            options={withCurrent(defs.tierGroupOptions, value.group)}
-            value={value.group}
-            placeholder="选择档位组"
-            onChange={(group) => onChange(tierValue(defs, group))}
-          />
-          <Choose
-            id={`${id}-level`}
-            options={withCurrent(defs.levelOptions(value.group), value.min_tier_level)}
-            value={value.min_tier_level}
-            placeholder={value.group ? "选择级别" : "先选档位组"}
-            onChange={(min_tier_level) => onChange({ ...value, min_tier_level })}
-          />
-        </div>
+        <Select items={options} value={value} onValueChange={(x) => onChange(x ?? "")}>
+          <SelectTrigger id={`${id}-level`} className="w-full">
+            <SelectValue placeholder="选择级别" />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map((o) => (
+              <SelectItem key={o.value} value={o.value}>
+                {o.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
     </Field>
   );

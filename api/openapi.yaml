@@ -403,14 +403,25 @@ tags:
       登出只认 refresh token，access token 已过期也能登出。登出是幂等的：refresh token 无效、会话已失效时也返回 204，失败重试
       是安全的。
   - name: billing
-    summary: 计费：商品、订单与额度
+    summary: 计费：会员、订单与支付
     description: |
-      商品列表、下单、订单、支付渠道的通知、当前权益（档位、功能开关）、额度余额与扣减记录。
+      会员：商品列表（会员卡、订阅）、下单、订单、支付渠道的通知、当前会员、免费试用、兑换码。
+
+      一个项目一种会员，最多三个级别（级别越大越高）。用户同一时间只有一个级别：会员卡（一次性付费的“级别 + 时长”）、
+      订阅（App Store 自动续费）、免费试用、兑换码和运营发放的时长在时间线上首尾相接。规则：
+
+      - 高级别的卡立即生效，正在用的低级别卡暂停，剩余部分排到它后面；同级的卡接在后面；
+      - 订阅期间（不论是否自动续费）不能买卡、兑换、领试用，返回 409 `subscription_active` 等；订阅出现时正在用的卡暂停，
+        剩余部分排到订阅结束之后；
+      - 想要的级别低于现在的级别时不能买（409 `plan_change_unsupported`）：会员卡、兑换码等当前级别用完后再买；订阅下单只看
+        不含本人订阅的级别（家庭共享的订阅、会员卡都算），本人订阅之间的升降级在 App Store 的订阅里操作。
+
+      功能能不能用只看级别（[当前会员](#/billing/getbillingmembership) 的 `level`）。
 
       ## 购买商品
 
-      用微信支付、支付宝、微信小程序虚拟支付购买商品：从商品列表选上架项，下单拿到调起支付的参数，支付后轮询订单，入账后
-      刷新权益与额度。iOS App 内不能用这类支付卖数字商品，iOS App 的购买走商店（[提交商店购买](#/billing/submitbillingpurchase)），
+      用微信支付、支付宝、微信小程序虚拟支付购买会员卡：从商品列表选上架项，下单拿到调起支付的参数，支付后轮询订单，入账后
+      刷新当前会员。iOS App 内不能用这类支付卖数字商品，iOS App 的购买走商店（[提交商店购买](#/billing/submitbillingpurchase)），
       不走本场景；iOS 上的微信小程序照常用小程序虚拟支付（微信转到 Apple 支付，单价最低 1 元）。
 
       **前置条件**
@@ -426,7 +437,7 @@ tags:
           participant API as API
           participant P as 支付渠道
           C->>API: GET /billing/catalog
-          API-->>C: 商品与上架项
+          API-->>C: 会员卡、上架项和能不能买
           opt 小程序虚拟支付
               C->>P: wx.login
               P-->>C: code
@@ -449,20 +460,20 @@ tags:
               P->>API: 发货推送
               API->>P: 查询订单
               P-->>API: 支付状态
-              API->>API: 入账、发放权益
+              API->>API: 入账、放进会员时长
               API-->>P: 发货成功
           end
           loop 直到 status 不是 pending
               C->>API: GET /billing/orders/{id}
               API-->>C: 订单
           end
-          C->>API: GET /billing/entitlements
-          C->>API: GET /billing/quota
+          C->>API: GET /billing/membership
       ```
 
       **调用步骤**
 
-      1. 调用 [商品列表](#/billing/getbillingcatalog)，`channels` 传客户端能调起的支付渠道；列表只决定展示，下单时服务端再校验一次；
+      1. 调用 [商品列表](#/billing/getbillingcatalog)，`channels` 传客户端能调起的支付渠道；列表只决定展示，`purchasable` 为
+         false 的按 `unavailable_reason` 提示，下单时服务端再判断一次；
       2. 为这次购买生成 `Idempotency-Key`（建议 UUID），调用 [下单](#/billing/createbillingorder)，带 `listing_id`，按需带
          `payment_scene`、`promotion_code`。小程序虚拟支付先调用 `wx.login`，把 code 作为 `wechat_login_code` 一起提交
          （code 只能用一次，每次下单都重新取）；
@@ -470,7 +481,7 @@ tags:
          `wx.requestVirtualPayment` 的参数；
       4. 支付结果以服务端收到的渠道通知为准：调起支付后轮询 [订单详情](#/billing/getbillingorder)，`status` 变为 `paid` 表示已入账，
          `closed` 表示订单已关闭；
-      5. 入账后调用 [当前权益](#/billing/listbillingentitlements) 和 [额度余额](#/billing/getbillingquota) 刷新展示。
+      5. 入账后调用 [当前会员](#/billing/getbillingmembership) 刷新展示。
 
       **客户端状态**
 
@@ -485,12 +496,12 @@ tags:
       **异常与恢复**
 
       - 400 `payment_scene_unavailable`：渠道不支持或没有配置这个支付场景，换场景或渠道；
-      - 400 `quantity_invalid`：件数不在 1–100 之间，或买断商品不是 1 件；
-      - 400 `currency_unavailable`：上架项没有这个币种的价格，按商品列表的 `prices` 选币种；
+      - 400 `quantity_invalid`：件数不在 1–100 之间；
       - 400 `payment_amount_too_low`：实付单价低于这种支付方式的下限（iOS 上的小程序虚拟支付最低 1 元），这个上架项在当前端买不了；
-      - 403 `not_eligible`：不满足购买资格；
-      - 409 `plan_change_unsupported`：当前档位更高，不能买低档位的月卡，等当前档位到期后再买；
-      - 409 `already_owned`：已经拥有这个买断商品；
+      - 409 `subscription_active`：有本人的订阅（不论是否自动续费），订阅到期后再买；想换级别在 App Store 的订阅里升级；
+      - 409 `subscription_on_hold`：本人的订阅扣款失败，在 App Store 更新付款方式，或取消订阅后再买；
+      - 409 `subscription_family_shared`：已通过家庭共享获得会员（或家庭共享的订阅扣款失败，按文案提示联系家庭组织者）；
+      - 409 `plan_change_unsupported`：现在的会员级别更高，不能买更低的级别，等当前级别用完后再买；
       - 409 `listing_unavailable`、`channel_unavailable`：上架项或渠道当前不可用，重新拉取商品列表；
       - 409 `idempotency_key_reused`：同一个 Key 带了不同的参数，确认是新的购买后换 Key；
       - 409 `order_expired`：订单已过期或渠道不再接受这个订单，换一个 Key 重新下单；
@@ -498,7 +509,8 @@ tags:
       - 409 `payer_identity_required`：付款人身份不可用。微信内网页支付（`jsapi`）要求用户用服务号登录过，先完成服务号授权登录；
         小程序虚拟支付是 `wechat_login_code` 缺少、过期或不是当前登录用户的，重新 `wx.login` 后换新的 Key 下单；
       - 503 `payment_unavailable` 和网络错误：用同一个 Key 重试；
-      - 入账时已不满足购买资格的订单不发放权益，自动全额退款（订单的 `refunded_cents`）。
+      - 下单后、入账前情况变了（如付款前订阅出现）：入账时用同一个判断重查，不通过就不发放，自动全额退款（订单的
+        `refunded_cents`）。
 
       **并发与幂等**
 
@@ -976,7 +988,7 @@ paths:
       tags: [user]
       summary: 注销前要确认的事项
       description: |
-        各模块登记的注销前置检查（如未用完的充值余额）。客户端在注销前展示：acknowledgeable
+        各模块登记的注销前置检查（如未用完的付费会员卡时长）。客户端在注销前展示：acknowledgeable
         为 true 的由用户确认后放进 deleteMe 的 acknowledged，否则要先处理掉才能注销。
       responses:
         "200":
@@ -1314,9 +1326,9 @@ paths:
       tags: [billing]
       summary: 商品列表
       description: |
-        当前客户端可见的商品：订阅、月卡按档位组分组，组内按级别排序并给出相对当前档位的关系；消耗型商品、买断单列；
-        附带当前额度余额。上架项按端（X-Client-Platform、X-Client-OS、X-Client-Version）和支付渠道过滤，这些
-        都是客户端自报的，只决定展示，下单时服务端再校验一次。
+        当前客户端可见的会员卡和订阅，按级别排序；每项带能不能买（`purchasable`）和不能买的原因。上架项按端
+        （X-Client-Platform、X-Client-OS、X-Client-Version）和支付渠道过滤，这些都是客户端自报的，只决定展示，下单时服务端
+        再判断一次。
       parameters:
         - name: channels
           in: query
@@ -1408,7 +1420,7 @@ paths:
       operationId: getBillingOrder
       tags: [billing]
       summary: 订单详情
-      description: 调起支付后轮询它。status 变为 paid 表示支付已入账；入账时已不满足购买资格的订单不发放权益，自动全额退款。
+      description: 调起支付后轮询它。status 变为 paid 表示支付已入账；入账时判断已不通过的订单（如付款前订阅出现）不发放，自动全额退款。
       parameters:
         - $ref: "#/components/parameters/ID"
       responses:
@@ -1551,7 +1563,7 @@ paths:
         支付渠道服务器调用，不是给客户端的接口。请求体按渠道的格式原样读取（微信支付是 JSON，支付宝是表单，微信小程序
         虚拟支付是安全模式的 JSON），按渠道验签（签名可能在请求头或查询参数里）。按通知的类型处理后应答：
         - 支付、退款的结果：先写进收件箱再应答，由 worker 与订单对齐；
-        - 要当场处理的（微信小程序虚拟支付的发货推送）：当场查单入账，发放了权益才应答成功（渠道据此记为已发货）；
+        - 要当场处理的（微信小程序虚拟支付的发货推送）：当场查单入账，会员时长放进时间线后才应答成功（渠道据此记为已发货）；
         - 渠道的问询（iOS 退款问询）：由渠道作答；本渠道不处理的事件：应答成功。
 
         应答的状态码和内容按渠道的要求：接受时是 2xx，验签失败、暂时存不下或处理失败时返回渠道认作失败的应答，渠道会
@@ -1612,25 +1624,26 @@ paths:
               schema:
                 type: string
 
-  /billing/trials:
+  /billing/trial:
     get:
-      operationId: listBillingTrials
+      operationId: getBillingTrial
       tags: [billing]
-      summary: 能领的免费试用
+      summary: 免费试用
       description: |
-        当前用户现在能领的免费试用，每个档位组最多一项，与商品列表无关（试用入口可以单独放，如首页横幅）。列表为空时隐藏
-        领取入口。列出的点了就能领到，除非两次请求之间状态变了（如刚买了更高的档位）。
+        全项目一份免费试用：给哪一级、多长，当前用户现在能不能领。只给现在没有会员、没有订阅、没领过的用户，领到后立即生效。
+        与商品列表无关（试用入口可以单独放，如首页横幅）；`available` 为 false 时隐藏领取入口或按 `unavailable_reason` 提示。
+        能领的点了就能领到，除非两次请求之间状态变了（如刚买了会员）。
       parameters:
         - $ref: "#/components/parameters/XClientPlatform"
         - $ref: "#/components/parameters/XClientOS"
         - $ref: "#/components/parameters/XClientVersion"
       responses:
         "200":
-          description: 能领的免费试用
+          description: 免费试用
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/BillingTrialList"
+                $ref: "#/components/schemas/BillingTrial"
         "401":
           $ref: "#/components/responses/Unauthorized"
     post:
@@ -1638,28 +1651,20 @@ paths:
       tags: [billing]
       summary: 领取免费试用
       description: |
-        领取档位组的免费试用（listBillingTrials 列出的）：不付款，按试用的权益发放 duration 这么长，接在同档位已有的时长之后。
-        同一档位组每人只能试用一次（409 trial_used）；这个档位组没有启用的试用、当前档位不低于试用的档位、或不满足业务设定的
-        资格时返回 409 trial_unavailable。
+        领取免费试用：不付款，立即得到试用的级别和时长。每人只能领一次（409 `trial_used`）；没有启用、现在已有会员或不满足
+        业务设定的资格时返回 409 `trial_unavailable`；有订阅时返回 409 `subscription_active`、`subscription_on_hold` 或
+        `subscription_family_shared`。
       parameters:
         - $ref: "#/components/parameters/XClientPlatform"
         - $ref: "#/components/parameters/XClientOS"
         - $ref: "#/components/parameters/XClientVersion"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/StartBillingTrialRequest"
       responses:
         "201":
-          description: 已开通
+          description: 已领取
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/BillingAward"
-        "400":
-          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "409":
@@ -1671,10 +1676,11 @@ paths:
       tags: [billing]
       summary: 兑换码兑换
       description: |
-        输入兑换码，得到批次对应商品的权益（不付款）。忽略大小写、空格和连字符。码不存在、已作废、已被别人兑换或不在
-        有效期一律返回 400 redeem_code_invalid；自己兑换过返回 409 redeem_code_used；每人限一个的批次已经兑换过返回
-        409 redeem_limit_reached。只在服务端配置的端可用（默认只有 web，App 内不提供兑换入口），其它端返回 403
-        redeem_unavailable。按用户和 IP 严格限流。
+        输入兑换码，得到批次的会员级别和时长（不付款），按购买会员卡的规则排队。忽略大小写、空格和连字符。码不存在、已作废、
+        已被别人兑换或不在有效期一律返回 400 redeem_code_invalid；自己兑换过返回 409 redeem_code_used；每人限一个的批次已经
+        兑换过返回 409 redeem_limit_reached；有订阅时返回 409 `subscription_active`、`subscription_on_hold` 或
+        `subscription_family_shared`，兑换的级别低于现在的级别时返回 409 `plan_change_unsupported`，这些情况码仍然可用。
+        只在服务端配置的端可用（默认只有 web，App 内不提供兑换入口），其它端返回 403 redeem_unavailable。按用户和 IP 严格限流。
       parameters:
         - $ref: "#/components/parameters/XClientPlatform"
         - $ref: "#/components/parameters/XClientOS"
@@ -1703,55 +1709,21 @@ paths:
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
-  /billing/entitlements:
+  /billing/membership:
     get:
-      operationId: listBillingEntitlements
+      operationId: getBillingMembership
       tags: [billing]
-      summary: 当前权益
-      description: 当前有效的档位（每个档位组的级别）和功能开关，没有的不返回。
+      summary: 当前会员
+      description: |
+        当前的会员级别（0 表示没有会员）和它保持到什么时候，正在生效的时段，排队等着接上的时长，以及有效的订阅。功能能不能用
+        只看 `level`；入账、领取、兑换后调用它刷新展示。
       responses:
         "200":
-          description: 当前权益
+          description: 当前会员
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/BillingEntitlementList"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-
-  /billing/quota:
-    get:
-      operationId: getBillingQuota
-      tags: [billing]
-      summary: 额度余额
-      description: 每个额度 key 的余额，按种类（周期额度、加油包、充值）分开，附欠额和最近一批到期的额度。
-      responses:
-        "200":
-          description: 额度余额
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BillingQuota"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-
-  /billing/quota/usages:
-    get:
-      operationId: listBillingUsages
-      tags: [billing]
-      summary: 扣减记录
-      parameters:
-        - $ref: "#/components/parameters/Cursor"
-        - $ref: "#/components/parameters/Limit"
-      responses:
-        "200":
-          description: 扣减记录，按扣减时间倒序
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BillingUsageList"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+                $ref: "#/components/schemas/BillingMembership"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -2004,11 +1976,11 @@ components:
       properties:
         code:
           type: string
-          examples: ["billing_topup_balance"]
+          examples: ["billing_membership_remaining"]
           description: 事项的机器可读标识，确认时原样放进 deleteMe 的 acknowledged。
         message:
           type: string
-          examples: ["你还有未用完的充值余额 credits 1200，注销后作废，不能退回"]
+          examples: ["你还有未用完的付费会员时长，注销后作废，不能退回"]
           description: 直接显示给用户。
         acknowledgeable:
           type: boolean
@@ -2487,90 +2459,65 @@ components:
 
     BillingCatalog:
       type: object
-      required: [groups, addons, quota]
+      required: [currency, items]
       properties:
-        groups:
-          type: array
-          description: 订阅、月卡，按档位组分组。
-          items:
-            $ref: "#/components/schemas/BillingCatalogGroup"
-        addons:
-          type: array
-          description: 消耗型商品（加油包、充值等）、买断。
-          items:
-            $ref: "#/components/schemas/BillingCatalogItem"
-        quota:
-          type: array
-          description: 当前额度余额。
-          items:
-            $ref: "#/components/schemas/BillingQuotaBalance"
-
-    BillingCatalogGroup:
-      type: object
-      required: [group, current_level, tiers]
-      properties:
-        group:
-          examples: ["plan"]
+        currency:
+          examples: ["CNY"]
           type: string
-          description: 档位组。
-        current_level:
-          examples: [2]
-          type: integer
-          description: 当前在这个组里的级别，0 表示没有。
-        current_valid_until:
-          examples: ["2026-12-01T08:00:00Z"]
-          type: string
-          format: date-time
-          description: 当前级别最晚到什么时候会变；不会因时间而变时不返回。
-        tiers:
+          description: 项目的币种（ISO 4217）：上架项的价格、优惠价都按它，金额是它的最小货币单位。
+        items:
           type: array
-          description: 按级别从低到高。
+          description: 会员卡和订阅，按级别从低到高。
           items:
             $ref: "#/components/schemas/BillingCatalogItem"
 
     BillingCatalogItem:
       type: object
-      required: [product_code, kind, title, description, eligible, grants, options]
+      required: [product_code, kind, title, description, level, level_title, purchasable, options]
       properties:
         product_code:
-          examples: ["plan_pro_card"]
+          examples: ["pro_monthly_card"]
           type: string
         kind:
-          examples: ["non_renewing"]
+          examples: ["membership_card"]
           type: string
-          enum: [subscription, non_renewing, consumable, non_consumable]
-          description: subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 消耗型商品（加油包、充值等）、non_consumable 买断。
+          enum: [membership_card, subscription]
+          description: membership_card 会员卡（一次性付费，可以一次买多件）、subscription 自动续费订阅（App Store）。
         title:
-          examples: ["Pro 月卡"]
+          examples: ["专业版月卡"]
           type: string
         description:
-          examples: ["每月发放 5000 credits"]
+          examples: ["一个月的专业版会员"]
           type: string
-        period:
-          examples: ["P1M"]
-          type: string
-          description: 订阅、月卡的计费周期（ISO 8601）；其它类型不返回。
         level:
           examples: [2]
           type: integer
-          description: 订阅、月卡的档位级别；其它类型不返回。
-        relation:
-          examples: ["upgrade"]
+          description: 会员级别，越大越高。
+        level_title:
+          examples: ["专业版"]
           type: string
-          enum: [new, upgrade, current, downgrade]
-          description: |
-            订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 upgrade 按原价购买一张新卡，与当前档位并行，有效级别取
-            最高。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
-            低档位会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported；商店订阅由渠道延期降级。
-        eligible:
+          description: 级别的名称。
+        duration:
+          examples: ["P1M"]
+          type: string
+          description: 会员卡每件的时长（ISO 8601）；订阅不返回，周期由商店决定。
+        purchasable:
           examples: [true]
           type: boolean
-          description: 为 false 时展示但不能买（不满足购买资格，如只有订阅用户能买的加油包；或者是比当前档位低的卡）。
-        grants:
-          type: array
-          description: 购买后得到什么。
-          items:
-            $ref: "#/components/schemas/BillingGrant"
+          description: 现在能不能买；为 false 时展示但不能买，原因见 unavailable_reason。
+        unavailable_reason:
+          examples: ["subscription_active"]
+          type: string
+          enum: [subscription_active, subscription_on_hold, subscription_family_shared, plan_change_unsupported]
+          description: |
+            不能买的原因，与下单返回的错误码相同：subscription_active 有本人的订阅（到期后再买，想换级别在商店的订阅里升级）、
+            subscription_on_hold 本人的订阅扣款失败、subscription_family_shared 已通过家庭共享获得会员（或它扣款失败）、
+            plan_change_unsupported 现在的级别更高：会员卡等当前级别用完后再买；订阅只看不含本人订阅的级别（本人订阅之间的
+            升降级交给商店）。
+        unavailable_message:
+          examples: ["你已有订阅会员，订阅到期后再买；想换级别请在 App Store 的订阅里升级"]
+          type: string
+          description: 不能买的原因，直接显示给用户。
         options:
           type: array
           description: 可选的支付渠道（上架项）。
@@ -2579,49 +2526,6 @@ components:
         subscription:
           $ref: "#/components/schemas/BillingSubscription"
           description: 当前生效、宽限期或账单重试中的订阅；仅在该商品是这条订阅的当前商品时返回。
-
-    BillingGrant:
-      type: object
-      required: [type]
-      properties:
-        type:
-          examples: ["quota"]
-          type: string
-          enum: [tier, feature, quota]
-        group:
-          examples: ["plan"]
-          type: string
-          description: tier 的档位组。
-        level:
-          examples: [2]
-          type: integer
-          description: tier 的级别。
-        key:
-          examples: ["credits"]
-          type: string
-          description: feature 或 quota 的 key。
-        duration:
-          examples: ["P30D"]
-          type: string
-          description: 消耗型商品上 feature 的时长（ISO 8601），不返回表示永久；买断的 feature 永久。
-        amount:
-          examples: [5000]
-          type: integer
-          format: int64
-          description: quota 的数量。
-        kind:
-          examples: ["period"]
-          type: string
-          enum: [period, addon, topup]
-          description: quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 充值，永不过期。
-        per:
-          examples: ["P1M"]
-          type: string
-          description: period 额度的额度周期（ISO 8601）。
-        valid_for:
-          examples: ["P30D"]
-          type: string
-          description: addon 额度的有效期（ISO 8601），不返回表示永久。
 
     BillingChannel:
       type: string
@@ -2649,7 +2553,7 @@ components:
 
     BillingCatalogOption:
       type: object
-      required: [listing_id, channel, price_source, prices]
+      required: [listing_id, channel, price_source]
       properties:
         listing_id:
           examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
@@ -2669,47 +2573,28 @@ components:
           examples: ["merchant"]
           type: string
           enum: [merchant, channel]
-          description: merchant 我方定价（prices 就是下单价）；channel 渠道定价（prices 只是参考价，以商店 SDK 查到的为准）。
-        prices:
-          type: array
-          description: 各币种的原价单价；下单时用 `currency` 选币种。
-          items:
-            $ref: "#/components/schemas/BillingPrice"
-        promotion_prices:
-          type: array
-          items:
-            $ref: "#/components/schemas/BillingPromotionPrice"
-          description: |
-            当前用户自动适用的优惠后的单价，没有优惠的币种不列出；下单时不填优惠码就按这个价格。
-
-    BillingPromotionPrice:
-      type: object
-      required: [currency, amount_cents, promotion_name]
-      properties:
-        currency:
-          examples: ["CNY"]
-          type: string
-        amount_cents:
-          examples: [4640]
-          type: integer
-          format: int64
-          description: 优惠后的单价，最小货币单位（分）。
-        promotion_name:
-          examples: ["首单八折"]
-          type: string
-
-    BillingPrice:
-      type: object
-      required: [currency, amount_cents]
-      properties:
-        currency:
-          examples: ["CNY"]
-          type: string
+          description: merchant 我方定价（amount_cents 就是下单单价）；channel 渠道定价（amount_cents 只是参考价，以商店 SDK 查到的为准）。
         amount_cents:
           examples: [5800]
           type: integer
           format: int64
-          description: 最小货币单位（分）。
+          description: 单价，项目币种（BillingCatalog.currency）的最小货币单位；渠道定价且没有参考价时不返回。
+        promotion_price:
+          $ref: "#/components/schemas/BillingPromotionPrice"
+          description: 当前用户自动适用的优惠后的单价，没有时不返回；下单时不填优惠码就按这个价格。
+
+    BillingPromotionPrice:
+      type: object
+      required: [amount_cents, promotion_name]
+      properties:
+        amount_cents:
+          examples: [4640]
+          type: integer
+          format: int64
+          description: 优惠后的单价，项目币种的最小货币单位。
+        promotion_name:
+          examples: ["首单八折"]
+          type: string
 
     CreateBillingOrderRequest:
       type: object
@@ -2728,7 +2613,7 @@ components:
           format: int64
           minimum: 1
           maximum: 100
-          description: 件数，默认 1：加油包、充值可以多件，月卡是几个计费周期，买断只能是 1。
+          description: 件数，默认 1：会员卡可以一次买多件（时长 × 件数），订阅只能是 1。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,min=1,max=100"
         channels:
@@ -2738,12 +2623,6 @@ components:
           description: 客户端能调起的支付渠道，与商品列表的 channels 参数相同，不传时的规则也相同。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=20,dive,min=1,max=32"
-        currency:
-          examples: ["CNY"]
-          type: string
-          description: 币种；上架项只有一个币种时可以不传。
-          x-oapi-codegen-extra-tags:
-            validate: "omitempty,len=3"
         payment_scene:
           $ref: "#/components/schemas/BillingPaymentScene"
           x-oapi-codegen-extra-tags:
@@ -2763,65 +2642,47 @@ components:
           type: string
           maxLength: 32
           description: |
-            优惠码，忽略大小写；不填时用自动适用的优惠（商品列表的 promotion_prices）。码不存在、不适用这个商品或币种、
+            优惠码，忽略大小写；不填时用自动适用的优惠（商品列表的 promotion_prices）。码不存在、不适用这个商品、
             不满足资格时返回 409 promotion_invalid；用完了返回 409 promotion_exhausted；每人一次的已经用过返回 409
-            promotion_used。升级补差价不能用优惠码。
+            promotion_used。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=32"
 
-    StartBillingTrialRequest:
-      type: object
-      required: [tier_group]
-      properties:
-        tier_group:
-          examples: ["plan"]
-          type: string
-          maxLength: 64
-          description: listBillingTrials 返回的 tier_group。
-          x-oapi-codegen-extra-tags:
-            validate: "required,max=64"
-
-    BillingTrialList:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          description: 按档位组排序，每个档位组最多一项。
-          items:
-            $ref: "#/components/schemas/BillingTrial"
-
     BillingTrial:
       type: object
-      required: [tier_group, level, duration, product_code, title, description, grants]
+      required: [enabled, available]
       properties:
-        tier_group:
-          examples: ["plan"]
-          type: string
-          description: 试用的档位组，领取时传它。
+        enabled:
+          examples: [true]
+          type: boolean
+          description: 是否开放领取；为 false 时其余设置字段不返回。
         level:
           examples: [2]
           type: integer
           description: 试用的级别。
+        level_title:
+          examples: ["专业版"]
+          type: string
+          description: 试用级别的名称。
         duration:
           examples: ["P3D"]
           type: string
           description: 试用时长（ISO 8601）。
-        product_code:
-          examples: ["plan_pro_card"]
+        available:
+          examples: [true]
+          type: boolean
+          description: 当前用户现在能不能领。
+        unavailable_reason:
+          examples: ["trial_used"]
           type: string
-          description: 按哪个商品的权益发放；这个商品不一定在售。
-        title:
-          examples: ["Pro 月卡"]
+          enum: [trial_unavailable, trial_used, subscription_active, subscription_on_hold, subscription_family_shared]
+          description: |
+            不能领的原因，与领取返回的错误码相同：trial_used 领过了、trial_unavailable 没有开放、现在已有会员或不满足资格，
+            subscription_* 有订阅。
+        unavailable_message:
+          examples: ["你已经领过免费试用了"]
           type: string
-        description:
-          examples: ["每月发放 5000 credits"]
-          type: string
-        grants:
-          type: array
-          description: 试用期间得到什么；周期额度照常按周期发放，截到试用结束。
-          items:
-            $ref: "#/components/schemas/BillingGrant"
+          description: 不能领的原因，直接显示给用户。
 
     RedeemBillingCodeRequest:
       type: object
@@ -2904,7 +2765,7 @@ components:
 
     BillingAward:
       type: object
-      required: [id, source, product_code, quantity, created_at]
+      required: [id, source, level, level_title, duration, created_at]
       properties:
         id:
           examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
@@ -2916,14 +2777,17 @@ components:
           type: string
           enum: [trial, redeem, admin, compensation, business]
           description: trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿、business 业务发放。
-        product_code:
-          examples: ["plan_pro_card"]
-          type: string
-          description: 按哪个商品的权益发放；之后查 listBillingEntitlements、getBillingQuota 看结果。
-        quantity:
-          examples: [1]
+        level:
+          examples: [2]
           type: integer
-          format: int64
+          description: 得到的会员级别；之后查 [当前会员](#/billing/getbillingmembership) 看结果。
+        level_title:
+          examples: ["专业版"]
+          type: string
+        duration:
+          examples: ["P7D"]
+          type: string
+          description: 得到的时长（ISO 8601），按放置规则排队。
         created_at:
           examples: ["2026-11-06T08:00:00Z"]
           type: string
@@ -2959,17 +2823,17 @@ components:
           examples: [5800]
           type: integer
           format: int64
-          description: 原价 × 件数（分）。
+          description: 原价 × 件数，最小货币单位。
         amount_cents:
           examples: [5800]
           type: integer
           format: int64
-          description: 下单金额，最小货币单位（分）：原价 × 件数减去优惠；升级订单是差价。
+          description: 下单金额，最小货币单位：原价 × 件数减去优惠。
         discount_cents:
           examples: [1000]
           type: integer
           format: int64
-          description: 优惠减了多少（分）；没有优惠不返回。
+          description: 优惠减了多少，最小货币单位；没有优惠不返回。
         promotion_code:
           examples: ["LIVE10"]
           type: string
@@ -2979,8 +2843,8 @@ components:
           type: integer
           format: int64
           description: |
-            已退款的金额（分）。退款可能由后台发起、由系统自动发起（如入账时已不满足购买资格），也可能在渠道里发起（如小程序
-            虚拟支付在小程序后台退款、用户向 Apple 申请退款）；退款成功后按商品的退款策略收回对应的权益。
+            已退款的金额，最小货币单位。退款可能由后台发起、由系统自动发起（如入账时已不满足购买资格），也可能在渠道里发起（如小程序
+            虚拟支付在小程序后台退款、用户向 Apple 申请退款）；全额退款后收回这笔订单的会员时长，部分退款只退钱。
         currency:
           examples: ["CNY"]
           type: string
@@ -3012,7 +2876,7 @@ components:
           examples: ["pending"]
           type: string
           enum: [pending, paid, closed]
-          description: pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
+          description: pending 待支付、paid 已支付（判断通过时会员时长已放进时间线）、closed 已关闭。
         payment_scene:
           $ref: "#/components/schemas/BillingPaymentScene"
         client_payload:
@@ -3055,142 +2919,94 @@ components:
           type: string
           description: 为空表示没有下一页。
 
-    BillingEntitlement:
+    BillingMembership:
       type: object
-      required: [type, name, level]
+      required: [level, current, queued, subscriptions]
       properties:
-        type:
-          examples: ["tier"]
-          type: string
-          enum: [tier, feature]
-          description: tier 档位、feature 功能开关。
-        name:
-          examples: ["plan"]
-          type: string
-          description: 档位组或功能 key。
         level:
           examples: [2]
           type: integer
-          description: 档位级别；功能开关为 1。
+          description: 现在的会员级别，0 表示没有会员。
+        level_title:
+          examples: ["专业版"]
+          type: string
+          description: 现在级别的名称；没有会员时不返回。
         valid_until:
           examples: ["2026-12-01T08:00:00Z"]
           type: string
           format: date-time
-          description: 最晚到什么时候会变；永久或不会因时间而变时不返回。
-
-    BillingEntitlementList:
-      type: object
-      required: [items]
-      properties:
-        items:
+          description: 级别最晚到什么时候会变（到期、排队的更高或更低级别接上）；不会因时间而变时不返回。
+        current:
           type: array
+          description: 覆盖现在的时段：会员卡至多一段；多个订阅（本人和家庭共享）可能同时有。
           items:
-            $ref: "#/components/schemas/BillingEntitlement"
+            $ref: "#/components/schemas/BillingMembershipSegment"
+        queued:
+          type: array
+          description: 排队等着接上的会员时长，按开始时间排序。
+          items:
+            $ref: "#/components/schemas/BillingQueuedTerm"
+        subscriptions:
+          type: array
+          description: 有效的订阅（active、grace、on_hold），管理入口见各自的 manage_url。
+          items:
+            $ref: "#/components/schemas/BillingSubscription"
 
-    BillingQuotaBalance:
+    BillingMembershipSegment:
       type: object
-      required: [key, total, debt, by_kind]
+      required: [source, level, level_title, starts_at, ends_at]
       properties:
-        key:
-          examples: ["credits"]
+        source:
+          examples: ["order"]
           type: string
-        total:
-          examples: [3120]
+          enum: [order, award, subscription]
+          description: order 会员卡订单、award 免费试用、兑换码或发放、subscription 订阅。
+        level:
+          examples: [2]
           type: integer
-          format: int64
-          description: 当前可用的余额合计（未扣除欠额）。
-        debt:
-          examples: [0]
-          type: integer
-          format: int64
-          description: 并发扣减造成的欠额，下一笔额度入账时先抵扣。
-        by_kind:
-          type: object
-          additionalProperties:
-            type: integer
-            format: int64
-          examples: [{"period": 1120, "addon": 2000}]
-          description: |
-            按额度种类分开的余额，合计等于 total，没有余额的种类不出现：period（订阅、月卡的周期额度，周期结束清零）、
-            addon（加油包）、award（免费试用、兑换码、运营发放的一次性额度）、topup（充值，永不过期）。
-            以后新增的种类也放在这里，客户端不认识的种类按"其它"展示。
-        next_expiry:
-          $ref: "#/components/schemas/BillingQuotaExpiry"
-
-    BillingQuotaExpiry:
-      type: object
-      required: [at, amount]
-      description: 最早到期的那批额度；没有会到期的额度时不返回。
-      properties:
-        at:
+        level_title:
+          examples: ["专业版"]
+          type: string
+        starts_at:
+          examples: ["2026-11-01T08:00:00Z"]
+          type: string
+          format: date-time
+        ends_at:
           examples: ["2026-12-01T08:00:00Z"]
           type: string
           format: date-time
-        amount:
-          examples: [1120]
-          type: integer
-          format: int64
+          description: 现在排定的结束时间；订阅续费、更高级别接上时会变。
 
-    BillingQuota:
+    BillingQueuedTerm:
       type: object
-      required: [items]
+      required: [source, level, level_title, starts_at, ends_at, waiting_for]
       properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/BillingQuotaBalance"
-
-    BillingUsage:
-      type: object
-      required: [usage_id, key, meter, quantity, amount, overdraft, occurred_at, created_at]
-      properties:
-        usage_id:
-          examples: ["01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f"]
+        source:
+          examples: ["order"]
           type: string
-          format: uuid
-          x-go-type: string
-        key:
-          examples: ["credits"]
+          enum: [order, award]
+          description: order 会员卡订单、award 免费试用、兑换码或发放。
+        level:
+          examples: [1]
+          type: integer
+        level_title:
+          examples: ["基础版"]
           type: string
-        meter:
-          examples: ["chat_tokens"]
-          type: string
-        quantity:
-          examples: [1500]
-          type: integer
-          format: int64
-          description: 用量，单位由计量项定义。
-        amount:
-          examples: [5]
-          type: integer
-          format: int64
-          description: 本次扣减的额度。
-        overdraft:
-          examples: [0]
-          type: integer
-          format: int64
-          description: 扣减时余额不足、记为欠额的额度数量。
-        occurred_at:
-          examples: ["2026-11-06T08:00:00Z"]
+        starts_at:
+          examples: ["2026-12-01T08:00:00Z"]
           type: string
           format: date-time
-        created_at:
-          examples: ["2026-11-06T08:00:01Z"]
+          description: 现在排定的开始时间，前面的时长变化（订阅续费、收回）时跟着移动。
+        ends_at:
+          examples: ["2027-01-01T08:00:00Z"]
           type: string
           format: date-time
-
-    BillingUsageList:
-      type: object
-      required: [items]
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/BillingUsage"
-        next_cursor:
-          examples: ["MTc2MjQxMjQwMDAwMDAwMDAwMHwwMTkzNmYzZS04YTJiLTdjNGQtOWU1Zi0wYTFiMmMzZDRlNWY"]
+          description: 现在排定的结束时间。
+        waiting_for:
+          examples: ["subscription"]
           type: string
-          description: 为空表示没有下一页。
+          enum: [subscription, membership]
+          description: subscription 等订阅结束后接上；membership 等前面的会员时长用完后接上。
 
     CreateFileUploadRequest:
       type: object

@@ -351,7 +351,7 @@ func TestDeleteMe_Guards(t *testing.T) {
 		t.Fatal(err)
 	}
 	user := tokens.Session.UserID
-	balance := domain.DeletionBlocker{Code: "billing_topup_balance", Message: "余额作废", Acknowledgeable: true}
+	balance := domain.DeletionBlocker{Code: "billing_membership_remaining", Message: "会员时长作废", Acknowledgeable: true}
 	svc.AddDeletionGuard(guard{balance})
 	bs, err := svc.DeletionBlockers(t.Context(), user)
 	if err != nil || len(bs) != 1 || bs[0] != balance {
@@ -365,7 +365,7 @@ func TestDeleteMe_Guards(t *testing.T) {
 	}
 
 	svc.AddDeletionGuard(guard{{Code: "store_subscription", Message: "先取消自动续费"}})
-	if err := svc.DeleteMe(t.Context(), user, []string{"billing_topup_balance", "store_subscription"}); !errors.Is(err, domain.ErrDeletionBlocked) {
+	if err := svc.DeleteMe(t.Context(), user, []string{"billing_membership_remaining", "store_subscription"}); !errors.Is(err, domain.ErrDeletionBlocked) {
 		t.Fatalf("不能确认的事项确认了也不行：%v", err)
 	}
 }
@@ -376,8 +376,8 @@ func TestDeleteMe_AcknowledgedProceeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.AddDeletionGuard(guard{{Code: "billing_topup_balance", Message: "余额作废", Acknowledgeable: true}})
-	if err := svc.DeleteMe(t.Context(), tokens.Session.UserID, []string{"billing_topup_balance"}); err != nil {
+	svc.AddDeletionGuard(guard{{Code: "billing_membership_remaining", Message: "会员时长作废", Acknowledgeable: true}})
+	if err := svc.DeleteMe(t.Context(), tokens.Session.UserID, []string{"billing_membership_remaining"}); err != nil {
 		t.Fatal(err)
 	}
 	if u, _ := fakes.Users.GetByID(t.Context(), tokens.Session.UserID); u.Status != domain.UserStatusDeleted {

@@ -255,29 +255,6 @@ func (f *Store) ReverseRefund(_ context.Context, v *domain.Refund) (bool, error)
 	return true, nil
 }
 
-func (f *Store) SaveSubscriptionBucket(_ context.Context, v *domain.Bucket) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	b, ok := f.buckets[v.ID]
-	if !ok {
-		return domain.ErrBucketNotFound
-	}
-	b.ExpiresAt, b.FrozenAt, b.RevokedAt, b.RefundID = v.ExpiresAt, v.FrozenAt, v.RevokedAt, v.RefundID
-	return nil
-}
-
-func (f *Store) BucketsByRefund(_ context.Context, refundID string) ([]*domain.Bucket, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []*domain.Bucket
-	for _, id := range slices.Sorted(maps.Keys(f.buckets)) {
-		if b := f.buckets[id]; b.RefundID == refundID {
-			out = append(out, clone(b))
-		}
-	}
-	return out, nil
-}
-
 func (f *Store) RecordRevocation(_ context.Context, v *domain.StoreRevocation) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

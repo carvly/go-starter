@@ -1,40 +1,35 @@
 import { useQueryClient } from "@tanstack/react-query";
 import type { ReactElement } from "react";
-import { z } from "zod";
+import type { z } from "zod";
 
-import { billingTrialStatusMeta, billingTrialUpdateRequestMeta } from "@/api/meta.gen";
+import { billingTrialSaveRequestMeta } from "@/api/meta.gen";
 import { useAppForm } from "@/components/form";
 import { FormDrawer, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/components/ui/toast";
-import { enumOptions } from "@/lib/enum-options";
 
-import { refreshTrial, type Trial, useSaveTrial } from "../queries";
+import { billingTrialQuery, type Trial, useSaveTrial } from "../queries";
 import { ConditionsField, conditionsValue } from "../shared/conditions";
-import { type DefinitionsView, missing, only, useDefinitions } from "../shared/definitions";
-import { trialContentSource } from "../shared/products";
+import { type DefinitionsView, missing, only, useDefinitions, withCurrent } from "../shared/definitions";
 import { trialTips as tips } from "./help";
 
-// tier_group 不提交（服务端由内容商品推出），只用来筛选能选的商品；它也是管理员的输入，所以放在表单值里，
-// 只改了它也算有修改。提交时用请求体的 schema 解析，去掉这个字段。
-const request = billingTrialUpdateRequestMeta.form;
-const schema = request.extend({ tier_group: z.string().min(1, "请选择会员") });
-const fields = billingTrialUpdateRequestMeta.fields;
+const schema = billingTrialSaveRequestMeta.form;
+const fields = billingTrialSaveRequestMeta.fields;
 type FormValue = z.input<typeof schema>;
 
-function defaults(defs: DefinitionsView, trial?: Trial): FormValue {
+// defaults 是表单打开时的内容。从没保存过的设置级别是 0，这时只有一个级别就直接选上。
+function defaults(defs: DefinitionsView, trial: Trial): FormValue {
   return {
-    tier_group: trial?.tier_group ?? only(defs.tierGroupOptions),
-    product_id: trial?.product_id ?? "",
-    duration: trial?.duration ?? "P3D",
-    conditions: conditionsValue(trial?.conditions),
-    status: trial?.status ?? "inactive",
-    version: trial?.version ?? 1,
+    enabled: trial.enabled,
+    level: trial.level > 0 ? String(trial.level) : only(defs.levelOptions),
+    duration: trial.duration || "P3D",
+    conditions: conditionsValue(trial.conditions),
+    version: trial.version,
   };
 }
 
-// TrialFormDrawer 新建或编辑免费试用。会员（档位组）编辑时不能改。
-export function TrialFormDrawer({ trial, trigger }: { trial?: Trial; trigger?: ReactElement }) {
+// TrialFormDrawer 编辑全项目唯一的一份免费试用设置。
+export function TrialFormDrawer({ trial, trigger }: { trial: Trial; trigger?: ReactElement }) {
   const drawer = useFormOpen();
   const save = useSaveTrial();
   const queryClient = useQueryClient();
@@ -43,69 +38,49 @@ export function TrialFormDrawer({ trial, trigger }: { trial?: Trial; trigger?: R
     defaultValues: defaults(defs, trial),
     validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
-      await save.mutateAsync({ id: trial?.id, body: request.parse(value) });
+      const body = schema.parse(value);
+      await save.mutateAsync(body);
       drawer.close();
-      toast.add({ title: trial ? "免费试用已保存" : "免费试用已新建，确认配置后再启用" });
+      toast.add({ title: body.enabled ? "免费试用已保存，用户现在可以领取" : "免费试用已保存，目前停用，用户领不到" });
     },
   });
   return (
     <FormDrawer
-      trigger={trigger ?? <Button>新建免费试用</Button>}
-      title={trial ? "编辑免费试用" : "新建免费试用"}
-      description="新的试用默认停用，确认配置后再启用。停用后用户不能再领，已领取的照常有效。"
+      trigger={trigger ?? <Button>编辑设置</Button>}
+      title="免费试用设置"
+      description="全项目一份。改了只影响之后的领取，已经领到的按领取时的级别和时长。"
       submitText="保存"
       form={form}
       open={drawer.open}
       onOpenChange={drawer.onOpenChange}
       loading={!defs.loaded}
       onOpen={() => form.reset(defaults(defs, trial))}
-      onConflict={
-        trial
-          ? async () => {
-              form.reset(defaults(defs, await refreshTrial(queryClient, trial.id)));
-            }
-          : undefined
-      }
+      onConflict={async () => {
+        // 详情查询就是表单内容的来源：取回最新的同时写回它，页面重新渲染也不会把表单换回旧版本。
+        const latest = await queryClient.fetchQuery({ ...billingTrialQuery(), staleTime: 0 });
+        form.reset(defaults(defs, latest));
+      }}
     >
-      {defs.loaded && defs.tierGroupOptions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{missing("会员级别")}</p>
-      ) : (
-        <form.AppField name="tier_group">
-          {(f) => (
-            <f.SelectField
-              label="会员"
-              tip={tips.group}
-              options={defs.tierGroupOptions}
-              disabled={trial !== undefined}
-              onChange={() => form.setFieldValue("product_id", "")}
-            />
-          )}
-        </form.AppField>
-      )}
-      <form.Subscribe selector={(state) => state.values.tier_group}>
-        {(group) =>
-          group ? (
-            <form.AppField name="product_id">
+      <form.AppField name="enabled">{(f) => <f.SwitchField label="启用" tip={tips.enabled} />}</form.AppField>
+      <form.Subscribe selector={(state) => state.values.level}>
+        {(level) => (
+          <div className="grid gap-4 @md:grid-cols-2">
+            <form.AppField name="level">
               {(f) => (
-                <f.PickerField
-                  label="试用内容"
-                  tip={tips.product}
-                  useSource={trialContentSource(group)}
-                  empty="这种会员还没有已发布的订阅或月卡"
+                <f.SelectField
+                  label={fields.level.title}
+                  tip={tips.level}
+                  options={withCurrent(defs.levelOptions, level)}
+                  description={defs.levelOptions.length === 0 ? missing("会员级别") : undefined}
                 />
               )}
             </form.AppField>
-          ) : (
-            <p className="text-sm text-muted-foreground">先选会员，再选试用内容。</p>
-          )
-        }
+            <form.AppField name="duration">
+              {(f) => <f.PeriodField label={fields.duration.title} tip={tips.duration} defaultUnit="D" placeholder="3" />}
+            </form.AppField>
+          </div>
+        )}
       </form.Subscribe>
-      <form.AppField name="duration">
-        {(f) => <f.PeriodField label={fields.duration.title} tip={tips.duration} defaultUnit="D" placeholder="3" />}
-      </form.AppField>
-      <form.AppField name="status">
-        {(f) => <f.SelectField label={fields.status.title} tip={tips.status} options={enumOptions(billingTrialStatusMeta)} />}
-      </form.AppField>
       <form.AppField name="conditions">{() => <ConditionsField label="谁能领" tip={tips.rules} parts={["rules"]} />}</form.AppField>
     </FormDrawer>
   );

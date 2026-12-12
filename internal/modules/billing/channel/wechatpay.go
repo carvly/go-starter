@@ -190,7 +190,7 @@ func truncateUTF8(s string, n int) string {
 }
 
 // Currencies：微信支付（直连商户）只收人民币。
-func (*weChatPay) Currencies() []string { return []string{"CNY"} }
+func (WeChatPay) Currencies() []string { return []string{"CNY"} }
 
 // ResolveScene 解析支付场景，返回场景和它在 WECHATPAY_APP_IDS 里的 appid（记在订单上）：没声明时按端选默认的。
 func (c *weChatPay) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {

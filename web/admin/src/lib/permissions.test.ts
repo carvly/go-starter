@@ -124,7 +124,7 @@ describe("visibleTabs、canVisit", () => {
       parentRoute: user,
       options: { staticData: { permission: "user:read", tab: { title: "基本信息", order: 10 } } },
     },
-    tab("billing", user, "billing_quota:read", "权益与额度", 20),
+    tab("billing", user, "billing_membership:read", "会员", 20),
     tab("bazi", user, "bazi:read", "出生资料", 50),
     tab("archive", user, "user:read", "归档", 50),
     tab("notes", order, "order:read", "备注", 10),
@@ -137,10 +137,10 @@ describe("visibleTabs、canVisit", () => {
   ];
 
   it("只列出这个父路由下带 tab 的子路由，按权限过滤，按 order 再按标题排序", () => {
-    const got = visibleTabs(routes, user.id, staff, ["user:read", "billing_quota:read", "bazi:read"]);
+    const got = visibleTabs(routes, user.id, staff, ["user:read", "billing_membership:read", "bazi:read"]);
     expect(got.map((t) => [t.title, t.to])).toEqual([
       ["基本信息", "/users/$id"],
-      ["权益与额度", "/users/$id/billing"],
+      ["会员", "/users/$id/billing"],
       ["出生资料", "/users/$id/bazi"],
       ["归档", "/users/$id/archive"],
     ]);
@@ -149,9 +149,9 @@ describe("visibleTabs、canVisit", () => {
 
   it("canVisit 要求目标路由和每一层父路由的权限", () => {
     const billing = routes.find((r) => r.id.endsWith("/billing"))!;
-    expect(canVisit(billing, staff, ["billing_quota:read"])).toBe(false);
+    expect(canVisit(billing, staff, ["billing_membership:read"])).toBe(false);
     expect(canVisit(billing, staff, ["user:read"])).toBe(false);
-    expect(canVisit(billing, staff, ["user:read", "billing_quota:read"])).toBe(true);
+    expect(canVisit(billing, staff, ["user:read", "billing_membership:read"])).toBe(true);
     expect(canVisit(billing, root, [])).toBe(true);
   });
 });

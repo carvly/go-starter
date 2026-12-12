@@ -1,4 +1,4 @@
-import { type QueryClient, keepPreviousData, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { z } from "zod";
 
 import { api } from "@/api/client";
@@ -13,12 +13,12 @@ import {
   listBillingRefundsMeta,
   listBillingSubscriptionsMeta,
   listBillingUserAwardsMeta,
-  listBillingUserBucketsMeta,
+  listBillingUserMembershipChangesMeta,
+  listBillingUserSegmentsMeta,
 } from "@/api/meta.gen";
 import type { components } from "@/api/schema";
 import { dayRange } from "@/lib/format";
 
-export type Grant = components["schemas"]["BillingGrant"];
 export type Product = components["schemas"]["BillingProduct"];
 export type ProductSummary = components["schemas"]["BillingProductSummary"];
 export type Channel = components["schemas"]["BillingChannel"];
@@ -26,8 +26,8 @@ export type Listing = components["schemas"]["BillingListing"];
 export type ProductOption = components["schemas"]["BillingProductOption"];
 export type ProductStatus = components["schemas"]["BillingProductStatus"];
 export type ProductKind = components["schemas"]["BillingProductKind"];
-export type Capabilities = components["schemas"]["BillingCapabilities"];
 export type CapabilityRef = components["schemas"]["BillingCapabilityRef"];
+export type Definitions = components["schemas"]["BillingDefinitions"];
 export type ProductFilters = z.output<typeof listBillingProductsMeta.search>;
 
 export const billingProductsQuery = (filters: ProductFilters) => {
@@ -45,8 +45,8 @@ export const billingProductQuery = (id: string) =>
     queryFn: () => call(api.GET("/billing/products/{id}", { params: { path: { id } } })),
   });
 
-// billingChannelsQuery 是已实现的支付渠道、显示名和各自的能力：配置上架项时据此选择渠道、带出要填的字段，
-// 其它页面据此显示渠道名。登录即可读取。
+// billingChannelsQuery 是已实现的支付渠道、显示名和各自的能力，以及项目的币种：配置上架项时据此选择渠道、带出要填的字段，
+// 其它页面据此显示渠道名，价格、减价金额按这个币种显示。登录即可读取。
 export const billingChannelsQuery = () =>
   queryOptions({
     queryKey: ["billing", "channels"],
@@ -54,7 +54,7 @@ export const billingChannelsQuery = () =>
     staleTime: 5 * 60 * 1000,
   });
 
-// billingDefinitionsQuery 是开发在代码里登记的功能、额度、档位组、计量项和试用/优惠条件：配置时只能从中选择，
+// billingDefinitionsQuery 是开发在代码里登记的会员级别、资格条件、端和系统：配置时只能从中选择，
 // 各页面据此把名字显示成名称。登录即可读取，发版才会变。
 export const billingDefinitionsQuery = () =>
   queryOptions({
@@ -63,9 +63,9 @@ export const billingDefinitionsQuery = () =>
     staleTime: 5 * 60 * 1000,
   });
 
-// billingProductOptionsQuery 是表单里选商品用的商品：传 ids 时把这些 ID 换成名称，否则按 q、状态、类型、档位组筛选后取
+// billingProductOptionsQuery 是表单里选商品用的商品：传 ids 时把这些 ID 换成名称，否则按 q、状态、类型筛选后取
 // 最新的 20 个。登录即可读取，没有商品页权限的员工也能选商品。
-export type ProductOptionFilter = { status?: ProductStatus[]; kind?: ProductKind[]; tier_group?: string };
+export type ProductOptionFilter = { status?: ProductStatus[]; kind?: ProductKind[] };
 export const billingProductOptionsQuery = ({ q, ids, ...filter }: { q?: string; ids?: readonly string[] } & ProductOptionFilter) => {
   const query = { q: q || undefined, ids: ids?.length ? [...ids].sort().join(",") : undefined, ...filter };
   return queryOptions({
@@ -76,23 +76,11 @@ export const billingProductOptionsQuery = ({ q, ids, ...filter }: { q?: string; 
   });
 };
 
-// billingCapabilitiesQuery 是每个登记的名字被哪些商品、优惠、计量项引用（「业务能力」页）。
+// billingCapabilitiesQuery 是每个会员级别、资格条件被哪些商品、优惠、免费试用、兑换码批次引用（「业务能力」页）。
 export const billingCapabilitiesQuery = () =>
   queryOptions({
     queryKey: ["billing", "capabilities"],
     queryFn: () => call(api.GET("/billing/capabilities")),
-  });
-
-export const billingMetersQuery = () =>
-  queryOptions({
-    queryKey: ["billing", "meters"],
-    queryFn: () => call(api.GET("/billing/meters")),
-  });
-
-export const billingMeterQuery = (code: string) =>
-  queryOptions({
-    queryKey: ["billing", "meters", "detail", code],
-    queryFn: () => call(api.GET("/billing/meters/{code}", { params: { path: { code } } })),
   });
 
 export function useBillingMutation<V, R>(fn: (value: V) => Promise<R>, handlesErrors?: readonly string[]) {
@@ -136,11 +124,6 @@ export const useSaveListing = () =>
       return call(api.POST("/billing/products/{id}/listings", { params: { path: { id: productId } }, body: create }));
     },
     ["listing_conflict"],
-  );
-
-export const useCreateRate = (code: string) =>
-  useBillingMutation((body: components["schemas"]["BillingRateCreateRequest"]) =>
-    call(api.POST("/billing/meters/{code}/rates", { params: { path: { code } }, body })),
   );
 
 export type Order = components["schemas"]["BillingOrder"];
@@ -271,27 +254,34 @@ export const useRetryNotification = () =>
   useBillingMutation((id: string) => call(api.POST("/billing/notifications/{id}/retry", { params: { path: { id } } })));
 
 export type Award = components["schemas"]["BillingAward"];
-export type Bucket = components["schemas"]["BillingBucket"];
-export type BucketFilters = z.output<typeof listBillingUserBucketsMeta.search>;
 export type AwardFilters = z.output<typeof listBillingUserAwardsMeta.search>;
+export type Segment = components["schemas"]["BillingSegment"];
+export type Term = components["schemas"]["BillingTerm"];
+export type MembershipChange = components["schemas"]["BillingMembershipChange"];
 
-export const billingUserEntitlementsQuery = (id: string) =>
+// billingUserMembershipQuery 是用户现在的会员（用户详情的「会员」页签）；全部时段、变动记录、授予记录各自分页。
+export const billingUserMembershipQuery = (id: string) =>
   queryOptions({
-    queryKey: ["billing", "users", id, "entitlements"],
-    queryFn: () => call(api.GET("/billing/users/{id}/entitlements", { params: { path: { id } } })),
+    queryKey: ["billing", "users", id, "membership"],
+    queryFn: () => call(api.GET("/billing/users/{id}/membership", { params: { path: { id } } })),
   });
 
-export const billingUserQuotaQuery = (id: string) =>
-  queryOptions({
-    queryKey: ["billing", "users", id, "quota"],
-    queryFn: () => call(api.GET("/billing/users/{id}/quota", { params: { path: { id } } })),
-  });
+export type UserSegmentFilters = z.output<typeof listBillingUserSegmentsMeta.search>;
+export type UserChangeFilters = z.output<typeof listBillingUserMembershipChangesMeta.search>;
 
-export const billingUserBucketsQuery = (id: string, filters: BucketFilters) => {
-  const query = { ...filters, page: filters.page ?? 1, size: listBillingUserBucketsMeta.pageSize };
+export const billingUserSegmentsQuery = (id: string, filters: UserSegmentFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingUserSegmentsMeta.pageSize };
   return queryOptions({
-    queryKey: ["billing", "users", id, "buckets", query],
-    queryFn: () => call(api.GET("/billing/users/{id}/buckets", { params: { path: { id }, query } })),
+    queryKey: ["billing", "users", id, "segments", query],
+    queryFn: () => call(api.GET("/billing/users/{id}/membership-segments", { params: { path: { id }, query } })),
+  });
+};
+
+export const billingUserChangesQuery = (id: string, filters: UserChangeFilters) => {
+  const query = { ...filters, page: filters.page ?? 1, size: listBillingUserMembershipChangesMeta.pageSize };
+  return queryOptions({
+    queryKey: ["billing", "users", id, "changes", query],
+    queryFn: () => call(api.GET("/billing/users/{id}/membership-changes", { params: { path: { id }, query } })),
   });
 };
 
@@ -303,12 +293,6 @@ export const billingUserAwardsQuery = (id: string, filters: AwardFilters) => {
   });
 };
 
-export const billingUserUsagesQuery = (id: string, cursor?: string) =>
-  queryOptions({
-    queryKey: ["billing", "users", id, "usages", cursor],
-    queryFn: () => call(api.GET("/billing/users/{id}/usages", { params: { path: { id }, query: { cursor, limit: 20 } } })),
-  });
-
 export const useCreateAward = () =>
   useBillingMutation(({ key, body }: { key: string; body: components["schemas"]["BillingAwardCreateRequest"] }) =>
     call(api.POST("/billing/awards", { params: { header: { "Idempotency-Key": key } }, body })),
@@ -317,11 +301,6 @@ export const useCreateAward = () =>
 export const useRevokeAward = () =>
   useBillingMutation(({ id, reason }: { id: string; reason: string }) =>
     call(api.POST("/billing/awards/{id}/revoke", { params: { path: { id } }, body: { reason } })),
-  );
-
-export const useRevokeBucket = () =>
-  useBillingMutation(({ id, reason }: { id: string; reason: string }) =>
-    call(api.POST("/billing/buckets/{id}/revoke", { params: { path: { id } }, body: { reason } })),
   );
 
 export type Promotion = components["schemas"]["BillingPromotion"];
@@ -346,6 +325,9 @@ export const billingPromotionQuery = (id: string) =>
     queryFn: () => call(api.GET("/billing/promotions/{id}", { params: { path: { id } } })),
   });
 
+// PROMOTION_PRODUCT_ERRORS 是保存优惠时归到“适用商品”的错误：选了会员卡以外的商品（旧数据或接口直调）。
+export const PROMOTION_PRODUCT_ERRORS = ["promotion_product_not_card"] as const;
+
 export const useSavePromotion = () =>
   useBillingMutation(
     ({ id, body }: { id?: string; body: components["schemas"]["BillingPromotionInput"] & { version?: number } }) => {
@@ -356,45 +338,21 @@ export const useSavePromotion = () =>
       const { version: _, ...create } = body;
       return call(api.POST("/billing/promotions", { body: create }));
     },
-    ["promotion_conflict"],
+    ["promotion_conflict", ...PROMOTION_PRODUCT_ERRORS],
   );
 
 export type Trial = components["schemas"]["BillingTrial"];
 
-// billingTrialsQuery 是全部免费试用（每个档位组最多一份启用的），带级别和领取人数。
-export const billingTrialsQuery = () =>
+// billingTrialQuery 是全项目唯一的一份免费试用设置，带领取人数。
+export const billingTrialQuery = () =>
   queryOptions({
-    queryKey: ["billing", "trials"],
-    queryFn: () => call(api.GET("/billing/trials")),
+    queryKey: ["billing", "trial"],
+    queryFn: () => call(api.GET("/billing/trial")),
   });
-
-export const billingTrialQuery = (id: string) =>
-  queryOptions({
-    queryKey: ["billing", "trials", "detail", id],
-    queryFn: () => call(api.GET("/billing/trials/{id}", { params: { path: { id } } })),
-  });
-
-// refreshTrial 直接读库取回一份免费试用，同时写回列表里的那一行：编辑表单的内容来自列表的这一行，
-// 冲突后只更新详情的缓存，列表一重新渲染，表单的默认值又变回旧版本。
-export async function refreshTrial(queryClient: QueryClient, id: string) {
-  const latest = await queryClient.fetchQuery({ ...billingTrialQuery(id), staleTime: 0 });
-  queryClient.setQueryData(
-    billingTrialsQuery().queryKey,
-    (list) => list && { ...list, items: list.items.map((t) => (t.id === id ? latest : t)) },
-  );
-  return latest;
-}
 
 export const useSaveTrial = () =>
   useBillingMutation(
-    ({ id, body }: { id?: string; body: components["schemas"]["BillingTrialInput"] & { version?: number } }) => {
-      if (id) {
-        const version = body.version ?? 1;
-        return call(api.PATCH("/billing/trials/{id}", { params: { path: { id } }, body: { ...body, version } }));
-      }
-      const { version: _, ...create } = body;
-      return call(api.POST("/billing/trials", { body: create }));
-    },
+    (body: components["schemas"]["BillingTrialSaveRequest"]) => call(api.PUT("/billing/trial", { body })),
     ["trial_conflict"],
   );
 

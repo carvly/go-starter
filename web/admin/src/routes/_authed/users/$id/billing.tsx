@@ -1,23 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 
-import { listBillingUserAwardsMeta, listBillingUserBucketsMeta } from "@/api/meta.gen";
-import { billingUserEntitlementsQuery } from "@/features/billing/queries";
-import { UserEntitlementPage } from "@/features/billing/users/page";
+import { listBillingUserAwardsMeta } from "@/api/meta.gen";
+import { billingUserMembershipQuery } from "@/features/billing/queries";
+import { UserMembershipPage } from "@/features/billing/users/page";
 import { page } from "@/lib/guard";
 
-const userEntitlementSearch = listBillingUserBucketsMeta.search.omit({ page: true }).extend({
-  bucket_page: listBillingUserBucketsMeta.search.shape.page,
-  award_page: listBillingUserAwardsMeta.search.shape.page,
-});
+const userMembershipSearch = z.object({ award_page: listBillingUserAwardsMeta.search.shape.page });
 
 export const Route = createFileRoute("/_authed/users/$id/billing")({
-  ...page({ permission: "billing_quota:read", tab: { title: "权益与额度", order: 20 } }),
-  validateSearch: userEntitlementSearch,
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(billingUserEntitlementsQuery(params.id)),
-  component: function UserEntitlements() {
+  ...page({ permission: "billing_membership:read", tab: { title: "会员", order: 20 } }),
+  validateSearch: userMembershipSearch,
+  loader: ({ context, params }) => context.queryClient.ensureQueryData(billingUserMembershipQuery(params.id)),
+  component: function UserMembership() {
     const { id } = Route.useParams();
     const filters = Route.useSearch();
     const navigate = Route.useNavigate();
-    return <UserEntitlementPage id={id} filters={filters} onChange={(f) => void navigate({ search: f, replace: true })} />;
+    return <UserMembershipPage id={id} filters={filters} onChange={(f) => void navigate({ search: f, replace: true })} />;
   },
 });

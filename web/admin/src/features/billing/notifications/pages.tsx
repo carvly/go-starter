@@ -38,7 +38,7 @@ const appleTypes: Record<string, string> = {
   DID_RENEW: "续费成功",
   DID_FAIL_TO_RENEW: "续费扣款失败",
   DID_CHANGE_RENEWAL_STATUS: "开关自动续费",
-  DID_CHANGE_RENEWAL_PREF: "更换下期档位",
+  DID_CHANGE_RENEWAL_PREF: "更换下期级别",
   EXPIRED: "订阅到期",
   GRACE_PERIOD_EXPIRED: "宽限期结束",
   REFUND: "退款",

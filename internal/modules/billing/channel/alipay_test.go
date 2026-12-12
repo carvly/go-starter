@@ -35,7 +35,7 @@ func newAlipay(t *testing.T) (*alipaytest.Server, *alipayChannel) {
 
 func alipayRequest(scene string) domain.PaymentRequest {
 	return domain.PaymentRequest{
-		OrderID: "o1", UserID: "u1", OrderNumber: orderNumber, ChannelApp: alipaytest.AppID, Title: "Pro 月卡 / 包月", AmountCents: 5800,
+		OrderID: "o1", UserID: "u1", OrderNumber: orderNumber, ChannelApp: alipaytest.AppID, Title: "Pro 会员卡 / 包月", AmountCents: 5800,
 		Currency: "CNY", ExpiresAt: time.Now().Add(30 * time.Minute), Client: domain.ClientContext{Platform: "web"}, Scene: scene,
 	}
 }
@@ -102,7 +102,7 @@ func TestAlipayResolveScene(t *testing.T) {
 			t.Errorf("ResolveScene(%s, %q) = %q %q %v", tc.platform, tc.scene, got, app, err)
 		}
 	}
-	if got := c.Currencies(); len(got) != 1 || got[0] != "CNY" {
+	if got := (Alipay{}).Currencies(); len(got) != 1 || got[0] != "CNY" {
 		t.Errorf("只收人民币：%v", got)
 	}
 }
@@ -137,7 +137,7 @@ func TestAlipayCreatePayment(t *testing.T) {
 		}
 		params := payParams(t, inv.Payload)
 		if params.Get("method") != method || params.Get("notify_url") != "https://api.example.com/v1/billing/notify/alipay" ||
-			!strings.Contains(params.Get("biz_content"), `"subject":"Pro 月卡   包月"`) || !strings.Contains(params.Get("biz_content"), `"total_amount":"58.00"`) {
+			!strings.Contains(params.Get("biz_content"), `"subject":"Pro 会员卡   包月"`) || !strings.Contains(params.Get("biz_content"), `"total_amount":"58.00"`) {
 			t.Errorf("%s 参数 = %v", scene, params)
 		}
 		if (scene == "app") != (params.Get("return_url") == "") {
@@ -244,17 +244,15 @@ func TestAlipay_EndToEnd(t *testing.T) {
 	ch.now = store.Now
 	d := store.Deps()
 	d.Publisher, d.Channels = pub, domain.NewChannels([]domain.Channel{ch}, []string{"alipay"})
-	d.Config = domain.Config{Location: time.UTC, OrderTTL: 30 * time.Minute}
+	d.Config = domain.Config{Location: time.UTC, OrderTTL: 30 * time.Minute, Currency: "CNY"}
 	svc := domain.NewService(d)
 	domaintest.Define(svc)
 	ctx := t.Context()
-	p := &domain.Product{Code: "topup", Kind: domain.ProductConsumable, Title: "充值", Status: domain.ProductActive,
-		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 100, Kind: domain.BucketTopup}}}
+	p := &domain.Product{Code: "pro_monthly", Kind: domain.ProductMembershipCard, Title: "专业版会员卡", Level: 1, Duration: "P1M", Status: domain.ProductActive}
 	if err := svc.CreateProduct(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	l := &domain.Listing{ProductID: p.ID, Channel: "alipay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-		Prices: []domain.Price{{Currency: "CNY", AmountCents: 100}}}
+	l := &domain.Listing{ProductID: p.ID, Channel: "alipay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive, AmountCents: 100}
 	if err := svc.CreateListing(ctx, l); err != nil {
 		t.Fatal(err)
 	}

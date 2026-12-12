@@ -2,71 +2,50 @@ package domain
 
 import "context"
 
-// CapabilityRelation 是一处配置怎样引用登记的名字。
+// CapabilityRelation 是一处配置怎样引用登记的级别或资格规则。
 type CapabilityRelation string
 
 const (
-	// RelationGrant 是商品发放它（档位、功能、额度）。
-	RelationGrant CapabilityRelation = "grant"
-	// RelationPurchaseRequires 是商品要求先有这个档位才能买。
-	RelationPurchaseRequires CapabilityRelation = "purchase_requires"
-	// RelationPurchaseRequires 也用于购买资格里的业务规则。RelationTrial 是免费试用试用这个档位组的一级，或要满足这个条件。
+	// RelationSells 是商品卖这一级（会员卡、订阅）。
+	RelationSells CapabilityRelation = "sells"
+	// RelationTrial 是免费试用给这一级，或要满足这个条件。
 	RelationTrial CapabilityRelation = "trial"
-	// RelationMinTier 是优惠要求用户的档位不低于某一级。
-	RelationMinTier CapabilityRelation = "min_tier"
+	// RelationRedeem 是兑换码批次兑换这一级。
+	RelationRedeem CapabilityRelation = "redeem"
+	// RelationMinLevel 是优惠要求用户的级别不低于这一级（会员专享价）。
+	RelationMinLevel CapabilityRelation = "min_level"
 	// RelationCondition 是优惠要满足这个条件。
 	RelationCondition CapabilityRelation = "condition"
-	// RelationDeducts 是计量项扣这种额度。
-	RelationDeducts CapabilityRelation = "deducts"
-	// RelationTierPricing 是计量项按这个档位组的级别定专属价格。
-	RelationTierPricing CapabilityRelation = "tier_pricing"
 )
 
 // CapabilityRefKind 是引用方的类型。
 type CapabilityRefKind string
 
 const (
-	RefProduct   CapabilityRefKind = "product"
-	RefPromotion CapabilityRefKind = "promotion"
-	RefTrial     CapabilityRefKind = "trial"
-	RefMeter     CapabilityRefKind = "meter"
+	RefProduct     CapabilityRefKind = "product"
+	RefPromotion   CapabilityRefKind = "promotion"
+	RefTrial       CapabilityRefKind = "trial"
+	RefRedeemBatch CapabilityRefKind = "redeem_batch"
 )
 
-// CapabilityRef 是引用某个登记名字的一处配置：商品、优惠、免费试用（ID、名称、状态；试用的名称是内容商品的名称），或计量项
-// （ID 是计量项名字）。
+// CapabilityRef 是引用某个级别或资格规则的一处配置：商品、优惠、免费试用、兑换码批次（ID、名称、状态）。免费试用只有一份，
+// ID 为空。
 type CapabilityRef struct {
 	Kind     CapabilityRefKind
 	ID       string
 	Title    string
 	Status   string
 	Relation CapabilityRelation
-	// Level 是档位相关的引用涉及的级别（发放第几级、最低第几级），其它为 0。
-	Level int
 }
 
-// Capabilities 是每个名字被哪些配置引用，按名字分组；包括已停用（没登记）但还被引用的名字。归档的商品不算。
+// Capabilities 是每个级别、每条资格规则被哪些配置引用；包括已经不登记（业务减少了级别、删掉了规则）但还被引用的。归档的
+// 商品、作废的兑换码批次不算。
 type Capabilities struct {
-	Features         map[string][]CapabilityRef
-	Quotas           map[string][]CapabilityRef
-	TierGroups       map[string][]CapabilityRef
+	Levels           map[int][]CapabilityRef
 	EligibilityRules map[string][]CapabilityRef
 }
 
-// addConditions 记下条件里引用的档位组（tierRel，带最低级别）和业务规则（ruleRel）。
-func addConditions(c *Capabilities, cond Conditions, ref CapabilityRef, tierRel, ruleRel CapabilityRelation) {
-	if t := cond.MinTier; t != nil {
-		r := ref
-		r.Relation, r.Level = tierRel, t.MinTierLevel
-		c.TierGroups[t.Group] = append(c.TierGroups[t.Group], r)
-	}
-	for _, rule := range cond.Rules {
-		r := ref
-		r.Relation = ruleRel
-		c.EligibilityRules[rule] = append(c.EligibilityRules[rule], r)
-	}
-}
-
-// Capabilities 汇总登记的名字在商品、优惠、免费试用、计量项里的引用（后台「业务能力」页）。
+// Capabilities 汇总登记的级别和资格规则在商品、优惠、免费试用、兑换码批次里的引用（后台「业务能力」页）。
 func (s *Service) Capabilities(ctx context.Context) (*Capabilities, error) {
 	products, err := s.catalog.ProductsByStatus(ctx, []ProductStatus{ProductDraft, ProductActive})
 	if err != nil {
@@ -76,69 +55,46 @@ func (s *Service) Capabilities(ctx context.Context) (*Capabilities, error) {
 	if err != nil {
 		return nil, err
 	}
-	trials, err := s.trials.AllTrials(ctx)
+	trial, err := s.trials.GetTrial(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// 试用的内容商品可能已经归档（归档只停止售卖），名称和级别另取，不用上面不含归档的列表。
-	contents, err := s.catalog.ProductsByIDs(ctx, trialProductIDs(trials))
+	batches, err := s.redeem.ActiveRedeemBatches(ctx)
 	if err != nil {
 		return nil, err
 	}
-	content := map[string]*Product{}
-	for _, p := range contents {
-		content[p.ID] = p
-	}
-	c := &Capabilities{
-		Features: map[string][]CapabilityRef{}, Quotas: map[string][]CapabilityRef{},
-		TierGroups: map[string][]CapabilityRef{}, EligibilityRules: map[string][]CapabilityRef{},
-	}
-	add := func(m map[string][]CapabilityRef, name string, ref CapabilityRef) { m[name] = append(m[name], ref) }
+	c := &Capabilities{Levels: map[int][]CapabilityRef{}, EligibilityRules: map[string][]CapabilityRef{}}
 	for _, p := range products {
-		ref := CapabilityRef{Kind: RefProduct, ID: p.ID, Title: p.Title, Status: string(p.Status), Relation: RelationGrant}
-		for _, g := range p.Grants {
-			switch g.Type {
-			case GrantTier:
-				r := ref
-				r.Level = g.Level
-				add(c.TierGroups, g.Group, r)
-			case GrantFeature:
-				add(c.Features, g.Key, ref)
-			case GrantQuota:
-				add(c.Quotas, g.Key, ref)
-			}
-		}
-		addConditions(c, p.PurchaseRequires, ref, RelationPurchaseRequires, RelationPurchaseRequires)
+		c.Levels[p.Level] = append(c.Levels[p.Level], CapabilityRef{Kind: RefProduct, ID: p.ID, Title: p.Title, Status: string(p.Status), Relation: RelationSells})
 	}
-	for _, t := range trials {
-		ref := CapabilityRef{Kind: RefTrial, ID: t.ID, Status: string(t.Status), Relation: RelationTrial}
-		r := ref
-		if p := content[t.ProductID]; p != nil {
-			ref.Title, r.Title = p.Title, p.Title
-			_, r.Level, _ = p.Tier()
+	if trial.Version > 0 {
+		status := "disabled"
+		if trial.Enabled {
+			status = "enabled"
 		}
-		add(c.TierGroups, t.TierGroup, r)
-		addConditions(c, t.Conditions, ref, RelationTrial, RelationTrial)
+		ref := CapabilityRef{Kind: RefTrial, Title: "免费试用", Status: status, Relation: RelationTrial}
+		if trial.Level > 0 {
+			c.Levels[trial.Level] = append(c.Levels[trial.Level], ref)
+		}
+		for _, rule := range trial.Conditions.Rules {
+			c.EligibilityRules[rule] = append(c.EligibilityRules[rule], ref)
+		}
+	}
+	for _, b := range batches {
+		c.Levels[b.Level] = append(c.Levels[b.Level], CapabilityRef{Kind: RefRedeemBatch, ID: b.ID, Title: b.Name, Status: string(b.Status), Relation: RelationRedeem})
 	}
 	for _, p := range promotions {
 		ref := CapabilityRef{Kind: RefPromotion, ID: p.ID, Title: p.Name, Status: string(p.Status)}
-		addConditions(c, p.Conditions, ref, RelationMinTier, RelationCondition)
-	}
-	for _, m := range s.defs.list.Meters {
-		ref := CapabilityRef{Kind: RefMeter, ID: m.Name, Title: m.Title, Relation: RelationDeducts}
-		add(c.Quotas, m.Quota, ref)
-		if m.TierGroup != "" {
-			ref.Relation = RelationTierPricing
-			add(c.TierGroups, m.TierGroup, ref)
+		if p.Conditions.MinLevel > 0 {
+			r := ref
+			r.Relation = RelationMinLevel
+			c.Levels[p.Conditions.MinLevel] = append(c.Levels[p.Conditions.MinLevel], r)
+		}
+		for _, rule := range p.Conditions.Rules {
+			r := ref
+			r.Relation = RelationCondition
+			c.EligibilityRules[rule] = append(c.EligibilityRules[rule], r)
 		}
 	}
 	return c, nil
-}
-
-func trialProductIDs(trials []*Trial) []string {
-	ids := make([]string, len(trials))
-	for i, t := range trials {
-		ids[i] = t.ProductID
-	}
-	return ids
 }

@@ -11,14 +11,11 @@ import (
 	userdomain "app.local/internal/modules/user/domain"
 )
 
-// 搭好就能用：业务能力清单预置了会员、积分和常用的资格条件，后台建商品、试用、优惠时有东西可选，不用先改代码。
+// 搭好就能用：业务能力清单预置了会员级别和常用的资格条件，后台建商品、试用、优惠时有东西可选，不用先改代码。
 func TestBillingCapabilities_DefaultCatalog(t *testing.T) {
 	d := buildModules(newZeroInfra(), testModuleConfigs(t)).Billing.Service.Definitions()
-	if len(d.TierGroups) != 1 || d.TierGroups[0].Name != "plan" || len(d.TierGroups[0].Levels) != 2 {
-		t.Fatalf("预置会员（基础版、专业版）：%+v", d.TierGroups)
-	}
-	if len(d.Quotas) != 1 || d.Quotas[0].Name != "credits" || d.Quotas[0].Title != "积分" {
-		t.Fatalf("预置积分：%+v", d.Quotas)
+	if len(d.Levels) != 2 || d.Levels[0].Title != "基础版" || d.Levels[1].Title != "专业版" {
+		t.Fatalf("预置会员（基础版、专业版）：%+v", d.Levels)
 	}
 	var rules []string
 	for _, r := range d.EligibilityRules {
@@ -33,11 +30,9 @@ type paidFunc func(string) (bool, error)
 
 func (f paidFunc) HasPaid(_ context.Context, userID string) (bool, error) { return f(userID) }
 
-type levelFunc func(string, string) (int, error)
+type levelFunc func(string) (int, error)
 
-func (f levelFunc) TierLevel(_ context.Context, userID, group string) (int, error) {
-	return f(userID, group)
-}
+func (f levelFunc) Level(_ context.Context, userID string) (int, error) { return f(userID) }
 
 type signupFunc func(string) (time.Time, error)
 
@@ -59,16 +54,13 @@ func TestBillingRules_NeverPaid(t *testing.T) {
 
 func TestBillingRules_LapsedMember(t *testing.T) {
 	paid := paidFunc(func(u string) (bool, error) { return u != "fresh", nil })
-	levels := levelFunc(func(u, group string) (int, error) {
-		if group != "plan" {
-			return 0, fmt.Errorf("按登记的档位组判断，不是 %s", group)
-		}
+	levels := levelFunc(func(u string) (int, error) {
 		if u == "member" {
 			return 1, nil
 		}
 		return 0, nil
 	})
-	rule := lapsedMember(paid, levels, "plan")
+	rule := lapsedMember(paid, levels)
 	for user, want := range map[string]bool{"fresh": false, "member": false, "lapsed": true} {
 		if ok, err := rule(t.Context(), billing.EligibilityQuery{UserID: user}); err != nil || ok != want {
 			t.Fatalf("%s：%v %v", user, ok, err)

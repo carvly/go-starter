@@ -40,43 +40,22 @@ func (e BillingAwardSource) Valid() bool {
 	}
 }
 
-// Defines values for BillingBucketKind.
-const (
-	BillingBucketKindAddon  BillingBucketKind = "addon"
-	BillingBucketKindPeriod BillingBucketKind = "period"
-	BillingBucketKindTopup  BillingBucketKind = "topup"
-)
-
-// Valid indicates whether the value is a known member of the BillingBucketKind enum.
-func (e BillingBucketKind) Valid() bool {
-	switch e {
-	case BillingBucketKindAddon:
-		return true
-	case BillingBucketKindPeriod:
-		return true
-	case BillingBucketKindTopup:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for BillingCapabilityRefKind.
 const (
-	BillingCapabilityRefKindMeter     BillingCapabilityRefKind = "meter"
-	BillingCapabilityRefKindProduct   BillingCapabilityRefKind = "product"
-	BillingCapabilityRefKindPromotion BillingCapabilityRefKind = "promotion"
-	BillingCapabilityRefKindTrial     BillingCapabilityRefKind = "trial"
+	BillingCapabilityRefKindProduct     BillingCapabilityRefKind = "product"
+	BillingCapabilityRefKindPromotion   BillingCapabilityRefKind = "promotion"
+	BillingCapabilityRefKindRedeemBatch BillingCapabilityRefKind = "redeem_batch"
+	BillingCapabilityRefKindTrial       BillingCapabilityRefKind = "trial"
 )
 
 // Valid indicates whether the value is a known member of the BillingCapabilityRefKind enum.
 func (e BillingCapabilityRefKind) Valid() bool {
 	switch e {
-	case BillingCapabilityRefKindMeter:
-		return true
 	case BillingCapabilityRefKindProduct:
 		return true
 	case BillingCapabilityRefKindPromotion:
+		return true
+	case BillingCapabilityRefKindRedeemBatch:
 		return true
 	case BillingCapabilityRefKindTrial:
 		return true
@@ -87,13 +66,11 @@ func (e BillingCapabilityRefKind) Valid() bool {
 
 // Defines values for BillingCapabilityRefRelation.
 const (
-	BillingCapabilityRefRelationCondition        BillingCapabilityRefRelation = "condition"
-	BillingCapabilityRefRelationDeducts          BillingCapabilityRefRelation = "deducts"
-	BillingCapabilityRefRelationGrant            BillingCapabilityRefRelation = "grant"
-	BillingCapabilityRefRelationMinTier          BillingCapabilityRefRelation = "min_tier"
-	BillingCapabilityRefRelationPurchaseRequires BillingCapabilityRefRelation = "purchase_requires"
-	BillingCapabilityRefRelationTierPricing      BillingCapabilityRefRelation = "tier_pricing"
-	BillingCapabilityRefRelationTrial            BillingCapabilityRefRelation = "trial"
+	BillingCapabilityRefRelationCondition BillingCapabilityRefRelation = "condition"
+	BillingCapabilityRefRelationMinLevel  BillingCapabilityRefRelation = "min_level"
+	BillingCapabilityRefRelationRedeem    BillingCapabilityRefRelation = "redeem"
+	BillingCapabilityRefRelationSells     BillingCapabilityRefRelation = "sells"
+	BillingCapabilityRefRelationTrial     BillingCapabilityRefRelation = "trial"
 )
 
 // Valid indicates whether the value is a known member of the BillingCapabilityRefRelation enum.
@@ -101,17 +78,73 @@ func (e BillingCapabilityRefRelation) Valid() bool {
 	switch e {
 	case BillingCapabilityRefRelationCondition:
 		return true
-	case BillingCapabilityRefRelationDeducts:
+	case BillingCapabilityRefRelationMinLevel:
 		return true
-	case BillingCapabilityRefRelationGrant:
+	case BillingCapabilityRefRelationRedeem:
 		return true
-	case BillingCapabilityRefRelationMinTier:
-		return true
-	case BillingCapabilityRefRelationPurchaseRequires:
-		return true
-	case BillingCapabilityRefRelationTierPricing:
+	case BillingCapabilityRefRelationSells:
 		return true
 	case BillingCapabilityRefRelationTrial:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingChangeCause.
+const (
+	BillingChangeCauseAward           BillingChangeCause = "award"
+	BillingChangeCauseAwardRevoke     BillingChangeCause = "award_revoke"
+	BillingChangeCauseExpiry          BillingChangeCause = "expiry"
+	BillingChangeCauseOrder           BillingChangeCause = "order"
+	BillingChangeCauseRedeem          BillingChangeCause = "redeem"
+	BillingChangeCauseRedeemBatchVoid BillingChangeCause = "redeem_batch_void"
+	BillingChangeCauseRefund          BillingChangeCause = "refund"
+	BillingChangeCauseSubscription    BillingChangeCause = "subscription"
+	BillingChangeCauseTrial           BillingChangeCause = "trial"
+)
+
+// Valid indicates whether the value is a known member of the BillingChangeCause enum.
+func (e BillingChangeCause) Valid() bool {
+	switch e {
+	case BillingChangeCauseAward:
+		return true
+	case BillingChangeCauseAwardRevoke:
+		return true
+	case BillingChangeCauseExpiry:
+		return true
+	case BillingChangeCauseOrder:
+		return true
+	case BillingChangeCauseRedeem:
+		return true
+	case BillingChangeCauseRedeemBatchVoid:
+		return true
+	case BillingChangeCauseRefund:
+		return true
+	case BillingChangeCauseSubscription:
+		return true
+	case BillingChangeCauseTrial:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingChangeKind.
+const (
+	BillingChangeKindAdded   BillingChangeKind = "added"
+	BillingChangeKindCut     BillingChangeKind = "cut"
+	BillingChangeKindRevoked BillingChangeKind = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the BillingChangeKind enum.
+func (e BillingChangeKind) Valid() bool {
+	switch e {
+	case BillingChangeKindAdded:
+		return true
+	case BillingChangeKindCut:
+		return true
+	case BillingChangeKindRevoked:
 		return true
 	default:
 		return false
@@ -160,45 +193,6 @@ func (e BillingDiscountType) Valid() bool {
 	case Amount:
 		return true
 	case Percent:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BillingEntitlementType.
-const (
-	BillingEntitlementTypeFeature BillingEntitlementType = "feature"
-	BillingEntitlementTypeTier    BillingEntitlementType = "tier"
-)
-
-// Valid indicates whether the value is a known member of the BillingEntitlementType enum.
-func (e BillingEntitlementType) Valid() bool {
-	switch e {
-	case BillingEntitlementTypeFeature:
-		return true
-	case BillingEntitlementTypeTier:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BillingGrantType.
-const (
-	BillingGrantTypeFeature BillingGrantType = "feature"
-	BillingGrantTypeQuota   BillingGrantType = "quota"
-	BillingGrantTypeTier    BillingGrantType = "tier"
-)
-
-// Valid indicates whether the value is a known member of the BillingGrantType enum.
-func (e BillingGrantType) Valid() bool {
-	switch e {
-	case BillingGrantTypeFeature:
-		return true
-	case BillingGrantTypeQuota:
-		return true
-	case BillingGrantTypeTier:
 		return true
 	default:
 		return false
@@ -435,20 +429,14 @@ func (e BillingPriceSource) Valid() bool {
 
 // Defines values for BillingProductKind.
 const (
-	BillingProductKindConsumable    BillingProductKind = "consumable"
-	BillingProductKindNonConsumable BillingProductKind = "non_consumable"
-	BillingProductKindNonRenewing   BillingProductKind = "non_renewing"
-	BillingProductKindSubscription  BillingProductKind = "subscription"
+	BillingProductKindMembershipCard BillingProductKind = "membership_card"
+	BillingProductKindSubscription   BillingProductKind = "subscription"
 )
 
 // Valid indicates whether the value is a known member of the BillingProductKind enum.
 func (e BillingProductKind) Valid() bool {
 	switch e {
-	case BillingProductKindConsumable:
-		return true
-	case BillingProductKindNonConsumable:
-		return true
-	case BillingProductKindNonRenewing:
+	case BillingProductKindMembershipCard:
 		return true
 	case BillingProductKindSubscription:
 		return true
@@ -490,30 +478,6 @@ func (e BillingPromotionStatus) Valid() bool {
 	case BillingPromotionStatusActive:
 		return true
 	case BillingPromotionStatusDisabled:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BillingQuotaBucketKind.
-const (
-	BillingQuotaBucketKindAddon  BillingQuotaBucketKind = "addon"
-	BillingQuotaBucketKindAward  BillingQuotaBucketKind = "award"
-	BillingQuotaBucketKindPeriod BillingQuotaBucketKind = "period"
-	BillingQuotaBucketKindTopup  BillingQuotaBucketKind = "topup"
-)
-
-// Valid indicates whether the value is a known member of the BillingQuotaBucketKind enum.
-func (e BillingQuotaBucketKind) Valid() bool {
-	switch e {
-	case BillingQuotaBucketKindAddon:
-		return true
-	case BillingQuotaBucketKindAward:
-		return true
-	case BillingQuotaBucketKindPeriod:
-		return true
-	case BillingQuotaBucketKindTopup:
 		return true
 	default:
 		return false
@@ -604,33 +568,6 @@ func (e BillingRefundInitiator) Valid() bool {
 	}
 }
 
-// Defines values for BillingRefundPolicy.
-const (
-	Keep            BillingRefundPolicy = "keep"
-	Prorate         BillingRefundPolicy = "prorate"
-	Revoke          BillingRefundPolicy = "revoke"
-	RevokeRefunded  BillingRefundPolicy = "revoke_refunded"
-	RevokeRemaining BillingRefundPolicy = "revoke_remaining"
-)
-
-// Valid indicates whether the value is a known member of the BillingRefundPolicy enum.
-func (e BillingRefundPolicy) Valid() bool {
-	switch e {
-	case Keep:
-		return true
-	case Prorate:
-		return true
-	case Revoke:
-		return true
-	case RevokeRefunded:
-		return true
-	case RevokeRemaining:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for BillingRefundStatus.
 const (
 	BillingRefundStatusAbnormal  BillingRefundStatus = "abnormal"
@@ -660,7 +597,6 @@ func (e BillingRefundStatus) Valid() bool {
 
 // Defines values for BillingSourceType.
 const (
-	BillingSourceTypeAllowance    BillingSourceType = "allowance"
 	BillingSourceTypeAward        BillingSourceType = "award"
 	BillingSourceTypeOrder        BillingSourceType = "order"
 	BillingSourceTypeSubscription BillingSourceType = "subscription"
@@ -669,8 +605,6 @@ const (
 // Valid indicates whether the value is a known member of the BillingSourceType enum.
 func (e BillingSourceType) Valid() bool {
 	switch e {
-	case BillingSourceTypeAllowance:
-		return true
 	case BillingSourceTypeAward:
 		return true
 	case BillingSourceTypeOrder:
@@ -709,18 +643,18 @@ func (e BillingSubscriptionStatus) Valid() bool {
 	}
 }
 
-// Defines values for BillingTrialStatus.
+// Defines values for BillingWaitingFor.
 const (
-	BillingTrialStatusActive   BillingTrialStatus = "active"
-	BillingTrialStatusInactive BillingTrialStatus = "inactive"
+	BillingWaitingForMembership   BillingWaitingFor = "membership"
+	BillingWaitingForSubscription BillingWaitingFor = "subscription"
 )
 
-// Valid indicates whether the value is a known member of the BillingTrialStatus enum.
-func (e BillingTrialStatus) Valid() bool {
+// Valid indicates whether the value is a known member of the BillingWaitingFor enum.
+func (e BillingWaitingFor) Valid() bool {
 	switch e {
-	case BillingTrialStatusActive:
+	case BillingWaitingForMembership:
 		return true
-	case BillingTrialStatusInactive:
+	case BillingWaitingForSubscription:
 		return true
 	default:
 		return false
@@ -799,50 +733,35 @@ func (e ListBillingRefundsParamsSort) Valid() bool {
 	}
 }
 
-// BillingAllowance defines model for BillingAllowance.
-type BillingAllowance struct {
-	Amount     int64             `json:"amount"`
-	AnchorAt   time.Time         `json:"anchor_at"`
-	CreatedAt  time.Time         `json:"created_at"`
-	EndsAt     time.Time         `json:"ends_at"`
-	Id         string            `json:"id"`
-	Issued     int               `json:"issued"`
-	Key        string            `json:"key"`
-	NextAt     time.Time         `json:"next_at"`
-	Per        string            `json:"per"`
-	SourceId   string            `json:"source_id"`
-	SourceType BillingSourceType `json:"source_type"`
-	Suspended  bool              `json:"suspended"`
-	UpdatedAt  time.Time         `json:"updated_at"`
-	UserId     string            `json:"user_id"`
-}
-
 // BillingAward defines model for BillingAward.
 type BillingAward struct {
 	CreatedAt      time.Time          `json:"created_at"`
 	Duration       string             `json:"duration"`
 	Id             string             `json:"id"`
 	IdempotencyKey string             `json:"idempotency_key"`
-	ProductId      string             `json:"product_id"`
-	Quantity       int64              `json:"quantity"`
+	Level          int                `json:"level"`
 	Reason         string             `json:"reason"`
 	RevokeReason   string             `json:"revoke_reason"`
 	RevokedAt      *time.Time         `json:"revoked_at,omitempty"`
 	RevokedBy      *string            `json:"revoked_by,omitempty"`
 	Source         BillingAwardSource `json:"source"`
-	SourceRef      string             `json:"source_ref"`
-	StaffId        *string            `json:"staff_id,omitempty"`
-	TierGroup      string             `json:"tier_group"`
-	UserId         string             `json:"user_id"`
+
+	// SourceRef 兑换码批次 ID；其它来源为空。
+	SourceRef string  `json:"source_ref"`
+	StaffId   *string `json:"staff_id,omitempty"`
+	UserId    string  `json:"user_id"`
 }
 
 // BillingAwardCreateRequest defines model for BillingAwardCreateRequest.
 type BillingAwardCreateRequest struct {
-	ProductId string             `json:"product_id" validate:"required,uuid"`
-	Quantity  *int64             `json:"quantity,omitempty" validate:"omitempty,gte=1"`
-	Reason    string             `json:"reason" validate:"required,max=1000"`
-	Source    BillingAwardSource `json:"source" validate:"required"`
-	UserId    string             `json:"user_id" validate:"required,uuid"`
+	// Duration 如 P7D、P1M，不超过 10 年。用户有订阅或更高级别时排在后面，不会丢。
+	//
+	// Examples: P7D
+	Duration string             `json:"duration" validate:"required,max=32"`
+	Level    int                `json:"level" validate:"required,min=1,max=3"`
+	Reason   string             `json:"reason" validate:"required,max=1000"`
+	Source   BillingAwardSource `json:"source" validate:"required"`
+	UserId   string             `json:"user_id" validate:"required,uuid"`
 }
 
 // BillingAwardPage defines model for BillingAwardPage.
@@ -861,66 +780,24 @@ type BillingAwardPage struct {
 // BillingAwardSource defines model for BillingAwardSource.
 type BillingAwardSource string
 
-// BillingBucket defines model for BillingBucket.
-type BillingBucket struct {
-	CreatedAt    time.Time              `json:"created_at"`
-	ExpiresAt    *time.Time             `json:"expires_at,omitempty"`
-	FrozenAt     *time.Time             `json:"frozen_at,omitempty"`
-	Granted      int64                  `json:"granted"`
-	Id           string                 `json:"id"`
-	Key          string                 `json:"key"`
-	Kind         BillingQuotaBucketKind `json:"kind"`
-	PeriodStart  *time.Time             `json:"period_start,omitempty"`
-	RefundId     *string                `json:"refund_id,omitempty"`
-	Remaining    int64                  `json:"remaining"`
-	RevokeReason *string                `json:"revoke_reason,omitempty"`
-	RevokedAt    *time.Time             `json:"revoked_at,omitempty"`
-	RevokedBy    *string                `json:"revoked_by,omitempty"`
-	SourceId     string                 `json:"source_id"`
-	SourceType   BillingSourceType      `json:"source_type"`
-	StartsAt     time.Time              `json:"starts_at"`
-	UserId       string                 `json:"user_id"`
-}
-
-// BillingBucketKind defines model for BillingBucketKind.
-type BillingBucketKind string
-
-// BillingBucketPage defines model for BillingBucketPage.
-type BillingBucketPage struct {
-	Items []BillingBucket `json:"items"`
-
-	// Total 符合条件的条数，超过 10000 时为 10000
-	//
-	// Examples: 42
-	Total int `json:"total"`
-
-	// TotalCapped 为 true 时实际条数超过 10000，页面显示"10000+"
-	TotalCapped bool `json:"total_capped"`
-}
-
 // BillingCapabilities defines model for BillingCapabilities.
 type BillingCapabilities struct {
 	EligibilityRules BillingCapabilityRefs `json:"eligibility_rules"`
-	Features         BillingCapabilityRefs `json:"features"`
-	Quotas           BillingCapabilityRefs `json:"quotas"`
-	TierGroups       BillingCapabilityRefs `json:"tier_groups"`
+
+	// Levels 键是级别（"1"、"2"、"3"）。
+	Levels BillingCapabilityRefs `json:"levels"`
 }
 
 // BillingCapabilityRef defines model for BillingCapabilityRef.
 type BillingCapabilityRef struct {
-	// Id 商品、优惠、免费试用的 ID，计量项的名字。
-	Id   string                   `json:"id"`
-	Kind BillingCapabilityRefKind `json:"kind"`
-
-	// Level 档位相关的引用涉及的级别，其它为 0。
-	Level    int                          `json:"level"`
+	// Id 商品、优惠、兑换码批次的 ID；免费试用只有一份，为空。
+	Id       string                       `json:"id"`
+	Kind     BillingCapabilityRefKind     `json:"kind"`
 	Relation BillingCapabilityRefRelation `json:"relation"`
 
-	// Status 商品、优惠、免费试用的状态，计量项为空。
+	// Status 商品、优惠、兑换码批次的状态；免费试用是 enabled 或 disabled。
 	Status string `json:"status"`
-
-	// Title 免费试用是它的内容商品的名称。
-	Title string `json:"title"`
+	Title  string `json:"title"`
 }
 
 // BillingCapabilityRefKind defines model for BillingCapabilityRef.Kind.
@@ -932,11 +809,14 @@ type BillingCapabilityRefRelation string
 // BillingCapabilityRefs defines model for BillingCapabilityRefs.
 type BillingCapabilityRefs map[string][]BillingCapabilityRef
 
+// BillingChangeCause defines model for BillingChangeCause.
+type BillingChangeCause string
+
+// BillingChangeKind defines model for BillingChangeKind.
+type BillingChangeKind string
+
 // BillingChannel defines model for BillingChannel.
 type BillingChannel struct {
-	// Currencies 我方定价时价格能用的币种；渠道定价时为空。
-	Currencies []string `json:"currencies"`
-
 	// Enabled 配了凭证。没启用的渠道可以配置上架项，但用户看不到、不能下单。
 	Enabled        bool                 `json:"enabled"`
 	MerchantRefund bool                 `json:"merchant_refund"`
@@ -955,7 +835,9 @@ type BillingChannel struct {
 
 // BillingChannelList defines model for BillingChannelList.
 type BillingChannelList struct {
-	Items []BillingChannel `json:"items"`
+	// Currency 项目的币种（ISO 4217，如 CNY）：上架项价格、优惠的减价金额、兑换码结算价都按它，用户付款的订单也记这个币种。
+	Currency string           `json:"currency"`
+	Items    []BillingChannel `json:"items"`
 }
 
 // BillingChannelRefKey defines model for BillingChannelRefKey.
@@ -979,10 +861,12 @@ type BillingChannelRefund struct {
 // BillingChannelRefundState defines model for BillingChannelRefundState.
 type BillingChannelRefundState string
 
-// BillingConditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+// BillingConditions 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
 type BillingConditions struct {
-	MaxVersion *string             `json:"max_version,omitempty"`
-	MinTier    *BillingRequirement `json:"min_tier,omitempty"`
+	MaxVersion *string `json:"max_version,omitempty"`
+
+	// MinLevel 用户现在的会员级别不低于它才能用（会员专享价）；不填表示不限。
+	MinLevel *int `json:"min_level,omitempty" validate:"omitempty,min=1,max=3"`
 
 	// MinVersion Examples: 2.0.0
 	MinVersion *string `json:"min_version,omitempty"`
@@ -997,85 +881,43 @@ type BillingConditions struct {
 	Rules *[]string `json:"rules,omitempty"`
 }
 
-// BillingDebt defines model for BillingDebt.
-type BillingDebt struct {
-	Amount    int64     `json:"amount"`
-	CreatedAt time.Time `json:"created_at"`
-	Key       string    `json:"key"`
-	Remaining int64     `json:"remaining"`
-	UsageId   string    `json:"usage_id"`
-	UserId    string    `json:"user_id"`
-}
-
 // BillingDefinition defines model for BillingDefinition.
 type BillingDefinition struct {
 	Description string `json:"description"`
 
-	// Name 代码里用的名字，商品、优惠、计量项里保存的值。
+	// Name 代码里用的名字，免费试用、优惠里保存的值。
 	Name  string `json:"name"`
 	Title string `json:"title"`
 }
 
 // BillingDefinitions defines model for BillingDefinitions.
 type BillingDefinitions struct {
-	EligibilityRules []BillingDefinition      `json:"eligibility_rules"`
-	Features         []BillingDefinition      `json:"features"`
-	Meters           []BillingMeterDefinition `json:"meters"`
-	Os               []BillingDefinition      `json:"os"`
+	EligibilityRules []BillingDefinition `json:"eligibility_rules"`
+
+	// Levels 从低到高，最多 3 级。
+	Levels []BillingLevelDefinition `json:"levels"`
+	Os     []BillingDefinition      `json:"os"`
 
 	// Platforms 上架项可见范围、优惠条件能选的端，名字和客户端上报的 X-Client-Platform 一致。
-	Platforms  []BillingDefinition          `json:"platforms"`
-	Quotas     []BillingDefinition          `json:"quotas"`
-	TierGroups []BillingTierGroupDefinition `json:"tier_groups"`
+	Platforms []BillingDefinition `json:"platforms"`
 }
 
 // BillingDiscount defines model for BillingDiscount.
 type BillingDiscount struct {
-	Amounts *[]BillingPrice     `json:"amounts,omitempty" validate:"omitempty,dive"`
-	Percent *int64              `json:"percent,omitempty" validate:"omitempty,gte=1,lte=99"`
-	Type    BillingDiscountType `json:"type" validate:"required"`
+	// AmountCents 按项目币种；只用于每件减金额。
+	AmountCents *int64              `json:"amount_cents,omitempty" validate:"omitempty,gt=0"`
+	Percent     *int64              `json:"percent,omitempty" validate:"omitempty,gte=1,lte=99"`
+	Type        BillingDiscountType `json:"type" validate:"required"`
 }
 
 // BillingDiscountType defines model for BillingDiscountType.
 type BillingDiscountType string
-
-// BillingEntitlementType defines model for BillingEntitlementType.
-type BillingEntitlementType string
-
-// BillingExpiry defines model for BillingExpiry.
-type BillingExpiry struct {
-	Amount int64     `json:"amount"`
-	At     time.Time `json:"at"`
-}
 
 // BillingExternalRef defines model for BillingExternalRef.
 type BillingExternalRef struct {
 	Key   string `json:"key" validate:"required"`
 	Value string `json:"value" validate:"required"`
 }
-
-// BillingGrant defines model for BillingGrant.
-type BillingGrant struct {
-	Amount *int64 `json:"amount,omitempty" validate:"omitempty,gt=0"`
-
-	// Duration Examples: P30D
-	Duration *string              `json:"duration,omitempty"`
-	Group    *string              `json:"group,omitempty"`
-	Key      *string              `json:"key,omitempty"`
-	Kind     *BillingBucketKind   `json:"kind,omitempty"`
-	Level    *int                 `json:"level,omitempty" validate:"omitempty,gte=1,lte=1000"`
-	OnRefund *BillingRefundPolicy `json:"on_refund,omitempty"`
-
-	// Per Examples: P1M
-	Per  *string          `json:"per,omitempty"`
-	Type BillingGrantType `json:"type" validate:"required"`
-
-	// ValidFor Examples: P30D
-	ValidFor *string `json:"valid_for,omitempty"`
-}
-
-// BillingGrantType defines model for BillingGrantType.
-type BillingGrantType string
 
 // BillingIssue defines model for BillingIssue.
 type BillingIssue struct {
@@ -1118,15 +960,19 @@ type BillingIssueResolveRequest struct {
 // BillingIssueStatus defines model for BillingIssueStatus.
 type BillingIssueStatus string
 
-// BillingKindAmount defines model for BillingKindAmount.
-type BillingKindAmount struct {
-	Amount int64                  `json:"amount"`
-	Kind   BillingQuotaBucketKind `json:"kind"`
+// BillingLevelDefinition defines model for BillingLevelDefinition.
+type BillingLevelDefinition struct {
+	// Level 越大越高，从 1 开始。
+	Level int    `json:"level"`
+	Title string `json:"title"`
 }
 
 // BillingListing defines model for BillingListing.
 type BillingListing struct {
-	// Audience 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+	// AmountCents 按项目币种（/billing/channels 的 currency）。我方定价时就是用户付的单价，必填；渠道定价时只是参考价，可以不填。
+	AmountCents *int64 `json:"amount_cents,omitempty" validate:"omitempty,gte=0"`
+
+	// Audience 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
 	Audience    BillingConditions     `json:"audience" validate:"required"`
 	Channel     string                `json:"channel" validate:"required"`
 	ChannelApp  *string               `json:"channel_app,omitempty"`
@@ -1135,7 +981,6 @@ type BillingListing struct {
 	ExternalRef *[]BillingExternalRef `json:"external_ref,omitempty"`
 	Id          string                `json:"id"`
 	PriceSource BillingPriceSource    `json:"price_source" validate:"required"`
-	Prices      *[]BillingPrice       `json:"prices,omitempty"`
 	ProductId   string                `json:"product_id"`
 	Sort        int                   `json:"sort"`
 	StartsAt    *time.Time            `json:"starts_at,omitempty"`
@@ -1146,14 +991,16 @@ type BillingListing struct {
 
 // BillingListingInput defines model for BillingListingInput.
 type BillingListingInput struct {
-	// Audience 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+	// AmountCents 按项目币种（/billing/channels 的 currency）。我方定价时就是用户付的单价，必填；渠道定价时只是参考价，可以不填。
+	AmountCents *int64 `json:"amount_cents,omitempty" validate:"omitempty,gte=0"`
+
+	// Audience 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
 	Audience    BillingConditions     `json:"audience" validate:"required"`
 	Channel     string                `json:"channel" validate:"required"`
 	ChannelApp  *string               `json:"channel_app,omitempty"`
 	EndsAt      *time.Time            `json:"ends_at,omitempty"`
 	ExternalRef *[]BillingExternalRef `json:"external_ref,omitempty"`
 	PriceSource BillingPriceSource    `json:"price_source" validate:"required"`
-	Prices      *[]BillingPrice       `json:"prices,omitempty"`
 	Sort        int                   `json:"sort"`
 	StartsAt    *time.Time            `json:"starts_at,omitempty"`
 	Status      BillingListingStatus  `json:"status" validate:"required"`
@@ -1164,53 +1011,69 @@ type BillingListingStatus string
 
 // BillingListingUpdateRequest defines model for BillingListingUpdateRequest.
 type BillingListingUpdateRequest struct {
-	// Audience 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+	// AmountCents 按项目币种（/billing/channels 的 currency）。我方定价时就是用户付的单价，必填；渠道定价时只是参考价，可以不填。
+	AmountCents *int64 `json:"amount_cents,omitempty" validate:"omitempty,gte=0"`
+
+	// Audience 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
 	Audience    BillingConditions     `json:"audience" validate:"required"`
 	Channel     string                `json:"channel" validate:"required"`
 	ChannelApp  *string               `json:"channel_app,omitempty"`
 	EndsAt      *time.Time            `json:"ends_at,omitempty"`
 	ExternalRef *[]BillingExternalRef `json:"external_ref,omitempty"`
 	PriceSource BillingPriceSource    `json:"price_source" validate:"required"`
-	Prices      *[]BillingPrice       `json:"prices,omitempty"`
 	Sort        int                   `json:"sort"`
 	StartsAt    *time.Time            `json:"starts_at,omitempty"`
 	Status      BillingListingStatus  `json:"status" validate:"required"`
 	Version     int64                 `json:"version" validate:"required"`
 }
 
-// BillingMeterDefinition defines model for BillingMeterDefinition.
-type BillingMeterDefinition struct {
-	Description string `json:"description"`
+// BillingMembership defines model for BillingMembership.
+type BillingMembership struct {
+	Current []BillingSegment `json:"current"`
 
-	// Name 代码里用的名字，商品、优惠、计量项里保存的值。
-	Name string `json:"name"`
+	// Level 0 表示没有会员。
+	Level  int                 `json:"level"`
+	Queued []BillingQueuedTerm `json:"queued"`
 
-	// Quota 登记的额度名字。
-	Quota string `json:"quota"`
+	// Subscriptions 状态是有效、宽限期或账单重试的订阅。
+	Subscriptions []BillingSubscription `json:"subscriptions"`
 
-	// TierGroup 非空时可以给这个档位组的各级别设专属价格。
-	TierGroup *string `json:"tier_group,omitempty"`
-	Title     string  `json:"title"`
-	Unit      string  `json:"unit"`
+	// ValidUntil 级别下一次变化的时刻；不会因时间而变时不返回。
+	ValidUntil *time.Time `json:"valid_until,omitempty"`
 }
 
-// BillingMeterDetail defines model for BillingMeterDetail.
-type BillingMeterDetail struct {
-	Code  string        `json:"code"`
-	Rates []BillingRate `json:"rates"`
+// BillingMembershipChange defines model for BillingMembershipChange.
+type BillingMembershipChange struct {
+	// After 一份会员时长在时间线上的位置。
+	After BillingTermPosition `json:"after"`
+
+	// Before 一份会员时长在时间线上的位置。
+	Before BillingTermPosition `json:"before"`
+	Cause  BillingChangeCause  `json:"cause"`
+
+	// CauseId 订单、授予、订阅、退款或兑换码批次的 ID；到期为空。
+	CauseId    string            `json:"cause_id"`
+	CreatedAt  time.Time         `json:"created_at"`
+	Id         string            `json:"id"`
+	Kind       BillingChangeKind `json:"kind"`
+	Level      int               `json:"level"`
+	SourceId   string            `json:"source_id"`
+	SourceType BillingSourceType `json:"source_type"`
+	TermId     string            `json:"term_id"`
+	UserId     string            `json:"user_id"`
 }
 
-// BillingMeterList defines model for BillingMeterList.
-type BillingMeterList struct {
-	Items []BillingMeterSummary `json:"items"`
-}
+// BillingMembershipChangePage defines model for BillingMembershipChangePage.
+type BillingMembershipChangePage struct {
+	Items []BillingMembershipChange `json:"items"`
 
-// BillingMeterSummary defines model for BillingMeterSummary.
-type BillingMeterSummary struct {
-	Code string `json:"code"`
+	// Total 符合条件的条数，超过 10000 时为 10000
+	//
+	// Examples: 42
+	Total int `json:"total"`
 
-	// CurrentRates 通用价格一条，加上每个设了专属价格的级别各一条。
-	CurrentRates []BillingRate `json:"current_rates"`
+	// TotalCapped 为 true 时实际条数超过 10000，页面显示"10000+"
+	TotalCapped bool `json:"total_capped"`
 }
 
 // BillingNotification defines model for BillingNotification.
@@ -1293,14 +1156,15 @@ type BillingOrder struct {
 
 // BillingOrderDetail defines model for BillingOrderDetail.
 type BillingOrderDetail struct {
-	Allowances    []BillingAllowance    `json:"allowances"`
-	Buckets       []BillingBucket       `json:"buckets"`
-	Issues        []BillingIssue        `json:"issues"`
-	Notifications []BillingNotification `json:"notifications"`
-	Order         BillingOrder          `json:"order"`
-	ReclaimLogs   []BillingReclaimLog   `json:"reclaim_logs"`
-	Refunds       []BillingRefund       `json:"refunds"`
-	Segments      []BillingSegment      `json:"segments"`
+	Changes       []BillingMembershipChange `json:"changes"`
+	Issues        []BillingIssue            `json:"issues"`
+	Notifications []BillingNotification     `json:"notifications"`
+	Order         BillingOrder              `json:"order"`
+	Refunds       []BillingRefund           `json:"refunds"`
+	Segments      []BillingSegment          `json:"segments"`
+
+	// Term 会员卡订单入账后才有；订阅订单、没有发放的订单没有。
+	Term *BillingTerm `json:"term,omitempty"`
 }
 
 // BillingOrderFulfillment defines model for BillingOrderFulfillment.
@@ -1339,70 +1203,67 @@ type BillingPaymentResult struct {
 	PaidAt       time.Time `json:"paid_at"`
 }
 
-// BillingPrice defines model for BillingPrice.
-type BillingPrice struct {
-	AmountCents int64  `json:"amount_cents" validate:"required,gt=0"`
-	Currency    string `json:"currency" validate:"required,len=3"`
-}
-
 // BillingPriceSource defines model for BillingPriceSource.
 type BillingPriceSource string
 
 // BillingProduct defines model for BillingProduct.
 type BillingProduct struct {
-	Code        string             `json:"code" validate:"required,max=64"`
-	CreatedAt   time.Time          `json:"created_at"`
-	Description *string            `json:"description,omitempty"`
-	Grants      []BillingGrant     `json:"grants" validate:"required,min=1,max=50,dive"`
-	Id          string             `json:"id"`
-	Kind        BillingProductKind `json:"kind" validate:"required"`
+	Code        string    `json:"code" validate:"required,max=64"`
+	CreatedAt   time.Time `json:"created_at"`
+	Description *string   `json:"description,omitempty"`
 
-	// Period Examples: P1M
-	Period *string `json:"period,omitempty"`
+	// Duration 只有会员卡填，如 P1M、P3M、P1Y，不超过 10 年；订阅的周期由商店决定，不填。发布后不能改。
+	//
+	// Examples: P1M
+	Duration *string            `json:"duration,omitempty" validate:"max=32"`
+	Id       string             `json:"id"`
+	Kind     BillingProductKind `json:"kind" validate:"required"`
 
-	// PurchaseRequires 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
-	Status           BillingProductStatus `json:"status" validate:"required"`
-	Title            string               `json:"title" validate:"required,max=100"`
-	UpdatedAt        time.Time            `json:"updated_at"`
-	Version          int64                `json:"version"`
+	// Level /billing/definitions 的 levels 里的级别。发布后不能改。
+	Level     int                  `json:"level" validate:"required,min=1,max=3"`
+	Status    BillingProductStatus `json:"status" validate:"required"`
+	Title     string               `json:"title" validate:"required,max=100"`
+	UpdatedAt time.Time            `json:"updated_at"`
+	Version   int64                `json:"version"`
 }
 
 // BillingProductDetail defines model for BillingProductDetail.
 type BillingProductDetail struct {
-	Code        string             `json:"code" validate:"required,max=64"`
-	CreatedAt   time.Time          `json:"created_at"`
-	Description *string            `json:"description,omitempty"`
-	Grants      []BillingGrant     `json:"grants" validate:"required,min=1,max=50,dive"`
-	Id          string             `json:"id"`
-	Kind        BillingProductKind `json:"kind" validate:"required"`
-	Listings    []BillingListing   `json:"listings"`
+	Code        string    `json:"code" validate:"required,max=64"`
+	CreatedAt   time.Time `json:"created_at"`
+	Description *string   `json:"description,omitempty"`
 
-	// Period Examples: P1M
-	Period *string `json:"period,omitempty"`
+	// Duration 只有会员卡填，如 P1M、P3M、P1Y，不超过 10 年；订阅的周期由商店决定，不填。发布后不能改。
+	//
+	// Examples: P1M
+	Duration *string            `json:"duration,omitempty" validate:"max=32"`
+	Id       string             `json:"id"`
+	Kind     BillingProductKind `json:"kind" validate:"required"`
 
-	// PurchaseRequires 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
-	Status           BillingProductStatus `json:"status" validate:"required"`
-	Title            string               `json:"title" validate:"required,max=100"`
-	UpdatedAt        time.Time            `json:"updated_at"`
-	Version          int64                `json:"version"`
+	// Level /billing/definitions 的 levels 里的级别。发布后不能改。
+	Level     int                  `json:"level" validate:"required,min=1,max=3"`
+	Listings  []BillingListing     `json:"listings"`
+	Status    BillingProductStatus `json:"status" validate:"required"`
+	Title     string               `json:"title" validate:"required,max=100"`
+	UpdatedAt time.Time            `json:"updated_at"`
+	Version   int64                `json:"version"`
 }
 
 // BillingProductInput defines model for BillingProductInput.
 type BillingProductInput struct {
-	Code        string             `json:"code" validate:"required,max=64"`
-	Description *string            `json:"description,omitempty"`
-	Grants      []BillingGrant     `json:"grants" validate:"required,min=1,max=50,dive"`
-	Kind        BillingProductKind `json:"kind" validate:"required"`
+	Code        string  `json:"code" validate:"required,max=64"`
+	Description *string `json:"description,omitempty"`
 
-	// Period Examples: P1M
-	Period *string `json:"period,omitempty"`
+	// Duration 只有会员卡填，如 P1M、P3M、P1Y，不超过 10 年；订阅的周期由商店决定，不填。发布后不能改。
+	//
+	// Examples: P1M
+	Duration *string            `json:"duration,omitempty" validate:"max=32"`
+	Kind     BillingProductKind `json:"kind" validate:"required"`
 
-	// PurchaseRequires 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
-	Status           BillingProductStatus `json:"status" validate:"required"`
-	Title            string               `json:"title" validate:"required,max=100"`
+	// Level /billing/definitions 的 levels 里的级别。发布后不能改。
+	Level  int                  `json:"level" validate:"required,min=1,max=3"`
+	Status BillingProductStatus `json:"status" validate:"required"`
+	Title  string               `json:"title" validate:"required,max=100"`
 }
 
 // BillingProductKind defines model for BillingProductKind.
@@ -1413,6 +1274,7 @@ type BillingProductOption struct {
 	Code   string               `json:"code"`
 	Id     string               `json:"id"`
 	Kind   BillingProductKind   `json:"kind"`
+	Level  int                  `json:"level"`
 	Status BillingProductStatus `json:"status"`
 	Title  string               `json:"title"`
 }
@@ -1440,80 +1302,86 @@ type BillingProductStatus string
 
 // BillingProductSummary defines model for BillingProductSummary.
 type BillingProductSummary struct {
-	Code         string             `json:"code" validate:"required,max=64"`
-	CreatedAt    time.Time          `json:"created_at"`
-	Description  *string            `json:"description,omitempty"`
-	Grants       []BillingGrant     `json:"grants" validate:"required,min=1,max=50,dive"`
-	Id           string             `json:"id"`
-	Kind         BillingProductKind `json:"kind" validate:"required"`
-	ListingCount int                `json:"listing_count"`
+	Code        string    `json:"code" validate:"required,max=64"`
+	CreatedAt   time.Time `json:"created_at"`
+	Description *string   `json:"description,omitempty"`
+
+	// Duration 只有会员卡填，如 P1M、P3M、P1Y，不超过 10 年；订阅的周期由商店决定，不填。发布后不能改。
+	//
+	// Examples: P1M
+	Duration *string            `json:"duration,omitempty" validate:"max=32"`
+	Id       string             `json:"id"`
+	Kind     BillingProductKind `json:"kind" validate:"required"`
+
+	// Level /billing/definitions 的 levels 里的级别。发布后不能改。
+	Level        int `json:"level" validate:"required,min=1,max=3"`
+	ListingCount int `json:"listing_count"`
 
 	// OnSaleCount 已上架、在上下架时间内、渠道已启用的上架项个数。
-	OnSaleCount int `json:"on_sale_count"`
-
-	// Period Examples: P1M
-	Period *string `json:"period,omitempty"`
-
-	// PurchaseRequires 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
-	Status           BillingProductStatus `json:"status" validate:"required"`
-	Title            string               `json:"title" validate:"required,max=100"`
-	UpdatedAt        time.Time            `json:"updated_at"`
-	Version          int64                `json:"version"`
+	OnSaleCount int                  `json:"on_sale_count"`
+	Status      BillingProductStatus `json:"status" validate:"required"`
+	Title       string               `json:"title" validate:"required,max=100"`
+	UpdatedAt   time.Time            `json:"updated_at"`
+	Version     int64                `json:"version"`
 }
 
 // BillingProductUpdateRequest defines model for BillingProductUpdateRequest.
 type BillingProductUpdateRequest struct {
-	Code        string             `json:"code" validate:"required,max=64"`
-	Description *string            `json:"description,omitempty"`
-	Grants      []BillingGrant     `json:"grants" validate:"required,min=1,max=50,dive"`
-	Kind        BillingProductKind `json:"kind" validate:"required"`
+	Code        string  `json:"code" validate:"required,max=64"`
+	Description *string `json:"description,omitempty"`
 
-	// Period Examples: P1M
-	Period *string `json:"period,omitempty"`
+	// Duration 只有会员卡填，如 P1M、P3M、P1Y，不超过 10 年；订阅的周期由商店决定，不填。发布后不能改。
+	//
+	// Examples: P1M
+	Duration *string            `json:"duration,omitempty" validate:"max=32"`
+	Kind     BillingProductKind `json:"kind" validate:"required"`
 
-	// PurchaseRequires 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	PurchaseRequires *BillingConditions   `json:"purchase_requires,omitempty"`
-	Status           BillingProductStatus `json:"status" validate:"required"`
-	Title            string               `json:"title" validate:"required,max=100"`
-	Version          int64                `json:"version" validate:"required"`
+	// Level /billing/definitions 的 levels 里的级别。发布后不能改。
+	Level   int                  `json:"level" validate:"required,min=1,max=3"`
+	Status  BillingProductStatus `json:"status" validate:"required"`
+	Title   string               `json:"title" validate:"required,max=100"`
+	Version int64                `json:"version" validate:"required"`
 }
 
 // BillingPromotion defines model for BillingPromotion.
 type BillingPromotion struct {
 	Code *string `json:"code,omitempty"`
 
-	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	Conditions  BillingConditions      `json:"conditions" validate:"required"`
-	CreatedAt   time.Time              `json:"created_at"`
-	Discount    BillingDiscount        `json:"discount" validate:"required"`
-	EndsAt      *time.Time             `json:"ends_at,omitempty"`
-	Id          string                 `json:"id"`
-	Name        string                 `json:"name" validate:"required,max=100"`
-	OncePerUser bool                   `json:"once_per_user"`
-	ProductIds  []string               `json:"product_ids" validate:"required,min=1,dive,uuid"`
-	StartsAt    *time.Time             `json:"starts_at,omitempty"`
-	Status      BillingPromotionStatus `json:"status" validate:"required"`
-	TotalLimit  int64                  `json:"total_limit" validate:"gte=0"`
-	UpdatedAt   time.Time              `json:"updated_at"`
-	Used        int64                  `json:"used"`
-	Version     int64                  `json:"version"`
+	// Conditions 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
+	Conditions  BillingConditions `json:"conditions" validate:"required"`
+	CreatedAt   time.Time         `json:"created_at"`
+	Discount    BillingDiscount   `json:"discount" validate:"required"`
+	EndsAt      *time.Time        `json:"ends_at,omitempty"`
+	Id          string            `json:"id"`
+	Name        string            `json:"name" validate:"required,max=100"`
+	OncePerUser bool              `json:"once_per_user"`
+
+	// ProductIds 只能是会员卡。
+	ProductIds []string               `json:"product_ids" validate:"required,min=1,dive,uuid"`
+	StartsAt   *time.Time             `json:"starts_at,omitempty"`
+	Status     BillingPromotionStatus `json:"status" validate:"required"`
+	TotalLimit int64                  `json:"total_limit" validate:"gte=0"`
+	UpdatedAt  time.Time              `json:"updated_at"`
+	Used       int64                  `json:"used"`
+	Version    int64                  `json:"version"`
 }
 
 // BillingPromotionInput defines model for BillingPromotionInput.
 type BillingPromotionInput struct {
 	Code *string `json:"code,omitempty"`
 
-	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	Conditions  BillingConditions      `json:"conditions" validate:"required"`
-	Discount    BillingDiscount        `json:"discount" validate:"required"`
-	EndsAt      *time.Time             `json:"ends_at,omitempty"`
-	Name        string                 `json:"name" validate:"required,max=100"`
-	OncePerUser bool                   `json:"once_per_user"`
-	ProductIds  []string               `json:"product_ids" validate:"required,min=1,dive,uuid"`
-	StartsAt    *time.Time             `json:"starts_at,omitempty"`
-	Status      BillingPromotionStatus `json:"status" validate:"required"`
-	TotalLimit  int64                  `json:"total_limit" validate:"gte=0"`
+	// Conditions 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
+	Conditions  BillingConditions `json:"conditions" validate:"required"`
+	Discount    BillingDiscount   `json:"discount" validate:"required"`
+	EndsAt      *time.Time        `json:"ends_at,omitempty"`
+	Name        string            `json:"name" validate:"required,max=100"`
+	OncePerUser bool              `json:"once_per_user"`
+
+	// ProductIds 只能是会员卡。
+	ProductIds []string               `json:"product_ids" validate:"required,min=1,dive,uuid"`
+	StartsAt   *time.Time             `json:"starts_at,omitempty"`
+	Status     BillingPromotionStatus `json:"status" validate:"required"`
+	TotalLimit int64                  `json:"total_limit" validate:"gte=0"`
 }
 
 // BillingPromotionPage defines model for BillingPromotionPage.
@@ -1536,94 +1404,43 @@ type BillingPromotionStatus string
 type BillingPromotionUpdateRequest struct {
 	Code *string `json:"code,omitempty"`
 
-	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	Conditions  BillingConditions      `json:"conditions" validate:"required"`
-	Discount    BillingDiscount        `json:"discount" validate:"required"`
-	EndsAt      *time.Time             `json:"ends_at,omitempty"`
-	Name        string                 `json:"name" validate:"required,max=100"`
-	OncePerUser bool                   `json:"once_per_user"`
-	ProductIds  []string               `json:"product_ids" validate:"required,min=1,dive,uuid"`
-	StartsAt    *time.Time             `json:"starts_at,omitempty"`
-	Status      BillingPromotionStatus `json:"status" validate:"required"`
-	TotalLimit  int64                  `json:"total_limit" validate:"gte=0"`
-	Version     int64                  `json:"version" validate:"required"`
+	// Conditions 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
+	Conditions  BillingConditions `json:"conditions" validate:"required"`
+	Discount    BillingDiscount   `json:"discount" validate:"required"`
+	EndsAt      *time.Time        `json:"ends_at,omitempty"`
+	Name        string            `json:"name" validate:"required,max=100"`
+	OncePerUser bool              `json:"once_per_user"`
+
+	// ProductIds 只能是会员卡。
+	ProductIds []string               `json:"product_ids" validate:"required,min=1,dive,uuid"`
+	StartsAt   *time.Time             `json:"starts_at,omitempty"`
+	Status     BillingPromotionStatus `json:"status" validate:"required"`
+	TotalLimit int64                  `json:"total_limit" validate:"gte=0"`
+	Version    int64                  `json:"version" validate:"required"`
 }
 
-// BillingQuotaBalance defines model for BillingQuotaBalance.
-type BillingQuotaBalance struct {
-	ByKind     []BillingKindAmount `json:"by_kind"`
-	Debt       int64               `json:"debt"`
-	Key        string              `json:"key"`
-	NextExpiry *BillingExpiry      `json:"next_expiry,omitempty"`
-	Total      int64               `json:"total"`
-}
-
-// BillingQuotaBucketKind defines model for BillingQuotaBucketKind.
-type BillingQuotaBucketKind string
-
-// BillingRate defines model for BillingRate.
-type BillingRate struct {
-	CreatedAt     time.Time `json:"created_at"`
-	Credits       int64     `json:"credits"`
-	EffectiveFrom time.Time `json:"effective_from"`
-	Id            string    `json:"id"`
-	MeterCode     string    `json:"meter_code"`
-	PerUnits      int64     `json:"per_units"`
-	TierLevel     *int      `json:"tier_level,omitempty"`
-}
-
-// BillingRateCreateRequest defines model for BillingRateCreateRequest.
-type BillingRateCreateRequest struct {
-	Credits       int64      `json:"credits" validate:"gte=0,lte=1000000000"`
-	EffectiveFrom *time.Time `json:"effective_from,omitempty"`
-	PerUnits      int64      `json:"per_units" validate:"required,gte=1,lte=1000000000"`
-	TierLevel     *int       `json:"tier_level,omitempty" validate:"omitempty,gte=1,lte=1000"`
-}
-
-// BillingRateList defines model for BillingRateList.
-type BillingRateList struct {
-	Items []BillingRate `json:"items"`
-}
-
-// BillingReclaimItem defines model for BillingReclaimItem.
-type BillingReclaimItem struct {
-	EndsAt            *time.Time `json:"ends_at,omitempty"`
-	Id                string     `json:"id"`
-	Kind              string     `json:"kind"`
-	Name              *string    `json:"name,omitempty"`
-	PreviousEndsAt    *time.Time `json:"previous_ends_at,omitempty"`
-	PreviousRemaining *int64     `json:"previous_remaining,omitempty"`
-	Remaining         *int64     `json:"remaining,omitempty"`
-	ReplacementId     *string    `json:"replacement_id,omitempty"`
-	StartsAt          *time.Time `json:"starts_at,omitempty"`
-	Type              *string    `json:"type,omitempty"`
-}
-
-// BillingReclaimLog defines model for BillingReclaimLog.
-type BillingReclaimLog struct {
-	CauseId    string               `json:"cause_id"`
-	CauseType  string               `json:"cause_type"`
-	CreatedAt  time.Time            `json:"created_at"`
-	Id         string               `json:"id"`
-	Items      []BillingReclaimItem `json:"items"`
-	SourceId   string               `json:"source_id"`
-	SourceType BillingSourceType    `json:"source_type"`
-	UserId     string               `json:"user_id"`
+// BillingQueuedTerm defines model for BillingQueuedTerm.
+type BillingQueuedTerm struct {
+	EndsAt     time.Time         `json:"ends_at"`
+	StartsAt   time.Time         `json:"starts_at"`
+	Term       BillingTerm       `json:"term"`
+	WaitingFor BillingWaitingFor `json:"waiting_for"`
 }
 
 // BillingRedeemBatch defines model for BillingRedeemBatch.
 type BillingRedeemBatch struct {
-	CodeCount        int                      `json:"code_count"`
-	CreatedAt        time.Time                `json:"created_at"`
-	CreatedBy        *string                  `json:"created_by,omitempty"`
-	ExpiresAt        *time.Time               `json:"expires_at,omitempty"`
-	Id               string                   `json:"id"`
-	Name             string                   `json:"name"`
-	OncePerUser      bool                     `json:"once_per_user"`
-	ProductId        string                   `json:"product_id"`
-	Purpose          BillingRedeemPurpose     `json:"purpose"`
-	Quantity         int64                    `json:"quantity"`
-	SettleCurrency   string                   `json:"settle_currency"`
+	CodeCount   int                  `json:"code_count"`
+	CreatedAt   time.Time            `json:"created_at"`
+	CreatedBy   *string              `json:"created_by,omitempty"`
+	Duration    string               `json:"duration"`
+	ExpiresAt   *time.Time           `json:"expires_at,omitempty"`
+	Id          string               `json:"id"`
+	Level       int                  `json:"level"`
+	Name        string               `json:"name"`
+	OncePerUser bool                 `json:"once_per_user"`
+	Purpose     BillingRedeemPurpose `json:"purpose"`
+
+	// SettlePriceCents 按项目币种；0 表示没有。
 	SettlePriceCents int64                    `json:"settle_price_cents"`
 	StartsAt         *time.Time               `json:"starts_at,omitempty"`
 	Status           BillingRedeemBatchStatus `json:"status"`
@@ -1633,16 +1450,21 @@ type BillingRedeemBatch struct {
 
 // BillingRedeemBatchCreateRequest defines model for BillingRedeemBatchCreateRequest.
 type BillingRedeemBatchCreateRequest struct {
-	CodeCount        int                  `json:"code_count" validate:"required,gte=1,lte=10000"`
-	ExpiresAt        *time.Time           `json:"expires_at,omitempty"`
-	Name             string               `json:"name" validate:"required,max=100"`
-	OncePerUser      bool                 `json:"once_per_user"`
-	ProductId        string               `json:"product_id" validate:"required,uuid"`
-	Purpose          BillingRedeemPurpose `json:"purpose" validate:"required"`
-	Quantity         *int64               `json:"quantity,omitempty" validate:"omitempty,gte=1"`
-	SettleCurrency   *string              `json:"settle_currency,omitempty"`
-	SettlePriceCents *int64               `json:"settle_price_cents,omitempty" validate:"omitempty,gte=0"`
-	StartsAt         *time.Time           `json:"starts_at,omitempty"`
+	CodeCount int `json:"code_count" validate:"required,gte=1,lte=10000"`
+
+	// Duration 如 P7D、P1M，不超过 10 年。
+	//
+	// Examples: P1M
+	Duration    string               `json:"duration" validate:"required,max=32"`
+	ExpiresAt   *time.Time           `json:"expires_at,omitempty"`
+	Level       int                  `json:"level" validate:"required,min=1,max=3"`
+	Name        string               `json:"name" validate:"required,max=100"`
+	OncePerUser bool                 `json:"once_per_user"`
+	Purpose     BillingRedeemPurpose `json:"purpose" validate:"required"`
+
+	// SettlePriceCents 按项目币种，只用于报表，不计收入；不填表示没有。
+	SettlePriceCents *int64     `json:"settle_price_cents,omitempty" validate:"omitempty,gte=0"`
+	StartsAt         *time.Time `json:"starts_at,omitempty"`
 }
 
 // BillingRedeemBatchCreateResponse defines model for BillingRedeemBatchCreateResponse.
@@ -1746,8 +1568,9 @@ type BillingRefundCreateRequest struct {
 
 // BillingRefundDetail defines model for BillingRefundDetail.
 type BillingRefundDetail struct {
-	ReclaimLogs []BillingReclaimLog `json:"reclaim_logs"`
-	Refund      BillingRefund       `json:"refund"`
+	// Changes 这次退款收回的会员时长。
+	Changes []BillingMembershipChange `json:"changes"`
+	Refund  BillingRefund             `json:"refund"`
 }
 
 // BillingRefundInitiator defines model for BillingRefundInitiator.
@@ -1766,17 +1589,8 @@ type BillingRefundPage struct {
 	TotalCapped bool `json:"total_capped"`
 }
 
-// BillingRefundPolicy defines model for BillingRefundPolicy.
-type BillingRefundPolicy string
-
 // BillingRefundStatus defines model for BillingRefundStatus.
 type BillingRefundStatus string
-
-// BillingRequirement defines model for BillingRequirement.
-type BillingRequirement struct {
-	Group        string `json:"group" validate:"required"`
-	MinTierLevel int    `json:"min_tier_level" validate:"required,gte=1"`
-}
 
 // BillingRevokeRequest defines model for BillingRevokeRequest.
 type BillingRevokeRequest struct {
@@ -1785,17 +1599,33 @@ type BillingRevokeRequest struct {
 
 // BillingSegment defines model for BillingSegment.
 type BillingSegment struct {
-	CreatedAt  time.Time              `json:"created_at"`
-	EndsAt     *time.Time             `json:"ends_at,omitempty"`
-	Id         string                 `json:"id"`
-	Level      int                    `json:"level"`
-	Name       string                 `json:"name"`
-	ProductId  string                 `json:"product_id"`
-	SourceId   string                 `json:"source_id"`
-	SourceType BillingSourceType      `json:"source_type"`
-	StartsAt   time.Time              `json:"starts_at"`
-	Type       BillingEntitlementType `json:"type"`
-	UserId     string                 `json:"user_id"`
+	CreatedAt time.Time `json:"created_at"`
+	EndsAt    time.Time `json:"ends_at"`
+	Id        string    `json:"id"`
+	Level     int       `json:"level"`
+
+	// ProductId 订阅的时段才有。
+	ProductId  *string           `json:"product_id,omitempty"`
+	SourceId   string            `json:"source_id"`
+	SourceType BillingSourceType `json:"source_type"`
+	StartsAt   time.Time         `json:"starts_at"`
+
+	// TermId 会员卡、授予的时段才有。
+	TermId *string `json:"term_id,omitempty"`
+	UserId string  `json:"user_id"`
+}
+
+// BillingSegmentPage defines model for BillingSegmentPage.
+type BillingSegmentPage struct {
+	Items []BillingSegment `json:"items"`
+
+	// Total 符合条件的条数，超过 10000 时为 10000
+	//
+	// Examples: 42
+	Total int `json:"total"`
+
+	// TotalCapped 为 true 时实际条数超过 10000，页面显示"10000+"
+	TotalCapped bool `json:"total_capped"`
 }
 
 // BillingSourceType defines model for BillingSourceType.
@@ -1840,22 +1670,20 @@ type BillingSubscription struct {
 	Status               BillingSubscriptionStatus `json:"status"`
 	SyncError            string                    `json:"sync_error"`
 	SyncedAt             *time.Time                `json:"synced_at,omitempty"`
-	TierGroup            string                    `json:"tier_group"`
 	UpdatedAt            time.Time                 `json:"updated_at"`
 	UserId               string                    `json:"user_id"`
 }
 
 // BillingSubscriptionDetail defines model for BillingSubscriptionDetail.
 type BillingSubscriptionDetail struct {
-	Allowances    []BillingAllowance       `json:"allowances"`
-	Buckets       []BillingBucket          `json:"buckets"`
-	Issues        []BillingIssue           `json:"issues"`
-	Notifications []BillingNotification    `json:"notifications"`
-	Orders        []BillingOrder           `json:"orders"`
-	ReclaimLogs   []BillingReclaimLog      `json:"reclaim_logs"`
-	Revocations   []BillingStoreRevocation `json:"revocations"`
-	Segments      []BillingSegment         `json:"segments"`
-	Subscription  BillingSubscription      `json:"subscription"`
+	// Changes 订阅出现、续费、恢复或状态变化让会员卡让位的记录。
+	Changes       []BillingMembershipChange `json:"changes"`
+	Issues        []BillingIssue            `json:"issues"`
+	Notifications []BillingNotification     `json:"notifications"`
+	Orders        []BillingOrder            `json:"orders"`
+	Revocations   []BillingStoreRevocation  `json:"revocations"`
+	Segments      []BillingSegment          `json:"segments"`
+	Subscription  BillingSubscription       `json:"subscription"`
 }
 
 // BillingSubscriptionPage defines model for BillingSubscriptionPage.
@@ -1874,121 +1702,78 @@ type BillingSubscriptionPage struct {
 // BillingSubscriptionStatus defines model for BillingSubscriptionStatus.
 type BillingSubscriptionStatus string
 
-// BillingTierGroupDefinition defines model for BillingTierGroupDefinition.
-type BillingTierGroupDefinition struct {
-	Description string `json:"description"`
+// BillingTerm defines model for BillingTerm.
+type BillingTerm struct {
+	Count     int64     `json:"count"`
+	CreatedAt time.Time `json:"created_at"`
+	Duration  string    `json:"duration"`
 
-	// Levels 从低到高。
-	Levels []BillingTierLevelDefinition `json:"levels"`
+	// GrantedAt 同一级别按它排队，被打断后不变。
+	GrantedAt time.Time `json:"granted_at"`
+	Id        string    `json:"id"`
+	Level     int       `json:"level"`
 
-	// Name 代码里用的名字，商品、优惠、计量项里保存的值。
-	Name  string `json:"name"`
-	Title string `json:"title"`
+	// RemainingSeconds 现在还剩多少，由时段推导：正在生效的到时段结束，开始过、还在排队的是原始长度减去已用的，用完或收回的是 0；没开始过的不返回（剩余就是每件时长 × 件数）。
+	RemainingSeconds *int64            `json:"remaining_seconds,omitempty"`
+	RevokedAt        *time.Time        `json:"revoked_at,omitempty"`
+	SourceId         string            `json:"source_id"`
+	SourceType       BillingSourceType `json:"source_type"`
+	UserId           string            `json:"user_id"`
 }
 
-// BillingTierLevelDefinition defines model for BillingTierLevelDefinition.
-type BillingTierLevelDefinition struct {
-	Level int    `json:"level"`
-	Title string `json:"title"`
+// BillingTermPosition 一份会员时长在时间线上的位置。
+type BillingTermPosition struct {
+	EndsAt *time.Time `json:"ends_at,omitempty"`
+
+	// RemainingSeconds 截断时这份时长还剩多少（记录当时的值）。
+	RemainingSeconds *int64     `json:"remaining_seconds,omitempty"`
+	StartsAt         *time.Time `json:"starts_at,omitempty"`
 }
 
 // BillingTrial defines model for BillingTrial.
 type BillingTrial struct {
-	// ClaimedCount 含已收回的；每人每个档位组只能领一次。
+	// ClaimedCount 含已收回的；每人只能领一次。
 	ClaimedCount int64 `json:"claimed_count"`
 
-	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
-	Conditions BillingConditions `json:"conditions" validate:"required"`
-	CreatedAt  time.Time         `json:"created_at"`
-
-	// Duration Examples: P3D
-	Duration string `json:"duration" validate:"required"`
-	Id       string `json:"id"`
-
-	// Level 试用的级别，即内容商品的档位级别。
-	Level int `json:"level"`
-
-	// ProductId 按这个商品的权益发放：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项。
-	ProductId string `json:"product_id" validate:"required,uuid"`
-
-	// ProductStatus 已归档表示停止售卖，试用照常可领。
-	ProductStatus BillingProductStatus `json:"product_status"`
-	ProductTitle  string               `json:"product_title"`
-	Status        BillingTrialStatus   `json:"status" validate:"required"`
-
-	// TierGroup 由内容商品推出。
-	TierGroup string    `json:"tier_group"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Version   int64     `json:"version"`
-}
-
-// BillingTrialInput defines model for BillingTrialInput.
-type BillingTrialInput struct {
-	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+	// Conditions 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
 	Conditions BillingConditions `json:"conditions" validate:"required"`
 
-	// Duration Examples: P3D
-	Duration string `json:"duration" validate:"required"`
+	// Duration 如 P3D、P7D，不超过 10 年；启用时必填。
+	//
+	// Examples: P7D
+	Duration string `json:"duration" validate:"max=32"`
 
-	// ProductId 按这个商品的权益发放：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项。
-	ProductId string             `json:"product_id" validate:"required,uuid"`
-	Status    BillingTrialStatus `json:"status" validate:"required"`
+	// Enabled 停用后不能再领，已领取的不受影响。
+	Enabled bool `json:"enabled"`
+	Level   int  `json:"level" validate:"min=0,max=3"`
+
+	// UpdatedAt 从没保存过时不返回。
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+
+	// Version 读到的版本；从没保存过时为 0。
+	Version int64 `json:"version" validate:"min=0"`
 }
 
-// BillingTrialList defines model for BillingTrialList.
-type BillingTrialList struct {
-	Items []BillingTrial `json:"items"`
-}
-
-// BillingTrialStatus defines model for BillingTrialStatus.
-type BillingTrialStatus string
-
-// BillingTrialUpdateRequest defines model for BillingTrialUpdateRequest.
-type BillingTrialUpdateRequest struct {
-	// Conditions 谁能看到、买到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；商品的购买资格只能写会员级别和条件规则； 免费试用只能写条件规则；优惠都能写。
+// BillingTrialSaveRequest defines model for BillingTrialSaveRequest.
+type BillingTrialSaveRequest struct {
+	// Conditions 谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
 	Conditions BillingConditions `json:"conditions" validate:"required"`
 
-	// Duration Examples: P3D
-	Duration string `json:"duration" validate:"required"`
+	// Duration 如 P3D、P7D，不超过 10 年；启用时必填。
+	//
+	// Examples: P7D
+	Duration string `json:"duration" validate:"max=32"`
 
-	// ProductId 按这个商品的权益发放：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项。
-	ProductId string             `json:"product_id" validate:"required,uuid"`
-	Status    BillingTrialStatus `json:"status" validate:"required"`
-	Version   int64              `json:"version" validate:"required"`
+	// Enabled 停用后不能再领，已领取的不受影响。
+	Enabled bool `json:"enabled"`
+	Level   int  `json:"level" validate:"min=0,max=3"`
+
+	// Version 读到的版本；从没保存过时为 0。
+	Version int64 `json:"version" validate:"min=0"`
 }
 
-// BillingUsage defines model for BillingUsage.
-type BillingUsage struct {
-	Amount     int64     `json:"amount"`
-	CreatedAt  time.Time `json:"created_at"`
-	Key        string    `json:"key"`
-	Meter      string    `json:"meter"`
-	OccurredAt time.Time `json:"occurred_at"`
-	Overdraft  int64     `json:"overdraft"`
-	Quantity   int64     `json:"quantity"`
-	RateId     string    `json:"rate_id"`
-	UsageId    string    `json:"usage_id"`
-	UserId     string    `json:"user_id"`
-}
-
-// BillingUsagePage defines model for BillingUsagePage.
-type BillingUsagePage struct {
-	Items      []BillingUsage `json:"items"`
-	NextCursor *string        `json:"next_cursor,omitempty"`
-}
-
-// BillingUserEntitlements defines model for BillingUserEntitlements.
-type BillingUserEntitlements struct {
-	ReclaimLogs []BillingReclaimLog `json:"reclaim_logs"`
-	Segments    []BillingSegment    `json:"segments"`
-}
-
-// BillingUserQuota defines model for BillingUserQuota.
-type BillingUserQuota struct {
-	Allowances []BillingAllowance    `json:"allowances"`
-	Balances   []BillingQuotaBalance `json:"balances"`
-	Debts      []BillingDebt         `json:"debts"`
-}
+// BillingWaitingFor defines model for BillingWaitingFor.
+type BillingWaitingFor string
 
 // Error defines model for Error.
 type Error struct {
@@ -2017,17 +1802,11 @@ type PageTotal struct {
 	TotalCapped bool `json:"total_capped"`
 }
 
-// Cursor defines model for Cursor.
-type Cursor = string
-
 // ID defines model for ID.
 type ID = openapi_types.UUID
 
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
-
-// Limit defines model for Limit.
-type Limit = int
 
 // Page defines model for Page.
 type Page = int
@@ -2124,9 +1903,6 @@ type ListBillingProductOptionsParams struct {
 
 	// Kind 只列这些类型的商品；不传 ids 时生效。
 	Kind *[]BillingProductKind `form:"kind,omitempty" json:"kind,omitempty"`
-
-	// TierGroup 只列发放这个档位组的商品（订阅、月卡）；不传 ids 时生效。
-	TierGroup *string `form:"tier_group,omitempty" json:"tier_group,omitempty" validate:"max=64"`
 }
 
 // ListBillingProductsParams defines parameters for ListBillingProducts.
@@ -2165,9 +1941,6 @@ type ListBillingPromotionsParams struct {
 // ListBillingRedeemBatchesParams defines parameters for ListBillingRedeemBatches.
 type ListBillingRedeemBatchesParams struct {
 	Status *[]BillingRedeemBatchStatus `form:"status,omitempty" json:"status,omitempty"`
-
-	// ProductId 只列兑换这个商品的批次
-	ProductId *string `form:"product_id,omitempty" json:"product_id,omitempty"`
 
 	// Page 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。
 	Page *Page `form:"page,omitempty" json:"page,omitempty"`
@@ -2227,11 +2000,8 @@ type ListBillingUserAwardsParams struct {
 	Size *Size `form:"size,omitempty" json:"size,omitempty"`
 }
 
-// ListBillingUserBucketsParams defines parameters for ListBillingUserBuckets.
-type ListBillingUserBucketsParams struct {
-	// RemainingOnly 是否只看有剩余且未收回的桶，默认 true
-	RemainingOnly *bool `form:"remaining_only,omitempty" json:"remaining_only,omitempty"`
-
+// ListBillingUserMembershipChangesParams defines parameters for ListBillingUserMembershipChanges.
+type ListBillingUserMembershipChangesParams struct {
 	// Page 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。
 	Page *Page `form:"page,omitempty" json:"page,omitempty"`
 
@@ -2239,13 +2009,13 @@ type ListBillingUserBucketsParams struct {
 	Size *Size `form:"size,omitempty" json:"size,omitempty"`
 }
 
-// ListBillingUserUsagesParams defines parameters for ListBillingUserUsages.
-type ListBillingUserUsagesParams struct {
-	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
-	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+// ListBillingUserSegmentsParams defines parameters for ListBillingUserSegments.
+type ListBillingUserSegmentsParams struct {
+	// Page 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。
+	Page *Page `form:"page,omitempty" json:"page,omitempty"`
 
-	// Limit 默认 20，超过 100 会被服务端拉回默认值。
-	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
+	// Size 每页条数，默认 20，超过 100 会被服务端拉回默认值。
+	Size *Size `form:"size,omitempty" json:"size,omitempty"`
 }
 
 // CreateBillingAwardJSONRequestBody defines body for CreateBillingAward for application/json ContentType.
@@ -2254,17 +2024,11 @@ type CreateBillingAwardJSONRequestBody = BillingAwardCreateRequest
 // RevokeBillingAwardJSONRequestBody defines body for RevokeBillingAward for application/json ContentType.
 type RevokeBillingAwardJSONRequestBody = BillingRevokeRequest
 
-// RevokeBillingBucketJSONRequestBody defines body for RevokeBillingBucket for application/json ContentType.
-type RevokeBillingBucketJSONRequestBody = BillingRevokeRequest
-
 // ResolveBillingIssueJSONRequestBody defines body for ResolveBillingIssue for application/json ContentType.
 type ResolveBillingIssueJSONRequestBody = BillingIssueResolveRequest
 
 // UpdateBillingListingJSONRequestBody defines body for UpdateBillingListing for application/json ContentType.
 type UpdateBillingListingJSONRequestBody = BillingListingUpdateRequest
-
-// CreateBillingMeterRateJSONRequestBody defines body for CreateBillingMeterRate for application/json ContentType.
-type CreateBillingMeterRateJSONRequestBody = BillingRateCreateRequest
 
 // CreateBillingRefundJSONRequestBody defines body for CreateBillingRefund for application/json ContentType.
 type CreateBillingRefundJSONRequestBody = BillingRefundCreateRequest
@@ -2296,11 +2060,8 @@ type LookupBillingRedeemCodeJSONRequestBody = BillingRedeemLookupRequest
 // VoidBillingRedeemCodeJSONRequestBody defines body for VoidBillingRedeemCode for application/json ContentType.
 type VoidBillingRedeemCodeJSONRequestBody = BillingRedeemVoidRequest
 
-// CreateBillingTrialJSONRequestBody defines body for CreateBillingTrial for application/json ContentType.
-type CreateBillingTrialJSONRequestBody = BillingTrialInput
-
-// UpdateBillingTrialJSONRequestBody defines body for UpdateBillingTrial for application/json ContentType.
-type UpdateBillingTrialJSONRequestBody = BillingTrialUpdateRequest
+// SaveBillingTrialJSONRequestBody defines body for SaveBillingTrial for application/json ContentType.
+type SaveBillingTrialJSONRequestBody = BillingTrialSaveRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -2310,16 +2071,13 @@ type ServerInterface interface {
 	// RevokeBillingAward 授予：收回
 	// (POST /billing/awards/{id}/revoke)
 	RevokeBillingAward(ctx *echo.Context, id ID) error
-	// RevokeBillingBucket 额度桶：回收剩余
-	// (POST /billing/buckets/{id}/revoke)
-	RevokeBillingBucket(ctx *echo.Context, id ID) error
 	// GetBillingCapabilities 业务能力：引用关系
 	// (GET /billing/capabilities)
 	GetBillingCapabilities(ctx *echo.Context) error
 	// ListBillingChannels 支付渠道和各自的能力
 	// (GET /billing/channels)
 	ListBillingChannels(ctx *echo.Context) error
-	// GetBillingDefinitions 开发登记的功能、额度、档位、计量项、条件，和可选的端、系统、地区
+	// GetBillingDefinitions 开发登记的会员级别、条件，和可选的端、系统
 	// (GET /billing/definitions)
 	GetBillingDefinitions(ctx *echo.Context) error
 	// ListBillingIssues 待处理：列表
@@ -2331,18 +2089,6 @@ type ServerInterface interface {
 	// UpdateBillingListing 上架项：编辑
 	// (PATCH /billing/listings/{id})
 	UpdateBillingListing(ctx *echo.Context, id ID) error
-	// ListBillingMeters 计量项：列表
-	// (GET /billing/meters)
-	ListBillingMeters(ctx *echo.Context) error
-	// GetBillingMeter 计量项：详情
-	// (GET /billing/meters/{code})
-	GetBillingMeter(ctx *echo.Context, code string) error
-	// ListBillingMeterRates 费率：版本列表
-	// (GET /billing/meters/{code}/rates)
-	ListBillingMeterRates(ctx *echo.Context, code string) error
-	// CreateBillingMeterRate 费率：追加版本
-	// (POST /billing/meters/{code}/rates)
-	CreateBillingMeterRate(ctx *echo.Context, code string) error
 	// ListBillingNotifications 渠道通知：列表
 	// (GET /billing/notifications)
 	ListBillingNotifications(ctx *echo.Context, params ListBillingNotificationsParams) error
@@ -2430,33 +2176,24 @@ type ServerInterface interface {
 	// SyncBillingSubscription 订阅：入队同步
 	// (POST /billing/subscriptions/{id}/sync)
 	SyncBillingSubscription(ctx *echo.Context, id ID) error
-	// ListBillingTrials 免费试用：列表
-	// (GET /billing/trials)
-	ListBillingTrials(ctx *echo.Context) error
-	// CreateBillingTrial 免费试用：新建
-	// (POST /billing/trials)
-	CreateBillingTrial(ctx *echo.Context) error
-	// GetBillingTrial 免费试用：详情
-	// (GET /billing/trials/{id})
-	GetBillingTrial(ctx *echo.Context, id ID) error
-	// UpdateBillingTrial 免费试用：编辑
-	// (PATCH /billing/trials/{id})
-	UpdateBillingTrial(ctx *echo.Context, id ID) error
-	// ListBillingUserAwards 用户权益：授予记录
+	// GetBillingTrial 免费试用：设置
+	// (GET /billing/trial)
+	GetBillingTrial(ctx *echo.Context) error
+	// SaveBillingTrial 免费试用：保存设置
+	// (PUT /billing/trial)
+	SaveBillingTrial(ctx *echo.Context) error
+	// ListBillingUserAwards 用户会员：授予记录
 	// (GET /billing/users/{id}/awards)
 	ListBillingUserAwards(ctx *echo.Context, id ID, params ListBillingUserAwardsParams) error
-	// ListBillingUserBuckets 用户权益：额度桶
-	// (GET /billing/users/{id}/buckets)
-	ListBillingUserBuckets(ctx *echo.Context, id ID, params ListBillingUserBucketsParams) error
-	// GetBillingUserEntitlements 用户权益：时段与收回记录
-	// (GET /billing/users/{id}/entitlements)
-	GetBillingUserEntitlements(ctx *echo.Context, id ID) error
-	// GetBillingUserQuota 用户权益：余额、计划与欠额
-	// (GET /billing/users/{id}/quota)
-	GetBillingUserQuota(ctx *echo.Context, id ID) error
-	// ListBillingUserUsages 用户权益：用量
-	// (GET /billing/users/{id}/usages)
-	ListBillingUserUsages(ctx *echo.Context, id ID, params ListBillingUserUsagesParams) error
+	// GetBillingUserMembership 用户会员：现在的会员
+	// (GET /billing/users/{id}/membership)
+	GetBillingUserMembership(ctx *echo.Context, id ID) error
+	// ListBillingUserMembershipChanges 用户会员：变动记录
+	// (GET /billing/users/{id}/membership-changes)
+	ListBillingUserMembershipChanges(ctx *echo.Context, id ID, params ListBillingUserMembershipChangesParams) error
+	// ListBillingUserSegments 用户会员：全部时段
+	// (GET /billing/users/{id}/membership-segments)
+	ListBillingUserSegments(ctx *echo.Context, id ID, params ListBillingUserSegmentsParams) error
 }
 
 // ServerInterfaceWrapper converts echo contexts to parameters.
@@ -2508,22 +2245,6 @@ func (w *ServerInterfaceWrapper) RevokeBillingAward(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.RevokeBillingAward(ctx, id)
-	return err
-}
-
-// RevokeBillingBucket converts echo context to params.
-func (w *ServerInterfaceWrapper) RevokeBillingBucket(ctx *echo.Context) error {
-	var err error
-	// ------------- Path parameter "id" -------------
-	var id ID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
-	}
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.RevokeBillingBucket(ctx, id)
 	return err
 }
 
@@ -2622,63 +2343,6 @@ func (w *ServerInterfaceWrapper) UpdateBillingListing(ctx *echo.Context) error {
 
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.UpdateBillingListing(ctx, id)
-	return err
-}
-
-// ListBillingMeters converts echo context to params.
-func (w *ServerInterfaceWrapper) ListBillingMeters(ctx *echo.Context) error {
-	var err error
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ListBillingMeters(ctx)
-	return err
-}
-
-// GetBillingMeter converts echo context to params.
-func (w *ServerInterfaceWrapper) GetBillingMeter(ctx *echo.Context) error {
-	var err error
-	// ------------- Path parameter "code" -------------
-	var code string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "code", ctx.Param("code"), &code, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter code: %s", err))
-	}
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.GetBillingMeter(ctx, code)
-	return err
-}
-
-// ListBillingMeterRates converts echo context to params.
-func (w *ServerInterfaceWrapper) ListBillingMeterRates(ctx *echo.Context) error {
-	var err error
-	// ------------- Path parameter "code" -------------
-	var code string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "code", ctx.Param("code"), &code, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter code: %s", err))
-	}
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ListBillingMeterRates(ctx, code)
-	return err
-}
-
-// CreateBillingMeterRate converts echo context to params.
-func (w *ServerInterfaceWrapper) CreateBillingMeterRate(ctx *echo.Context) error {
-	var err error
-	// ------------- Path parameter "code" -------------
-	var code string
-
-	err = runtime.BindStyledParameterWithOptions("simple", "code", ctx.Param("code"), &code, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter code: %s", err))
-	}
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.CreateBillingMeterRate(ctx, code)
 	return err
 }
 
@@ -2966,13 +2630,6 @@ func (w *ServerInterfaceWrapper) ListBillingProductOptions(ctx *echo.Context) er
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter kind: %s", err))
 	}
 
-	// ------------- Optional query parameter "tier_group" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "tier_group", ctx.QueryParams(), &params.TierGroup, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter tier_group: %s", err))
-	}
-
 	// Invoke the callback with all the unmarshaled arguments
 	err = w.Handler.ListBillingProductOptions(ctx, params)
 	return err
@@ -3186,13 +2843,6 @@ func (w *ServerInterfaceWrapper) ListBillingRedeemBatches(ctx *echo.Context) err
 	err = runtime.BindQueryParameterWithOptions("form", false, false, "status", ctx.QueryParams(), &params.Status, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter status: %s", err))
-	}
-
-	// ------------- Optional query parameter "product_id" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "product_id", ctx.QueryParams(), &params.ProductId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter product_id: %s", err))
 	}
 
 	// ------------- Optional query parameter "page" -------------
@@ -3507,53 +3157,21 @@ func (w *ServerInterfaceWrapper) SyncBillingSubscription(ctx *echo.Context) erro
 	return err
 }
 
-// ListBillingTrials converts echo context to params.
-func (w *ServerInterfaceWrapper) ListBillingTrials(ctx *echo.Context) error {
-	var err error
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ListBillingTrials(ctx)
-	return err
-}
-
-// CreateBillingTrial converts echo context to params.
-func (w *ServerInterfaceWrapper) CreateBillingTrial(ctx *echo.Context) error {
-	var err error
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.CreateBillingTrial(ctx)
-	return err
-}
-
 // GetBillingTrial converts echo context to params.
 func (w *ServerInterfaceWrapper) GetBillingTrial(ctx *echo.Context) error {
 	var err error
-	// ------------- Path parameter "id" -------------
-	var id ID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
-	}
 
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.GetBillingTrial(ctx, id)
+	err = w.Handler.GetBillingTrial(ctx)
 	return err
 }
 
-// UpdateBillingTrial converts echo context to params.
-func (w *ServerInterfaceWrapper) UpdateBillingTrial(ctx *echo.Context) error {
+// SaveBillingTrial converts echo context to params.
+func (w *ServerInterfaceWrapper) SaveBillingTrial(ctx *echo.Context) error {
 	var err error
-	// ------------- Path parameter "id" -------------
-	var id ID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
-	}
 
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.UpdateBillingTrial(ctx, id)
+	err = w.Handler.SaveBillingTrial(ctx)
 	return err
 }
 
@@ -3589,8 +3207,24 @@ func (w *ServerInterfaceWrapper) ListBillingUserAwards(ctx *echo.Context) error 
 	return err
 }
 
-// ListBillingUserBuckets converts echo context to params.
-func (w *ServerInterfaceWrapper) ListBillingUserBuckets(ctx *echo.Context) error {
+// GetBillingUserMembership converts echo context to params.
+func (w *ServerInterfaceWrapper) GetBillingUserMembership(ctx *echo.Context) error {
+	var err error
+	// ------------- Path parameter "id" -------------
+	var id ID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
+	}
+
+	// Invoke the callback with all the unmarshaled arguments
+	err = w.Handler.GetBillingUserMembership(ctx, id)
+	return err
+}
+
+// ListBillingUserMembershipChanges converts echo context to params.
+func (w *ServerInterfaceWrapper) ListBillingUserMembershipChanges(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "id" -------------
 	var id ID
@@ -3601,14 +3235,7 @@ func (w *ServerInterfaceWrapper) ListBillingUserBuckets(ctx *echo.Context) error
 	}
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params ListBillingUserBucketsParams
-	// ------------- Optional query parameter "remaining_only" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "remaining_only", ctx.QueryParams(), &params.RemainingOnly, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter remaining_only: %s", err))
-	}
-
+	var params ListBillingUserMembershipChangesParams
 	// ------------- Optional query parameter "page" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", ctx.QueryParams(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
@@ -3624,44 +3251,12 @@ func (w *ServerInterfaceWrapper) ListBillingUserBuckets(ctx *echo.Context) error
 	}
 
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ListBillingUserBuckets(ctx, id, params)
+	err = w.Handler.ListBillingUserMembershipChanges(ctx, id, params)
 	return err
 }
 
-// GetBillingUserEntitlements converts echo context to params.
-func (w *ServerInterfaceWrapper) GetBillingUserEntitlements(ctx *echo.Context) error {
-	var err error
-	// ------------- Path parameter "id" -------------
-	var id ID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
-	}
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.GetBillingUserEntitlements(ctx, id)
-	return err
-}
-
-// GetBillingUserQuota converts echo context to params.
-func (w *ServerInterfaceWrapper) GetBillingUserQuota(ctx *echo.Context) error {
-	var err error
-	// ------------- Path parameter "id" -------------
-	var id ID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", ctx.Param("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: ctx.Request().URL.RawPath == ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter id: %s", err))
-	}
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.GetBillingUserQuota(ctx, id)
-	return err
-}
-
-// ListBillingUserUsages converts echo context to params.
-func (w *ServerInterfaceWrapper) ListBillingUserUsages(ctx *echo.Context) error {
+// ListBillingUserSegments converts echo context to params.
+func (w *ServerInterfaceWrapper) ListBillingUserSegments(ctx *echo.Context) error {
 	var err error
 	// ------------- Path parameter "id" -------------
 	var id ID
@@ -3672,23 +3267,23 @@ func (w *ServerInterfaceWrapper) ListBillingUserUsages(ctx *echo.Context) error 
 	}
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params ListBillingUserUsagesParams
-	// ------------- Optional query parameter "cursor" -------------
+	var params ListBillingUserSegmentsParams
+	// ------------- Optional query parameter "page" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", ctx.QueryParams(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", ctx.QueryParams(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter cursor: %s", err))
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter page: %s", err))
 	}
 
-	// ------------- Optional query parameter "limit" -------------
+	// ------------- Optional query parameter "size" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", ctx.QueryParams(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "size", ctx.QueryParams(), &params.Size, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
 	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter limit: %s", err))
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter size: %s", err))
 	}
 
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ListBillingUserUsages(ctx, id, params)
+	err = w.Handler.ListBillingUserSegments(ctx, id, params)
 	return err
 }
 
@@ -3749,10 +3344,6 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/billing/definitions", wrapper.GetBillingDefinitions, options.OperationMiddlewares["getBillingDefinitions"]...)
 	router.GET(options.BaseURL+"/billing/capabilities", wrapper.GetBillingCapabilities, options.OperationMiddlewares["getBillingCapabilities"]...)
 	router.GET(options.BaseURL+"/billing/product-options", wrapper.ListBillingProductOptions, options.OperationMiddlewares["listBillingProductOptions"]...)
-	router.GET(options.BaseURL+"/billing/meters", wrapper.ListBillingMeters, options.OperationMiddlewares["listBillingMeters"]...)
-	router.GET(options.BaseURL+"/billing/meters/:code", wrapper.GetBillingMeter, options.OperationMiddlewares["getBillingMeter"]...)
-	router.GET(options.BaseURL+"/billing/meters/:code/rates", wrapper.ListBillingMeterRates, options.OperationMiddlewares["listBillingMeterRates"]...)
-	router.POST(options.BaseURL+"/billing/meters/:code/rates", wrapper.CreateBillingMeterRate, options.OperationMiddlewares["createBillingMeterRate"]...)
 	router.GET(options.BaseURL+"/billing/orders", wrapper.ListBillingOrders, options.OperationMiddlewares["listBillingOrders"]...)
 	router.GET(options.BaseURL+"/billing/orders/:id", wrapper.GetBillingOrder, options.OperationMiddlewares["getBillingOrder"]...)
 	router.POST(options.BaseURL+"/billing/orders/:id/sync", wrapper.SyncBillingOrder, options.OperationMiddlewares["syncBillingOrder"]...)
@@ -3768,22 +3359,18 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/billing/notifications", wrapper.ListBillingNotifications, options.OperationMiddlewares["listBillingNotifications"]...)
 	router.GET(options.BaseURL+"/billing/notifications/:id", wrapper.GetBillingNotification, options.OperationMiddlewares["getBillingNotification"]...)
 	router.POST(options.BaseURL+"/billing/notifications/:id/retry", wrapper.RetryBillingNotification, options.OperationMiddlewares["retryBillingNotification"]...)
-	router.GET(options.BaseURL+"/billing/users/:id/entitlements", wrapper.GetBillingUserEntitlements, options.OperationMiddlewares["getBillingUserEntitlements"]...)
-	router.GET(options.BaseURL+"/billing/users/:id/quota", wrapper.GetBillingUserQuota, options.OperationMiddlewares["getBillingUserQuota"]...)
-	router.GET(options.BaseURL+"/billing/users/:id/buckets", wrapper.ListBillingUserBuckets, options.OperationMiddlewares["listBillingUserBuckets"]...)
-	router.GET(options.BaseURL+"/billing/users/:id/usages", wrapper.ListBillingUserUsages, options.OperationMiddlewares["listBillingUserUsages"]...)
+	router.GET(options.BaseURL+"/billing/users/:id/membership", wrapper.GetBillingUserMembership, options.OperationMiddlewares["getBillingUserMembership"]...)
+	router.GET(options.BaseURL+"/billing/users/:id/membership-segments", wrapper.ListBillingUserSegments, options.OperationMiddlewares["listBillingUserSegments"]...)
+	router.GET(options.BaseURL+"/billing/users/:id/membership-changes", wrapper.ListBillingUserMembershipChanges, options.OperationMiddlewares["listBillingUserMembershipChanges"]...)
 	router.GET(options.BaseURL+"/billing/users/:id/awards", wrapper.ListBillingUserAwards, options.OperationMiddlewares["listBillingUserAwards"]...)
-	router.POST(options.BaseURL+"/billing/buckets/:id/revoke", wrapper.RevokeBillingBucket, options.OperationMiddlewares["revokeBillingBucket"]...)
 	router.POST(options.BaseURL+"/billing/awards", wrapper.CreateBillingAward, options.OperationMiddlewares["createBillingAward"]...)
 	router.POST(options.BaseURL+"/billing/awards/:id/revoke", wrapper.RevokeBillingAward, options.OperationMiddlewares["revokeBillingAward"]...)
 	router.GET(options.BaseURL+"/billing/promotions", wrapper.ListBillingPromotions, options.OperationMiddlewares["listBillingPromotions"]...)
 	router.POST(options.BaseURL+"/billing/promotions", wrapper.CreateBillingPromotion, options.OperationMiddlewares["createBillingPromotion"]...)
 	router.GET(options.BaseURL+"/billing/promotions/:id", wrapper.GetBillingPromotion, options.OperationMiddlewares["getBillingPromotion"]...)
 	router.PATCH(options.BaseURL+"/billing/promotions/:id", wrapper.UpdateBillingPromotion, options.OperationMiddlewares["updateBillingPromotion"]...)
-	router.GET(options.BaseURL+"/billing/trials", wrapper.ListBillingTrials, options.OperationMiddlewares["listBillingTrials"]...)
-	router.POST(options.BaseURL+"/billing/trials", wrapper.CreateBillingTrial, options.OperationMiddlewares["createBillingTrial"]...)
-	router.GET(options.BaseURL+"/billing/trials/:id", wrapper.GetBillingTrial, options.OperationMiddlewares["getBillingTrial"]...)
-	router.PATCH(options.BaseURL+"/billing/trials/:id", wrapper.UpdateBillingTrial, options.OperationMiddlewares["updateBillingTrial"]...)
+	router.GET(options.BaseURL+"/billing/trial", wrapper.GetBillingTrial, options.OperationMiddlewares["getBillingTrial"]...)
+	router.PUT(options.BaseURL+"/billing/trial", wrapper.SaveBillingTrial, options.OperationMiddlewares["saveBillingTrial"]...)
 	router.GET(options.BaseURL+"/billing/redeem-batches", wrapper.ListBillingRedeemBatches, options.OperationMiddlewares["listBillingRedeemBatches"]...)
 	router.POST(options.BaseURL+"/billing/redeem-batches", wrapper.CreateBillingRedeemBatch, options.OperationMiddlewares["createBillingRedeemBatch"]...)
 	router.GET(options.BaseURL+"/billing/redeem-batches/:id", wrapper.GetBillingRedeemBatch, options.OperationMiddlewares["getBillingRedeemBatch"]...)

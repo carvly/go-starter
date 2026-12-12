@@ -13,7 +13,7 @@ func subscriptionContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	user := id()
 	v := &domain.Subscription{
-		ID: id(), UserID: user, ProductID: id(), TierGroup: "plan", Channel: "apple", ChannelApp: "com.example.app",
+		ID: id(), UserID: user, ProductID: id(), Channel: "apple", ChannelApp: "com.example.app",
 		ChannelRef: "original-1", ChannelGroup: "group-1", Status: domain.SubscriptionActive, AutoRenew: true,
 		Ownership: domain.OwnershipPurchased, CurrentTransactionID: "txn-1", CurrentPeriodStart: base,
 		CurrentPeriodEnd: base.AddDate(0, 1, 0), ObservedAt: base,
@@ -86,7 +86,7 @@ func storeRepositoryContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	user := id()
 	p := validProduct()
-	p.Kind = domain.ProductSubscription
+	p.Kind, p.Duration = domain.ProductSubscription, ""
 	check(t, s.Catalog.CreateProduct(ctx, p))
 	l := &domain.Listing{ID: id(), ProductID: p.ID, Channel: "apple", ChannelApp: "com.example.app",
 		ExternalRef: map[string]string{"productId": "pro.monthly"}, PriceSource: domain.PriceChannel, Status: domain.ListingArchived}
@@ -97,7 +97,7 @@ func storeRepositoryContract(t *testing.T, s Stores) {
 		t.Fatalf("历史商品映射：%+v", mapped)
 	}
 
-	sub := &domain.Subscription{ID: id(), UserID: user, ProductID: p.ID, TierGroup: "plan", Channel: "apple", ChannelApp: l.ChannelApp,
+	sub := &domain.Subscription{ID: id(), UserID: user, ProductID: p.ID, Channel: "apple", ChannelApp: l.ChannelApp,
 		ChannelRef: "original-store", ChannelGroup: "group", Status: domain.SubscriptionActive, Ownership: domain.OwnershipPurchased,
 		CurrentTransactionID: "store-txn", CurrentPeriodStart: base, CurrentPeriodEnd: base.AddDate(0, 1, 0), ObservedAt: base}
 	check(t, s.Subscriptions.CreateSubscription(ctx, sub))
@@ -166,32 +166,6 @@ func storeRepositoryContract(t *testing.T, s Stores) {
 		}
 		if len(ns) != 3 || ns[0].Notification.NotificationID != "n0" || ns[1].Notification.NotificationID != "n1" || ns[2].Notification.NotificationID != "n2" {
 			t.Fatalf("待认领通知顺序：%+v", ns)
-		}
-		return nil
-	}))
-
-	a := &domain.Allowance{ID: id(), UserID: user, Key: "credits", Amount: 100, Per: "P1M", SourceType: domain.SourceSubscription,
-		SourceID: sub.ID, AnchorAt: base, NextAt: base, EndsAt: base.AddDate(0, 1, 0)}
-	check(t, s.Quota.CreateAllowance(ctx, a))
-	b := &domain.Bucket{ID: id(), UserID: user, Key: "credits", Kind: domain.BucketPeriod, SourceType: domain.SourceAllowance,
-		SourceID: a.ID, PeriodStart: ptr(base), Granted: 100, Remaining: 80, StartsAt: base, ExpiresAt: ptr(base.AddDate(0, 1, 0))}
-	inserted, err = s.Quota.InsertBucket(ctx, b)
-	check(t, err)
-	if !inserted {
-		t.Fatal("插入订阅桶")
-	}
-	refundID := id()
-	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
-		b.RevokedAt, b.RefundID = ptr(base.Add(time.Hour)), refundID
-		if err := s.Quota.SaveSubscriptionBucket(ctx, b); err != nil {
-			return err
-		}
-		bs, err := s.Quota.BucketsByRefund(ctx, refundID)
-		if err != nil {
-			return err
-		}
-		if len(bs) != 1 || bs[0].ID != b.ID || bs[0].RevokedAt == nil {
-			t.Fatalf("退款桶：%+v", bs)
 		}
 		return nil
 	}))

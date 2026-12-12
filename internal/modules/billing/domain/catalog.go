@@ -11,29 +11,19 @@ import (
 	"app.local/internal/kit/errs"
 )
 
-// ProductKind 是商品类型。
+// ProductKind 是商品类型：billing 只卖会员。
 type ProductKind string
 
 const (
-	ProductSubscription  ProductKind = "subscription"   // 自动续费订阅
-	ProductNonRenewing   ProductKind = "non_renewing"   // 一次性时长（月卡、季卡）
-	ProductConsumable    ProductKind = "consumable"     // 消耗型商品（加油包、充值等）
-	ProductNonConsumable ProductKind = "non_consumable" // 买断
+	// ProductMembershipCard 是会员卡：级别 + 时长，一次性付费，可以一次买多件（微信支付、支付宝、小程序虚拟支付）。
+	ProductMembershipCard ProductKind = "membership_card"
+	// ProductSubscription 是自动续费订阅：级别；周期由商店决定，商品不存周期。
+	ProductSubscription ProductKind = "subscription"
 )
 
-func (v ProductKind) Valid() bool {
-	switch v {
-	case ProductSubscription, ProductNonRenewing, ProductConsumable, ProductNonConsumable:
-		return true
-	}
-	return false
-}
+func (v ProductKind) Valid() bool { return v == ProductMembershipCard || v == ProductSubscription }
 
-// timed 报告商品是不是按周期计算时长的：订阅和月卡。
-func (v ProductKind) timed() bool { return v == ProductSubscription || v == ProductNonRenewing }
-
-// ProductStatus 是商品状态：草稿不出现在商品列表里，不能用来发放（还能改权益声明）；归档只是停止售卖，免费试用、运营发放等
-// 不经支付的授予照常按它发放。
+// ProductStatus 是商品状态：草稿不出现在商品列表里；归档停止售卖。
 type ProductStatus string
 
 const (
@@ -50,128 +40,43 @@ func (v ProductStatus) Valid() bool {
 	return false
 }
 
-// canBecome 是状态转换规则：草稿可以发布或直接归档；已发布和已归档之间可以互转；任何状态都不能回到草稿（草稿能改权益声明）。
+// canBecome 是状态转换规则：草稿可以发布或直接归档；已发布和已归档之间可以互转；任何状态都不能回到草稿（草稿能改类型、
+// 级别和时长）。
 func (v ProductStatus) canBecome(next ProductStatus) bool {
 	return v == next || v == ProductDraft || next != ProductDraft
 }
 
-// GrantType 是商品给什么。
-type GrantType string
-
-const (
-	GrantTier    GrantType = "tier"    // 档位：某个档位组里的级别
-	GrantFeature GrantType = "feature" // 功能开关
-	GrantQuota   GrantType = "quota"   // 额度
-)
-
-// BucketKind 是额度桶的种类，扣减时同一时刻到期的桶按这里的先后。商品 quota grant 的 kind 只能是 period、addon、topup；
-// award 由授予产生，不出现在商品的 grants 里。
-type BucketKind string
-
-const (
-	BucketPeriod BucketKind = "period" // 订阅、月卡每个额度周期发放的额度，周期结束清零
-	BucketAddon  BucketKind = "addon"  // 加油包
-	BucketAward  BucketKind = "award"  // 授予（试用、兑换码、运营发放、补偿）发的一次性额度；授予的周期额度仍是 period
-	BucketTopup  BucketKind = "topup"  // 充值余额，永不过期
-)
-
-// RefundPolicy 是退款成功后这项权益怎么处理，按 grant 声明，取值固定。
-type RefundPolicy string
-
-const (
-	RefundRevoke          RefundPolicy = "revoke"           // 档位、功能：收回
-	RefundKeep            RefundPolicy = "keep"             // 保留
-	RefundRevokeRemaining RefundPolicy = "revoke_remaining" // 额度：剩余作废
-	RefundProrate         RefundPolicy = "prorate"          // 额度：按退款比例扣减剩余
-	RefundRevokeRefunded  RefundPolicy = "revoke_refunded"  // 充值：按退款金额折算的额度扣减剩余
-)
-
-// Grant 是商品 grants 里的一项。权益只由商品决定，与价格、优惠、渠道无关。
-type Grant struct {
-	Type GrantType `json:"type"`
-	// Group、Level：tier 用。
-	Group string `json:"group,omitempty"`
-	Level int    `json:"level,omitempty"`
-	// Key：feature、quota 用。
-	Key string `json:"key,omitempty"`
-	// Duration：消耗型商品上的 feature 的时长，为空表示永久；订阅和月卡的 feature 跟随周期，买断的 feature 永久。
-	Duration string `json:"duration,omitempty"`
-	// Amount、Kind、Per、ValidFor：quota 用。带 Per 的是每个额度周期发一次（只用于订阅和月卡），否则是一次性的一笔。
-	Amount   int64        `json:"amount,omitempty"`
-	Kind     BucketKind   `json:"kind,omitempty"`
-	Per      string       `json:"per,omitempty"`
-	ValidFor string       `json:"valid_for,omitempty"`
-	OnRefund RefundPolicy `json:"on_refund,omitempty"`
-}
-
-// Product 是渠道无关的商品。价格不在商品上，在上架项上（同一商品在不同渠道价格不同）。
+// Product 是渠道无关的商品，只用于售卖：会员卡是“级别 + 时长”，订阅是“级别”。价格不在商品上，在上架项上。
 type Product struct {
 	ID          string
 	Code        string // 稳定的业务编码，唯一，发布后不能改
 	Kind        ProductKind
 	Title       string
 	Description string
-	// Period 是订阅、月卡的计费周期（P1M、P1Y），其它类型为空。
-	Period string
-	Grants []Grant
-	// PurchaseRequires 是谁能买（会员级别、业务规则），空的不限。
-	PurchaseRequires Conditions
-	Status           ProductStatus
-	Version          int64
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// Level 是会员级别。
+	Level int
+	// Duration 是会员卡每件的时长（P1M、P3M、P1Y）；订阅为空。
+	Duration  string
+	Status    ProductStatus
+	Version   int64
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
-// Tier 返回商品授予的档位：订阅和月卡恰好有一个 tier grant，其它类型没有。订阅组就是档位组，商品上不另存一份。
-func (p *Product) Tier() (group string, level int, ok bool) {
-	for _, g := range p.Grants {
-		if g.Type == GrantTier {
-			return g.Group, g.Level, true
-		}
-	}
-	return "", 0, false
-}
-
-var (
-	codePattern     = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
-	currencyPattern = regexp.MustCompile(`^[A-Z]{3}$`)
-)
+var codePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 func invalidProduct(msg string) error {
 	return errs.New(errs.KindInvalid, "billing_product_invalid", msg)
 }
 
-// normalize 补上 grant 的默认值：quota 带 per 的 kind 是 period，否则是 addon；退款策略取各类型的默认值。
 func (p *Product) normalize() {
 	p.Code = strings.TrimSpace(p.Code)
 	p.Title = strings.TrimSpace(p.Title)
 	p.Description = strings.TrimSpace(p.Description)
-	p.PurchaseRequires.normalize()
-	for i := range p.Grants {
-		g := &p.Grants[i]
-		switch g.Type {
-		case GrantTier, GrantFeature:
-			if g.OnRefund == "" {
-				g.OnRefund = RefundRevoke
-			}
-		case GrantQuota:
-			if g.Kind == "" {
-				g.Kind = BucketAddon
-				if g.Per != "" {
-					g.Kind = BucketPeriod
-				}
-			}
-			if g.OnRefund == "" {
-				g.OnRefund = RefundRevokeRemaining
-				if g.Kind == BucketTopup {
-					g.OnRefund = RefundRevokeRefunded
-				}
-			}
-		}
-	}
+	p.Duration = strings.TrimSpace(p.Duration)
 }
 
-// validate 检查商品的声明。文案直接显示在后台，说明哪一项、怎么改。
+// validate 检查商品自己的字段；级别有没有登记由 Service 检查。文案直接显示在后台，说明哪一项、怎么改。
 func (p *Product) validate() error {
 	switch {
 	case !codePattern.MatchString(p.Code):
@@ -181,88 +86,23 @@ func (p *Product) validate() error {
 	case len([]rune(p.Description)) > 1000:
 		return invalidProduct("说明不超过 1000 个字")
 	case !p.Kind.Valid():
-		return invalidProduct("商品类型不合法")
+		return invalidProduct("商品类型只能是会员卡或订阅")
 	case !p.Status.Valid():
 		return invalidProduct("商品状态不合法")
+	case p.Kind == ProductSubscription && p.Duration != "":
+		return invalidProduct("订阅的周期由商店决定，不写时长")
 	}
-	var period Period
-	if p.Kind.timed() {
-		var err error
-		if period, err = ParsePeriod(p.Period); err != nil {
-			return invalidProduct("订阅和月卡必须填写计费周期，如 P1M、P1Y")
+	if p.Kind == ProductMembershipCard {
+		if _, err := parseDuration(p.Duration); err != nil {
+			return invalidProduct("会员卡的" + err.Error())
 		}
-	} else if p.Period != "" {
-		return invalidProduct("只有订阅和月卡有计费周期")
-	}
-	if len(p.Grants) == 0 {
-		return invalidProduct("商品至少要给一项权益声明")
-	}
-	tiers := 0
-	seen := map[string]bool{}
-	for i, g := range p.Grants {
-		at := "第 " + strconv.Itoa(i+1) + " 项权益："
-		switch g.Type {
-		case GrantTier:
-			tiers++
-			if !p.Kind.timed() {
-				return invalidProduct(at + "只有订阅和月卡能给档位")
-			}
-			if !codePattern.MatchString(g.Group) || g.Level < 1 || g.Level > 1000 {
-				return invalidProduct(at + "档位要写档位组（小写编码）和 1 到 1000 的级别")
-			}
-			if g.Key != "" || g.Amount != 0 || g.Duration != "" || g.Per != "" || g.ValidFor != "" || g.Kind != "" {
-				return invalidProduct(at + "档位只能写 group、level、on_refund")
-			}
-			if g.OnRefund != RefundRevoke && g.OnRefund != RefundKeep {
-				return invalidProduct(at + "档位的退款策略只能是 revoke 或 keep")
-			}
-		case GrantFeature:
-			if !codePattern.MatchString(g.Key) {
-				return invalidProduct(at + "功能开关要写 key（小写编码）")
-			}
-			if g.Group != "" || g.Level != 0 || g.Amount != 0 || g.Per != "" || g.ValidFor != "" || g.Kind != "" {
-				return invalidProduct(at + "功能开关只能写 key、duration、on_refund")
-			}
-			if g.Duration != "" {
-				if p.Kind.timed() {
-					return invalidProduct(at + "订阅和月卡的功能开关跟随周期，不能另写 duration")
-				}
-				if p.Kind == ProductNonConsumable {
-					return invalidProduct(at + "买断商品的功能开关必须永久，不能写 duration")
-				}
-				if _, err := ParsePeriod(g.Duration); err != nil {
-					return invalidProduct(at + "duration 要写成 P30D、P1M 这样的时长")
-				}
-			}
-			if g.OnRefund != RefundRevoke && g.OnRefund != RefundKeep {
-				return invalidProduct(at + "功能开关的退款策略只能是 revoke 或 keep")
-			}
-			if seen["feature:"+g.Key] {
-				return invalidProduct(at + "同一个功能开关只能写一次")
-			}
-			seen["feature:"+g.Key] = true
-		case GrantQuota:
-			if err := p.validateQuota(g, period, at); err != nil {
-				return err
-			}
-			if seen["quota:"+g.Key+":"+string(g.Kind)] {
-				return invalidProduct(at + "同一个额度 key 的同一种额度只能写一次")
-			}
-			seen["quota:"+g.Key+":"+string(g.Kind)] = true
-		default:
-			return invalidProduct(at + "type 只能是 tier、feature、quota")
-		}
-	}
-	if p.Kind.timed() && tiers != 1 {
-		return invalidProduct("订阅和月卡必须恰好有一项档位：订阅组就是档位组")
-	}
-	if p.Kind == ProductNonConsumable && !slices.ContainsFunc(p.Grants, func(g Grant) bool { return g.Type == GrantFeature }) {
-		return invalidProduct("买断商品至少要给一个功能开关：是否已拥有按它的功能开关判断")
-	}
-	if err := p.PurchaseRequires.validate(purchaseFields); err != nil {
-		return invalidProduct("购买资格：" + err.Error())
 	}
 	return nil
+}
+
+// immutableChanged 报告已发布的商品改了不能改的字段：编码、类型、级别、时长是订单、订阅的依据。
+func (p *Product) immutableChanged(next *Product) bool {
+	return p.Code != next.Code || p.Kind != next.Kind || p.Level != next.Level || p.Duration != next.Duration
 }
 
 // validateRules 检查资格规则的名字；规则有没有登记由 Service 检查（requireRules）。
@@ -273,61 +113,6 @@ func validateRules(rules []string) error {
 			return errors.New("资格规则要写登记过的规则名（小写编码），不能重复")
 		}
 		seen[r] = true
-	}
-	return nil
-}
-
-func (p *Product) validateQuota(g Grant, period Period, at string) error {
-	if !codePattern.MatchString(g.Key) || g.Amount <= 0 {
-		return invalidProduct(at + "额度要写 key（小写编码）和大于 0 的数量")
-	}
-	if g.Group != "" || g.Level != 0 || g.Duration != "" {
-		return invalidProduct(at + "额度只能写 key、amount、kind、per、valid_for、on_refund")
-	}
-	if g.Per == "" && p.Kind.timed() {
-		return invalidProduct(at + "订阅和月卡的额度只能按周期发放（写 per）；一次性额度请做成加油包单独卖")
-	}
-	if g.Per != "" {
-		per, err := ParsePeriod(g.Per)
-		if err != nil {
-			return invalidProduct(at + "per 要写成 P1M 这样的额度周期")
-		}
-		if !p.Kind.timed() {
-			return invalidProduct(at + "按周期发放的额度（per）只用于订阅和月卡")
-		}
-		if !per.Divides(period) {
-			return invalidProduct(at + "计费周期必须是额度周期的整数倍，并且同为按月计或同为按天计，如 P1Y 配 P1M、P28D 配 P7D")
-		}
-		if g.Kind != BucketPeriod || g.ValidFor != "" {
-			return invalidProduct(at + "按周期发放的额度 kind 是 period，周期结束清零，不能写 valid_for")
-		}
-		if g.OnRefund != RefundRevokeRemaining && g.OnRefund != RefundProrate && g.OnRefund != RefundKeep {
-			return invalidProduct(at + "额度的退款策略只能是 revoke_remaining、prorate 或 keep")
-		}
-		return nil
-	}
-	switch g.Kind {
-	case BucketAddon:
-		if g.ValidFor != "" {
-			if _, err := ParsePeriod(g.ValidFor); err != nil {
-				return invalidProduct(at + "valid_for 要写成 P30D 这样的有效期，不填表示永久")
-			}
-		}
-		if g.OnRefund != RefundRevokeRemaining && g.OnRefund != RefundProrate && g.OnRefund != RefundKeep {
-			return invalidProduct(at + "额度的退款策略只能是 revoke_remaining、prorate 或 keep")
-		}
-	case BucketTopup:
-		if p.Kind != ProductConsumable {
-			return invalidProduct(at + "充值只能是消耗型商品")
-		}
-		if g.ValidFor != "" {
-			return invalidProduct(at + "充值余额永不过期，不能写 valid_for")
-		}
-		if g.OnRefund != RefundRevokeRefunded {
-			return invalidProduct(at + "充值的退款策略固定为 revoke_refunded")
-		}
-	default:
-		return invalidProduct(at + "一次性额度的 kind 只能是 addon 或 topup")
 	}
 	return nil
 }
@@ -357,12 +142,6 @@ func (v ListingStatus) Valid() bool {
 	return false
 }
 
-// Price 是上架项在一个币种上的价格，金额是最小货币单位。
-type Price struct {
-	Currency    string
-	AmountCents int64
-}
-
 // Listing 是"商品在某个渠道、对某些端"的上架项。
 type Listing struct {
 	ID         string
@@ -373,15 +152,17 @@ type Listing struct {
 	ExternalRef map[string]string
 	PriceSource PriceSource
 	// Audience 是对哪些客户端可见（只允许端、系统、版本）。
-	Audience  Conditions
-	StartsAt  *time.Time
-	EndsAt    *time.Time
-	Sort      int
-	Status    ListingStatus
-	Prices    []Price
-	Version   int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Audience Conditions
+	StartsAt *time.Time
+	EndsAt   *time.Time
+	Sort     int
+	Status   ListingStatus
+	// AmountCents 是项目币种（Config.Currency）的单价，最小货币单位：我方定价时就是下单单价，必填；渠道定价时是参考价，
+	// 0 表示没有。
+	AmountCents int64
+	Version     int64
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 func invalidListing(msg string) error {
@@ -389,14 +170,10 @@ func invalidListing(msg string) error {
 }
 
 // validate 检查上架项本身；渠道是否存在、能不能卖这类商品由 Service 结合渠道能力检查。
-// normalize 规范化后台输入：渠道应用去空白，币种转大写并排序。
+// normalize 规范化后台输入：渠道应用去空白。
 func (l *Listing) normalize() {
 	l.ChannelApp = strings.TrimSpace(l.ChannelApp)
 	l.Audience.normalize()
-	for i := range l.Prices {
-		l.Prices[i].Currency = strings.ToUpper(strings.TrimSpace(l.Prices[i].Currency))
-	}
-	slices.SortFunc(l.Prices, func(a, b Price) int { return strings.Compare(a.Currency, b.Currency) })
 }
 
 func (l *Listing) validate() error {
@@ -411,36 +188,15 @@ func (l *Listing) validate() error {
 	if err := l.Audience.validate(listingFields); err != nil {
 		return invalidListing("可见范围：" + err.Error())
 	}
-	if l.PriceSource == PriceMerchant && len(l.Prices) == 0 {
-		return invalidListing("我方定价的上架项至少要有一个币种的价格")
-	}
-	if l.PriceSource == PriceChannel && len(l.ExternalRef) == 0 {
+	switch {
+	case l.AmountCents < 0:
+		return invalidListing("价格不能小于 0")
+	case l.PriceSource == PriceMerchant && l.AmountCents == 0:
+		return invalidListing("我方定价的上架项要填价格")
+	case l.PriceSource == PriceChannel && len(l.ExternalRef) == 0:
 		return invalidListing("渠道定价的上架项要写渠道里的商品标识（external_ref）")
 	}
-	seen := map[string]bool{}
-	for _, p := range l.Prices {
-		if !currencyPattern.MatchString(p.Currency) || p.AmountCents <= 0 {
-			return invalidListing("价格要写三位大写币种代码和大于 0 的金额（最小货币单位）")
-		}
-		if seen[p.Currency] {
-			return invalidListing("同一个币种只能有一个价格")
-		}
-		seen[p.Currency] = true
-	}
 	return nil
-}
-
-// Price 返回指定币种的价格；currency 为空时取唯一的那个币种。
-func (l *Listing) Price(currency string) (Price, bool) {
-	if currency == "" && len(l.Prices) == 1 {
-		return l.Prices[0], true
-	}
-	for _, p := range l.Prices {
-		if p.Currency == currency {
-			return p, true
-		}
-	}
-	return Price{}, false
 }
 
 // ClientContext 是请求商品列表、下单时客户端自报的信息，只决定展示哪些商品，不是安全边界。

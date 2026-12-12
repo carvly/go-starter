@@ -8,18 +8,8 @@ import (
 )
 
 func (s *Service) createStoreOrder(ctx context.Context, userID string, store Store, listing *Listing, product *Product, in CreateOrderInput, now time.Time) (*Order, error) {
-	if in.Quantity != 1 || in.Currency != "" || in.PaymentScene != "" || in.PromotionCode != "" {
+	if in.Quantity != 1 || in.PaymentScene != "" || in.PromotionCode != "" {
 		return nil, ErrPurchaseInvalid
-	}
-	subscriptions, err := s.subscriptions.SubscriptionsByUser(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	for _, sub := range subscriptions {
-		if sub.DeletedAt == nil && sub.Ownership == OwnershipPurchased && sub.AutoRenew && sub.Channel != listing.Channel &&
-			(sub.Status == SubscriptionActive || sub.Status == SubscriptionGrace || sub.Status == SubscriptionOnHold) {
-			return nil, ErrAlreadySubscribed
-		}
 	}
 	o := &Order{
 		ID: newID(), UserID: userID, ProductID: product.ID, ProductCode: product.Code, ListingID: listing.ID,
@@ -47,7 +37,7 @@ func (s *Service) createStoreOrder(ctx context.Context, userID string, store Sto
 }
 
 func (s *Service) replayStoreOrder(ctx context.Context, o *Order, store Store, in CreateOrderInput) (*Order, error) {
-	if o.ListingID != in.ListingID || in.Quantity != 0 && in.Quantity != 1 || in.Currency != "" || in.PaymentScene != "" || in.PromotionCode != "" {
+	if o.ListingID != in.ListingID || in.Quantity != 0 && in.Quantity != 1 || in.PaymentScene != "" || in.PromotionCode != "" {
 		return nil, ErrIdempotencyKeyReused
 	}
 	if o.Status != OrderPending {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -175,110 +174,4 @@ func (r *ChannelNotificationRepository) RequeueNotification(ctx context.Context,
 		return domain.ErrNotificationNotRetryable
 	}
 	return nil
-}
-
-func (r *QuotaRepository) ReadAllowancesBySource(ctx context.Context, sourceType domain.SourceType, sourceID string) ([]*domain.Allowance, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+allowanceColumns+` FROM quota_allowances
-		WHERE source_type = $1 AND source_id = $2 ORDER BY id`, sourceType, sourceID)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: read quota allowances: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, scanAllowance)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: read quota allowances: %w", err)
-	}
-	return items, nil
-}
-
-func (r *QuotaRepository) ReadBucketsBySources(ctx context.Context, sourceType domain.SourceType, sourceIDs []string) ([]*domain.Bucket, error) {
-	if len(sourceIDs) == 0 {
-		return []*domain.Bucket{}, nil
-	}
-	return r.buckets(ctx, `SELECT `+bucketColumns+` FROM quota_buckets
-		WHERE source_id = ANY($2) AND source_type = $1 ORDER BY id`, sourceType, sourceIDs)
-}
-
-func (r *EntitlementRepository) UserSegments(ctx context.Context, userID string) ([]*domain.Segment, error) {
-	return r.segments(ctx, `SELECT `+segmentColumns+` FROM entitlement_segments WHERE user_id = $1 ORDER BY starts_at, id`, userID)
-}
-
-func (r *QuotaRepository) GetAllowance(ctx context.Context, id string) (*domain.Allowance, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+allowanceColumns+` FROM quota_allowances WHERE id = $1`, id)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: get quota allowance: %w", err)
-	}
-	v, err := pgx.CollectExactlyOneRow(rows, scanAllowance)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrAllowanceNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("postgres: get quota allowance: %w", err)
-	}
-	return v, nil
-}
-
-func (r *QuotaRepository) AllowancesByUser(ctx context.Context, userID string) ([]*domain.Allowance, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+allowanceColumns+` FROM quota_allowances WHERE user_id = $1 ORDER BY anchor_at, id`, userID)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list user quota allowances: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, scanAllowance)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list user quota allowances: %w", err)
-	}
-	return items, nil
-}
-
-func (r *QuotaRepository) GetBucket(ctx context.Context, id string) (*domain.Bucket, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+bucketColumns+` FROM quota_buckets WHERE id = $1`, id)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: get quota bucket: %w", err)
-	}
-	v, err := pgx.CollectExactlyOneRow(rows, scanBucket)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, domain.ErrBucketNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("postgres: get quota bucket: %w", err)
-	}
-	return v, nil
-}
-
-func (r *QuotaRepository) RevokeBucketByStaff(ctx context.Context, id string, at time.Time, staffID, reason string) error {
-	tag, err := r.handle.Resolve(ctx).Exec(ctx, `
-		UPDATE quota_buckets SET revoked_at = $2, revoked_by = NULLIF($3, '')::uuid, revoke_reason = $4, updated_at = now() WHERE id = $1`, id, at, staffID, reason)
-	if err != nil {
-		return fmt.Errorf("postgres: revoke quota bucket by staff: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return domain.ErrBucketNotFound
-	}
-	return nil
-}
-
-func (r *QuotaRepository) UserBuckets(ctx context.Context, userID string, remainingOnly bool, p page.Request) (page.Result[*domain.Bucket], error) {
-	var w platformpg.Where
-	w.Eq("user_id", userID)
-	if remainingOnly {
-		w.Gt("remaining", 0)
-		w.IsNull("revoked_at", true)
-	}
-	return platformpg.ListPage(ctx, r.handle.Resolve(ctx), "quota_buckets", bucketColumns, w, page.Sort{Field: "created_at", Desc: true}, p, scanBucket)
-}
-
-func (r *QuotaRepository) DebtsByUser(ctx context.Context, userID string) ([]*domain.Debt, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		SELECT usage_id, user_id, key, amount, remaining, created_at FROM quota_debts WHERE user_id = $1 AND remaining > 0 ORDER BY created_at, usage_id`, userID)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list user quota debts: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (*domain.Debt, error) {
-		var v domain.Debt
-		err := row.Scan(&v.UsageID, &v.UserID, &v.Key, &v.Amount, &v.Remaining, &v.CreatedAt)
-		return &v, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("postgres: list user quota debts: %w", err)
-	}
-	return items, nil
 }

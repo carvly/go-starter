@@ -18,7 +18,7 @@ function router() {
   const root = createRootRoute({ component: Outlet });
   const user = createRoute({ getParentRoute: () => root, path: "/users/$id", staticData: { permission: "user:read" } });
   const profile = createRoute({ getParentRoute: () => user, path: "/", staticData: { permission: "user:read" } });
-  const billing = createRoute({ getParentRoute: () => user, path: "/billing", staticData: { permission: "billing_quota:read" } });
+  const billing = createRoute({ getParentRoute: () => user, path: "/billing", staticData: { permission: "billing_membership:read" } });
   return createRouter({ routeTree: root.addChildren([user.addChildren([profile, billing])]), history: createMemoryHistory() });
 }
 
@@ -52,13 +52,13 @@ function render(to: string, permissions: string[]) {
 
 describe("GuardedLink", () => {
   it("目标路由和每一层父路由的权限都满足时是链接", () => {
-    const el = render("/users/$id/billing", ["user:read", "billing_quota:read"]);
+    const el = render("/users/$id/billing", ["user:read", "billing_membership:read"]);
     expect(el.tagName).toBe("A");
     expect(el.getAttribute("href")).toBe("/users/u1/billing");
   });
 
   it("缺父路由或目标路由的权限时退化成文字，去掉链接样式", () => {
-    for (const permissions of [["billing_quota:read"], ["user:read"]]) {
+    for (const permissions of [["billing_membership:read"], ["user:read"]]) {
       const el = render("/users/$id/billing", permissions);
       expect(el.tagName).toBe("SPAN");
       expect(el.className).toBe("font-mono");

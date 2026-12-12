@@ -29,7 +29,7 @@ func (s *Service) SubscriptionDetail(ctx context.Context, id string) (*Subscript
 		return nil, err
 	}
 	detail := &SubscriptionDetail{Subscription: sub, Orders: []*Order{}, Revocations: []*StoreRevocation{}, Notifications: []*ChannelNotification{}, Issues: []*Issue{},
-		Segments: []*Segment{}, Allowances: []*Allowance{}, Buckets: []*Bucket{}, ReclaimLogs: []*ReclaimLog{}}
+		Segments: []*Segment{}, Changes: []*MembershipChange{}}
 	if detail.Orders, err = s.orders.OrdersBySubscription(ctx, id); err != nil {
 		return nil, err
 	}
@@ -55,22 +55,10 @@ func (s *Service) SubscriptionDetail(ctx context.Context, id string) (*Subscript
 			detail.Issues = append(detail.Issues, issue)
 		}
 	}
-	if detail.Segments, err = s.entitlements.SegmentsBySource(ctx, SourceSubscription, id); err != nil {
+	if detail.Segments, err = s.memberships.SegmentsBySource(ctx, SourceSubscription, id); err != nil {
 		return nil, err
 	}
-	if detail.Allowances, err = s.quota.ReadAllowancesBySource(ctx, SourceSubscription, id); err != nil {
-		return nil, err
-	}
-	allowanceIDs := make([]string, len(detail.Allowances))
-	for i, allowance := range detail.Allowances {
-		allowanceIDs[i] = allowance.ID
-	}
-	if len(allowanceIDs) > 0 {
-		if detail.Buckets, err = s.quota.ReadBucketsBySources(ctx, SourceAllowance, allowanceIDs); err != nil {
-			return nil, err
-		}
-	}
-	if detail.ReclaimLogs, err = s.reclaims.ReclaimLogsBySource(ctx, SourceSubscription, id); err != nil {
+	if detail.Changes, err = s.memberships.ChangesByCause(ctx, CauseSubscription, id); err != nil {
 		return nil, err
 	}
 	return detail, nil

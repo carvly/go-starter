@@ -1,5 +1,5 @@
-// Package jobs 是 billing 的 river 适配层：用量扣减、权益变化的编排、渠道通知的处理、查单与关单、周期额度发放、
-// 权益快照到期、每日清理。
+// Package jobs 是 billing 的 river 适配层：业务发放、会员级别变化的编排、渠道通知的处理、查单与关单、会员快照到期、
+// 每日清理。
 // 业务规则都在 domain.Service 里，这里只做参数转换。
 package jobs
 
@@ -17,10 +17,8 @@ import (
 
 // Ledger 由 domain.Service 实现。
 type Ledger interface {
-	RecordUsage(ctx context.Context, e events.UsageRecorded) error
 	HandleGrantRequested(ctx context.Context, e events.GrantRequested) error
-	IssueDueAllowances(ctx context.Context) (int, error)
-	RefreshDueEntitlements(ctx context.Context) (int, error)
+	RefreshDueMemberships(ctx context.Context) (int, error)
 	SweepDeletedUsers(ctx context.Context) (int, error)
 	HandleChannelNotification(ctx context.Context, id string) error
 	FailChannelNotification(ctx context.Context, id, reason string) error
@@ -35,18 +33,6 @@ type Ledger interface {
 	RevokeAwardFromBatch(ctx context.Context, awardID, batchID, staffID, reason string) error
 }
 
-// UsageRecordedWorker 消费业务模块上报的用量（入站事件），按 usage_id 幂等扣减。
-type UsageRecordedWorker struct {
-	river.WorkerDefaults[events.UsageRecorded]
-	ledger Ledger
-}
-
-func NewUsageRecordedWorker(l Ledger) *UsageRecordedWorker { return &UsageRecordedWorker{ledger: l} }
-
-func (w *UsageRecordedWorker) Work(ctx context.Context, job *river.Job[events.UsageRecorded]) error {
-	return w.ledger.RecordUsage(logctx.WithUserID(ctx, job.Args.UserID), job.Args)
-}
-
 // GrantRequestedWorker 消费业务模块请求的发放（入站事件），按 grant_id 幂等。
 type GrantRequestedWorker struct {
 	river.WorkerDefaults[events.GrantRequested]
@@ -59,26 +45,26 @@ func (w *GrantRequestedWorker) Work(ctx context.Context, job *river.Job[events.G
 	return w.ledger.HandleGrantRequested(logctx.WithUserID(ctx, job.Args.UserID), job.Args)
 }
 
-// EntitlementListener 由需要在权益变化时做事的模块实现，组合根用 billing.Module.AddEntitlementListener 登记。
-type EntitlementListener interface {
-	HandleEntitlementChanged(ctx context.Context, e events.EntitlementChanged) error
+// MembershipListener 由需要在会员级别变化时做事的模块实现，组合根用 billing.Module.AddMembershipListener 登记。
+type MembershipListener interface {
+	HandleMembershipChanged(ctx context.Context, e events.MembershipChanged) error
 }
 
-// EntitlementChangedWorker 消费 billing 自己发布的权益变化，逐个调用组合根登记的监听方：一个事件牵动多个模块各自的
+// MembershipChangedWorker 消费 billing 自己发布的会员级别变化，逐个调用组合根登记的监听方：一个事件牵动多个模块各自的
 // 处理，由发布方编排。任一失败返回错误，整体重试，所以监听方必须幂等。
-type EntitlementChangedWorker struct {
-	river.WorkerDefaults[events.EntitlementChanged]
-	listeners []EntitlementListener
+type MembershipChangedWorker struct {
+	river.WorkerDefaults[events.MembershipChanged]
+	listeners []MembershipListener
 }
 
-func NewEntitlementChangedWorker(listeners []EntitlementListener) *EntitlementChangedWorker {
-	return &EntitlementChangedWorker{listeners: listeners}
+func NewMembershipChangedWorker(listeners []MembershipListener) *MembershipChangedWorker {
+	return &MembershipChangedWorker{listeners: listeners}
 }
 
-func (w *EntitlementChangedWorker) Work(ctx context.Context, job *river.Job[events.EntitlementChanged]) error {
+func (w *MembershipChangedWorker) Work(ctx context.Context, job *river.Job[events.MembershipChanged]) error {
 	ctx = logctx.WithUserID(ctx, job.Args.UserID)
 	for _, l := range w.listeners {
-		if err := l.HandleEntitlementChanged(ctx, job.Args); err != nil {
+		if err := l.HandleMembershipChanged(ctx, job.Args); err != nil {
 			return err
 		}
 	}
@@ -231,49 +217,29 @@ func (w *DeliverySweepWorker) Work(ctx context.Context, _ *river.Job[DeliverySwe
 	return err
 }
 
-// AllowanceArgs 每 10 分钟发放到期的周期额度。
-type AllowanceArgs struct{}
+// MembershipSweepArgs 每分钟重排 valid_until 已到的会员快照（卡到期、订阅访问结束后排队的卡接上等只因时间流逝的变化）。
+type MembershipSweepArgs struct{}
 
-func (AllowanceArgs) Kind() string { return "billing_quota_allowance" }
+func (MembershipSweepArgs) Kind() string { return "billing_membership_sweep" }
 
-type AllowanceWorker struct {
-	river.WorkerDefaults[AllowanceArgs]
+type MembershipSweepWorker struct {
+	river.WorkerDefaults[MembershipSweepArgs]
 	ledger Ledger
 }
 
-func NewAllowanceWorker(l Ledger) *AllowanceWorker { return &AllowanceWorker{ledger: l} }
+func NewMembershipSweepWorker(l Ledger) *MembershipSweepWorker {
+	return &MembershipSweepWorker{ledger: l}
+}
 
-func (w *AllowanceWorker) Work(ctx context.Context, _ *river.Job[AllowanceArgs]) error {
-	n, err := w.ledger.IssueDueAllowances(ctx)
+func (w *MembershipSweepWorker) Work(ctx context.Context, _ *river.Job[MembershipSweepArgs]) error {
+	n, err := w.ledger.RefreshDueMemberships(ctx)
 	if n > 0 {
-		logctx.From(ctx).InfoContext(ctx, "billing: issued quota periods", slog.Int("allowances", n))
+		logctx.From(ctx).InfoContext(ctx, "billing: rearranged due memberships", slog.Int("users", n))
 	}
 	return err
 }
 
-// EntitlementSweepArgs 每分钟重新计算 valid_until 已到的权益快照（月卡到期等只因时间流逝的变化）。
-type EntitlementSweepArgs struct{}
-
-func (EntitlementSweepArgs) Kind() string { return "billing_entitlement_sweep" }
-
-type EntitlementSweepWorker struct {
-	river.WorkerDefaults[EntitlementSweepArgs]
-	ledger Ledger
-}
-
-func NewEntitlementSweepWorker(l Ledger) *EntitlementSweepWorker {
-	return &EntitlementSweepWorker{ledger: l}
-}
-
-func (w *EntitlementSweepWorker) Work(ctx context.Context, _ *river.Job[EntitlementSweepArgs]) error {
-	n, err := w.ledger.RefreshDueEntitlements(ctx)
-	if n > 0 {
-		logctx.From(ctx).InfoContext(ctx, "billing: refreshed due entitlements", slog.Int("states", n))
-	}
-	return err
-}
-
-// CleanupArgs 每天清理：清扫已注销用户的权益和额度数据（补偿注销事件的遗漏），删除处理完 180 天的渠道通知。
+// CleanupArgs 每天清理：清扫已注销用户的会员数据（补偿注销事件的遗漏），删除处理完 180 天的渠道通知。
 type CleanupArgs struct{}
 
 func (CleanupArgs) Kind() string { return "billing_cleanup" }

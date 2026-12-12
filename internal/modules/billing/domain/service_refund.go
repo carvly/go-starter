@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"time"
+
+	"app.local/internal/modules/billing/events"
 )
 
 // 退款：发起时在锁住订单的事务里建退款单、预留金额并入队；任务在事务外向渠道发起或查询（同一个退款单号，渠道按它去重），
@@ -108,7 +110,7 @@ func (s *Service) orderRefunder(o *Order) Refunder {
 	return r
 }
 
-// startSystemRefund 由系统对订单发起退款（入账时不满足资格、升级依赖的卡被收回），必须在已经锁住订单的事务里调用。key
+// startSystemRefund 由系统对订单发起退款（入账时已不满足购买资格），必须在已经锁住订单的事务里调用。key
 // 由原因推出，同一个原因只退一次；金额截到可退余额。渠道不能退款时记一条待处理。
 func (s *Service) startSystemRefund(ctx context.Context, o *Order, amount int64, key, reason string) error {
 	if amount <= 0 {
@@ -194,8 +196,8 @@ func (s *Service) applyRefund(ctx context.Context, id string, st ChannelRefund) 
 			return err
 		}
 	case st.State == ChannelRefundSucceeded:
-		// 锁的顺序统一是先用户、再订单：收回在用户锁里还会锁依附在卡上的升级订单，先锁订单再等用户锁会和它互相等待。
-		if err := s.entitlements.LockUser(ctx, r.UserID); err != nil {
+		// 锁的顺序统一是先用户、再订单：入账、收回都先锁用户，先锁订单再等用户锁会和它们互相等待。
+		if err := s.memberships.LockUser(ctx, r.UserID); err != nil {
 			return err
 		}
 		o, err := s.orders.Lock(ctx, r.OrderID)
@@ -206,7 +208,7 @@ func (s *Service) applyRefund(ctx context.Context, id string, st ChannelRefund) 
 		if err := s.orders.AddRefunded(ctx, o.ID, r.AmountCents); err != nil {
 			return err
 		}
-		if err := s.reclaim(ctx, o, Reclaim{AmountCents: r.AmountCents, OutstandingCents: outstanding, PaidCents: o.AmountCents}, r.ID); err != nil {
+		if err := s.reclaim(ctx, o, r, outstanding); err != nil {
 			return err
 		}
 		at := s.now()
@@ -283,7 +285,7 @@ func (s *Service) applyChannelRefund(ctx context.Context, ev *ChannelNotificatio
 		return "", err
 	}
 	// 锁的顺序统一是先用户、再订单（见 applyRefund）。
-	if err := s.entitlements.LockUser(ctx, owner.UserID); err != nil {
+	if err := s.memberships.LockUser(ctx, owner.UserID); err != nil {
 		return "", err
 	}
 	o, err := s.orders.Lock(ctx, orderID)
@@ -325,7 +327,7 @@ func (s *Service) applyChannelRefund(ctx context.Context, ev *ChannelNotificatio
 	if err := s.orders.AddRefunded(ctx, o.ID, r.AmountCents); err != nil {
 		return "", err
 	}
-	return "", s.reclaim(ctx, o, Reclaim{AmountCents: r.AmountCents, OutstandingCents: outstanding, PaidCents: o.AmountCents}, r.ID)
+	return "", s.reclaim(ctx, o, r, outstanding)
 }
 
 func (s *Service) refundIssue(ctx context.Context, r *Refund, kind IssueKind) error {
@@ -376,4 +378,14 @@ func (s *Service) recordIssue(ctx context.Context, v *Issue) error {
 // ResolveIssue 把一条待处理标记为已处理，写处理说明。
 func (s *Service) ResolveIssue(ctx context.Context, id, staffID, resolution string) error {
 	return s.issues.ResolveIssue(ctx, id, staffID, resolution, s.now())
+}
+
+// reclaim 按一次成功的退款处理订单的会员卡时长，规则固定：全额（这次退款之后已经退完）或渠道要求立即收回
+// （RevokesAccess）时收回这笔订单的时长（截到现在，后面的接上）；部分退款只退钱，不动时长。outstanding 是这次退款之前还没退
+// 的金额。必须在用户锁里、记下退款成功的同一事务里调用；订单没有时长（没发放、订阅订单）时什么也不做。
+func (s *Service) reclaim(ctx context.Context, o *Order, r *Refund, outstanding int64) error {
+	if r.AmountCents < outstanding && !r.RevokesAccess {
+		return nil
+	}
+	return s.revokeTerm(ctx, SourceOrder, o.ID, s.now(), cause{Cause: CauseRefund, CauseID: r.ID, Reason: events.ReasonRefund})
 }

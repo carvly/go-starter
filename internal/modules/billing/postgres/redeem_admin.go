@@ -14,8 +14,8 @@ import (
 
 func scanRedeemBatch(row pgx.CollectableRow) (*domain.RedeemBatch, error) {
 	var v domain.RedeemBatch
-	err := row.Scan(&v.ID, &v.Name, &v.Purpose, &v.ProductID, &v.Quantity, &v.CodeCount, &v.OncePerUser, &v.StartsAt, &v.ExpiresAt,
-		&v.SettlePriceCents, &v.SettleCurrency, &v.Status, &v.CreatedBy, &v.IdempotencyKey, &v.VoidedBy, &v.VoidReason, &v.CreatedAt)
+	err := row.Scan(&v.ID, &v.Name, &v.Purpose, &v.Level, &v.Duration, &v.CodeCount, &v.OncePerUser, &v.StartsAt, &v.ExpiresAt,
+		&v.SettlePriceCents, &v.Status, &v.CreatedBy, &v.IdempotencyKey, &v.VoidedBy, &v.VoidReason, &v.CreatedAt)
 	return &v, err
 }
 
@@ -47,8 +47,8 @@ const redeemBatchDetailColumns = redeemBatchColumns + `,
 func scanRedeemBatchDetail(row pgx.CollectableRow) (*domain.RedeemBatchDetail, error) {
 	v := &domain.RedeemBatchDetail{Batch: new(domain.RedeemBatch)}
 	b := v.Batch
-	err := row.Scan(&b.ID, &b.Name, &b.Purpose, &b.ProductID, &b.Quantity, &b.CodeCount, &b.OncePerUser, &b.StartsAt, &b.ExpiresAt,
-		&b.SettlePriceCents, &b.SettleCurrency, &b.Status, &b.CreatedBy, &b.IdempotencyKey, &b.VoidedBy, &b.VoidReason, &b.CreatedAt,
+	err := row.Scan(&b.ID, &b.Name, &b.Purpose, &b.Level, &b.Duration, &b.CodeCount, &b.OncePerUser, &b.StartsAt, &b.ExpiresAt,
+		&b.SettlePriceCents, &b.Status, &b.CreatedBy, &b.IdempotencyKey, &b.VoidedBy, &b.VoidReason, &b.CreatedAt,
 		&v.Stats.Redeemed, &v.Stats.Voided, &v.Stats.Unused, &v.Stats.Revoked)
 	return v, err
 }
@@ -56,9 +56,6 @@ func scanRedeemBatchDetail(row pgx.CollectableRow) (*domain.RedeemBatchDetail, e
 func (r *RedeemRepository) ListRedeemBatches(ctx context.Context, f domain.RedeemBatchFilter, p page.Request) (page.Result[*domain.RedeemBatchDetail], error) {
 	var w platformpg.Where
 	w.In("status", enumStrings(f.Status))
-	if f.ProductID != "" {
-		w.Eq("product_id", f.ProductID)
-	}
 	return platformpg.ListPage(ctx, r.handle.Resolve(ctx), "redeem_batches", redeemBatchDetailColumns, w, page.Sort{Field: "created_at", Desc: true}, p, scanRedeemBatchDetail)
 }
 
@@ -73,6 +70,18 @@ func (r *RedeemRepository) RedeemBatchDetail(ctx context.Context, id string) (*d
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get redeem batch detail: %w", err)
+	}
+	return v, nil
+}
+
+func (r *RedeemRepository) ActiveRedeemBatches(ctx context.Context) ([]*domain.RedeemBatch, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `SELECT `+redeemBatchColumns+` FROM redeem_batches WHERE status = 'active' ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: active redeem batches: %w", err)
+	}
+	v, err := pgx.CollectRows(rows, scanRedeemBatch)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: active redeem batches: %w", err)
 	}
 	return v, nil
 }

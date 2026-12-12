@@ -4,7 +4,6 @@ CREATE TABLE subscriptions (
     id UUID,
     user_id UUID NOT NULL,
     product_id UUID NOT NULL,
-    tier_group TEXT NOT NULL,
     channel TEXT NOT NULL,
     channel_app TEXT NOT NULL,
     channel_ref TEXT NOT NULL,
@@ -46,11 +45,10 @@ COMMENT ON TABLE subscriptions IS '商店自动续费订阅：一个渠道原交
 COMMENT ON COLUMN subscriptions.id IS '订阅 ID，应用层生成的 UUIDv7';
 COMMENT ON COLUMN subscriptions.user_id IS '归属用户（users.id），无外键；认领后不可转移';
 COMMENT ON COLUMN subscriptions.product_id IS '当前商品（products.id），无外键';
-COMMENT ON COLUMN subscriptions.tier_group IS '内部档位组';
 COMMENT ON COLUMN subscriptions.channel IS '商店渠道，如 apple';
 COMMENT ON COLUMN subscriptions.channel_app IS '渠道应用，如 Apple bundleId';
 COMMENT ON COLUMN subscriptions.channel_ref IS '渠道订阅链标识，Apple originalTransactionId';
-COMMENT ON COLUMN subscriptions.channel_group IS '渠道订阅组，Apple subscriptionGroupIdentifier，不等于内部档位组';
+COMMENT ON COLUMN subscriptions.channel_group IS '渠道订阅组，Apple subscriptionGroupIdentifier；一个项目一个订阅组，组内顺序与会员级别一致';
 COMMENT ON COLUMN subscriptions.history_revision IS 'Get Transaction History 游标；敏感同步状态，不写日志或响应';
 COMMENT ON COLUMN subscriptions.status IS '状态：active、grace、on_hold、expired、revoked';
 COMMENT ON COLUMN subscriptions.auto_renew IS '是否自动续费；false 时仍保留已付周期权益';
@@ -110,9 +108,9 @@ COMMENT ON COLUMN orders.origin IS '来源：client（客户端下单或提交�
 COMMENT ON COLUMN orders.ownership IS '归属方式：purchased、family_shared';
 COMMENT ON COLUMN orders.sandbox IS '是否渠道测试环境的交易（商店 Sandbox、小程序虚拟支付沙箱），查单按它选环境；不计收入';
 COMMENT ON COLUMN orders.amount_known IS '金额是否已知；false 时 amount_cents=0、currency 为空，表示渠道未提供而非免费';
-COMMENT ON COLUMN orders.kind IS '类型：purchase（首购或档位变化）、renewal（同商品订阅续费）';
+COMMENT ON COLUMN orders.kind IS '类型：purchase（首购或级别变化）、renewal（同商品订阅续费）';
 COMMENT ON COLUMN orders.amount_cents IS '订单金额，最小货币单位；amount_known=false 时固定为 0，表示未知而非免费';
-COMMENT ON COLUMN orders.currency IS 'ISO 4217 币种代码；amount_known=false 时为空串';
+COMMENT ON COLUMN orders.currency IS 'ISO 4217 币种代码：我方定价的订单是下单时的项目币种（BILLING_CURRENCY），商店订单照实记录渠道报告的；amount_known=false 时为空串';
 
 ALTER TABLE channel_notifications ADD COLUMN notification_type TEXT NOT NULL DEFAULT '';
 ALTER TABLE channel_notifications ADD COLUMN transaction_id TEXT NOT NULL DEFAULT '';
@@ -140,16 +138,6 @@ COMMENT ON COLUMN refunds.reversed_at IS '退款反转时间；NULL 表示未反
 COMMENT ON COLUMN refunds.status IS '状态：pending、succeeded、failed、abnormal、reversed（退款已反转，释放预留）';
 COMMENT ON COLUMN refunds.initiator IS '发起方：staff、system、channel（App Store 等渠道已发生的退款或撤销）';
 COMMENT ON COLUMN refunds.amount_cents IS '退款金额，最小货币单位；amount_known=false 时固定为 0，表示未知';
-
--- 订阅换档会结束旧计划并在新周期锚点创建新计划；同一锚点仍只能有一条计划。
-ALTER TABLE quota_allowances DROP CONSTRAINT uk_quota_allowances_source_type_source_id_key;
-ALTER TABLE quota_allowances ADD CONSTRAINT uk_quota_allowances_source_type_source_id_key_anchor_at
-    UNIQUE (source_type, source_id, key, anchor_at);
-
-ALTER TABLE quota_buckets ADD COLUMN refund_id UUID;
--- 退款反转精确找到因该退款收回且仍可恢复的桶。
-CREATE INDEX idx_quota_buckets_refund_id ON quota_buckets (refund_id) WHERE refund_id IS NOT NULL AND revoked_at IS NOT NULL;
-COMMENT ON COLUMN quota_buckets.refund_id IS '导致桶收回的退款（refunds.id），无外键；非渠道退款收回为 NULL';
 
 -- 订阅详情按用户聚合订单外和订单内的待处理。
 CREATE INDEX idx_payment_issues_user_id ON payment_issues (user_id, created_at, id) WHERE user_id IS NOT NULL;

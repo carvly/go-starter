@@ -48,7 +48,7 @@ func (f *Store) ListRedeemBatches(_ context.Context, filter domain.RedeemBatchFi
 	defer f.mu.Unlock()
 	var out []*domain.RedeemBatchDetail
 	for _, b := range f.redeemBatches {
-		if (len(filter.Status) == 0 || slices.Contains(filter.Status, b.Status)) && (filter.ProductID == "" || b.ProductID == filter.ProductID) {
+		if len(filter.Status) == 0 || slices.Contains(filter.Status, b.Status) {
 			out = append(out, f.redeemBatchDetail(b))
 		}
 	}

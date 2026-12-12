@@ -94,7 +94,7 @@ func newServer(t *testing.T, handle func(r *http.Request, body []byte) (int, str
 
 func prepay() wechatpay.Prepay {
 	return wechatpay.Prepay{
-		AppID: "wxapp", Description: "Pro 月卡", OutTradeNo: "01KB0000000000000000000000",
+		AppID: "wxapp", Description: "Pro 会员卡", OutTradeNo: "01KB0000000000000000000000",
 		TimeExpire: now.Add(30 * time.Minute), NotifyURL: "https://api.example.com/v1/billing/notify/wechatpay", Total: 5800,
 		OpenID: "o-user", ClientIP: "203.0.113.7",
 	}

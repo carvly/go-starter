@@ -13,8 +13,8 @@ import (
 func redeemContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	b := &domain.RedeemBatch{
-		ID: id(), Name: "渠道卡密", Purpose: domain.RedeemDistribution, ProductID: id(), Quantity: 2, CodeCount: 3, OncePerUser: true,
-		StartsAt: ptr(base), ExpiresAt: ptr(base.AddDate(0, 1, 0)), SettlePriceCents: 1000, SettleCurrency: "CNY",
+		ID: id(), Name: "渠道卡密", Purpose: domain.RedeemDistribution, Level: 2, Duration: "P1M", CodeCount: 3, OncePerUser: true,
+		StartsAt: ptr(base), ExpiresAt: ptr(base.AddDate(0, 1, 0)), SettlePriceCents: 1000,
 		Status: domain.RedeemBatchActive, CreatedBy: id(), IdempotencyKey: "batch-key",
 	}
 	hashes := []string{"h1-" + id(), "h2-" + id(), "h3-" + id()}
@@ -47,7 +47,7 @@ func redeemContract(t *testing.T, s Stores) {
 	_, err = s.Redeem.ClaimRedeemCode(ctx, "missing", user, base)
 	wantErr(t, err, domain.ErrRedeemCodeInvalid)
 	award := id()
-	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: award, UserID: user, Source: domain.AwardRedeem, ProductID: b.ProductID, Quantity: 1}))
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: award, UserID: user, Source: domain.AwardRedeem, Level: b.Level, Duration: b.Duration}))
 	check(t, s.Redeem.SetRedeemCodeAward(ctx, hashes[0], award))
 	c, err = s.Redeem.GetRedeemCode(ctx, hashes[0])
 	check(t, err)

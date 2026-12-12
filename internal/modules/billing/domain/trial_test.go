@@ -2,7 +2,6 @@ package domain_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 
 	"app.local/internal/kit/errs"
@@ -10,125 +9,43 @@ import (
 	"app.local/internal/modules/billing/domain"
 )
 
-// trial 建一份启用的免费试用，内容是 p。
-func (e *env) trial(p *domain.Product, duration string, rules ...string) *domain.Trial {
+// trial 保存一份启用的免费试用设置：level 级、duration。
+func (e *env) trial(level int, duration string, rules ...string) *domain.Trial {
 	e.t.Helper()
-	t := &domain.Trial{ProductID: p.ID, Duration: duration, Status: domain.TrialActive, Conditions: domain.Conditions{Rules: rules}}
-	if err := e.svc.CreateTrial(e.t.Context(), t); err != nil {
-		e.t.Fatalf("CreateTrial: %v", err)
+	cur, err := e.svc.GetTrial(e.t.Context())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	t := &domain.Trial{Enabled: true, Level: level, Duration: duration, Conditions: domain.Conditions{Rules: rules}, Version: cur.Version}
+	if err := e.svc.SaveTrial(e.t.Context(), t); err != nil {
+		e.t.Fatalf("SaveTrial: %v", err)
 	}
 	return t
 }
 
-// trialGroups 是用户现在能领的试用的档位组。
-func (e *env) trialGroups(user string) []string {
+// trialOffered 报告用户现在能领免费试用（AvailableTrial），不能时返回原因。
+func (e *env) trialOffered(user string) error {
 	e.t.Helper()
-	offers, err := e.svc.AvailableTrials(e.t.Context(), user, webClient)
+	offer, err := e.svc.AvailableTrial(e.t.Context(), user, webClient)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	out := []string{}
-	for _, o := range offers {
-		out = append(out, o.Trial.TierGroup)
-	}
-	return out
+	return offer.Unavailable
 }
 
-// 免费试用属于档位组：按内容商品的 grants 发放试用时长；同一档位组每人只能领一次，换了内容商品也一样。内容商品不需要上架项。
-func TestTrial_OncePerGroupAcrossProducts(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	pro := e.product(proMonthCard())
-	maxCard := e.product(maxMonthCard())
-	tr := e.trial(pro, "P3D")
-	user := newUser()
-
-	offers, err := e.svc.AvailableTrials(ctx, user, webClient)
-	if err != nil || len(offers) != 1 || offers[0].Trial.ID != tr.ID || offers[0].Product.ID != pro.ID || offers[0].Level != 2 {
-		t.Fatalf("没有上架项的商品也能作为试用内容列出：%+v %v", offers, err)
-	}
-	a, err := e.svc.StartTrial(ctx, user, "plan", webClient)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if a.Source != domain.AwardTrial || a.SourceRef != tr.ID || a.ProductID != pro.ID || a.Duration != "P3D" || a.TierGroup != "plan" {
-		t.Fatalf("授予记下试用 ID、内容商品和时长：%+v", a)
-	}
-	if lvl, until := e.tier(user, "plan"), e.planUntil(user); lvl != 2 || !until.Equal(e.clock.AddDate(0, 0, 3)) {
-		t.Fatalf("试用 3 天：%d %s", lvl, until)
-	}
-	if b := e.balance(user, "credits"); b.Total != 5000 || !b.NextExpiry.At.Equal(e.clock.AddDate(0, 0, 3)) {
-		t.Fatalf("周期额度与买一份内容商品相同，到试用结束为止：%+v", b)
-	}
-	if got := e.trialGroups(user); len(got) != 0 {
-		t.Fatalf("领过就不再列出：%v", got)
-	}
-
-	tr.ProductID = maxCard.ID
-	if err := e.svc.UpdateTrial(ctx, tr); err != nil {
-		t.Fatal(err)
-	}
-	e.advance(4 * day)
-	_, err = e.svc.StartTrial(ctx, user, "plan", webClient)
-	wantIs(t, err, domain.ErrTrialUsed)
-	if got := e.trialGroups(user); len(got) != 0 {
-		t.Fatalf("换了内容商品，同一档位组仍只能领一次：%v", got)
-	}
-	claims, err := e.svc.TrialClaims(ctx, []string{tr.ID})
-	if err != nil || claims[tr.ID] != 1 {
-		t.Fatalf("领取人数：%v %v", claims, err)
-	}
-}
-
-// 归档只停止售卖：内容商品归档后试用照常列出、可以领取，商品列表里不再出现。
-func TestTrial_ArchivedContentStillWorks(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	card := e.product(proMonthCard())
-	l := e.listing(card, 5800)
-	e.trial(card, "P3D")
-	card.Status = domain.ProductArchived
-	if err := e.svc.UpdateProduct(ctx, card); err != nil {
-		t.Fatal(err)
-	}
-	user := newUser()
-	cat, err := e.svc.Catalog(ctx, user, webClient)
-	if err != nil || len(cat.Groups) != 0 {
-		t.Fatalf("归档商品不再出售：%+v %v", cat, err)
-	}
-	if got := e.trialGroups(user); len(got) != 1 {
-		t.Fatalf("归档不影响试用：%v", got)
-	}
-	if _, err := e.svc.StartTrial(ctx, user, "plan", webClient); err != nil {
-		t.Fatalf("归档商品作为试用内容仍可领取：%v", err)
-	}
-	if _, err := e.svc.CreateOrder(ctx, newUser(), domain.CreateOrderInput{ListingID: l.ID, Quantity: 1, IdempotencyKey: "k", Client: webClient}); err == nil {
-		t.Fatal("归档商品不能下单")
-	}
-
-	other := maxMonthCard()
-	other.Status = domain.ProductArchived
-	if err := e.svc.CreateProduct(ctx, &other); err != nil {
-		t.Fatal(err)
-	}
-	tr := &domain.Trial{ProductID: other.ID, Duration: "P1D", Status: domain.TrialInactive}
-	if err := e.svc.CreateTrial(ctx, tr); err != nil {
-		t.Fatalf("已归档的商品也能作为试用内容：%v", err)
-	}
-}
-
-// 列出能领 ⇔ 领取通过：同一组情况分别看 AvailableTrials 和 StartTrial。
+// 免费试用只给现在没有会员、没有订阅、没领过的用户，领到时立即生效。能领 ⇔ 领取通过：同一组情况分别看 AvailableTrial 和
+// StartTrial。
 func TestTrial_ListMatchesStart(t *testing.T) {
 	newcomers := map[string]bool{}
 	setup := func(t *testing.T) (*env, *domain.Trial) {
 		e := newEnv(t)
 		e.svc.AddEligibilityRule(domain.Definition{Name: "new_user", Title: "注册 7 天内的新用户"}, func(_ context.Context, q domain.EligibilityQuery) (bool, error) {
-			if q.TrialID == "" {
-				return false, fmt.Errorf("判断试用时带上试用 ID：%+v", q)
+			if !q.Trial {
+				t.Errorf("判断试用时标明是试用：%+v", q)
 			}
 			return newcomers[q.UserID], nil
 		})
-		return e, e.trial(e.product(proMonthCard()), "P3D", "new_user")
+		return e, e.trial(2, "P3D", "new_user")
 	}
 	for _, c := range []struct {
 		name    string
@@ -137,25 +54,27 @@ func TestTrial_ListMatchesStart(t *testing.T) {
 	}{
 		{"能领", func(*env, *domain.Trial, string) {}, nil},
 		{"不满足规则", func(_ *env, _ *domain.Trial, user string) { delete(newcomers, user) }, domain.ErrTrialUnavailable},
-		{"当前级别更高", func(e *env, _ *domain.Trial, user string) {
+		{"有更高级别的会员", func(e *env, _ *domain.Trial, user string) {
 			e.buy(user, e.listing(e.product(maxMonthCard()), 9800), 1)
 		}, domain.ErrTrialUnavailable},
-		{"当前级别相同", func(e *env, tr *domain.Trial, user string) {
-			p, err := e.svc.GetProduct(e.t.Context(), tr.ProductID)
-			if err != nil {
-				e.t.Fatal(err)
-			}
-			e.buy(user, e.listing(p, 5800), 1)
+		{"有同级的会员", func(e *env, _ *domain.Trial, user string) {
+			e.buy(user, e.listing(e.product(proMonthCard()), 5800), 1)
 		}, domain.ErrTrialUnavailable},
+		{"有更低级别的会员", func(e *env, _ *domain.Trial, user string) {
+			e.buy(user, e.listing(e.product(basicMonthCard()), 2500), 1)
+		}, domain.ErrTrialUnavailable},
+		{"有订阅", func(e *env, _ *domain.Trial, user string) {
+			e.subscribe(user, 1, domain.OwnershipPurchased, domain.SubscriptionActive)
+		}, domain.ErrSubscriptionActive},
 		{"已领过", func(e *env, _ *domain.Trial, user string) {
-			if _, err := e.svc.StartTrial(e.t.Context(), user, "plan", webClient); err != nil {
+			if _, err := e.svc.StartTrial(e.t.Context(), user, webClient); err != nil {
 				e.t.Fatal(err)
 			}
 			e.advance(4 * day)
 		}, domain.ErrTrialUsed},
 		{"试用停用", func(e *env, tr *domain.Trial, _ string) {
-			tr.Status = domain.TrialInactive
-			if err := e.svc.UpdateTrial(e.t.Context(), tr); err != nil {
+			tr.Enabled = false
+			if err := e.svc.SaveTrial(e.t.Context(), tr); err != nil {
 				e.t.Fatal(err)
 			}
 		}, domain.ErrTrialUnavailable},
@@ -165,118 +84,89 @@ func TestTrial_ListMatchesStart(t *testing.T) {
 			user := newUser()
 			newcomers[user] = true
 			c.prepare(e, tr, user)
-			listed := len(e.trialGroups(user)) == 1
-			_, err := e.svc.StartTrial(t.Context(), user, "plan", webClient)
+			offered := e.trialOffered(user)
+			_, err := e.svc.StartTrial(t.Context(), user, webClient)
 			wantIs(t, err, c.want)
-			if listed != (c.want == nil) {
-				t.Fatalf("列出 = %v，领取 = %v", listed, err)
+			if offered != c.want {
+				t.Fatalf("列出 = %v，领取 = %v", offered, err)
 			}
 		})
 	}
-	t.Run("没有这个档位组的试用", func(t *testing.T) {
+	t.Run("从没设置过试用", func(t *testing.T) {
 		e := newEnv(t)
 		user := newUser()
-		if got := e.trialGroups(user); len(got) != 0 {
+		if got := e.trialOffered(user); got != domain.ErrTrialUnavailable {
 			t.Fatalf("%v", got)
 		}
-		_, err := e.svc.StartTrial(t.Context(), user, "plan", webClient)
+		_, err := e.svc.StartTrial(t.Context(), user, webClient)
 		wantIs(t, err, domain.ErrTrialUnavailable)
 	})
+}
+
+// 领到的试用立即生效、按设置的级别和时长；之后买的同级卡排在试用后面。
+func TestTrial_StartsNow(t *testing.T) {
+	e := newEnv(t)
+	e.trial(2, "P3D")
+	user := newUser()
+	a, err := e.svc.StartTrial(t.Context(), user, webClient)
+	if err != nil || a.Source != domain.AwardTrial || a.Level != 2 || a.Duration != "P3D" {
+		t.Fatalf("领取：%+v %v", a, err)
+	}
+	e.buy(user, e.listing(e.product(proMonthCard()), 5800), 1)
+	start := e.clock
+	wantWindows(t, e.cardWindows(user), window{2, start, start.Add(3 * day)}, window{2, start.Add(3 * day), start.Add(3*day).AddDate(0, 1, 0)})
 }
 
 // 停用后不能再领，已领取的不受影响。
 func TestTrial_DisableKeepsClaimed(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	tr := e.trial(e.product(proMonthCard()), "P3D")
+	tr := e.trial(2, "P3D")
 	early := newUser()
-	if _, err := e.svc.StartTrial(ctx, early, "plan", webClient); err != nil {
+	if _, err := e.svc.StartTrial(ctx, early, webClient); err != nil {
 		t.Fatal(err)
 	}
-	tr.Status = domain.TrialInactive
-	if err := e.svc.UpdateTrial(ctx, tr); err != nil {
+	tr.Enabled = false
+	if err := e.svc.SaveTrial(ctx, tr); err != nil {
 		t.Fatal(err)
 	}
-	if e.tier(early, "plan") != 2 {
+	if e.level(early) != 2 {
 		t.Fatal("已领取的照常有效")
 	}
-	_, err := e.svc.StartTrial(ctx, newUser(), "plan", webClient)
+	_, err := e.svc.StartTrial(ctx, newUser(), webClient)
 	wantIs(t, err, domain.ErrTrialUnavailable)
+	if n, err := e.svc.TrialClaims(ctx); err != nil || n != 1 {
+		t.Fatalf("领取人数：%d %v", n, err)
+	}
 }
 
-// 保存试用时校验：内容商品存在、是订阅或月卡、不是草稿；换内容只能换同一档位组的；每个档位组最多一份启用的；乐观锁。
+// 保存试用时校验：级别已登记、时长合法且不超过 10 年、规则已登记；乐观锁。没启用、也没填的设置可以保存。
 func TestTrial_Validation(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	card := e.product(proMonthCard())
-	draft := maxMonthCard()
-	draft.Status = domain.ProductDraft
-	if err := e.svc.CreateProduct(ctx, &draft); err != nil {
-		t.Fatal(err)
-	}
-	topup := e.product(topup100())
-	team := maxMonthCard()
-	team.Code, team.Grants[0].Group = "team_card", "team"
-	teamCard := e.product(team)
-
 	for name, tr := range map[string]domain.Trial{
-		"商品不存在":    {ProductID: newUser(), Duration: "P3D", Status: domain.TrialActive},
-		"商品 ID 非法": {ProductID: "x", Duration: "P3D", Status: domain.TrialActive},
-		"草稿商品":     {ProductID: draft.ID, Duration: "P3D", Status: domain.TrialActive},
-		"不是订阅或月卡":  {ProductID: topup.ID, Duration: "P3D", Status: domain.TrialActive},
-		"时长不合法":    {ProductID: card.ID, Duration: "3 天", Status: domain.TrialActive},
-		"状态不合法":    {ProductID: card.ID, Duration: "P3D", Status: "on"},
-		"规则没登记":    {ProductID: card.ID, Duration: "P3D", Status: domain.TrialActive, Conditions: domain.Conditions{Rules: []string{"nope"}}},
+		"级别没登记":    {Enabled: true, Level: 4, Duration: "P3D"},
+		"启用但没级别":   {Enabled: true, Duration: "P3D"},
+		"时长不合法":    {Enabled: true, Level: 1, Duration: "3 天"},
+		"时长超过上限":   {Enabled: true, Level: 1, Duration: "P11Y"},
+		"启用但没时长":   {Enabled: true, Level: 1},
+		"规则没登记":    {Enabled: true, Level: 1, Duration: "P3D", Conditions: domain.Conditions{Rules: []string{"nope"}}},
+		"写了会员级别条件": {Enabled: true, Level: 1, Duration: "P3D", Conditions: domain.Conditions{MinLevel: 1}},
 	} {
-		if ae, ok := errs.As(e.svc.CreateTrial(ctx, &tr)); !ok || ae.Code != "billing_trial_invalid" {
+		if ae, ok := errs.As(e.svc.SaveTrial(ctx, &tr)); !ok || ae.Code != "billing_trial_invalid" {
 			t.Errorf("%s：%v", name, ae)
 		}
 	}
-
-	tr := e.trial(card, "P3D")
-	if tr.TierGroup != "plan" || tr.Version != 1 {
-		t.Fatalf("档位组由内容商品推出：%+v", tr)
+	if err := e.svc.SaveTrial(ctx, &domain.Trial{}); err != nil {
+		t.Fatalf("空的停用设置可以保存：%v", err)
 	}
-	second := domain.Trial{ProductID: card.ID, Duration: "P1D", Status: domain.TrialActive}
-	wantIs(t, e.svc.CreateTrial(ctx, &second), domain.ErrTrialGroupTaken)
-	second.Status = domain.TrialInactive
-	if err := e.svc.CreateTrial(ctx, &second); err != nil {
-		t.Fatalf("停用的不占档位组：%v", err)
+	tr := e.trial(1, "P3D")
+	if tr.Version != 2 {
+		t.Fatalf("每次保存版本加 1：%+v", tr)
 	}
-	if teamTrial := e.trial(teamCard, "P1D"); teamTrial.TierGroup != "team" {
-		t.Fatalf("别的档位组各有一份：%+v", teamTrial)
-	}
-
-	moved := *tr
-	moved.ProductID = teamCard.ID
-	wantCode(t, e.svc.UpdateTrial(ctx, &moved), "billing_trial_invalid")
 	stale := *tr
-	if err := e.svc.UpdateTrial(ctx, tr); err != nil {
-		t.Fatal(err)
-	}
-	wantIs(t, e.svc.UpdateTrial(ctx, &stale), domain.ErrTrialConflict)
-}
-
-// 试用表单选内容商品：按档位组、类型、状态先筛再取最新的 20 个，较早创建的合法商品不会被后建的其它商品挤掉。
-func TestProductOptions_FilterBeforeLimit(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	card := e.product(proMonthCard())
-	for i := range 25 {
-		p := topup100()
-		p.Code = fmt.Sprintf("topup_%d", i)
-		e.product(p)
-	}
-	f := domain.ProductFilter{TierGroup: "plan", Kind: []domain.ProductKind{domain.ProductSubscription, domain.ProductNonRenewing},
-		Status: []domain.ProductStatus{domain.ProductActive, domain.ProductArchived}}
-	got, err := e.svc.ProductOptions(ctx, f, nil)
-	if err != nil || len(got) != 1 || got[0].ID != card.ID {
-		t.Fatalf("先筛再取：%v %v", got, err)
-	}
-	all, err := e.svc.ProductOptions(ctx, domain.ProductFilter{}, nil)
-	if err != nil || len(all) != 20 {
-		t.Fatalf("不筛时最多 20 个：%d %v", len(all), err)
-	}
+	stale.Version = 1
+	wantIs(t, e.svc.SaveTrial(ctx, &stale), domain.ErrTrialConflict)
 }
 
 // 资格规则是业务回调，可能读别的模块：领取试用时在开事务之前判断，规则拿到的 ctx 不在 billing 的事务里。
@@ -290,8 +180,8 @@ func TestTrial_RulesRunOutsideTransaction(t *testing.T) {
 		}
 		return true, nil
 	})
-	e.trial(e.product(proMonthCard()), "P3D", "new_user")
-	if _, err := e.svc.StartTrial(t.Context(), newUser(), "plan", webClient); err != nil {
+	e.trial(2, "P3D", "new_user")
+	if _, err := e.svc.StartTrial(t.Context(), newUser(), webClient); err != nil {
 		t.Fatal(err)
 	}
 	if calls == 0 || inTx != 0 {
@@ -299,7 +189,7 @@ func TestTrial_RulesRunOutsideTransaction(t *testing.T) {
 	}
 }
 
-// 判断条件之后、锁住试用之前，后台改了试用：按锁住的新版本重新判断条件，不按旧版本的判断结果发放。
+// 判断条件之后、锁住设置之前，后台改了设置：按锁住的新版本重新判断条件，不按旧版本的判断结果发放。
 func TestTrial_ChangedAfterRulesRechecked(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
@@ -307,7 +197,7 @@ func TestTrial_ChangedAfterRulesRechecked(t *testing.T) {
 	e.svc.AddEligibilityRule(domain.Definition{Name: "new_user", Title: "新用户"}, func(ctx context.Context, _ domain.EligibilityQuery) (bool, error) {
 		if len(tr.Conditions.Rules) == 1 {
 			tr.Conditions.Rules = []string{"new_user", "never_paid"}
-			if err := e.svc.UpdateTrial(ctx, tr); err != nil {
+			if err := e.svc.SaveTrial(ctx, tr); err != nil {
 				return false, err
 			}
 		}
@@ -316,11 +206,30 @@ func TestTrial_ChangedAfterRulesRechecked(t *testing.T) {
 	e.svc.AddEligibilityRule(domain.Definition{Name: "never_paid", Title: "没付过款"}, func(context.Context, domain.EligibilityQuery) (bool, error) {
 		return false, nil
 	})
-	tr = e.trial(e.product(proMonthCard()), "P3D", "new_user")
-	_, err := e.svc.StartTrial(ctx, newUser(), "plan", webClient)
+	tr = e.trial(2, "P3D", "new_user")
+	_, err := e.svc.StartTrial(ctx, newUser(), webClient)
 	wantIs(t, err, domain.ErrTrialUnavailable)
-	claims, err := e.svc.TrialClaims(ctx, []string{tr.ID})
-	if err != nil || claims[tr.ID] != 0 {
-		t.Fatalf("没有发放：%v %v", claims, err)
+	if n, err := e.svc.TrialClaims(ctx); err != nil || n != 0 {
+		t.Fatalf("没有发放：%d %v", n, err)
+	}
+}
+
+// 选商品（优惠、订单筛选）：按类型、状态先筛再取最新的 20 个，较早创建的合法商品不会被后建的其它商品挤掉。
+func TestProductOptions_FilterBeforeLimit(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	card := e.product(proMonthCard())
+	for i := range 25 {
+		e.product(domain.Product{Code: "sub_" + string(rune('a'+i)), Kind: domain.ProductSubscription, Title: "订阅", Level: 2})
+	}
+	f := domain.ProductFilter{Kind: []domain.ProductKind{domain.ProductMembershipCard},
+		Status: []domain.ProductStatus{domain.ProductActive, domain.ProductArchived}}
+	got, err := e.svc.ProductOptions(ctx, f, nil)
+	if err != nil || len(got) != 1 || got[0].ID != card.ID {
+		t.Fatalf("先筛再取：%v %v", got, err)
+	}
+	all, err := e.svc.ProductOptions(ctx, domain.ProductFilter{}, nil)
+	if err != nil || len(all) != 20 {
+		t.Fatalf("不筛时最多 20 个：%d %v", len(all), err)
 	}
 }

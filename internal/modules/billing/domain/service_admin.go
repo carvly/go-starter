@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"app.local/internal/kit/page"
@@ -47,25 +48,23 @@ type NotificationFilter struct {
 	StuckBefore time.Time
 }
 
-// OrderDetail 是后台订单详情；全部读取不加锁、不开事务，不复用收回时使用的 FOR UPDATE 查询。
+// OrderDetail 是后台订单详情；全部读取不加锁、不开事务。Term 是这笔订单的会员卡时长（订阅订单、没有发放的订单没有），
+// Segments 是它放在时间线上的时段，Changes 是它的变动记录。
 type OrderDetail struct {
-	Order         *Order
+	Order *Order
+	Term  *Term
+	// TermRemaining 是这笔订单的时长现在还剩多少（由时段推导，见 remainingOf）；没开始过的为空。
+	TermRemaining *time.Duration
 	Segments      []*Segment
-	Allowances    []*Allowance
-	Buckets       []*Bucket
 	Refunds       []*Refund
 	Issues        []*Issue
 	Notifications []*ChannelNotification
-	ReclaimLogs   []*ReclaimLog
+	Changes       []*MembershipChange
 }
 
 type RefundDetail struct {
-	Refund      *Refund
-	ReclaimLogs []*ReclaimLog
-}
-
-func (s *Service) ReclaimLogsBySource(ctx context.Context, sourceType SourceType, sourceID string) ([]*ReclaimLog, error) {
-	return s.reclaims.ReclaimLogsBySource(ctx, sourceType, sourceID)
+	Refund  *Refund
+	Changes []*MembershipChange
 }
 
 func (s *Service) ListOrders(ctx context.Context, f OrderFilter, sort page.Sort, p page.Request) (page.Result[*Order], error) {
@@ -85,25 +84,16 @@ func (s *Service) OrderDetail(ctx context.Context, id string) (*OrderDetail, err
 		return nil, err
 	}
 	d := &OrderDetail{Order: o}
-	if d.Segments, err = s.entitlements.SegmentsBySource(ctx, SourceOrder, id); err != nil {
+	if d.Term, err = s.memberships.TermBySource(ctx, SourceOrder, id); err != nil && !errors.Is(err, ErrTermNotFound) {
 		return nil, err
 	}
-	if d.Allowances, err = s.quota.ReadAllowancesBySource(ctx, SourceOrder, id); err != nil {
+	if d.Segments, err = s.memberships.SegmentsBySource(ctx, SourceOrder, id); err != nil {
 		return nil, err
 	}
-	if d.Buckets, err = s.quota.ReadBucketsBySources(ctx, SourceOrder, []string{id}); err != nil {
-		return nil, err
-	}
-	if len(d.Allowances) > 0 {
-		ids := make([]string, 0, len(d.Allowances))
-		for _, a := range d.Allowances {
-			ids = append(ids, a.ID)
-		}
-		periodic, err := s.quota.ReadBucketsBySources(ctx, SourceAllowance, ids)
-		if err != nil {
+	if d.Term != nil {
+		if d.TermRemaining, err = remainingOf(d.Term, d.Segments, s.now(), s.cfg.Location); err != nil {
 			return nil, err
 		}
-		d.Buckets = append(d.Buckets, periodic...)
 	}
 	if d.Refunds, err = s.refunds.RefundsByOrder(ctx, id); err != nil {
 		return nil, err
@@ -114,7 +104,7 @@ func (s *Service) OrderDetail(ctx context.Context, id string) (*OrderDetail, err
 	if d.Notifications, err = s.notifications.NotificationsByOrder(ctx, o.Number()); err != nil {
 		return nil, err
 	}
-	if d.ReclaimLogs, err = s.reclaims.ReclaimLogsBySource(ctx, SourceOrder, id); err != nil {
+	if d.Changes, err = s.memberships.ChangesBySource(ctx, SourceOrder, id); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -136,11 +126,11 @@ func (s *Service) RefundDetail(ctx context.Context, id string) (*RefundDetail, e
 	if err != nil {
 		return nil, err
 	}
-	logs, err := s.reclaims.ReclaimLogsByCause(ctx, "refund", id)
+	changes, err := s.memberships.ChangesByCause(ctx, CauseRefund, id)
 	if err != nil {
 		return nil, err
 	}
-	return &RefundDetail{Refund: r, ReclaimLogs: logs}, nil
+	return &RefundDetail{Refund: r, Changes: changes}, nil
 }
 
 func (s *Service) SyncRefund(ctx context.Context, id string) error {

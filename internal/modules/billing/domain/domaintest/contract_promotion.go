@@ -11,8 +11,8 @@ import (
 func validPromotion(code string) *domain.Promotion {
 	return &domain.Promotion{
 		ID: id(), Name: "首月八折", Code: code, ProductIDs: []string{id(), id()},
-		Discount:   domain.Discount{Type: domain.DiscountAmount, Amounts: map[string]int64{"CNY": 1000, "USD": 100}},
-		Conditions: domain.Conditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 2}, Platforms: []string{"web"}, Rules: []string{"new_user"}},
+		Discount:   domain.Discount{Type: domain.DiscountAmount, AmountCents: 1000},
+		Conditions: domain.Conditions{MinLevel: 2, Platforms: []string{"web"}, Rules: []string{"new_user"}},
 		TotalLimit: 2, OncePerUser: true, StartsAt: ptr(base), EndsAt: ptr(base.AddDate(0, 1, 0)), Status: domain.PromotionActive, Version: 1,
 	}
 }

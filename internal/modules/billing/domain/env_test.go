@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func (e *env) withDefinitions(define func(*domain.Service)) {
 func (e *env) rebuild() {
 	d := e.store.Deps()
 	d.Users, d.Publisher, d.Channels = e.users, e.pub, e.channels
-	d.Config = domain.Config{Location: shanghai, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
+	d.Config = domain.Config{Location: shanghai, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}, Currency: "CNY"}
 	if e.wrap != nil {
 		d = e.wrap(d)
 	}
@@ -93,7 +94,7 @@ func (e *env) listing(p *domain.Product, amount int64) *domain.Listing {
 	e.t.Helper()
 	l := &domain.Listing{
 		ProductID: p.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-		Prices: []domain.Price{{Currency: "CNY", AmountCents: amount}},
+		AmountCents: amount,
 	}
 	if err := e.svc.CreateListing(e.t.Context(), l); err != nil {
 		e.t.Fatalf("CreateListing(%s): %v", p.Code, err)
@@ -120,29 +121,6 @@ func (e *env) buy(userID string, l *domain.Listing, qty int64) *domain.Order {
 	return o
 }
 
-func (e *env) tier(userID, group string) int {
-	e.t.Helper()
-	level, err := e.svc.TierLevel(e.t.Context(), userID, group)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	return level
-}
-
-func (e *env) balance(userID, key string) domain.QuotaBalance {
-	e.t.Helper()
-	bs, err := e.svc.Balances(e.t.Context(), userID)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	for _, b := range bs {
-		if b.Key == key {
-			return b
-		}
-	}
-	return domain.QuotaBalance{Key: key, ByKind: map[domain.BucketKind]int64{}}
-}
-
 func wantCode(t *testing.T, err error, code string) {
 	t.Helper()
 	e, ok := errs.As(err)
@@ -158,62 +136,6 @@ func wantIs(t *testing.T, err, target error) {
 	}
 }
 
-// 常用的商品形状：AI 应用的档位月卡、年卡、加油包、充值、买断。
-func proMonthCard() domain.Product {
-	return domain.Product{
-		Code: "plan_pro_card", Kind: domain.ProductNonRenewing, Title: "Pro 月卡", Period: "P1M",
-		Grants: []domain.Grant{
-			{Type: domain.GrantTier, Group: "plan", Level: 2},
-			{Type: domain.GrantFeature, Key: "export_pdf"},
-			{Type: domain.GrantQuota, Key: "credits", Amount: 5000, Per: "P1M"},
-		},
-	}
-}
-
-func maxMonthCard() domain.Product {
-	return domain.Product{
-		Code: "plan_max_card", Kind: domain.ProductNonRenewing, Title: "Max 月卡", Period: "P1M",
-		Grants: []domain.Grant{
-			{Type: domain.GrantTier, Group: "plan", Level: 3},
-			{Type: domain.GrantQuota, Key: "credits", Amount: 20000, Per: "P1M"},
-		},
-	}
-}
-
-func basicYearCard() domain.Product {
-	return domain.Product{
-		Code: "plan_basic_year", Kind: domain.ProductNonRenewing, Title: "Basic 年卡", Period: "P1Y",
-		Grants: []domain.Grant{
-			{Type: domain.GrantTier, Group: "plan", Level: 1},
-			{Type: domain.GrantQuota, Key: "credits", Amount: 1000, Per: "P1M"},
-		},
-	}
-}
-
-func addon2000() domain.Product {
-	return domain.Product{
-		Code: "addon_credits_2000", Kind: domain.ProductConsumable, Title: "加油包 2000",
-		Grants:           []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 2000, ValidFor: "P30D"}},
-		PurchaseRequires: domain.Conditions{MinTier: &domain.Requirement{Group: "plan", MinTierLevel: 1}},
-	}
-}
-
-func topup100() domain.Product {
-	return domain.Product{
-		Code: "topup_credits", Kind: domain.ProductConsumable, Title: "充值",
-		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 100, Kind: domain.BucketTopup}},
-	}
-}
-
-func templatesPack() domain.Product {
-	return domain.Product{
-		Code: "premium_templates", Kind: domain.ProductNonConsumable, Title: "高级模板包",
-		Grants: []domain.Grant{{Type: domain.GrantFeature, Key: "premium_templates"}},
-	}
-}
-
-var pageSortCreated = page.Sort{Field: "created_at"}
-
 func firstPage(t *testing.T) page.Request {
 	t.Helper()
 	p, err := page.New(1, 100)
@@ -224,25 +146,6 @@ func firstPage(t *testing.T) page.Request {
 }
 
 // offerFor 是用户在网页端看到的这个上架项所在的商品列表项。
-func (e *env) offerFor(user string, l *domain.Listing) domain.CatalogItem {
-	e.t.Helper()
-	cat, err := e.svc.Catalog(e.t.Context(), user, webClient)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	items := cat.Addons
-	for _, g := range cat.Groups {
-		items = append(items, g.Tiers...)
-	}
-	for _, it := range items {
-		if slices.ContainsFunc(it.Listings, func(x *domain.Listing) bool { return x.ID == l.ID }) {
-			return it
-		}
-	}
-	e.t.Fatalf("商品列表里没有上架项 %s", l.ID)
-	return domain.CatalogItem{}
-}
-
 // runSweep 跑一轮扫描，再像 worker 一样逐个执行它入队的对齐任务（billing_order_sync → SyncOrder）。返回对齐成功的订单数，
 // 有失败的返回最后一个错误。
 func (e *env) runSweep(scan func() (int, error)) (int, error) {
@@ -269,4 +172,143 @@ func (e *env) runOrderSweep() (int, error) {
 
 func (e *env) runDeliverySweep() (int, error) {
 	return e.runSweep(func() (int, error) { return e.svc.ConfirmDueDeliveries(e.t.Context()) })
+}
+
+// level 是用户现在的会员级别（Service.Level）。
+func (e *env) level(userID string) int {
+	e.t.Helper()
+	level, err := e.svc.Level(e.t.Context(), userID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return level
+}
+
+// 常用的商品形状：三个级别的会员卡。
+func proMonthCard() domain.Product {
+	return domain.Product{Code: "pro_card", Kind: domain.ProductMembershipCard, Title: "旗舰版会员卡", Level: 2, Duration: "P1M"}
+}
+
+func maxMonthCard() domain.Product {
+	return domain.Product{Code: "max_card", Kind: domain.ProductMembershipCard, Title: "至尊版会员卡", Level: 3, Duration: "P1M"}
+}
+
+func basicYearCard() domain.Product {
+	return domain.Product{Code: "basic_year", Kind: domain.ProductMembershipCard, Title: "专业版年卡", Level: 1, Duration: "P1Y"}
+}
+
+func basicMonthCard() domain.Product {
+	return domain.Product{Code: "basic_card", Kind: domain.ProductMembershipCard, Title: "专业版会员卡", Level: 1, Duration: "P1M"}
+}
+
+// timeline 是用户现在和以后的时段（结束晚于现在的），按开始时间排序：卡和订阅都在。
+func (e *env) timeline(userID string) []*domain.Segment {
+	e.t.Helper()
+	var out []*domain.Segment
+	for _, s := range e.store.UserSegments(userID) {
+		if s.EndsAt.After(e.clock) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// cardWindows 是用户现在和以后的卡时段（级别、起止），按开始时间排序。
+func (e *env) cardWindows(userID string) []window {
+	e.t.Helper()
+	var out []window
+	for _, s := range e.timeline(userID) {
+		if s.TermID != "" {
+			out = append(out, window{s.Level, s.StartsAt, s.EndsAt})
+		}
+	}
+	return out
+}
+
+type window struct {
+	level      int
+	start, end time.Time
+}
+
+func (w window) String() string {
+	return fmt.Sprintf("L%d[%s, %s)", w.level, w.start.Format(time.RFC3339), w.end.Format(time.RFC3339))
+}
+
+func wantWindows(t *testing.T, got []window, want ...window) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("时段 = %v, want %v", got, want)
+	}
+	for i := range got {
+		if got[i].level != want[i].level || !got[i].start.Equal(want[i].start) || !got[i].end.Equal(want[i].end) {
+			t.Fatalf("时段 = %v, want %v", got, want)
+		}
+	}
+}
+
+// offerFor 是用户在网页端看到的这个上架项所在的商品列表项。
+func (e *env) offerFor(user string, l *domain.Listing) domain.CatalogItem {
+	e.t.Helper()
+	items, err := e.svc.Catalog(e.t.Context(), user, webClient)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, it := range items {
+		if slices.ContainsFunc(it.Listings, func(x *domain.Listing) bool { return x.ID == l.ID }) {
+			return it
+		}
+	}
+	e.t.Fatalf("商品列表里没有上架项 %s", l.ID)
+	return domain.CatalogItem{}
+}
+
+// delivered 报告订单的会员时长已经放进时间线、没有收回。
+func (e *env) delivered(o *domain.Order) bool {
+	for _, t := range e.store.Terms(o.UserID) {
+		if t.SourceID == o.ID && t.RevokedAt == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// cards 是用户没有收回的会员卡件数合计（每笔订单、授予的件数相加）：入账几次、收回没有，按它判断。
+func (e *env) cards(userID string) int64 {
+	var n int64
+	for _, t := range e.store.Terms(userID) {
+		if t.RevokedAt == nil {
+			n += t.Count
+		}
+	}
+	return n
+}
+
+// payCard 是测支付流程用的一张专业版会员卡（每件 1 个月）。
+func payCard() domain.Product {
+	return domain.Product{Code: "pay_card", Kind: domain.ProductMembershipCard, Title: "专业版会员卡", Level: 1, Duration: "P1M"}
+}
+
+// subscribe 直接写一条订阅和它覆盖现在的访问时段（active、grace 时；on_hold 时访问已经结束），再重排：判断函数和放置只看这些
+// 事实，不走商店同步（商店同步见 subscription_test.go）。
+func (e *env) subscribe(user string, level int, ownership domain.Ownership, status domain.SubscriptionStatus) *domain.Subscription {
+	e.t.Helper()
+	ctx := e.t.Context()
+	sub := &domain.Subscription{ID: newUser(), UserID: user, ProductID: newUser(), Channel: "apple", ChannelApp: "app", ChannelRef: newUser(),
+		ChannelGroup: "group", Status: status, AutoRenew: true, Ownership: ownership, CurrentTransactionID: newUser(),
+		CurrentPeriodStart: e.clock.Add(-day), CurrentPeriodEnd: e.clock.AddDate(0, 1, 0), ObservedAt: e.clock}
+	end := sub.CurrentPeriodEnd
+	if status == domain.SubscriptionOnHold {
+		sub.CurrentPeriodEnd, end = e.clock.Add(-time.Hour), e.clock.Add(-time.Hour)
+	}
+	if err := e.store.CreateSubscription(ctx, sub); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.store.InsertSegment(ctx, &domain.Segment{ID: newUser(), UserID: user, Level: level, SourceType: domain.SourceSubscription,
+		SourceID: sub.ID, ProductID: sub.ProductID, StartsAt: sub.CurrentPeriodStart, EndsAt: end}); err != nil {
+		e.t.Fatal(err)
+	}
+	if err := e.svc.Rearrange(ctx, user); err != nil {
+		e.t.Fatal(err)
+	}
+	return sub
 }

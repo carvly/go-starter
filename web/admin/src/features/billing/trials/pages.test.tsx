@@ -3,37 +3,28 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Trial } from "../queries";
-import { TrialListPage } from "./pages";
+import { TrialPage } from "./pages";
 
-const trials: Trial[] = Array.from({ length: 101 }, (_, i) => ({
-  id: `01936f3e-8a2b-7c4d-9e5f-${String(i).padStart(12, "0")}`,
-  tier_group: "plan",
-  level: 2,
-  product_id: "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e60",
-  product_title: "体验月卡",
-  product_status: "archived",
-  duration: "P3D",
-  conditions: {},
-  status: i === 0 ? "active" : "inactive",
-  claimed_count: i,
-  version: 1,
-  created_at: "2026-12-01T00:00:00Z",
-  updated_at: "2026-12-01T00:00:00Z",
-}));
-
-const { queryKeys } = vi.hoisted(() => ({ queryKeys: [] as unknown[][] }));
+const { state } = vi.hoisted(() => ({ state: { trial: undefined as Trial | undefined } }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal()),
-  useQuery: (query: { queryKey: readonly unknown[]; enabled?: boolean }) => {
-    if (query.enabled !== false) queryKeys.push([...query.queryKey]);
-    if (query.queryKey[1] === "trials") return { data: { items: trials }, isLoading: false };
+  useQuery: (query: { queryKey: readonly unknown[] }) => {
+    if (query.queryKey[1] === "trial") return { data: state.trial };
     if (query.queryKey[1] === "definitions") {
-      return { data: { features: [], quotas: [], tier_groups: [], meters: [], eligibility_rules: [], platforms: [], os: [] } };
+      return {
+        data: {
+          levels: [{ level: 1, title: "专业版" }],
+          eligibility_rules: [{ name: "new_user", title: "注册 7 天内的新用户", description: "" }],
+          platforms: [],
+          os: [],
+        },
+      };
     }
     return { data: undefined };
   },
 }));
 vi.mock("@/lib/session", () => ({ useCan: () => false }));
+vi.mock("@/components/guarded-link", () => ({ GuardedLink: ({ children }: { children: unknown }) => children }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -43,15 +34,36 @@ afterEach(() => {
   if (root) act(() => root?.unmount());
   root = undefined;
   document.body.innerHTML = "";
-  queryKeys.length = 0;
 });
 
-describe("TrialListPage", () => {
-  // 试用不能删除，历史试用会超过商品选项接口一次最多 100 个 ID 的限制：列表只用自己返回的内容商品名称和状态，不再另查。
-  it("历史试用很多时只用列表自己返回的内容商品，不按 ID 另查商品", async () => {
-    root = createRoot(document.body.appendChild(document.createElement("div")));
-    await act(async () => root?.render(<TrialListPage />));
-    expect(document.body.textContent).toContain("体验月卡（已停售）");
-    expect(queryKeys.filter((key) => key[1] === "product-options")).toEqual([]);
+async function render(trial: Trial) {
+  state.trial = trial;
+  root = createRoot(document.body.appendChild(document.createElement("div")));
+  await act(async () => root?.render(<TrialPage />));
+}
+
+describe("TrialPage", () => {
+  it("从没设置过时说明用户看不到试用、下一步做什么", async () => {
+    await render({ enabled: false, level: 0, duration: "", conditions: {}, version: 0, claimed_count: 0 });
+    expect(document.body.textContent).toContain("还没有设置免费试用");
+    expect(document.body.textContent).toContain("未设置");
+  });
+
+  it("启用的设置显示级别、时长、谁能领和领取人数", async () => {
+    await render({
+      enabled: true,
+      level: 1,
+      duration: "P7D",
+      conditions: { rules: ["new_user"] },
+      version: 3,
+      claimed_count: 42,
+      updated_at: "2026-12-01T00:00:00Z",
+    });
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("还没有设置免费试用");
+    expect(text).toContain("专业版");
+    expect(text).toContain("7 天");
+    expect(text).toContain("注册 7 天内的新用户");
+    expect(text).toContain("42");
   });
 });

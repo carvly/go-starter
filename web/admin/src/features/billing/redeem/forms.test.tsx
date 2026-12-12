@@ -11,8 +11,11 @@ const { createMock } = vi.hoisted(() => ({ createMock: vi.fn() }));
 vi.mock("../queries", async (importOriginal) => ({
   ...(await importOriginal()),
   useCreateRedeemBatch: () => ({ mutate: createMock, mutateAsync: createMock }),
-  billingChannelsQuery: () => ({ queryKey: ["channels"], queryFn: async () => ({ items: [] }) }),
-  billingProductOptionsQuery: () => ({ queryKey: ["product-options"], queryFn: async () => ({ items: [] }) }),
+  billingChannelsQuery: () => ({ queryKey: ["channels"], queryFn: async () => ({ items: [], currency: "CNY" }) }),
+  billingDefinitionsQuery: () => ({
+    queryKey: ["definitions"],
+    queryFn: async () => ({ levels: [{ level: 1, title: "专业版" }], eligibility_rules: [], platforms: [], os: [] }),
+  }),
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,7 +44,7 @@ async function fill(name: string, value: string) {
 
 async function open() {
   await act(async () => button("新建批次").click());
-  // 渠道（币种选项）取到之前表单显示"加载中"，字段出来再填。
+  // 渠道（币种）和会员级别取到之前表单显示"加载中"，字段出来再填。
   await vi.waitFor(() => expect(document.getElementById("name")).not.toBeNull());
   await fill("name", "活动批次");
 }
@@ -52,17 +55,27 @@ async function submit() {
 
 function mount() {
   root = createRoot(document.body.appendChild(document.createElement("div")));
-  // 从商品详情页发起：商品已经带上，不用再选。
   act(() =>
     root?.render(
       <QueryClientProvider client={new QueryClient()}>
-        <CreateRedeemBatchDrawer productId="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" />
+        <CreateRedeemBatchDrawer />
       </QueryClientProvider>,
     ),
   );
 }
 
 describe("CreateRedeemBatchDrawer", () => {
+  it("只有一个会员级别时直接选上，提交级别和时长", async () => {
+    createMock.mockResolvedValue({ codes_unavailable: true });
+    mount();
+    await open();
+    expect(document.getElementById("level")?.querySelector("[data-slot=select-value]")?.textContent).toBe("专业版");
+    await submit();
+    expect(createMock).toHaveBeenCalledWith(
+      expect.objectContaining({ body: expect.objectContaining({ name: "活动批次", level: 1, duration: "P1M", code_count: 10 }) }),
+    );
+  });
+
   it("请求完成前禁止重复提交", async () => {
     let resolve!: (value: { codes_unavailable: boolean }) => void;
     createMock.mockReturnValue(new Promise((r) => (resolve = r)));

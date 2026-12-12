@@ -27,8 +27,8 @@ river 不做逐任务的心跳续租：`Work` 的 ctx 在任务超时后取消�
   每个 Kind 都有 worker，不检查值。
 - JSON 字段名同样是存量任务的格式：只能新增可选字段，不能改名或删除。
 - **入站事件**是例外：多个发布方、唯一的消费方时，事件类型放在**消费方**的 `events/` 包
-  （`internal/modules/billing/events/events.go` 的 `UsageRecorded`、`GrantRequested`，kind `billing_usage_recorded`、
-  `billing_grant_requested`），发布方只依赖自己
+  （`internal/modules/billing/events/events.go` 的 `GrantRequested`，kind `billing_grant_requested`：业务模块请求给用户
+  发放一段会员），发布方只依赖自己
   domain 的端口，由组合根适配器在发布方的事务里入队。做法和理由见 [modules.md](modules.md) 的"跨模块协作"。
   `Kind()` 同样由消费方 `jobs/` 的测试锁死（`internal/modules/billing/jobs/jobs_test.go`）。
 - 日志关联字段和 trace 由 `internal/platform/queue` 的中间件统一处理，事件和 worker 都不用管：otelriver 在最外层，入队时
@@ -69,8 +69,9 @@ river 不做逐任务的心跳续租：`Work` 的 ctx 在任务超时后取消�
   真实依赖。worker 逐个调用，任一失败整体重试，每个实现必须幂等。每个持有用户数据的
   模块还必须有每日清扫，补偿滚动部署和重试耗尽造成的遗漏。
 - **一个事件有多个模块关心**时同样由发布方编排：river 一个 kind 只能注册一个 worker，各模块不能各自注册。
-  billing 的 `billing_entitlement_changed` 由 billing 的 `jobs.EntitlementChangedWorker` 消费，逐个调用组合根用
-  `billingM.AddEntitlementListener(...)` 登记的监听方，任一失败整体重试；没有登记监听方时任务直接完成。
+  billing 的 `billing_membership_changed`（`events.MembershipChanged`，会员级别变化）由 billing 的
+  `jobs.MembershipChangedWorker` 消费，逐个调用组合根用 `billingM.AddMembershipListener(...)` 登记的监听方，任一失败整体重试；
+  没有登记监听方时任务直接完成。
 
 ## 定时任务
 

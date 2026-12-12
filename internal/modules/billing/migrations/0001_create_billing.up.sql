@@ -1,4 +1,4 @@
--- billing 的全部表：商品目录、订单、档位与功能时段、权益快照、额度账本、计量项与费率。
+-- billing 的全部表：会员商品、订单与支付、会员时长与时段、快照、变动记录、授予与兑换码、优惠。
 -- 枚举列按 docs/agents/database.md 用 text + 代码常量，取值写进列注释。
 
 CREATE TABLE products (
@@ -7,29 +7,28 @@ CREATE TABLE products (
     kind TEXT NOT NULL,
     title TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
-    period TEXT NOT NULL DEFAULT '',
-    grants JSONB NOT NULL,
-    purchase_requires JSONB NOT NULL DEFAULT '{}'::jsonb,
+    level BIGINT NOT NULL,
+    duration TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
     version BIGINT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT pk_products PRIMARY KEY (id),
-    CONSTRAINT uk_products_code UNIQUE (code)
+    CONSTRAINT uk_products_code UNIQUE (code),
+    CONSTRAINT ck_products_level CHECK (level > 0)
 );
 
 -- 商品只有几十个，后台列表全表排序即可，不建排序索引。
 
-COMMENT ON TABLE products IS '商品：渠道无关，价格在上架项上；权益只由 grants 决定';
+COMMENT ON TABLE products IS '会员商品：渠道无关，价格在上架项上；会员卡是级别 + 时长，订阅是级别';
 COMMENT ON COLUMN products.id IS '商品 ID，应用层生成的 UUIDv7';
-COMMENT ON COLUMN products.code IS '稳定的业务编码，如 plan_pro_monthly，发布后不能改';
-COMMENT ON COLUMN products.kind IS '商品类型：subscription（自动续费）、non_renewing（月卡等一次性时长）、consumable（消耗型商品）、non_consumable（买断）';
+COMMENT ON COLUMN products.code IS '稳定的业务编码，如 pro_monthly，发布后不能改';
+COMMENT ON COLUMN products.kind IS '商品类型：membership_card（会员卡，一次性付费）、subscription（自动续费订阅）';
 COMMENT ON COLUMN products.title IS '名称，展示用';
 COMMENT ON COLUMN products.description IS '说明，展示用';
-COMMENT ON COLUMN products.period IS '订阅、月卡的计费周期（ISO 8601，如 P1M、P1Y）；其它类型为空串';
-COMMENT ON COLUMN products.grants IS '购买后给什么：[{type: tier|feature|quota, ...}]，格式见 billing 模块文档；发布后不能改';
-COMMENT ON COLUMN products.purchase_requires IS '谁能买，条件 {min_tier: {group, min_tier_level}, rules}；空对象表示不限';
-COMMENT ON COLUMN products.status IS '状态：draft（草稿，不能用来发放）、active（已发布）、archived（已归档：停止售卖，免费试用等授予照常按它发放）';
+COMMENT ON COLUMN products.level IS '会员级别（业务登记的 1 到 3）；发布后不能改';
+COMMENT ON COLUMN products.duration IS '会员卡每件的时长（ISO 8601，如 P1M、P1Y）；订阅为空串（周期由商店决定）；发布后不能改';
+COMMENT ON COLUMN products.status IS '状态：draft（草稿）、active（已发布）、archived（已归档：停止售卖）';
 COMMENT ON COLUMN products.version IS '后台编辑的乐观锁版本，每次修改加 1';
 COMMENT ON COLUMN products.created_at IS '创建时间';
 COMMENT ON COLUMN products.updated_at IS '最后修改时间';
@@ -42,6 +41,7 @@ CREATE TABLE product_listings (
     external_ref JSONB NOT NULL DEFAULT '{}'::jsonb,
     external_key TEXT NOT NULL DEFAULT '',
     price_source TEXT NOT NULL,
+    amount_cents BIGINT NOT NULL DEFAULT 0,
     audience JSONB NOT NULL DEFAULT '{}'::jsonb,
     starts_at TIMESTAMPTZ,
     ends_at TIMESTAMPTZ,
@@ -50,7 +50,8 @@ CREATE TABLE product_listings (
     version BIGINT NOT NULL DEFAULT 1,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_product_listings PRIMARY KEY (id)
+    CONSTRAINT pk_product_listings PRIMARY KEY (id),
+    CONSTRAINT ck_product_listings_amount_cents CHECK (amount_cents > 0 OR (price_source = 'channel' AND amount_cents = 0))
 );
 
 -- 同一渠道商品只对应一个上架项；我方定价的渠道没有渠道商品标识（external_key 为空），不受约束。
@@ -58,7 +59,7 @@ CREATE UNIQUE INDEX uk_product_listings_channel_channel_app_external_key ON prod
 -- 后台按商品列上架项：WHERE product_id = $1。商品列表读全部 active 的上架项，表很小，不另建索引。
 CREATE INDEX idx_product_listings_product_id ON product_listings (product_id);
 
-COMMENT ON TABLE product_listings IS '上架项：商品在某个渠道、对某些端可见，价格在 listing_prices';
+COMMENT ON TABLE product_listings IS '上架项：商品在某个渠道、对某些端可见，带一个按项目币种（BILLING_CURRENCY）的价格';
 COMMENT ON COLUMN product_listings.id IS '上架项 ID，应用层生成的 UUIDv7';
 COMMENT ON COLUMN product_listings.product_id IS '商品（products.id），无外键';
 COMMENT ON COLUMN product_listings.channel IS '渠道：wechatpay、alipay 等，由渠道适配层定义';
@@ -66,6 +67,7 @@ COMMENT ON COLUMN product_listings.channel_app IS '渠道里的应用（如微�
 COMMENT ON COLUMN product_listings.external_ref IS '渠道里的商品标识，如 Apple {productId}；我方定价的渠道为 {}';
 COMMENT ON COLUMN product_listings.external_key IS 'external_ref 的规范化写法（按键排序的 k=v，以 & 连接），用于唯一约束';
 COMMENT ON COLUMN product_listings.price_source IS '价格由谁决定：merchant（我方定价）、channel（渠道定价，价格只是参考价）';
+COMMENT ON COLUMN product_listings.amount_cents IS '价格，项目币种的最小货币单位：我方定价时就是下单单价；渠道定价时是参考价，0 表示没有';
 COMMENT ON COLUMN product_listings.audience IS '对哪些客户端可见，条件 {platforms, os, min_version, max_version}；空对象表示不限';
 COMMENT ON COLUMN product_listings.starts_at IS '上架时间；NULL 表示不限';
 COMMENT ON COLUMN product_listings.ends_at IS '下架时间（不含）；NULL 表示不限';
@@ -74,46 +76,6 @@ COMMENT ON COLUMN product_listings.status IS '状态：draft、active、archived
 COMMENT ON COLUMN product_listings.version IS '后台编辑的乐观锁版本，每次修改加 1';
 COMMENT ON COLUMN product_listings.created_at IS '创建时间';
 COMMENT ON COLUMN product_listings.updated_at IS '最后修改时间';
-
-CREATE TABLE listing_prices (
-    listing_id UUID NOT NULL,
-    currency TEXT NOT NULL,
-    amount_cents BIGINT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_listing_prices PRIMARY KEY (listing_id, currency),
-    CONSTRAINT ck_listing_prices_amount_cents CHECK (amount_cents > 0)
-);
-
-COMMENT ON TABLE listing_prices IS '上架项在各币种上的价格：我方定价时就是下单价，渠道定价时是参考价；修改上架项时整体替换';
-COMMENT ON COLUMN listing_prices.listing_id IS '上架项（product_listings.id），无外键';
-COMMENT ON COLUMN listing_prices.currency IS 'ISO 4217 币种代码，如 CNY、USD';
-COMMENT ON COLUMN listing_prices.amount_cents IS '价格，最小货币单位（分）';
-COMMENT ON COLUMN listing_prices.created_at IS '写入时间';
-
-CREATE TABLE meter_rates (
-    id UUID,
-    meter_code TEXT NOT NULL,
-    tier_level BIGINT,
-    credits BIGINT NOT NULL,
-    per_units BIGINT NOT NULL,
-    effective_from TIMESTAMPTZ NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_meter_rates PRIMARY KEY (id),
-    CONSTRAINT ck_meter_rates_credits CHECK (credits >= 0),
-    CONSTRAINT ck_meter_rates_per_units CHECK (per_units > 0)
-);
-
--- 计价时读一个计量项的全部费率版本：WHERE meter_code = $1 ORDER BY effective_from DESC。
-CREATE INDEX idx_meter_rates_meter_code_effective_from ON meter_rates (meter_code, effective_from DESC);
-
-COMMENT ON TABLE meter_rates IS '费率版本，只追加不修改：每 per_units 个单位扣 credits 对应的额度，按用量发生时刻选 effective_from 不晚于它的最新一条';
-COMMENT ON COLUMN meter_rates.id IS '费率 ID，应用层生成的 UUIDv7，记在用量上';
-COMMENT ON COLUMN meter_rates.meter_code IS '计量项：业务在代码里登记的名字，如 chat_tokens';
-COMMENT ON COLUMN meter_rates.tier_level IS '只用于计量项登记的档位组里这个级别的用户；NULL 表示通用费率';
-COMMENT ON COLUMN meter_rates.credits IS '每 per_units 个单位扣多少额度';
-COMMENT ON COLUMN meter_rates.per_units IS '计价单位数';
-COMMENT ON COLUMN meter_rates.effective_from IS '生效时间';
-COMMENT ON COLUMN meter_rates.created_at IS '创建时间';
 
 CREATE TABLE orders (
     id UUID,
@@ -162,7 +124,7 @@ CREATE TABLE orders (
 
 -- 渠道交易只能入账到一笔订单；支付前没有交易号（空串），不受约束。
 CREATE UNIQUE INDEX uk_orders_channel_txn_id ON orders (channel, channel_txn_id) WHERE channel_txn_id <> '';
--- 用户的订单列表：WHERE user_id = $1 ORDER BY created_at DESC, id DESC；买断商品是否已拥有也按 user_id 查。
+-- 用户的订单列表：WHERE user_id = $1 ORDER BY created_at DESC, id DESC。
 CREATE INDEX idx_orders_user_id_created_at_id ON orders (user_id, created_at DESC, id DESC);
 -- 关单扫描：WHERE status = 'pending' AND expires_at <= $1 ORDER BY expires_at, id。
 CREATE INDEX idx_orders_expires_at_id ON orders (expires_at, id) WHERE status = 'pending';
@@ -177,9 +139,9 @@ COMMENT ON COLUMN orders.listing_id IS '上架项（product_listings.id），无
 COMMENT ON COLUMN orders.kind IS '类型：purchase（购买）、renewal（商店订阅续费）';
 COMMENT ON COLUMN orders.channel IS '渠道';
 COMMENT ON COLUMN orders.channel_app IS '渠道里的应用：按支付场景选的（如微信 appid），或上架项上的；重新预下单和入账核对都用它，渠道不区分应用时为空串';
-COMMENT ON COLUMN orders.quantity IS '件数：加油包、充值的件数，月卡的计费周期数';
+COMMENT ON COLUMN orders.quantity IS '件数：会员卡一次买几件（时长 = 件数 × 每件时长）；订阅订单是 1';
 COMMENT ON COLUMN orders.list_amount_cents IS '原价 × 件数，最小货币单位';
-COMMENT ON COLUMN orders.amount_cents IS '下单金额，最小货币单位，只来自服务端：原价 × 件数 − 优惠；升级订单是算出的差价';
+COMMENT ON COLUMN orders.amount_cents IS '下单金额，最小货币单位，只来自服务端：原价 × 件数 − 优惠';
 COMMENT ON COLUMN orders.discount_cents IS '优惠减了多少；没有优惠为 0';
 COMMENT ON COLUMN orders.promotion_id IS '这单用的优惠（promotions.id），无外键；没有优惠为 NULL';
 COMMENT ON COLUMN orders.promotion_code IS '下单时输入的优惠码（大写），参与幂等比较；自动适用的优惠为空串';
@@ -292,10 +254,8 @@ CREATE TABLE awards (
     user_id UUID NOT NULL,
     source TEXT NOT NULL,
     source_ref TEXT NOT NULL DEFAULT '',
-    product_id UUID NOT NULL,
-    quantity BIGINT NOT NULL,
-    duration TEXT NOT NULL DEFAULT '',
-    tier_group TEXT NOT NULL DEFAULT '',
+    level BIGINT NOT NULL,
+    duration TEXT NOT NULL,
     staff_id UUID,
     reason TEXT NOT NULL DEFAULT '',
     idempotency_key TEXT NOT NULL DEFAULT '',
@@ -304,27 +264,23 @@ CREATE TABLE awards (
     revoke_reason TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT pk_awards PRIMARY KEY (id),
-    CONSTRAINT ck_awards_quantity CHECK (quantity > 0)
+    CONSTRAINT ck_awards_level CHECK (level > 0)
 );
 
--- 同一用户在同一档位组只能试用一次（含已收回的），并发开通只成功一次；商品列表查试用过哪些组也走它。
-CREATE UNIQUE INDEX uk_awards_user_id_tier_group ON awards (user_id, tier_group) WHERE source = 'trial';
--- 后台免费试用列表的领取人数：WHERE source = 'trial' AND source_ref = ANY($1) GROUP BY source_ref。
-CREATE INDEX idx_awards_source_ref ON awards (source_ref) WHERE source = 'trial';
+-- 每人只能领一次免费试用（含已收回的），并发领取只成功一次；判断领没领过、后台的领取人数也走它。
+CREATE UNIQUE INDEX uk_awards_user_id_trial ON awards (user_id) WHERE source = 'trial';
 -- 员工发放按员工和请求幂等键去重；试用、兑换没有员工和 Key，不受这个索引影响。
 CREATE UNIQUE INDEX uk_awards_staff_id_idempotency_key ON awards (staff_id, idempotency_key) NULLS NOT DISTINCT WHERE idempotency_key <> '';
 -- 用户的授予记录（后台）：WHERE user_id = $1 ORDER BY created_at DESC, id DESC。
 CREATE INDEX idx_awards_user_id_created_at_id ON awards (user_id, created_at DESC, id DESC);
 
-COMMENT ON TABLE awards IS '不经支付的授予：按一个商品的 grants 发放（来源 award），没有金额；收回时一律收回。用户注销后保留记录（试用只能一次）';
+COMMENT ON TABLE awards IS '不经支付的授予：直接给级别 + 时长（一份会员时长，来源 award），没有金额；可以收回。用户注销后保留记录（试用只能一次）';
 COMMENT ON COLUMN awards.id IS '授予 ID，应用层生成的 UUIDv7';
 COMMENT ON COLUMN awards.user_id IS '用户（users.id），无外键';
 COMMENT ON COLUMN awards.source IS '来源：trial（免费试用）、redeem（兑换码）、admin（运营发放）、compensation（故障补偿）、business（业务模块请求的发放）';
-COMMENT ON COLUMN awards.source_ref IS '来源对象：兑换码批次 ID、免费试用 ID（trials.id）；没有时为空串';
-COMMENT ON COLUMN awards.product_id IS '按哪个商品的 grants 发放（products.id），无外键';
-COMMENT ON COLUMN awards.quantity IS '件数，含义与订单相同：时长型商品是几个计费周期，消耗型是几件';
-COMMENT ON COLUMN awards.duration IS '只对免费试用有值：时长（如 P7D），不按商品的计费周期算';
-COMMENT ON COLUMN awards.tier_group IS '只对免费试用有值：试用的档位组，同一用户同一组只能试用一次';
+COMMENT ON COLUMN awards.source_ref IS '来源对象：兑换码批次 ID；没有时为空串';
+COMMENT ON COLUMN awards.level IS '会员级别';
+COMMENT ON COLUMN awards.duration IS '时长（ISO 8601，如 P7D、P1M），不超过 P10Y';
 COMMENT ON COLUMN awards.staff_id IS '发放的员工（staff_users.id），无外键；不是员工发放的为 NULL';
 COMMENT ON COLUMN awards.reason IS '发放原因，给人看';
 COMMENT ON COLUMN awards.idempotency_key IS '员工发放的幂等键，业务发放是业务给的 grant_id；试用、兑换为空串';
@@ -334,44 +290,37 @@ COMMENT ON COLUMN awards.revoke_reason IS '收回原因，给人看';
 COMMENT ON COLUMN awards.created_at IS '发放时间';
 
 CREATE TABLE trials (
-    id UUID,
-    tier_group TEXT NOT NULL,
-    product_id UUID NOT NULL,
+    id SMALLINT NOT NULL DEFAULT 1,
+    enabled BOOLEAN NOT NULL,
+    level BIGINT NOT NULL,
     duration TEXT NOT NULL,
     conditions JSONB NOT NULL DEFAULT '{}'::jsonb,
-    status TEXT NOT NULL,
     version BIGINT NOT NULL DEFAULT 1,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_trials PRIMARY KEY (id)
+    CONSTRAINT pk_trials PRIMARY KEY (id),
+    CONSTRAINT ck_trials_id CHECK (id = 1)
 );
 
--- 每个档位组最多一份启用的试用，并发启用只成功一次；领取时按档位组找启用的试用也走它。
-CREATE UNIQUE INDEX uk_trials_tier_group ON trials (tier_group) WHERE status = 'active';
-
-COMMENT ON TABLE trials IS '免费试用：每个档位组最多一份启用的，按内容商品的 grants 发放试用时长；每人每个档位组只能领一次（awards 的唯一索引）';
-COMMENT ON COLUMN trials.id IS '试用 ID，应用层生成的 UUIDv7';
-COMMENT ON COLUMN trials.tier_group IS '档位组（业务登记的名字），由内容商品的档位项推出，保存时写入';
-COMMENT ON COLUMN trials.product_id IS '内容商品（products.id），无外键：该档位组下的订阅或月卡，不能是草稿，可以已归档或没有上架项';
-COMMENT ON COLUMN trials.duration IS '试用时长（ISO 8601，如 P3D）';
+COMMENT ON TABLE trials IS '免费试用的设置，全项目一行（保存用 upsert）：只给现在没有会员、没有订阅、没领过的用户；每人只能领一次（awards 的唯一索引）';
+COMMENT ON COLUMN trials.id IS '固定为 1';
+COMMENT ON COLUMN trials.enabled IS '是否启用；停用后不能再领，已领取的不受影响';
+COMMENT ON COLUMN trials.level IS '试用的会员级别；没设置过时为 0';
+COMMENT ON COLUMN trials.duration IS '试用时长（ISO 8601，如 P3D），不超过 P10Y';
 COMMENT ON COLUMN trials.conditions IS '谁能领，条件 {rules}：业务登记的资格规则名；空对象表示不限';
-COMMENT ON COLUMN trials.status IS '状态：active（启用）、inactive（停用，已领取的不受影响）';
 COMMENT ON COLUMN trials.version IS '后台编辑的乐观锁版本，每次修改加 1';
-COMMENT ON COLUMN trials.created_at IS '创建时间';
 COMMENT ON COLUMN trials.updated_at IS '最后修改时间';
 
 CREATE TABLE redeem_batches (
     id UUID,
     name TEXT NOT NULL,
     purpose TEXT NOT NULL,
-    product_id UUID NOT NULL,
-    quantity BIGINT NOT NULL,
+    level BIGINT NOT NULL,
+    duration TEXT NOT NULL,
     code_count BIGINT NOT NULL,
     once_per_user BOOLEAN NOT NULL,
     starts_at TIMESTAMPTZ,
     expires_at TIMESTAMPTZ,
     settle_price_cents BIGINT NOT NULL DEFAULT 0,
-    settle_currency TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL,
     created_by UUID,
     idempotency_key TEXT NOT NULL DEFAULT '',
@@ -380,7 +329,7 @@ CREATE TABLE redeem_batches (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT pk_redeem_batches PRIMARY KEY (id),
-    CONSTRAINT ck_redeem_batches_quantity CHECK (quantity > 0),
+    CONSTRAINT ck_redeem_batches_level CHECK (level > 0),
     CONSTRAINT ck_redeem_batches_code_count CHECK (code_count > 0)
 );
 
@@ -388,18 +337,17 @@ CREATE TABLE redeem_batches (
 CREATE INDEX idx_redeem_batches_created_at_id ON redeem_batches (created_at DESC, id DESC);
 CREATE UNIQUE INDEX uk_redeem_batches_created_by_idempotency_key ON redeem_batches (created_by, idempotency_key) WHERE idempotency_key <> '';
 
-COMMENT ON TABLE redeem_batches IS '兑换码批次：每个码兑换一次，得到一份 product_id × quantity 的授予（awards.source=redeem）';
+COMMENT ON TABLE redeem_batches IS '兑换码批次：每个码兑换一次，得到一份级别 + 时长的授予（awards.source=redeem）';
 COMMENT ON COLUMN redeem_batches.id IS '批次 ID，应用层生成的 UUIDv7';
 COMMENT ON COLUMN redeem_batches.name IS '批次名称，给人看';
 COMMENT ON COLUMN redeem_batches.purpose IS '用途：distribution（渠道分销）、enterprise（企业采购）、campaign（活动赠送）、compensation（客服补偿），只用于统计';
-COMMENT ON COLUMN redeem_batches.product_id IS '兑换得到哪个商品（products.id），无外键';
-COMMENT ON COLUMN redeem_batches.quantity IS '每个码兑换几个计费周期或几件';
+COMMENT ON COLUMN redeem_batches.level IS '兑换得到的会员级别';
+COMMENT ON COLUMN redeem_batches.duration IS '每个码兑换的时长（ISO 8601，如 P1M），不超过 P10Y';
 COMMENT ON COLUMN redeem_batches.code_count IS '生成了多少个码';
 COMMENT ON COLUMN redeem_batches.once_per_user IS '同一用户在这批里是否只能兑换一个码（记在 redeem_claims）';
 COMMENT ON COLUMN redeem_batches.starts_at IS '开始兑换的时间；NULL 表示生成后立即可用';
 COMMENT ON COLUMN redeem_batches.expires_at IS '过期时间；NULL 表示不过期';
-COMMENT ON COLUMN redeem_batches.settle_price_cents IS '每个码的结算价，只用于报表，不计收入；0 表示没有';
-COMMENT ON COLUMN redeem_batches.settle_currency IS '结算价的币种；没有结算价时为空串';
+COMMENT ON COLUMN redeem_batches.settle_price_cents IS '每个码的结算价，项目币种的最小货币单位，只用于报表，不计收入；0 表示没有';
 COMMENT ON COLUMN redeem_batches.status IS '状态：active（可兑换）、voided（已作废，没兑换的码失效）';
 COMMENT ON COLUMN redeem_batches.created_by IS '生成批次的员工（staff_users.id），无外键';
 COMMENT ON COLUMN redeem_batches.idempotency_key IS '新建批次的员工幂等键；重放不能再返回码明文';
@@ -473,13 +421,13 @@ CREATE TABLE promotions (
 CREATE UNIQUE INDEX uk_promotions_code ON promotions (code) WHERE code <> '';
 -- 优惠只有几十个，自动适用的优惠和后台列表全表扫描即可。
 
-COMMENT ON TABLE promotions IS '我方算价的优惠：下单金额 = 原价 − 每件优惠 × 件数，只用于我方定价的渠道；一单最多一个，升级补差价的订单不用';
+COMMENT ON TABLE promotions IS '我方算价的优惠：下单金额 = 原价 − 每件优惠 × 件数，只用于我方定价的渠道和会员卡；一单最多一个';
 COMMENT ON COLUMN promotions.id IS '优惠 ID，应用层生成的 UUIDv7';
 COMMENT ON COLUMN promotions.name IS '名称，商品列表里展示';
 COMMENT ON COLUMN promotions.code IS '优惠码（大写）；空串表示满足资格自动适用';
 COMMENT ON COLUMN promotions.product_ids IS '适用的商品（products.id），无外键';
-COMMENT ON COLUMN promotions.discount IS '减价方式 {type: percent|amount, percent, amounts: {币种: 每件减的分}}';
-COMMENT ON COLUMN promotions.conditions IS '谁能用，条件 {platforms, os, min_version, max_version, min_tier, rules}：rules 是业务登记的资格规则名';
+COMMENT ON COLUMN promotions.discount IS '减价方式 {type: percent|amount, percent, amount_cents}：amount_cents 是每件减多少，项目币种的最小货币单位';
+COMMENT ON COLUMN promotions.conditions IS '谁能用，条件 {platforms, os, min_version, max_version, min_level, rules}：min_level 是会员级别下限，rules 是业务登记的资格规则名';
 COMMENT ON COLUMN promotions.total_limit IS '总共能用几次；0 表示不限';
 COMMENT ON COLUMN promotions.used IS '已占用的次数：下单时预占（条件更新 used < total_limit），关单释放';
 COMMENT ON COLUMN promotions.once_per_user IS '每人是否只能用一次（promotion_redemptions 的部分唯一索引保证）';
@@ -548,227 +496,93 @@ COMMENT ON COLUMN channel_notifications.error IS '进入 failed 的原因';
 COMMENT ON COLUMN channel_notifications.received_at IS '收到通知的时间';
 COMMENT ON COLUMN channel_notifications.processed_at IS '处理完的时间；done 的保留 180 天后清理';
 
-CREATE TABLE entitlement_segments (
+CREATE TABLE membership_terms (
     id UUID,
     user_id UUID NOT NULL,
-    type TEXT NOT NULL,
-    name TEXT NOT NULL,
     level BIGINT NOT NULL,
     source_type TEXT NOT NULL,
     source_id UUID NOT NULL,
-    product_id UUID NOT NULL,
-    starts_at TIMESTAMPTZ NOT NULL,
-    ends_at TIMESTAMPTZ,
+    granted_at TIMESTAMPTZ NOT NULL,
+    duration TEXT NOT NULL,
+    count BIGINT NOT NULL,
+    revoked_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_entitlement_segments PRIMARY KEY (id),
-    CONSTRAINT ck_entitlement_segments_level CHECK (level > 0)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT pk_membership_terms PRIMARY KEY (id),
+    CONSTRAINT uk_membership_terms_source_type_source_id UNIQUE (source_type, source_id),
+    CONSTRAINT ck_membership_terms_level CHECK (level > 0),
+    CONSTRAINT ck_membership_terms_count CHECK (count > 0)
 );
 
--- 计算某个权益的有效级别：WHERE user_id = $1 AND type = $2 AND name = $3；退款收回时找还没开始的时段：WHERE user_id = $1
--- AND starts_at > $2（一个用户的时段不多，按 user_id 前缀过滤即可）。
-CREATE INDEX idx_entitlement_segments_user_id_type_name ON entitlement_segments (user_id, type, name);
--- 退款收回一个来源的时段：WHERE source_id = $1 AND source_type = $2。
-CREATE INDEX idx_entitlement_segments_source_id ON entitlement_segments (source_id);
--- 买断商品是否已拥有：WHERE user_id = $1 AND (ends_at IS NULL OR ends_at > $2)，走 user_id 前缀。
+-- 放置读一个用户的全部时长：WHERE user_id = $1。按来源找（退款、收回）走唯一约束。
+CREATE INDEX idx_membership_terms_user_id ON membership_terms (user_id);
 
-COMMENT ON TABLE entitlement_segments IS '档位、功能开关的有效时段，不改已经过去的部分（截断只截到不早于当前时刻，未开始的直接删除）：任何时刻的有效级别 = 覆盖该时刻的时段里最高的 level';
-COMMENT ON COLUMN entitlement_segments.id IS '时段 ID，应用层生成的 UUIDv7';
-COMMENT ON COLUMN entitlement_segments.user_id IS '用户（users.id），无外键';
-COMMENT ON COLUMN entitlement_segments.type IS '种类：tier（档位）、feature（功能开关）';
-COMMENT ON COLUMN entitlement_segments.name IS '档位组（如 plan）或功能 key';
-COMMENT ON COLUMN entitlement_segments.level IS '档位级别；功能开关为 1';
-COMMENT ON COLUMN entitlement_segments.source_type IS '来源：order（订单）、award（不经支付的授予）；订阅接入后还有 subscription';
-COMMENT ON COLUMN entitlement_segments.source_id IS '来源对象的 ID，无外键';
-COMMENT ON COLUMN entitlement_segments.product_id IS '发放它的商品（products.id），无外键；买断商品是否已拥有按它判断';
-COMMENT ON COLUMN entitlement_segments.starts_at IS '开始时间';
-COMMENT ON COLUMN entitlement_segments.ends_at IS '结束时间（不含）；NULL 表示永久';
-COMMENT ON COLUMN entitlement_segments.created_at IS '写入时间';
+COMMENT ON TABLE membership_terms IS '会员时长：一笔会员卡订单或一次授予给的级别 + 时长，只存不变的事实；放在时间线哪里、还剩多少都由时段（membership_segments）推导';
+COMMENT ON COLUMN membership_terms.id IS '时长 ID，应用层生成的 UUIDv7';
+COMMENT ON COLUMN membership_terms.user_id IS '用户（users.id），无外键';
+COMMENT ON COLUMN membership_terms.level IS '会员级别';
+COMMENT ON COLUMN membership_terms.source_type IS '来源：order（会员卡订单）、award（不经支付的授予）';
+COMMENT ON COLUMN membership_terms.source_id IS '订单或授予的 ID，无外键';
+COMMENT ON COLUMN membership_terms.granted_at IS '原始发放时刻：同级按它排队，被打断后保留';
+COMMENT ON COLUMN membership_terms.duration IS '每件的时长（ISO 8601）：原始长度是第一段的起点按日历加 duration × count，没开始过时从放置起点算';
+COMMENT ON COLUMN membership_terms.count IS '件数';
+COMMENT ON COLUMN membership_terms.revoked_at IS '收回时间（全额退款、后台收回、作废兑换码批次）；NULL 表示没有收回';
+COMMENT ON COLUMN membership_terms.created_at IS '写入时间';
+COMMENT ON COLUMN membership_terms.updated_at IS '最后修改时间';
 
-CREATE TABLE entitlement_states (
+CREATE TABLE membership_segments (
+    id UUID,
     user_id UUID NOT NULL,
-    type TEXT NOT NULL,
-    name TEXT NOT NULL,
+    level BIGINT NOT NULL,
+    source_type TEXT NOT NULL,
+    source_id UUID NOT NULL,
+    term_id UUID,
+    product_id UUID,
+    starts_at TIMESTAMPTZ NOT NULL,
+    ends_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT pk_membership_segments PRIMARY KEY (id),
+    CONSTRAINT ck_membership_segments_level CHECK (level > 0),
+    CONSTRAINT ck_membership_segments_ends_at CHECK (ends_at >= starts_at)
+);
+
+-- 放置读一个用户的全部时段：WHERE user_id = $1；后台用户详情按开始时间倒序分页（ORDER BY starts_at DESC, id DESC）。
+CREATE INDEX idx_membership_segments_user_id ON membership_segments (user_id, starts_at, id);
+-- 一个来源的时段（订阅投影、收回、后台详情）：WHERE source_id = $1 AND source_type = $2。
+CREATE INDEX idx_membership_segments_source_id ON membership_segments (source_id);
+
+COMMENT ON TABLE membership_segments IS '会员时间线上的时段：会员卡时长的放置结果，或订阅按渠道状态投影的访问时段。不改已经过去的部分（截断只截到不早于当前时刻，未开始的直接删除）；会员卡时长的剩余由它的时段推导：原始长度从第一段的起点按日历算，已开始时段的起点不改';
+COMMENT ON COLUMN membership_segments.id IS '时段 ID，应用层生成的 UUIDv7';
+COMMENT ON COLUMN membership_segments.user_id IS '用户（users.id），无外键';
+COMMENT ON COLUMN membership_segments.level IS '会员级别';
+COMMENT ON COLUMN membership_segments.source_type IS '来源：order、award（会员卡时长），subscription（订阅）';
+COMMENT ON COLUMN membership_segments.source_id IS '来源对象的 ID，无外键';
+COMMENT ON COLUMN membership_segments.term_id IS '会员卡时长（membership_terms.id），无外键；订阅的时段为 NULL';
+COMMENT ON COLUMN membership_segments.product_id IS '订阅的时段对应的订阅商品（products.id），无外键；会员卡时长的时段为 NULL';
+COMMENT ON COLUMN membership_segments.starts_at IS '开始时间';
+COMMENT ON COLUMN membership_segments.ends_at IS '结束时间（不含）';
+COMMENT ON COLUMN membership_segments.created_at IS '写入时间';
+
+CREATE TABLE membership_states (
+    user_id UUID NOT NULL,
     level BIGINT NOT NULL DEFAULT 0,
     valid_until TIMESTAMPTZ,
     version BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_entitlement_states PRIMARY KEY (user_id, type, name)
+    CONSTRAINT pk_membership_states PRIMARY KEY (user_id)
 );
 
--- 定时任务找需要重新计算的快照：WHERE valid_until <= now()。
-CREATE INDEX idx_entitlement_states_valid_until ON entitlement_states (valid_until) WHERE valid_until IS NOT NULL;
+-- 定时任务找需要重排的快照：WHERE valid_until <= now()。
+CREATE INDEX idx_membership_states_valid_until ON membership_states (valid_until) WHERE valid_until IS NOT NULL;
 
-COMMENT ON TABLE entitlement_states IS '权益快照：每个用户每个档位组、功能开关当前的有效级别；级别变化时发布 billing_entitlement_changed';
-COMMENT ON COLUMN entitlement_states.user_id IS '用户（users.id），无外键';
-COMMENT ON COLUMN entitlement_states.type IS '种类：tier、feature';
-COMMENT ON COLUMN entitlement_states.name IS '档位组或功能 key';
-COMMENT ON COLUMN entitlement_states.level IS '当前有效级别，0 表示没有';
-COMMENT ON COLUMN entitlement_states.valid_until IS '没有新数据时结果最晚到什么时候会变；NULL 表示不会因时间而变';
-COMMENT ON COLUMN entitlement_states.version IS '级别每次变化加 1，事件里带上它，消费方丢弃旧版本';
-COMMENT ON COLUMN entitlement_states.created_at IS '创建时间';
-COMMENT ON COLUMN entitlement_states.updated_at IS '最后修改时间';
-
-CREATE TABLE quota_allowances (
-    id UUID,
-    user_id UUID NOT NULL,
-    key TEXT NOT NULL,
-    amount BIGINT NOT NULL,
-    per TEXT NOT NULL,
-    source_type TEXT NOT NULL,
-    source_id UUID NOT NULL,
-    anchor_at TIMESTAMPTZ NOT NULL,
-    issued BIGINT NOT NULL DEFAULT 0,
-    next_at TIMESTAMPTZ NOT NULL,
-    ends_at TIMESTAMPTZ NOT NULL,
-    suspended BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_quota_allowances PRIMARY KEY (id),
-    CONSTRAINT uk_quota_allowances_source_type_source_id_key UNIQUE (source_type, source_id, key),
-    CONSTRAINT ck_quota_allowances_amount CHECK (amount > 0)
-);
-
--- 定时任务找到期的计划：WHERE NOT suspended AND next_at <= now() AND next_at < ends_at。
-CREATE INDEX idx_quota_allowances_next_at ON quota_allowances (next_at) WHERE NOT suspended;
--- 注销清理和每日清扫按 user_id 找全部的计划。
-CREATE INDEX idx_quota_allowances_user_id ON quota_allowances (user_id);
-
-COMMENT ON TABLE quota_allowances IS '发放计划：每张月卡（以后还有订阅）里带 per 的额度各一条，时间范围与它的档位时段相同，每个额度周期发一个桶';
-COMMENT ON COLUMN quota_allowances.id IS '计划 ID，应用层生成的 UUIDv7';
-COMMENT ON COLUMN quota_allowances.user_id IS '用户（users.id），无外键';
-COMMENT ON COLUMN quota_allowances.key IS '额度 key，如 credits';
-COMMENT ON COLUMN quota_allowances.amount IS '每个周期发多少';
-COMMENT ON COLUMN quota_allowances.per IS '额度周期（ISO 8601，如 P1M）';
-COMMENT ON COLUMN quota_allowances.source_type IS '来源：order（月卡、升级订单）、award（授予）；订阅接入后还有 subscription';
-COMMENT ON COLUMN quota_allowances.source_id IS '来源对象的 ID，无外键';
-COMMENT ON COLUMN quota_allowances.anchor_at IS '锚点：第 n 个周期从 anchor_at + n × per 开始（月份按锚点日对齐，没有该日取月末）';
-COMMENT ON COLUMN quota_allowances.issued IS '已发放的周期数';
-COMMENT ON COLUMN quota_allowances.next_at IS '下一个周期的起点，等于 anchor_at + issued × per';
-COMMENT ON COLUMN quota_allowances.ends_at IS '计划结束（不含），等于来源的档位时段的结束';
-COMMENT ON COLUMN quota_allowances.suspended IS '暂停发放';
-COMMENT ON COLUMN quota_allowances.created_at IS '创建时间';
-COMMENT ON COLUMN quota_allowances.updated_at IS '最后修改时间';
-
-CREATE TABLE quota_buckets (
-    id UUID,
-    user_id UUID NOT NULL,
-    key TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    source_type TEXT NOT NULL,
-    source_id UUID NOT NULL,
-    period_start TIMESTAMPTZ,
-    granted BIGINT NOT NULL,
-    remaining BIGINT NOT NULL,
-    starts_at TIMESTAMPTZ NOT NULL,
-    expires_at TIMESTAMPTZ,
-    frozen_at TIMESTAMPTZ,
-    revoked_at TIMESTAMPTZ,
-    revoked_by UUID,
-    revoke_reason TEXT NOT NULL DEFAULT '',
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_quota_buckets PRIMARY KEY (id),
-    CONSTRAINT ck_quota_buckets_remaining CHECK (remaining >= 0 AND remaining <= granted)
-);
-
--- 同一计划的同一周期只发一次；一次性的桶没有 period_start，不受约束。
-CREATE UNIQUE INDEX uk_quota_buckets_source_id_period_start ON quota_buckets (source_id, period_start) WHERE period_start IS NOT NULL;
--- 扣减、余额只看还有剩余的桶：WHERE user_id = $1 [AND key = $2] AND remaining > 0 AND revoked_at IS NULL。
-CREATE INDEX idx_quota_buckets_user_id_key ON quota_buckets (user_id, key) WHERE remaining > 0 AND revoked_at IS NULL;
--- 注销清理和每日清扫按 user_id 找全部的桶（含已用完的）。
-CREATE INDEX idx_quota_buckets_user_id ON quota_buckets (user_id);
--- 退款收回一个来源（订单、发放计划）发的桶：WHERE source_id = ANY($1) AND source_type = $2。
-CREATE INDEX idx_quota_buckets_source_id ON quota_buckets (source_id);
-
-COMMENT ON TABLE quota_buckets IS '额度桶：每笔发放一个；扣减按到期先后、种类（period、addon、award、topup）、发放先后';
-COMMENT ON COLUMN quota_buckets.id IS '桶 ID，应用层生成的 UUIDv7';
-COMMENT ON COLUMN quota_buckets.user_id IS '用户（users.id），无外键';
-COMMENT ON COLUMN quota_buckets.key IS '额度 key，如 credits';
-COMMENT ON COLUMN quota_buckets.kind IS '种类：period（周期额度）、addon（加油包）、award（授予的一次性额度）、topup（充值，永不过期）';
-COMMENT ON COLUMN quota_buckets.source_type IS '来源：周期额度是 allowance（source_id 指向发放计划），一次性的额度是产生它的来源 order（加油包、充值、优惠赠送）或 award';
-COMMENT ON COLUMN quota_buckets.source_id IS '来源对象的 ID，无外键';
-COMMENT ON COLUMN quota_buckets.period_start IS '周期额度的周期起点；一次性的桶为 NULL';
-COMMENT ON COLUMN quota_buckets.granted IS '发放量';
-COMMENT ON COLUMN quota_buckets.remaining IS '剩余量';
-COMMENT ON COLUMN quota_buckets.starts_at IS '开始可用的时间';
-COMMENT ON COLUMN quota_buckets.expires_at IS '到期时间（不含）；NULL 表示永久';
-COMMENT ON COLUMN quota_buckets.frozen_at IS '冻结时间，冻结前发生的用量仍可扣；NULL 表示未冻结';
-COMMENT ON COLUMN quota_buckets.revoked_at IS '退款收回或员工回收的时间；NULL 表示未收回';
-COMMENT ON COLUMN quota_buckets.revoked_by IS '执行回收的员工（staff_users.id），无外键；系统退款收回时为 NULL';
-COMMENT ON COLUMN quota_buckets.revoke_reason IS '员工回收原因，给人看';
-COMMENT ON COLUMN quota_buckets.created_at IS '发放时间';
-COMMENT ON COLUMN quota_buckets.updated_at IS '最后修改时间';
-
-CREATE TABLE quota_usages (
-    usage_id UUID,
-    user_id UUID NOT NULL,
-    key TEXT NOT NULL,
-    meter TEXT NOT NULL,
-    quantity BIGINT NOT NULL,
-    rate_id UUID NOT NULL,
-    amount BIGINT NOT NULL,
-    overdraft BIGINT NOT NULL,
-    occurred_at TIMESTAMPTZ NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_quota_usages PRIMARY KEY (usage_id),
-    CONSTRAINT ck_quota_usages_quantity CHECK (quantity > 0)
-);
-
--- 用户的扣减记录：WHERE user_id = $1 ORDER BY created_at DESC, usage_id DESC。
-CREATE INDEX idx_quota_usages_user_id_created_at_usage_id ON quota_usages (user_id, created_at DESC, usage_id DESC);
-
-COMMENT ON TABLE quota_usages IS '已扣减的用量，usage_id 是业务方生成的幂等键。财务记录，用户注销后保留';
-COMMENT ON COLUMN quota_usages.usage_id IS '业务方生成的用量 ID，重复投递只扣一次';
-COMMENT ON COLUMN quota_usages.user_id IS '用户（users.id），无外键';
-COMMENT ON COLUMN quota_usages.key IS '扣的额度 key';
-COMMENT ON COLUMN quota_usages.meter IS '计量项编码';
-COMMENT ON COLUMN quota_usages.quantity IS '业务上报的原始用量，单位由计量项定义';
-COMMENT ON COLUMN quota_usages.rate_id IS '计价使用的费率（meter_rates.id），无外键';
-COMMENT ON COLUMN quota_usages.amount IS '计价后要扣的额度';
-COMMENT ON COLUMN quota_usages.overdraft IS '扣减时桶不够、记为欠额的额度数量';
-COMMENT ON COLUMN quota_usages.occurred_at IS '用量发生的时刻：按它选费率和桶';
-COMMENT ON COLUMN quota_usages.created_at IS '扣减时间';
-
-CREATE TABLE quota_allocations (
-    usage_id UUID NOT NULL,
-    bucket_id UUID NOT NULL,
-    amount BIGINT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_quota_allocations PRIMARY KEY (usage_id, bucket_id),
-    CONSTRAINT ck_quota_allocations_amount CHECK (amount > 0)
-);
-
-COMMENT ON TABLE quota_allocations IS '扣减明细：一笔用量从哪些桶各扣了多少；欠额被新桶抵扣时也记一条';
-COMMENT ON COLUMN quota_allocations.usage_id IS '用量（quota_usages.usage_id），无外键';
-COMMENT ON COLUMN quota_allocations.bucket_id IS '桶（quota_buckets.id），无外键';
-COMMENT ON COLUMN quota_allocations.amount IS '扣减的额度';
-COMMENT ON COLUMN quota_allocations.created_at IS '扣减时间';
-
-CREATE TABLE quota_debts (
-    usage_id UUID,
-    user_id UUID NOT NULL,
-    key TEXT NOT NULL,
-    amount BIGINT NOT NULL,
-    remaining BIGINT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_quota_debts PRIMARY KEY (usage_id),
-    CONSTRAINT ck_quota_debts_remaining CHECK (remaining >= 0 AND remaining <= amount)
-);
-
--- 入账时按先后抵扣：WHERE user_id = $1 AND key = $2 AND remaining > 0 ORDER BY created_at；注销清理也按 user_id。
-CREATE INDEX idx_quota_debts_user_id_key_created_at ON quota_debts (user_id, key, created_at);
-
-COMMENT ON TABLE quota_debts IS '欠额：用量扣减时桶不够的部分，该用户该 key 任何新桶入账时先抵扣';
-COMMENT ON COLUMN quota_debts.usage_id IS '产生欠额的用量（quota_usages.usage_id）';
-COMMENT ON COLUMN quota_debts.user_id IS '用户（users.id），无外键';
-COMMENT ON COLUMN quota_debts.key IS '额度 key';
-COMMENT ON COLUMN quota_debts.amount IS '欠额';
-COMMENT ON COLUMN quota_debts.remaining IS '未抵扣的部分';
-COMMENT ON COLUMN quota_debts.created_at IS '产生时间';
-COMMENT ON COLUMN quota_debts.updated_at IS '最后修改时间';
-
+COMMENT ON TABLE membership_states IS '会员快照：每个用户当前的级别；级别变化时发布 billing_membership_changed';
+COMMENT ON COLUMN membership_states.user_id IS '用户（users.id），无外键';
+COMMENT ON COLUMN membership_states.level IS '当前级别，0 表示没有会员';
+COMMENT ON COLUMN membership_states.valid_until IS '没有新数据时级别最晚到什么时候会变；NULL 表示不会因时间而变';
+COMMENT ON COLUMN membership_states.version IS '级别每次变化加 1，事件里带上它，消费方丢弃旧版本';
+COMMENT ON COLUMN membership_states.created_at IS '创建时间';
+COMMENT ON COLUMN membership_states.updated_at IS '最后修改时间';
 
 -- 后台订单列表：默认按创建时间倒序；常用筛选各带时间索引。
 CREATE INDEX idx_orders_created_at_id ON orders (created_at DESC, id DESC);
@@ -784,26 +598,35 @@ CREATE INDEX idx_channel_notifications_pending_received_at ON channel_notificati
 
 COMMENT ON COLUMN refunds.note IS '员工填写的内部说明，只存库，不发给渠道';
 
-CREATE TABLE reclaim_logs (
+CREATE TABLE membership_changes (
     id UUID,
     user_id UUID NOT NULL,
+    term_id UUID NOT NULL,
     source_type TEXT NOT NULL,
     source_id UUID NOT NULL,
-    cause_type TEXT NOT NULL,
-    cause_id UUID NOT NULL,
-    items JSONB NOT NULL,
+    level BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    cause_id TEXT NOT NULL DEFAULT '',
+    before JSONB NOT NULL DEFAULT '{}'::jsonb,
+    after JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    CONSTRAINT pk_reclaim_logs PRIMARY KEY (id)
+    CONSTRAINT pk_membership_changes PRIMARY KEY (id)
 );
-CREATE INDEX idx_reclaim_logs_source_id ON reclaim_logs (source_id, created_at, id);
-CREATE INDEX idx_reclaim_logs_cause_id ON reclaim_logs (cause_id, created_at, id);
-CREATE INDEX idx_reclaim_logs_user_id ON reclaim_logs (user_id, created_at, id);
-COMMENT ON TABLE reclaim_logs IS '收回记录：逐项保存时段、发放计划和额度桶的变化，与收回在同一事务写入';
-COMMENT ON COLUMN reclaim_logs.id IS '收回记录 ID，应用层生成的 UUIDv7';
-COMMENT ON COLUMN reclaim_logs.user_id IS '被收回权益的用户（users.id），无外键';
-COMMENT ON COLUMN reclaim_logs.source_type IS '被收回的来源：order 或 award';
-COMMENT ON COLUMN reclaim_logs.source_id IS '被收回的订单或授予 ID';
-COMMENT ON COLUMN reclaim_logs.cause_type IS '原因：refund、award_revoke、bucket_revoke、redeem_batch_void';
-COMMENT ON COLUMN reclaim_logs.cause_id IS '引起收回的退款、授予、桶或兑换码批次 ID';
-COMMENT ON COLUMN reclaim_logs.items IS '逐项变化：时段截断、删除、前移，计划结束、删除，桶剩余变化';
-COMMENT ON COLUMN reclaim_logs.created_at IS '记录时间';
+-- 订单、授予详情按来源读，退款、订阅详情按起因读，用户详情按用户倒序分页。
+CREATE INDEX idx_membership_changes_source_id ON membership_changes (source_id, created_at, id);
+CREATE INDEX idx_membership_changes_cause_id ON membership_changes (cause_id, created_at, id) WHERE cause_id <> '';
+CREATE INDEX idx_membership_changes_user_id ON membership_changes (user_id, created_at DESC, id DESC);
+COMMENT ON TABLE membership_changes IS '权益变动记录：每条记一份受影响的会员时长（加入、截断、收回）、起因和前后位置，与改动在同一事务写入';
+COMMENT ON COLUMN membership_changes.id IS '记录 ID，应用层生成的 UUIDv7';
+COMMENT ON COLUMN membership_changes.user_id IS '用户（users.id），无外键';
+COMMENT ON COLUMN membership_changes.term_id IS '受影响的时长（membership_terms.id），无外键';
+COMMENT ON COLUMN membership_changes.source_type IS '时长的来源：order、award';
+COMMENT ON COLUMN membership_changes.source_id IS '时长来源的订单或授予 ID';
+COMMENT ON COLUMN membership_changes.level IS '时长的会员级别';
+COMMENT ON COLUMN membership_changes.kind IS '变动：added（加入时间线）、cut（让位：截到当时，剩余回去排队）、revoked（收回）';
+COMMENT ON COLUMN membership_changes.cause IS '起因：order、trial、redeem、award、subscription、refund、award_revoke、redeem_batch_void、expiry';
+COMMENT ON COLUMN membership_changes.cause_id IS '起因对象的 ID（订单、授予、订阅、退款、兑换码批次）；到期没有';
+COMMENT ON COLUMN membership_changes.before IS '变动前的位置 {starts_at, ends_at, remaining}；remaining 是剩余时长（纳秒）';
+COMMENT ON COLUMN membership_changes.after IS '变动后的位置 {starts_at, ends_at, remaining}';
+COMMENT ON COLUMN membership_changes.created_at IS '记录时间';

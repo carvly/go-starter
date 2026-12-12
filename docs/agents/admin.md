@@ -52,14 +52,14 @@ spec 一致，并检查 spec 符合下面依赖的约定（见 [http.md](http.md
 | `<请求体 schema>Meta.form` | 作为请求体的 schema 的约束 | 表单的 zod schema：`validators.onSubmit` 直接用，`parse` 的结果就是请求体 |
 | `<operationId>Meta.search` / `.pageSize` | 带查询参数的 GET 操作 | 路由的 `validateSearch`；`pageSize` 是 `size` 参数的默认值，查询和 `PagePager` 都用它 |
 
-- 表单的 key 就是请求体的字段名（如金额字段叫 `price_cents`，表单里的值是元的字符串，`parse`
+- 表单的 key 就是请求体的字段名（如金额字段叫 `price_cents`，表单里的值是按元填的字符串，`parse`
   后是分）。spec 表达不了的规则在 feature 里补：对 `form` 用 `.extend()`（如用户名的格式）或
   `.refine()`（如增减量不能为 0、两次输入的新密码一致），不改生成的文件。
 - `search` 里每页条数和 cursor 不进 URL；时间范围（`date-time` 的查询参数）在 URL 里是日期，
   请求前用 `dayRange` 换算。
 - 请求体支持标量、标量数组、嵌套对象和对象数组。标量数组的元素复用对应标量规则：元素必填，整个数组仍可按
   spec 设为可选；对象递归生成 `z.object`，对象数组生成 `z.array(z.object(...))` 并保留 `minItems` / `maxItems`。
-  表单用 `<f.ArrayField>` 增删和上下移动行，子字段名写成 `grants[0].type`；
+  表单用 `<f.ArrayField>` 增删和上下移动行，子字段名写成 `<数组字段>[0].<子字段>`；
   `format: uuid` 和 `format: currency` 分别用 `uuidInput`、`currencyInput`。不用 `oneOf` / `discriminator` 或 map
   表达后台表单；遇到其它不支持的写法时生成器报错，在 `tools/gen/meta` 补规则和测试，以及
   `src/lib/field-schemas.ts`、`src/lib/search.ts` 里的零件。
@@ -165,7 +165,7 @@ web/admin/src/
 
 ### 详情页的子页签
 
-一个对象的详情页可以让别的模块挂上自己的内容，例如用户详情（`/users/$id`）挂 billing 的「权益与额度」。宿主不认识挂靠的模块：
+一个对象的详情页可以让别的模块挂上自己的内容，例如用户详情（`/users/$id`）挂 billing 的「会员」。宿主不认识挂靠的模块：
 
 - 宿主的详情路由是布局（`routes/_authed/users/$id.tsx`）：头部、`<RouteTabs parent={Route.id} params={...} />`、`<Outlet />`；
   头部数据由布局的 loader 预加载，各页签共用。宿主自己的内容是 index 子路由（`$id/index.tsx`），详情页地址不变；
@@ -198,14 +198,14 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 |---|---|---|---|
 | 短文本 / 长文本 | `TextField`（`PasswordField`）/ `TextareaField` | 字符串 | `textInput({ title, required, min, max })` |
 | 整数 | `NumberField` | 字符串 | `intInput({ title, required, min, max })` |
-| 金额 | `MoneyField`（按元输入） | 字符串 | `moneyInput({ title, required, min, max })`，换成分 |
+| 金额 | `MoneyField`（按币种的主单位输入，人民币是元；`currency` 决定后面显示的单位） | 字符串 | `moneyInput({ title, required, min, max, currency })`，换成最小货币单位 |
 | 开关 | `SwitchField` | 布尔 | `z.boolean()` |
 | 枚举 | `SelectField`（`options`，用 `src/lib/enum-options.ts` 的 `enumOptions(<枚举>Meta)`；非必填的加 `clearable`，可以清回未选择） | 字符串，空表示没选 | `enumInput(values, { title, required })` |
 | 日期 | `DateField` | `yyyy-mm-dd` | `dateInput({ title, required })` |
 | 时长 | `PeriodField`（填数字、选天 / 周 / 个月 / 年；已存的组合写法如 `P1Y6M` 原样显示为文本框） | `P1M` 这样的 ISO 8601 时长，清空为空串 | `textInput`，格式由服务端校验；显示用 `src/lib/period.ts` 的 `formatPeriod` |
 | 多个短文本 | `TagsField`（`suggestions` 给常用值，回车加入自定义值，`normalize` 规范化） | 字符串数组，空表示不限；`<form.AppField mode="array">` | 标量数组 |
 | 从固定项里多选 | `ChecklistField`（`options` 带名称和说明，不能输入列表外的值；`empty` 是没有可选项时的提示；已选但不在列表里的值仍列出，可以取消；名称短、没有说明时加 `inline` 排成一行） | 字符串数组，空表示不限；`<form.AppField mode="array">` | 标量数组 |
-| 选服务端的对象（如商品） | `PickerField`（`useSource` 是一个 hook：按搜索框的关键字返回结果，把已选的 ID 换成名称；同一字段一直传同一个，如 billing 的 `usePublishedProductSource`；`multiple` 时多选） | 单选是字符串（ID），多选是字符串数组 | `textInput` / 标量数组 |
+| 选服务端的对象（如商品） | `PickerField`（`useSource` 是一个 hook：按搜索框的关键字返回结果，把已选的 ID 换成名称；同一字段一直传同一个，如 billing 的 `useCardProductSource`；`multiple` 时多选） | 单选是字符串（ID），多选是字符串数组 | `textInput` / 标量数组 |
 | 时间点 | `DateTimeField`（浏览器时区选日期和时分） | RFC 3339 | `dateTimeInput({ title, required })` |
 | 图片 | `ImageField`（`src/features/file/image-field.tsx`，属于 file 模块、随它删除，所以不在 `f.Xxx` 里，在 `<form.AppField>` 里直接写 `<ImageField purpose="…" url={已有图片地址} />`；选中即上传，失败原因显示在字段下面，见 [file.md](../../internal/modules/file/docs/file.md) 的"员工上传"） | 字符串（`file_id`），空表示没有图片 | `textInput` |
 
@@ -220,8 +220,8 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 
 | 操作 | 容器 | 怎么判断 | 例子 |
 |---|---|---|---|
-| 对已有对象做一个带输入的动作 | `FormDialog`（居中对话框，最宽 448px，窄屏左右各留 16px） | 提交的结果是"做了一件事"，通常从某一行或某个详情页发起 | 发起退款、作废兑换码、发放 / 收回权益、处理待处理事项 |
-| 新建或编辑一个资源 | `FormDrawer`（右侧抽屉，`sm` 以上 672px、以下占满宽度，撑满视口高度） | 提交后保存的是一份以后还会查看、修改的配置 | 商品、上架项、优惠、兑换码批次、免费试用、计量价格、员工、角色和角色权限 |
+| 对已有对象做一个带输入的动作 | `FormDialog`（居中对话框，最宽 448px，窄屏左右各留 16px） | 提交的结果是"做了一件事"，通常从某一行或某个详情页发起 | 发起退款、作废兑换码、发放 / 收回会员、处理待处理事项 |
+| 新建或编辑一个资源 | `FormDrawer`（右侧抽屉，`sm` 以上 672px、以下占满宽度，撑满视口高度） | 提交后保存的是一份以后还会查看、修改的配置 | 商品、上架项、优惠、兑换码批次、免费试用、员工、角色和角色权限 |
 
 抽屉的遮罩比对话框浅、不模糊，背后的列表或详情仍能看清；它的头部（标题、说明、表单级提示）和底部
 （取消、保存）固定，只有中间的字段滚动。不是表单的对话框（临时密码展示、`ConfirmButton` 的确认）不在
@@ -231,7 +231,7 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 两种容器的用法和行为相同，开关状态用 `useFormOpen()`：
 
 - `onOpen` 在每次打开时把表单重置成当前数据或空白，提交成功后调 `close()`（不再确认放弃）；
-- **表单状态就是全部的输入**：会被提交、或影响提交内容的输入（如免费试用里只用来筛选商品的会员）都放进
+- **表单状态就是全部的输入**：会被提交、或影响提交内容的输入（如只用来切换显示哪组字段的选择）都放进
   表单值，不放进组件自己的 `useState`；不提交的字段用 `<请求体>Meta.form.extend(...)` 加进校验用的 schema，
   提交时用请求体的 schema 解析去掉；
 - **打开时的预填写进默认值**：`useAppForm` 的 `defaultValues` 和 `onOpen` 里的 `form.reset` 用同一个函数、
@@ -248,14 +248,14 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 - 编辑带乐观锁的数据时，表单值里带上 `version`，传 `onConflict`：保存时接口返回 409 `<资源>_conflict`
   （打开表单之后别人改过），容器调 `onConflict` 取回最新数据重置表单（直接读库的详情接口，`staleTime: 0`），
   保持打开并在固定的头部说明发生了什么；这个错误码写进 mutation 的 `meta.handlesErrors`。取回的最新数据要写回
-  **表单默认值的来源**：来源是详情查询时 `fetchQuery` 已经写回；来源是列表里的一行时（免费试用），由数据层一起
-  更新列表缓存（`refreshTrial`），否则页面一重新渲染，没改过的表单就被换回旧版本。另外，全局的 mutation 错误
+  **表单默认值的来源**（如免费试用的设置），`fetchQuery` 会把结果写回这条查询的缓存；来源若是列表里的一行，要由数据层
+  一起更新列表缓存，否则页面一重新渲染，没改过的表单就被换回旧版本。另外，全局的 mutation 错误
   处理遇到 `isConflict`（`src/lib/server-error.ts`）会让全部查询失效：本地缓存过期了，列表和详情也该换成最新的；
 - 提交后有字段出错（前端校验或 `errorMap.onServer`），容器把第一个出错的字段滚到视口中间并聚焦它的输入控件
   （带 `aria-invalid` 的控件，没有时用标签指向的控件）。校验错误要落在看得见的字段上：只在某个选择之后才出现的
-  字段（如免费试用先选会员才出现试用内容），前面那个选择本身要必填。
+  字段（如先选了商品类型才出现的字段），前面那个选择本身要必填。
 
-两列并排只用于语义上成对的字段（起止时间、币种 + 金额、档位组 + 级别、最低 / 最高版本、"每用多少 + 扣多少"），
+两列并排只用于语义上成对的字段（起止时间、级别 + 时长、最低 / 最高版本），
 不为了省高度把无关字段凑成两列。并排按**容器**宽度换行：容器的主体带 `@container`，网格写
 `grid gap-4 @md:grid-cols-2`，不写 `sm:grid-cols-2`（它看视口宽度，对话框窄了也照样分两列）。同一段字段
 在对话框里是一列，在抽屉里是两列，手机上自动变一列。
@@ -284,11 +284,11 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
   勾选权限谁先谁后都立即生效）。
 - 不用开发者的词："并集""权限码""x-permission"说成"功能"；"验签、入队、幂等、事务、回调、桶、
   key、ISO 8601"这类实现用语换成用户能看到的结果（"已提交同步，稍后刷新查看结果"，而不是
-  "已入队"；"额度"而不是"桶"）。需要技术人员处理的，直接写"需要技术人员在服务端配置……"。
+  "已入队"；"会员时长"而不是"term"）。需要技术人员处理的，直接写"需要技术人员在服务端配置……"。
 - 接口返回的编码值不直接显示：枚举用 `meta.gen.ts` 的 `labels`（`EnumCell`）；时长用
   `formatPeriod`（"1 个月"，不显示 `P1M`）；渠道等由接口给出显示名的用显示名（如渠道能力接口的
-  `title`）；授予、可见范围这类结构化的值拼成一句话（`products/help.tsx` 的 `grantText`、
-  `audienceText`）。必须让管理员输入编码的字段（档位组、额度名等），在说明里给出白话解释和例子。
+  `title`）；商品内容、条件这类结构化的值拼成一句话（`products/help.tsx` 的 `productContent`、
+  `shared/conditions.tsx` 的 `conditionsText`）。必须让管理员输入编码的字段，在说明里给出白话解释和例子。
 - 结论要具体：不说"用户买不到，去添加或上架"这种可能与实际情况不符的泛泛提示，按条件算出真实
   原因（`listingAvailability`）逐条列出；条件都满足时明确说"用户可以购买"。
 - 提交后的提示说结果和下一步：异步生效的写"已提交……，稍后刷新查看结果"；新建后还要继续配置的，
@@ -305,7 +305,7 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 - 一个功能区的多个页面共用的说明集中写在一个文件里，页面只引用：员工与角色的关系在
   `src/features/roles/role-guide.tsx`，billing 各列表页的标题、一句话说明和 ⓘ 在
   `src/features/billing/shared/guides.tsx`（`BillingPageHeader`），商品与上架项各字段的说明和
-  显示用的换算在 `src/features/billing/products/help.tsx`，订单与售后各页的换算（渠道名、来源、收回原因、待处理的处理办法）在
+  显示用的换算在 `src/features/billing/products/help.tsx`，订单与售后各页的换算（渠道名、来源、会员变动的起因、待处理的处理办法）在
   `src/features/billing/shared/display.tsx`。
 
 ### 表单
@@ -314,9 +314,9 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
   换类型时清掉不再适用的值；选项按能力过滤（上架项的渠道只列能卖这种商品的，退款处理只列适用于
   这种授予的）。暂时不能用的选项标出原因（"（未开通）"）而不是直接隐藏，让管理员知道它存在。
 - 能从别处推出来的不让管理员填：由渠道决定的价格来源、币种、需要的渠道标识，选了渠道就带出来，
-  只读显示并配 ⓘ。必填的下拉只有一个可选值时自动选上（渠道；billing 的档位组、级别、功能、额度，见
-  `src/features/billing/shared/definitions.ts` 的 `only`）；留空有含义的不选（计量价格的级别空着是通用价格）。
-- 不让管理员填只有开发知道的编码：值来自代码登记的（billing 的功能、额度、档位、计量项、条件、端、系统，支付渠道）由接口
+  只读显示并配 ⓘ。必填的下拉只有一个可选值时自动选上（渠道；billing 的会员级别，见
+  `src/features/billing/shared/definitions.ts` 的 `only`）；留空有含义的不选（条件里的最低会员级别空着是不限）。
+- 不让管理员填只有开发知道的编码：值来自代码登记的（billing 的会员级别、资格条件、端、系统，支付渠道）由接口
   返回名称和说明，表单里选（`ChecklistField`、`SelectField`），详情里显示名称。没有可选项时指向能看到全部可选项的页面
   （billing 是「系统 › 业务能力」），不要每处都写“请联系开发”；需要开发改代码的事由那一页的“复制给开发的说明”转达，
   运营不用懂文件和代码。可选值以后端为准，
@@ -330,7 +330,7 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 - 不用"填 0 表示不限"这类约定：不限是一个显式的选择（按钮或开关），选了限制才出现数字框。
 - 表单的每个字段都写 ⓘ：是什么、填了对用户有什么影响、空着表示什么。
 - 输入方式贴近管理员的说法：时长用"数字 + 单位"（`PeriodField`），多个短值用标签（`TagsField`，
-  带常用值），金额按元（`MoneyField`），时间用 `DateTimeField`，空值说明含义（placeholder 写
+  带常用值），金额按元等主单位（`MoneyField`），时间用 `DateTimeField`，空值说明含义（placeholder 写
   "不限"）。
 - 管理员改了一个字段、要联动改其它字段时（换渠道带出价格来源），用 `setFieldValue` 逐个改，不用
   `form.reset(values)`：`reset` 会换掉表单的默认值，下一次渲染又被 `useAppForm` 的 `defaultValues` 改回来。
@@ -383,9 +383,14 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
   的 `pageSearch`（不超过能翻到的最后一页）、`daySearch`（真实存在的日期）、`enumListSearch`
   （枚举多选，去掉不认识的取值）、`textSearch`、`uuidSearch` 组成，不合法的值丢掉：URL 可能被
   手改。
-- 金额在接口里是整数的最小货币单位（人民币是"分"，JPY 没有小数）：显示用 `MoneyCell`，有币种时传 `currency`
-  （`src/lib/money.ts` 的 `formatMoney` 按币种的小数位换算，不传按人民币），表单里用
-  `MoneyField` 按"元"输入，`moneyInput` 用 `parseYuan` 换成分（只做字符串处理，不经过浮点数）。
+- 金额在接口里是整数的最小货币单位（人民币是"分"，JPY 没有小数）。币种的小数位只在 `src/lib/money.ts` 的 `minorDigits`
+  定义（按 ISO 4217），显示和输入都经它换算，只做字符串处理，不经过浮点数；不传币种一律按人民币：
+  - 显示用 `MoneyCell`（`formatMoney`），传金额所属的币种（订单、退款用自己的 `currency`，上架价、优惠、兑换码结算价用
+    项目币种，billing 的 `useCurrency()`）；
+  - 输入用 `MoneyField` 传 `currency`，输入框后面显示单位（`currencyUnit`：人民币是"元"，其它币种写代码，如"USD"），
+    标签里不再拼币种；`meta.gen.ts` 生成的 `moneyInput` 不带币种，表单用 `.extend()` 换成
+    `moneyInput({ ...<请求体>Meta.fields.<字段>, currency })`（如 `products/listing-form.tsx` 的 `listingSchema`），
+    能填几位小数、错误提示里的金额都按这个币种；编辑时用 `moneyToInput(金额, currency)` 回填。
 - 停用、重设密码、删除这类不可撤销或影响他人的操作用 `ConfirmButton`，先弹确认框。shadcn 的
   `AlertDialogAction` 不会自己关闭对话框，`ConfirmButton` 已经处理。
 - 时间显示用 `DateTimeCell`（`src/lib/format.ts` 的 `formatDateTime`，浏览器时区）。按日期筛选用
@@ -404,15 +409,16 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 | `/audit-logs` | superadmin | 操作日志，按员工和日期筛选 |
 | `/users`、`/users/$id` | user:read | 前台用户（生成器生成，见 [generator.md](generator.md) 的"后台页面"）：按昵称或完整用户 ID 搜索、按状态和注册日期筛选；详情是带页签的布局（见上文"详情页的子页签"），头部有停用（user:disable，同时吊销对方的全部会话）、启用（user:enable）；"基本信息"页签是资料、生成后手写加的登录方式列表、登录会话列表（user:read）和踢下线（user:kick，吊销指定会话） |
 | `/settings` | 登录 | 个人设置：修改密码、登录设备，从用户菜单进入。登录设备是最近 50 次登录的历史，含已退出、已过期的（不认识的登录即使已失效也值得看到）；状态用接口返回的 `status`（空闲超时只有服务端知道），设备名由 `src/lib/user-agent.ts` 从 User-Agent 换算，只用于展示 |
-| `/billing/orders`、`/billing/orders/$id` | billing_order:read | 订单筛选（渠道下拉）、待支付 / 已关闭 / 测试环境提示、发放 / 退款 / 升级 / 通知 / 待处理 / 收回详情；`billing_order:operate` 同步，`billing_refund:write` 退款（显示最多可退金额；Apple 订单说明只能由用户向 Apple 申请） |
-| `/billing/subscriptions`、`/billing/subscriptions/$id` | billing_subscription:read | 订阅筛选、订单 / 家庭共享撤销 / 通知 / 相关待处理 / 权益与收回详情；`billing_order:operate` 入队同步 |
-| `/billing/refunds`、`/billing/refunds/$id` | billing_refund:read | 退款列表、渠道结果同步和逐笔收回记录 |
+| `/billing/orders`、`/billing/orders/$id` | billing_order:read | 订单筛选（渠道下拉）、待支付 / 已关闭 / 测试环境提示、发放 / 退款 / 通知 / 待处理 / 会员变动记录；`billing_order:operate` 同步，`billing_refund:write` 退款（显示最多可退金额；Apple 订单说明只能由用户向 Apple 申请） |
+| `/billing/subscriptions`、`/billing/subscriptions/$id` | billing_subscription:read | 订阅筛选、订单 / 家庭共享撤销 / 通知 / 相关待处理 / 订阅时段与会员变动记录；`billing_order:operate` 入队同步 |
+| `/billing/refunds`、`/billing/refunds/$id` | billing_refund:read | 退款列表、渠道结果同步和每笔退款引起的会员变动记录 |
 | `/billing/issues` | billing_issue:read | 待处理筛选、卡住通知入口，每种类型的 ⓘ 说明含义和处理办法，链接到相关订单、退款、通知和用户；`billing_issue:write` 处理 |
-| `/users/$id/billing` | user:read + billing_quota:read | 用户详情的「权益与额度」页签：全部权益、额度、用量、授予和收回；`billing_grant:write` 发放 / 收回（有商品查看权限时从已发布商品里选，否则填商品 ID），`billing_quota:write` 作废剩余额度 |
-| `/billing/products`、`/billing/products/$id` | billing_catalog:read | 商品与上架项；列表标出用户还买不到的商品，详情说明每个上架项现在能不能买；上架项的渠道从渠道能力接口选；`billing_catalog:write` 新建（保存后进入详情添加上架项）、编辑、发布 |
-| `/billing/meters`、`/billing/meters/$code` | billing_meter:read | 计量项和只追加的费率；`billing_meter:write` 新建、编辑 |
-| `/billing/promotions`、`/billing/promotions/$id` | billing_promotion:read | 优惠筛选、嵌套减价 / 赠送 / 条件；`billing_promotion:write` 新建、编辑、停用 |
-| `/billing/redeem`、`/billing/redeem/$id` | billing_redeem:read | 兑换码批次、一次性 CSV、查码、作废与收回进度；`billing_redeem:write` 新建、作废 |
+| `/users/$id/billing` | user:read + billing_membership:read | 用户详情的「会员」页签：现在的级别、时间线（正在生效和排队的时长）、全部时段、授予记录和变动记录（后三者各自分页，页码分别在 `segment_page`、`award_page`、`change_page`）；`billing_grant:write` 选级别、填时长发放（运营发放或补偿）和收回 |
+| `/billing/products`、`/billing/products/$id` | billing_catalog:read | 商品（会员卡或订阅、级别、会员卡的时长）与上架项（一个价格，项目币种）；列表标出用户还买不到的商品，详情说明每个上架项现在能不能买；上架项的渠道从渠道能力接口选；`billing_catalog:write` 新建（保存后进入详情添加上架项）、编辑、发布 |
+| `/billing/trial` | billing_catalog:read | 免费试用的一份设置（启用、级别、时长、资格条件）和领取人数；`billing_catalog:write` 保存 |
+| `/billing/capabilities` | billing_catalog:read | 业务能力：开发登记的会员级别和资格条件，每项被哪些商品、免费试用、兑换码批次、优惠用到，以及给开发的说明 |
+| `/billing/promotions`、`/billing/promotions/$id` | billing_promotion:read | 优惠筛选、减价方式（百分比或每件减多少）、适用商品和条件；`billing_promotion:write` 新建、编辑、停用 |
+| `/billing/redeem`、`/billing/redeem/$id` | billing_redeem:read | 兑换码批次（级别 + 时长）、一次性 CSV、查码、作废与收回进度；`billing_redeem:write` 新建、作废 |
 | `/billing/notifications`、`/billing/notifications/$id` | billing_notification:read | 渠道通知收件箱与卡住筛选；`billing_order:operate` 重试 |
 
 ## shadcn/ui
@@ -441,8 +447,8 @@ oxlint、oxfmt、knip 都忽略这些文件。主题改 `src/index.css` 里的 C
 - `pnpm e2e`：Playwright（只用 Chromium）跑在真实后端上，访问嵌入了前端的后台 server，不经
   Vite。`e2e/admin.spec.ts` 覆盖首次登录强制改密、员工创建与权限、窄屏宽表格；`e2e/billing.spec.ts`
   覆盖建商品、上架、发布、表单容器的布局（抽屉和对话框的宽度、成对字段换行、长表单的头部和保存栏、冲突提示和
-  出错字段在视口内）、按用户 ID 搜到种子用户并在用户详情的「权益与额度」里授予与收回、订单详情的用户链接、兑换码 CSV、
-  无权限菜单，以及页签的权限组合（缺用户查看或权益查看任一个都进不去，订单页里的用户退化为文字；角色经 `psql` 授予）。两个文件各自用 compose CLI 建独立
+  出错字段在视口内）、按用户 ID 搜到种子用户并在用户详情的「会员」里授予与收回、免费试用的设置（启用、选级别和时长后保存）、订单详情的用户链接、兑换码 CSV、
+  无权限菜单，以及页签的权限组合（缺用户查看或会员查看任一个都进不去，订单页里的用户退化为文字；角色经 `psql` 授予）。两个文件各自用 compose CLI 建独立
   超级管理员，避免共享账号；billing 的种子前台用户由测试经 `psql` 直接插入，不新增生产建号入口。
   首页也列出能进入的页面，菜单链接用 `menu(page, 名称)` 限定在侧边栏里找。测试会改掉超级管理员的
   临时密码，所以每次都要一个刚建的超级管理员（同一个库上换个用户名再建一个即可）：

@@ -57,19 +57,10 @@ func (h *Handler) GetBillingOrder(c *echo.Context, id oapi.ID) error {
 		return err
 	}
 	resp := oapi.BillingOrderDetail{
-		Order: toOrder(d.Order), Segments: make([]oapi.BillingSegment, 0, len(d.Segments)),
-		Allowances: make([]oapi.BillingAllowance, 0, len(d.Allowances)), Buckets: make([]oapi.BillingBucket, 0, len(d.Buckets)),
+		Order: toOrder(d.Order), Segments: toSegments(d.Segments),
+		Changes: toChanges(d.Changes),
 		Refunds: make([]oapi.BillingRefund, 0, len(d.Refunds)), Issues: make([]oapi.BillingIssue, 0, len(d.Issues)),
-		Notifications: make([]oapi.BillingNotification, 0, len(d.Notifications)), ReclaimLogs: make([]oapi.BillingReclaimLog, 0, len(d.ReclaimLogs)),
-	}
-	for _, v := range d.Segments {
-		resp.Segments = append(resp.Segments, toSegment(v))
-	}
-	for _, v := range d.Allowances {
-		resp.Allowances = append(resp.Allowances, toAllowance(v))
-	}
-	for _, v := range d.Buckets {
-		resp.Buckets = append(resp.Buckets, toBucket(v))
+		Notifications: make([]oapi.BillingNotification, 0, len(d.Notifications)),
 	}
 	for _, v := range d.Refunds {
 		resp.Refunds = append(resp.Refunds, toRefund(v))
@@ -80,8 +71,9 @@ func (h *Handler) GetBillingOrder(c *echo.Context, id oapi.ID) error {
 	for _, v := range d.Notifications {
 		resp.Notifications = append(resp.Notifications, toNotification(v))
 	}
-	for _, v := range d.ReclaimLogs {
-		resp.ReclaimLogs = append(resp.ReclaimLogs, toReclaimLog(v))
+	if d.Term != nil {
+		term := toTerm(d.Term, d.TermRemaining)
+		resp.Term = &term
 	}
 	return c.JSON(http.StatusOK, resp)
 }
@@ -157,10 +149,7 @@ func (h *Handler) GetBillingRefund(c *echo.Context, id oapi.ID) error {
 	if err != nil {
 		return err
 	}
-	resp := oapi.BillingRefundDetail{Refund: toRefund(d.Refund), ReclaimLogs: make([]oapi.BillingReclaimLog, 0, len(d.ReclaimLogs))}
-	for _, v := range d.ReclaimLogs {
-		resp.ReclaimLogs = append(resp.ReclaimLogs, toReclaimLog(v))
-	}
+	resp := oapi.BillingRefundDetail{Refund: toRefund(d.Refund), Changes: toChanges(d.Changes)}
 	return c.JSON(http.StatusOK, resp)
 }
 

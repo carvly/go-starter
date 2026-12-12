@@ -30,6 +30,8 @@ func (stubDef) EnvVars() []string { return nil }
 
 func (stubDef) Scenes() []string { return nil }
 
+func (stubDef) Currencies() []string { return nil }
+
 func (d stubDef) Load(*config.Source) (Settings, error) {
 	return Settings{
 		Enabled: d.enabled, Redacted: map[string]any{d.name + "_enabled": d.enabled},

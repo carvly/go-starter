@@ -43,7 +43,6 @@ type Subscription struct {
 	UserID               string
 	ProductID            string
 	ProductCode          string
-	TierGroup            string
 	Channel              string
 	ChannelApp           string
 	ChannelRef           string
@@ -68,10 +67,6 @@ type Subscription struct {
 	DeletedAt            *time.Time
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
-}
-
-func (s *Subscription) source() Source {
-	return Source{Type: SourceSubscription, ID: s.ID, UserID: s.UserID, Quantity: 1}
 }
 
 // SubscriptionFilter 是后台订阅列表的筛选条件。
@@ -105,7 +100,6 @@ type SubscriptionDetail struct {
 	Notifications []*ChannelNotification
 	Issues        []*Issue
 	Segments      []*Segment
-	Allowances    []*Allowance
-	Buckets       []*Bucket
-	ReclaimLogs   []*ReclaimLog
+	// Changes 是订阅出现、续费、恢复或状态变化让卡让位的变动记录。
+	Changes []*MembershipChange
 }

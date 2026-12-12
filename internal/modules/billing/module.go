@@ -1,4 +1,4 @@
-// Package billing 是计费模块：商品目录、订单、档位与功能开关、额度账本（周期发放、按量扣减、欠额）。module.go 是
+// Package billing 是计费模块，只做会员：会员商品、订单与支付、会员时长的放置（会员卡、订阅、授予）和级别。module.go 是
 // 它对组合根暴露的唯一入口。
 package billing
 
@@ -52,7 +52,7 @@ type Module struct {
 	auth      echo.MiddlewareFunc
 	redis     *goredis.Client
 	logger    *slog.Logger
-	listeners []EntitlementListener
+	listeners []MembershipListener
 }
 
 func New(d Deps) *Module {
@@ -72,6 +72,7 @@ func New(d Deps) *Module {
 	deps.Channels = channel.Registry(d.Config.channels, d.Channels)
 	deps.Config = domain.Config{
 		Location: loc, OrderTTL: d.Config.OrderTTL, DefaultChannels: d.Config.defaultChannels(), RedeemPlatforms: d.Config.RedeemPlatforms,
+		Currency: d.Config.Currency,
 	}
 	svc := domain.NewService(deps)
 	return &Module{Service: svc, auth: d.Auth, redis: d.Redis, logger: d.Logger}
@@ -117,12 +118,11 @@ func perMinute(n int) ratelimit.Limit {
 	return ratelimit.Limit{Rate: n, Period: time.Minute, Burst: n}
 }
 
-// RegisterJobs 注册 river worker：用量扣减（入站事件）、权益变化的编排（逐个调用登记的监听方）、渠道通知的处理、查单、
+// RegisterJobs 注册 river worker：业务发放（入站事件）、会员级别变化的编排（逐个调用登记的监听方）、渠道通知的处理、查单、
 // 退款、批次授予收回、定时任务。
 func (m *Module) RegisterJobs(workers *queue.Workers) {
-	queue.AddWorker(workers, jobs.NewUsageRecordedWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewGrantRequestedWorker(m.Service))
-	queue.AddWorker(workers, jobs.NewEntitlementChangedWorker(m.listeners))
+	queue.AddWorker(workers, jobs.NewMembershipChangedWorker(m.listeners))
 	queue.AddWorker(workers, jobs.NewChannelNotificationWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewOrderSyncWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewOrderSweepWorker(m.Service))
@@ -132,22 +132,20 @@ func (m *Module) RegisterJobs(workers *queue.Workers) {
 	queue.AddWorker(workers, jobs.NewDeliverySweepWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewSubscriptionSyncWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewSubscriptionSweepWorker(m.Service))
-	queue.AddWorker(workers, jobs.NewAllowanceWorker(m.Service))
-	queue.AddWorker(workers, jobs.NewEntitlementSweepWorker(m.Service))
+	queue.AddWorker(workers, jobs.NewMembershipSweepWorker(m.Service))
 	queue.AddWorker(workers, jobs.NewCleanupWorker(m.Service))
 }
 
-// PeriodicJobs：每分钟处理过期订单，每 5 分钟对齐还没有结果的退款，每 10 分钟发放到期的周期额度，每分钟重新计算到期的权益快照，每天清理（已注销用户的
+// PeriodicJobs：每分钟处理过期订单，每 5 分钟对齐还没有结果的退款、补做确认发货，每 10 分钟对齐订阅，每分钟重排到期的会员快照，每天清理（已注销用户的
 // 数据、处理完的渠道通知）。间隔可能长于发布周期的任务设 RunOnStart（见 docs/agents/queue.md 的"定时任务"）：按天的
-// 清理，以及停机或频繁发布后要尽快补发周期的额度发放。
+// 清理。
 func (m *Module) PeriodicJobs() []queue.Periodic {
 	return []queue.Periodic{
 		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.OrderSweepArgs{}},
 		{Schedule: river.PeriodicInterval(5 * time.Minute), Args: jobs.RefundSweepArgs{}},
 		{Schedule: river.PeriodicInterval(5 * time.Minute), Args: jobs.DeliverySweepArgs{}},
 		{Schedule: river.PeriodicInterval(10 * time.Minute), Args: jobs.SubscriptionSweepArgs{}},
-		{Schedule: river.PeriodicInterval(10 * time.Minute), Args: jobs.AllowanceArgs{}, Opts: &river.PeriodicJobOpts{RunOnStart: true}},
-		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.EntitlementSweepArgs{}},
+		{Schedule: river.PeriodicInterval(time.Minute), Args: jobs.MembershipSweepArgs{}},
 		{Schedule: river.PeriodicInterval(24 * time.Hour), Args: jobs.CleanupArgs{}, Opts: &river.PeriodicJobOpts{RunOnStart: true}},
 	}
 }

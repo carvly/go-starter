@@ -10,7 +10,6 @@ import (
 func Deps(handle *dbtx.Handle) domain.Deps {
 	return domain.Deps{
 		Catalog:       NewCatalogRepository(handle),
-		Meters:        NewMeterRepository(handle),
 		Orders:        NewOrderRepository(handle),
 		Refunds:       NewRefundRepository(handle),
 		Issues:        NewIssueRepository(handle),
@@ -20,9 +19,7 @@ func Deps(handle *dbtx.Handle) domain.Deps {
 		Promotions:    NewPromotionRepository(handle),
 		Notifications: NewChannelNotificationRepository(handle),
 		Subscriptions: NewSubscriptionRepository(handle),
-		Reclaims:      NewReclaimRepository(handle),
-		Entitlements:  NewEntitlementRepository(handle),
-		Quota:         NewQuotaRepository(handle),
+		Memberships:   NewMembershipRepository(handle),
 		UserData:      NewUserDataStore(handle),
 		UoW:           handle,
 	}

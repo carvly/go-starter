@@ -54,20 +54,13 @@ func (h *Handler) GetBillingCatalog(c *echo.Context, params oapi.GetBillingCatal
 		return err
 	}
 	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channelNames(deref(params.Channels)))
-	cat, err := h.service.Catalog(c.Request().Context(), s.UserID, client)
+	items, err := h.service.Catalog(c.Request().Context(), s.UserID, client)
 	if err != nil {
 		return err
 	}
-	out := oapi.BillingCatalog{Groups: []oapi.BillingCatalogGroup{}, Addons: []oapi.BillingCatalogItem{}, Quota: balances(cat.Quota)}
-	for _, g := range cat.Groups {
-		og := oapi.BillingCatalogGroup{Group: g.Group, CurrentLevel: g.CurrentLevel, CurrentValidUntil: g.CurrentValidUntil, Tiers: []oapi.BillingCatalogItem{}}
-		for _, it := range g.Tiers {
-			og.Tiers = append(og.Tiers, h.catalogItem(it))
-		}
-		out.Groups = append(out.Groups, og)
-	}
-	for _, it := range cat.Addons {
-		out.Addons = append(out.Addons, h.catalogItem(it))
+	out := oapi.BillingCatalog{Currency: h.service.Currency(), Items: make([]oapi.BillingCatalogItem, 0, len(items))}
+	for _, it := range items {
+		out.Items = append(out.Items, h.catalogItem(it))
 	}
 	return c.JSON(http.StatusOK, out)
 }
@@ -76,36 +69,24 @@ func (h *Handler) catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 	p := it.Product
 	out := oapi.BillingCatalogItem{
 		ProductCode: p.Code, Kind: oapi.BillingCatalogItemKind(p.Kind), Title: p.Title, Description: p.Description,
-		Eligible: it.Eligible, Grants: []oapi.BillingGrant{}, Options: []oapi.BillingCatalogOption{},
+		Level: p.Level, LevelTitle: h.service.LevelTitle(p.Level), Duration: optional(p.Duration),
+		Purchasable: it.Ineligible == nil, Options: []oapi.BillingCatalogOption{},
 	}
-	if p.Period != "" {
-		out.Period = &p.Period
-	}
-	if it.Relation != "" {
-		out.Level = &it.Level
-		out.Relation = new(oapi.BillingCatalogItemRelation(it.Relation))
-	}
-	for _, g := range p.Grants {
-		out.Grants = append(out.Grants, grant(g))
+	if code, message, ok := reason(it.Ineligible); ok {
+		out.UnavailableReason = new(oapi.BillingCatalogItemUnavailableReason(code))
+		out.UnavailableMessage = &message
 	}
 	for _, l := range it.Listings {
 		o := oapi.BillingCatalogOption{
-			ListingId: l.ID, Channel: oapi.BillingChannel(l.Channel), PriceSource: oapi.BillingCatalogOptionPriceSource(l.PriceSource), Prices: []oapi.BillingPrice{},
+			ListingId: l.ID, Channel: oapi.BillingChannel(l.Channel), PriceSource: oapi.BillingCatalogOptionPriceSource(l.PriceSource),
+			AmountCents: optional(l.AmountCents),
 		}
 		// 渠道标识只有渠道定价时客户端才用（向商店 SDK 查价格、发起购买）；我方定价时只给服务端签名用。
 		if l.PriceSource == domain.PriceChannel && len(l.ExternalRef) > 0 {
 			o.ExternalRef = &l.ExternalRef
 		}
-		for _, pr := range l.Prices {
-			o.Prices = append(o.Prices, oapi.BillingPrice{Currency: pr.Currency, AmountCents: pr.AmountCents})
-			if promo, ok := it.Promotions[l.ID][pr.Currency]; ok {
-				if o.PromotionPrices == nil {
-					o.PromotionPrices = &[]oapi.BillingPromotionPrice{}
-				}
-				*o.PromotionPrices = append(*o.PromotionPrices, oapi.BillingPromotionPrice{
-					Currency: pr.Currency, AmountCents: promo.AmountCents, PromotionName: promo.Name,
-				})
-			}
+		if promo, ok := it.Promotions[l.ID]; ok {
+			o.PromotionPrice = &oapi.BillingPromotionPrice{AmountCents: promo.AmountCents, PromotionName: promo.Name}
 		}
 		out.Options = append(out.Options, o)
 	}
@@ -116,41 +97,21 @@ func (h *Handler) catalogItem(it domain.CatalogItem) oapi.BillingCatalogItem {
 	return out
 }
 
+// reason 是判断函数给出的不能买、不能领的原因：错误码和给用户看的文案。不是业务错误时 ok 为 false。
+func reason(err error) (code, message string, ok bool) {
+	e, ok := errs.As(err)
+	if !ok {
+		return "", "", false
+	}
+	return e.Code, e.Message, true
+}
+
 func optional[T comparable](v T) *T {
 	var zero T
 	if v == zero {
 		return nil
 	}
 	return &v
-}
-
-func grant(g domain.Grant) oapi.BillingGrant {
-	out := oapi.BillingGrant{
-		Type: oapi.BillingGrantType(g.Type), Group: optional(g.Group), Level: optional(g.Level), Key: optional(g.Key),
-		Duration: optional(g.Duration), Amount: optional(g.Amount), Per: optional(g.Per), ValidFor: optional(g.ValidFor),
-	}
-	if g.Kind != "" {
-		out.Kind = new(oapi.BillingGrantKind(g.Kind))
-	}
-	return out
-}
-
-func balances(bs []domain.QuotaBalance) []oapi.BillingQuotaBalance {
-	out := []oapi.BillingQuotaBalance{}
-	for _, b := range bs {
-		byKind := map[string]int64{}
-		for kind, n := range b.ByKind {
-			if n > 0 {
-				byKind[string(kind)] = n
-			}
-		}
-		ob := oapi.BillingQuotaBalance{Key: b.Key, Total: b.Total, Debt: b.Debt, ByKind: byKind}
-		if b.NextExpiry != nil {
-			ob.NextExpiry = &oapi.BillingQuotaExpiry{At: b.NextExpiry.At, Amount: b.NextExpiry.Amount}
-		}
-		out = append(out, ob)
-	}
-	return out
 }
 
 // validIdempotencyKey 执行 spec 里 IdempotencyKey 参数的 minLength、maxLength、pattern：生成的绑定代码只检查参数的
@@ -185,7 +146,6 @@ func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingO
 	o, err := h.service.CreateOrder(c.Request().Context(), s.UserID, domain.CreateOrderInput{
 		ListingID:      strings.ToLower(body.ListingId),
 		Quantity:       deref(body.Quantity),
-		Currency:       deref(body.Currency),
 		IdempotencyKey: params.IdempotencyKey,
 		Client:         clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channelNames(deref(body.Channels))),
 		PaymentScene:   strings.TrimSpace(string(deref(body.PaymentScene))),
@@ -224,27 +184,25 @@ func order(o *domain.Order) oapi.BillingOrder {
 	return out
 }
 
-func (h *Handler) ListBillingTrials(c *echo.Context, params oapi.ListBillingTrialsParams) error {
+func (h *Handler) GetBillingTrial(c *echo.Context, params oapi.GetBillingTrialParams) error {
 	s, err := httpserver.UserSessionFrom(c)
 	if err != nil {
 		return err
 	}
 	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
-	offers, err := h.service.AvailableTrials(c.Request().Context(), s.UserID, client)
+	offer, err := h.service.AvailableTrial(c.Request().Context(), s.UserID, client)
 	if err != nil {
 		return err
 	}
-	out := oapi.BillingTrialList{Items: make([]oapi.BillingTrial, 0, len(offers))}
-	for _, o := range offers {
-		p := o.Product
-		item := oapi.BillingTrial{
-			TierGroup: o.Trial.TierGroup, Level: o.Level, Duration: o.Trial.Duration, ProductCode: p.Code, Title: p.Title,
-			Description: p.Description, Grants: make([]oapi.BillingGrant, 0, len(p.Grants)),
-		}
-		for _, g := range p.Grants {
-			item.Grants = append(item.Grants, grant(g))
-		}
-		out.Items = append(out.Items, item)
+	t := offer.Trial
+	out := oapi.BillingTrial{Enabled: t.Enabled, Available: offer.Unavailable == nil}
+	if t.Enabled {
+		out.Level, out.Duration = &t.Level, &t.Duration
+		out.LevelTitle = new(h.service.LevelTitle(t.Level))
+	}
+	if code, message, ok := reason(offer.Unavailable); ok {
+		out.UnavailableReason = new(oapi.BillingTrialUnavailableReason(code))
+		out.UnavailableMessage = &message
 	}
 	return c.JSON(http.StatusOK, out)
 }
@@ -254,24 +212,12 @@ func (h *Handler) StartBillingTrial(c *echo.Context, params oapi.StartBillingTri
 	if err != nil {
 		return err
 	}
-	var body oapi.StartBillingTrialRequest
-	if err := c.Bind(&body); err != nil {
-		return err
-	}
-	if err := c.Validate(&body); err != nil {
-		return err
-	}
-	ctx := c.Request().Context()
 	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
-	a, err := h.service.StartTrial(ctx, s.UserID, strings.TrimSpace(body.TierGroup), client)
+	a, err := h.service.StartTrial(c.Request().Context(), s.UserID, client)
 	if err != nil {
 		return err
 	}
-	p, err := h.service.GetProduct(ctx, a.ProductID)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusCreated, award(a, p.Code))
+	return c.JSON(http.StatusCreated, h.award(a))
 }
 
 func (h *Handler) RedeemBillingCode(c *echo.Context, params oapi.RedeemBillingCodeParams) error {
@@ -286,22 +232,18 @@ func (h *Handler) RedeemBillingCode(c *echo.Context, params oapi.RedeemBillingCo
 	if err := c.Validate(&body); err != nil {
 		return err
 	}
-	ctx := c.Request().Context()
 	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
-	a, err := h.service.Redeem(ctx, s.UserID, body.Code, client)
+	a, err := h.service.Redeem(c.Request().Context(), s.UserID, body.Code, client)
 	if err != nil {
 		return err
 	}
-	p, err := h.service.GetProduct(ctx, a.ProductID)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusCreated, award(a, p.Code))
+	return c.JSON(http.StatusCreated, h.award(a))
 }
 
-func award(a *domain.Award, productCode string) oapi.BillingAward {
+func (h *Handler) award(a *domain.Award) oapi.BillingAward {
 	return oapi.BillingAward{
-		Id: a.ID, Source: oapi.BillingAwardSource(a.Source), ProductCode: productCode, Quantity: a.Quantity, CreatedAt: a.CreatedAt,
+		Id: a.ID, Source: oapi.BillingAwardSource(a.Source), Level: a.Level, LevelTitle: h.service.LevelTitle(a.Level),
+		Duration: a.Duration, CreatedAt: a.CreatedAt,
 	}
 }
 
@@ -345,49 +287,34 @@ func (h *Handler) ListBillingOrders(c *echo.Context, params oapi.ListBillingOrde
 	return c.JSON(http.StatusOK, out)
 }
 
-func (h *Handler) ListBillingEntitlements(c *echo.Context) error {
+func (h *Handler) GetBillingMembership(c *echo.Context) error {
 	s, err := httpserver.UserSessionFrom(c)
 	if err != nil {
 		return err
 	}
-	es, err := h.service.Entitlements(c.Request().Context(), s.UserID)
+	m, err := h.service.Membership(c.Request().Context(), s.UserID)
 	if err != nil {
 		return err
 	}
-	out := oapi.BillingEntitlementList{Items: []oapi.BillingEntitlement{}}
-	for _, e := range es {
-		out.Items = append(out.Items, oapi.BillingEntitlement{Type: oapi.BillingEntitlementType(e.Type), Name: e.Name, Level: e.Level, ValidUntil: e.ValidUntil})
+	out := oapi.BillingMembership{
+		Level: m.Level, LevelTitle: optional(h.service.LevelTitle(m.Level)), ValidUntil: m.ValidUntil,
+		Current: make([]oapi.BillingMembershipSegment, 0, len(m.Current)), Queued: make([]oapi.BillingQueuedTerm, 0, len(m.Queued)),
+		Subscriptions: make([]oapi.BillingSubscription, 0, len(m.Subscriptions)),
 	}
-	return c.JSON(http.StatusOK, out)
-}
-
-func (h *Handler) GetBillingQuota(c *echo.Context) error {
-	s, err := httpserver.UserSessionFrom(c)
-	if err != nil {
-		return err
-	}
-	bs, err := h.service.Balances(c.Request().Context(), s.UserID)
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, oapi.BillingQuota{Items: balances(bs)})
-}
-
-func (h *Handler) ListBillingUsages(c *echo.Context, params oapi.ListBillingUsagesParams) error {
-	s, err := httpserver.UserSessionFrom(c)
-	if err != nil {
-		return err
-	}
-	items, next, err := h.service.Usages(c.Request().Context(), s.UserID, deref(params.Cursor), deref(params.Limit))
-	if err != nil {
-		return err
-	}
-	out := oapi.BillingUsageList{Items: []oapi.BillingUsage{}, NextCursor: optional(next)}
-	for _, u := range items {
-		out.Items = append(out.Items, oapi.BillingUsage{
-			UsageId: u.UsageID, Key: u.Key, Meter: u.Meter, Quantity: u.Quantity, Amount: u.Amount, Overdraft: u.Overdraft,
-			OccurredAt: u.OccurredAt, CreatedAt: u.CreatedAt,
+	for _, seg := range m.Current {
+		out.Current = append(out.Current, oapi.BillingMembershipSegment{
+			Source: oapi.BillingMembershipSegmentSource(seg.SourceType), Level: seg.Level, LevelTitle: h.service.LevelTitle(seg.Level),
+			StartsAt: seg.StartsAt, EndsAt: seg.EndsAt,
 		})
+	}
+	for _, q := range m.Queued {
+		out.Queued = append(out.Queued, oapi.BillingQueuedTerm{
+			Source: oapi.BillingQueuedTermSource(q.Term.SourceType), Level: q.Term.Level, LevelTitle: h.service.LevelTitle(q.Term.Level),
+			StartsAt: q.StartsAt, EndsAt: q.EndsAt, WaitingFor: oapi.BillingQueuedTermWaitingFor(q.WaitingFor),
+		})
+	}
+	for _, sub := range m.Subscriptions {
+		out.Subscriptions = append(out.Subscriptions, h.subscriptionForAPI(sub))
 	}
 	return c.JSON(http.StatusOK, out)
 }

@@ -13,33 +13,31 @@ import (
 	"app.local/internal/platform/postgres/pgtest"
 )
 
-func TestMigration_SubscriptionDownCleansEntitlements(t *testing.T) {
+func TestMigration_SubscriptionDownCleansMembership(t *testing.T) {
 	pool := pgtest.Pool(t, billing.Migrations)
 	ctx := t.Context()
 	user, subscription, product := uuid.NewV7().String(), uuid.NewV7().String(), uuid.NewV7().String()
 	now := time.Now()
-	if _, err := pool.Exec(ctx, `INSERT INTO subscriptions (id, user_id, product_id, tier_group, channel, channel_app, channel_ref, channel_group,
+	if _, err := pool.Exec(ctx, `INSERT INTO subscriptions (id, user_id, product_id, channel, channel_app, channel_ref, channel_group,
 		status, auto_renew, ownership, sandbox, current_transaction_id, current_period_start, current_period_end, observed_at)
-		VALUES ($1, $2, $3, 'plan', 'apple', 'com.example.app', 'original-down', 'group', 'active', true, 'purchased', false, 'txn-down', $4, $5, $4)`,
+		VALUES ($1, $2, $3, 'apple', 'com.example.app', 'original-down', 'group', 'active', true, 'purchased', false, 'txn-down', $4, $5, $4)`,
 		subscription, user, product, now, now.AddDate(0, 1, 0)); err != nil {
 		t.Fatal(err)
 	}
-	for _, anchor := range []time.Time{now, now.AddDate(0, 1, 0)} {
-		allowance := uuid.NewV7().String()
-		if _, err := pool.Exec(ctx, `INSERT INTO quota_allowances (id, user_id, key, amount, per, source_type, source_id, anchor_at, next_at, ends_at)
-			VALUES ($1, $2, 'credits', 5000, 'P1M', 'subscription', $3, $4, $4, $5)`, allowance, user, subscription, anchor, anchor.AddDate(0, 1, 0)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(ctx, `INSERT INTO quota_buckets (id, user_id, key, kind, source_type, source_id, period_start, granted, remaining, starts_at, expires_at)
-			VALUES ($1, $2, 'credits', 'period', 'allowance', $3, $4, 5000, 5000, $4, $5)`, uuid.NewV7().String(), user, allowance, anchor, anchor.AddDate(0, 1, 0)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := pool.Exec(ctx, `INSERT INTO entitlement_segments (id, user_id, type, name, level, source_type, source_id, product_id, starts_at)
-		VALUES ($1, $2, 'tier', 'plan', 2, 'subscription', $3, $4, $5)`, uuid.NewV7().String(), user, subscription, product, now); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO membership_segments (id, user_id, level, source_type, source_id, product_id, starts_at, ends_at)
+		VALUES ($1, $2, 2, 'subscription', $3, $4, $5, $6)`, uuid.NewV7().String(), user, subscription, product, now, now.AddDate(0, 1, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO entitlement_states (user_id, type, name, level) VALUES ($1, 'tier', 'plan', 2)`, user); err != nil {
+	card, term := uuid.NewV7().String(), uuid.NewV7().String()
+	if _, err := pool.Exec(ctx, `INSERT INTO membership_terms (id, user_id, level, source_type, source_id, granted_at, duration, count)
+		VALUES ($1, $2, 1, 'award', $3, $4, 'P1M', 1)`, term, user, card, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO membership_segments (id, user_id, level, source_type, source_id, term_id, starts_at, ends_at)
+		VALUES ($1, $2, 1, 'award', $3, $4, $5, $6)`, uuid.NewV7().String(), user, card, term, now.AddDate(0, 1, 0), now.AddDate(0, 2, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO membership_states (user_id, level, valid_until, version) VALUES ($1, 2, $2, 1)`, user, now.AddDate(0, 1, 0)); err != nil {
 		t.Fatal(err)
 	}
 	order := uuid.NewV7().String()
@@ -61,14 +59,13 @@ func TestMigration_SubscriptionDownCleansEntitlements(t *testing.T) {
 	if err := runner.Down("billing"); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"quota_allowances", "quota_buckets", "entitlement_segments"} {
-		var count int
-		if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		if count != 0 {
-			t.Fatalf("down 后 %s 仍有 %d 行", table, count)
-		}
+	var subscriptionSegments, cardSegments int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE source_type = 'subscription'), count(*) FILTER (WHERE source_type <> 'subscription')
+		FROM membership_segments`).Scan(&subscriptionSegments, &cardSegments); err != nil {
+		t.Fatal(err)
+	}
+	if subscriptionSegments != 0 || cardSegments != 1 {
+		t.Fatalf("down 只删订阅的时段，保留会员卡时长的：subscription=%d card=%d", subscriptionSegments, cardSegments)
 	}
 	var refunds, orders int
 	if err := pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM refunds), (SELECT count(*) FROM orders)`).Scan(&refunds, &orders); err != nil {
@@ -77,13 +74,12 @@ func TestMigration_SubscriptionDownCleansEntitlements(t *testing.T) {
 	if refunds != 0 || orders != 1 {
 		t.Fatalf("down 应只删除旧结构无法表达的退款并保留订单：refunds=%d orders=%d", refunds, orders)
 	}
-	var level int
 	var validUntil *time.Time
-	if err := pool.QueryRow(ctx, `SELECT level, valid_until FROM entitlement_states WHERE user_id = $1`, user).Scan(&level, &validUntil); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT valid_until FROM membership_states WHERE user_id = $1`, user).Scan(&validUntil); err != nil {
 		t.Fatal(err)
 	}
-	if level != 0 || validUntil == nil {
-		t.Fatalf("旧代码应立即重算剩余权益：level=%d valid_until=%v", level, validUntil)
+	if validUntil == nil || validUntil.After(time.Now()) {
+		t.Fatalf("快照立即到期，由重排按剩下的会员时长重算：valid_until=%v", validUntil)
 	}
 	if err := runner.Up(); err != nil {
 		t.Fatal(err)

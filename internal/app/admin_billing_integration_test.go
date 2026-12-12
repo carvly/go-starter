@@ -18,7 +18,6 @@ import (
 
 	"app.local/internal/kit/page"
 	billing "app.local/internal/modules/billing/domain"
-	"app.local/internal/modules/billing/domain/domaintest"
 	staff "app.local/internal/modules/staff/domain"
 	"app.local/internal/platform/dbtx"
 	"app.local/internal/platform/httpserver"
@@ -34,7 +33,7 @@ type billingAdminHarness struct {
 	mods     *Modules
 	admin    *echo.Echo
 	pay      *wechatpaytest.Server
-	listener *tierListener
+	listener *levelListener
 }
 
 func newBillingAdminHarness(t *testing.T) *billingAdminHarness {
@@ -59,9 +58,8 @@ func newBillingAdminHarness(t *testing.T) *billingAdminHarness {
 	in.Queue = queue.NewInserter(insertClient, in.DBTx)
 	in.Config.HTTP.AdminOrigin = "https://admin.example.com"
 	mods := buildModules(in, testModuleConfigs(t))
-	domaintest.Define(mods.Billing.Service)
-	listener := &tierListener{version: map[string]int64{}, level: map[string]int{}, applied: map[string]int{}}
-	mods.Billing.AddEntitlementListener(listener)
+	listener := &levelListener{version: map[string]int64{}, level: map[string]int{}, applied: map[string]int{}}
+	mods.Billing.AddMembershipListener(listener)
 	admin, err := httpserver.NewAdmin(adminServerDeps(in, mods))
 	if err != nil {
 		t.Fatal(err)
@@ -152,9 +150,9 @@ func (h *billingAdminHarness) user() string {
 	return id
 }
 
-func (h *billingAdminHarness) product(code string, grants ...billing.Grant) *billing.Product {
+func (h *billingAdminHarness) product(code string, level int) *billing.Product {
 	h.t.Helper()
-	p := &billing.Product{Code: code, Kind: billing.ProductConsumable, Title: code, Status: billing.ProductActive, Grants: grants}
+	p := &billing.Product{Code: code, Kind: billing.ProductMembershipCard, Title: code, Level: level, Duration: "P1M", Status: billing.ProductActive}
 	if err := h.mods.Billing.Service.CreateProduct(h.ctx, p); err != nil {
 		h.t.Fatal(err)
 	}
@@ -164,7 +162,7 @@ func (h *billingAdminHarness) product(code string, grants ...billing.Grant) *bil
 func (h *billingAdminHarness) order(user string, p *billing.Product, amount int64) *billing.Order {
 	h.t.Helper()
 	l := &billing.Listing{ProductID: p.ID, Channel: "wechatpay", PriceSource: billing.PriceMerchant, Status: billing.ListingActive,
-		Prices: []billing.Price{{Currency: "CNY", AmountCents: amount}}}
+		AmountCents: amount}
 	if err := h.mods.Billing.Service.CreateListing(h.ctx, l); err != nil {
 		h.t.Fatal(err)
 	}
@@ -214,13 +212,14 @@ func TestBillingAdmin_AcceptanceFlow(t *testing.T) {
 	_, reader := h.staff("reader", "billing_order:read")
 	_, operator := h.staff("operator",
 		"billing_order:read", "billing_order:operate", "billing_refund:read", "billing_refund:write",
-		"billing_grant:write", "billing_quota:read", "billing_redeem:read", "billing_redeem:write",
+		"billing_grant:write", "billing_membership:read", "billing_redeem:read", "billing_redeem:write",
 		"billing_issue:read", "billing_issue:write")
-	topup := h.product("admin_acceptance_topup", billing.Grant{Type: billing.GrantQuota, Key: "credits", Amount: 1000, Kind: billing.BucketTopup})
+	card := h.product("admin_acceptance_card", 1)
 	user := h.user()
-	order := h.paidOrder(user, topup, 1000)
-	if code, body := h.call(http.MethodGet, "/admin/v1/billing/orders/"+order.ID, operator, ""); code != http.StatusOK || len(body["buckets"].([]any)) != 1 {
-		t.Fatalf("后台订单详情 = %d %v", code, body)
+	order := h.paidOrder(user, card, 1000)
+	if code, body := h.call(http.MethodGet, "/admin/v1/billing/orders/"+order.ID, operator, ""); code != http.StatusOK || body["term"] == nil ||
+		len(body["segments"].([]any)) != 1 || len(body["changes"].([]any)) != 1 {
+		t.Fatalf("后台订单详情带会员时长、时段和变动记录 = %d %v", code, body)
 	}
 
 	refund := func(amount int, key string) string {
@@ -250,37 +249,37 @@ func TestBillingAdmin_AcceptanceFlow(t *testing.T) {
 	}
 	firstRefund := refund(400, "partial-refund")
 	secondRefund := refund(600, "full-refund")
-	for i, id := range []string{firstRefund, secondRefund} {
-		code, body := h.call(http.MethodGet, "/admin/v1/billing/refunds/"+id, operator, "")
-		if code != http.StatusOK || len(body["reclaim_logs"].([]any)) != 1 {
-			t.Fatalf("第 %d 笔退款各有独立收回记录 = %d %v", i+1, code, body)
+	// 部分退款只退钱、不动时长；退完的那一笔收回这笔订单的时长。
+	for i, want := range map[string]int{firstRefund: 0, secondRefund: 1} {
+		code, body := h.call(http.MethodGet, "/admin/v1/billing/refunds/"+i, operator, "")
+		if code != http.StatusOK || len(body["changes"].([]any)) != want {
+			t.Fatalf("退款 %s 收回记录 %d 条 = %d %v", i, want, code, body)
 		}
 	}
+	h.wait("全额退款收回会员", func() (bool, error) {
+		_, level, _ := h.listener.snapshot(user)
+		return level == 0, nil
+	})
 
-	month := &billing.Product{Code: "admin_acceptance_month", Kind: billing.ProductNonRenewing, Title: "月卡", Period: "P1M",
-		Status: billing.ProductActive, Grants: []billing.Grant{{Type: billing.GrantTier, Group: "plan", Level: 2}}}
-	if err := svc.CreateProduct(h.ctx, month); err != nil {
-		t.Fatal(err)
-	}
 	code, award := h.call(http.MethodPost, "/admin/v1/billing/awards", operator,
-		fmt.Sprintf(`{"user_id":%q,"product_id":%q,"source":"admin","reason":"补偿"}`, user, month.ID), "Idempotency-Key", "acceptance-grant")
+		fmt.Sprintf(`{"user_id":%q,"level":2,"duration":"P1M","source":"admin","reason":"补偿"}`, user), "Idempotency-Key", "acceptance-grant")
 	if code != http.StatusOK {
 		t.Fatalf("授予 = %d %v", code, award)
 	}
-	h.wait("授予权益事件", func() (bool, error) {
-		_, level, _ := h.listener.snapshot(user + "|tier|plan")
+	h.wait("授予级别事件", func() (bool, error) {
+		_, level, _ := h.listener.snapshot(user)
 		return level == 2, nil
 	})
 	if code, body := h.call(http.MethodPost, "/admin/v1/billing/awards/"+award["id"].(string)+"/revoke", operator, `{"reason":"误发"}`); code != http.StatusNoContent {
 		t.Fatalf("收回授予 = %d %v", code, body)
 	}
-	h.wait("收回权益事件", func() (bool, error) {
-		_, level, _ := h.listener.snapshot(user + "|tier|plan")
+	h.wait("收回级别事件", func() (bool, error) {
+		_, level, _ := h.listener.snapshot(user)
 		return level == 0, nil
 	})
 
 	code, batch := h.call(http.MethodPost, "/admin/v1/billing/redeem-batches", operator,
-		fmt.Sprintf(`{"name":"验收活动","purpose":"campaign","product_id":%q,"code_count":1,"once_per_user":false}`, month.ID),
+		`{"name":"验收活动","purpose":"campaign","level":2,"duration":"P1M","code_count":1,"once_per_user":false}`,
 		"Idempotency-Key", "acceptance-batch")
 	if code != http.StatusOK {
 		t.Fatalf("新建批次 = %d %v", code, batch)
@@ -299,7 +298,7 @@ func TestBillingAdmin_AcceptanceFlow(t *testing.T) {
 		return detail != nil && detail.Stats.Redeemed == 1 && detail.Stats.Revoked == 1, err
 	})
 
-	closed := h.order(user, topup, 1000)
+	closed := h.order(user, card, 1000)
 	if _, err := h.pool.Exec(h.ctx, `UPDATE orders SET status = 'closed', closed_at = now(), updated_at = now() WHERE id = $1`, closed.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +311,7 @@ func TestBillingAdmin_AcceptanceFlow(t *testing.T) {
 		return got != nil && got.Status == billing.OrderPaid, err
 	})
 
-	mismatch := h.order(user, topup, 1000)
+	mismatch := h.order(user, card, 1000)
 	header, body := wechatpaytest.Notification("mismatch-notification", wechatpaytest.Paid("wxweb", mismatch.Number(), "mismatch-txn", 999, time.Now()))
 	if _, err := svc.ReceiveNotification(h.ctx, "wechatpay", billing.RawNotification{Header: header, Body: body}); err != nil {
 		t.Fatal(err)
@@ -353,59 +352,49 @@ func TestBillingSubscriptionPermissions(t *testing.T) {
 	}
 }
 
-// 免费试用的后台链路：只读权限能看不能改；后台建一个没有上架项的月卡并发布，再建试用引用它；用户列出并领取，授予记下试用
-// ID，列表的领取人数加一，再领返回 trial_used；基于旧版本保存返回 409。
+// 免费试用的后台链路：只读权限能看不能改；全项目一份设置，基于版本 0 保存后启用；用户领取，再领返回 trial_used，设置里的
+// 领取人数加一；基于旧版本保存返回 409；停用后不能再领。
 func TestBillingAdmin_TrialFlow(t *testing.T) {
 	h := newBillingAdminHarness(t)
 	svc := h.mods.Billing.Service
 	_, reader := h.staff("trial-reader", "billing_catalog:read")
 	_, writer := h.staff("trial-writer", "billing_catalog:read", "billing_catalog:write")
 
-	code, product := h.call(http.MethodPost, "/admin/v1/billing/products", writer, `{"code":"plan_trial_card","kind":"non_renewing",
-		"title":"体验月卡","period":"P1M","status":"active","grants":[{"type":"tier","group":"plan","level":2},
-		{"type":"quota","key":"credits","amount":500,"per":"P1M"}]}`)
-	if code != http.StatusOK {
-		t.Fatalf("新建商品 = %d %v", code, product)
+	if code, got := h.call(http.MethodGet, "/admin/v1/billing/trial", reader, ""); code != http.StatusOK || got["enabled"] != false || got["version"] != float64(0) {
+		t.Fatalf("从没保存过是未启用、版本 0 = %d %v", code, got)
 	}
-	body := `{"product_id":"` + product["id"].(string) + `","duration":"P3D","conditions":{"rules":[]},"status":"active"}`
-	if code, got := h.call(http.MethodPost, "/admin/v1/billing/trials", reader, body); code != http.StatusForbidden || got["code"] != "permission_denied" {
-		t.Fatalf("只读权限不能新建试用 = %d %v", code, got)
+	body := `{"enabled":true,"level":2,"duration":"P3D","conditions":{"rules":[]},"version":0}`
+	if code, got := h.call(http.MethodPut, "/admin/v1/billing/trial", reader, body); code != http.StatusForbidden || got["code"] != "permission_denied" {
+		t.Fatalf("只读权限不能保存试用 = %d %v", code, got)
 	}
-	code, trial := h.call(http.MethodPost, "/admin/v1/billing/trials", writer, body)
-	if code != http.StatusOK || trial["tier_group"] != "plan" {
-		t.Fatalf("新建试用 = %d %v", code, trial)
+	if code, trial := h.call(http.MethodPut, "/admin/v1/billing/trial", writer, body); code != http.StatusOK || trial["version"] != float64(1) {
+		t.Fatalf("保存试用 = %d %v", code, trial)
 	}
-	trialID := trial["id"].(string)
 
 	user := h.user()
 	web := billing.ClientContext{Platform: "web"}
-	offers, err := svc.AvailableTrials(h.ctx, user, web)
-	if err != nil || len(offers) != 1 || offers[0].Product.Code != "plan_trial_card" {
-		t.Fatalf("没有上架项的商品作为试用内容能列出：%+v %v", offers, err)
+	offer, err := svc.AvailableTrial(h.ctx, user, web)
+	if err != nil || offer.Unavailable != nil || offer.Trial.Level != 2 {
+		t.Fatalf("没有会员的用户能领：%+v %v", offer, err)
 	}
-	if _, err := svc.StartTrial(h.ctx, user, "plan", web); err != nil {
+	if _, err := svc.StartTrial(h.ctx, user, web); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.StartTrial(h.ctx, user, "plan", web); err == nil || !strings.Contains(err.Error(), "trial_used") {
+	if _, err := svc.StartTrial(h.ctx, user, web); err == nil || !strings.Contains(err.Error(), "trial_used") {
 		t.Fatalf("再领 = %v", err)
 	}
-	var sourceRef string
-	if err := h.pool.QueryRow(h.ctx, `SELECT source_ref FROM awards WHERE user_id = $1 AND source = 'trial'`, user).Scan(&sourceRef); err != nil || sourceRef != trialID {
-		t.Fatalf("授予记下试用 ID：%q %v", sourceRef, err)
-	}
-	code, list := h.call(http.MethodGet, "/admin/v1/billing/trials", reader, "")
-	if items, _ := list["items"].([]any); code != http.StatusOK || len(items) != 1 || items[0].(map[string]any)["claimed_count"] != float64(1) {
-		t.Fatalf("只读权限能看列表和领取人数 = %d %v", code, list)
+	if code, got := h.call(http.MethodGet, "/admin/v1/billing/trial", reader, ""); code != http.StatusOK || got["claimed_count"] != float64(1) {
+		t.Fatalf("只读权限能看设置和领取人数 = %d %v", code, got)
 	}
 
-	update := `{"product_id":"` + product["id"].(string) + `","duration":"P1D","conditions":{"rules":[]},"status":"inactive","version":1}`
-	if code, got := h.call(http.MethodPatch, "/admin/v1/billing/trials/"+trialID, writer, update); code != http.StatusOK || got["version"] != float64(2) {
+	update := `{"enabled":false,"level":2,"duration":"P1D","conditions":{"rules":[]},"version":1}`
+	if code, got := h.call(http.MethodPut, "/admin/v1/billing/trial", writer, update); code != http.StatusOK || got["version"] != float64(2) {
 		t.Fatalf("停用 = %d %v", code, got)
 	}
-	if code, got := h.call(http.MethodPatch, "/admin/v1/billing/trials/"+trialID, writer, update); code != http.StatusConflict || got["code"] != "trial_conflict" {
+	if code, got := h.call(http.MethodPut, "/admin/v1/billing/trial", writer, update); code != http.StatusConflict || got["code"] != "trial_conflict" {
 		t.Fatalf("基于旧版本保存 = %d %v", code, got)
 	}
-	if offers, err := svc.AvailableTrials(h.ctx, h.user(), web); err != nil || len(offers) != 0 {
-		t.Fatalf("停用后不再列出：%+v %v", offers, err)
+	if offer, err := svc.AvailableTrial(h.ctx, h.user(), web); err != nil || offer.Unavailable == nil {
+		t.Fatalf("停用后不能领：%+v %v", offer, err)
 	}
 }

@@ -3,6 +3,67 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.11.0 — 2026-12-12
+
+billing 只做会员：一个项目一种会员、1 到 3 个级别、一种币种，用户任一时刻至多一个级别。会员从会员卡（一次性付费的
+"级别 + 时长"）和 Apple 订阅买到，或经授予（免费试用、兑换码、运营发放、补偿、业务发放）得到，放在时间线的哪里由同一套放置
+规则决定，用户发起的事能不能做由同一个判断决定。积分、加油包、按用量计价、功能开关、多币种不再提供，需要积分的项目自己实现
+（见 `internal/modules/billing/docs/billing.md` 的"业务模块怎么接入"）。没有线上数据，初始迁移原地改写，不提供兼容层。
+
+### 破坏性变更
+
+- billing 的 `0001_create_billing`、`0002_create_subscriptions` **原地改写**：删除 `quota_*` 五张表、`meter_rates`、
+  `listing_prices`、`reclaim_logs`；`entitlement_segments`、`entitlement_states` 改为 `membership_segments`、`membership_states`；
+  新增 `membership_terms`、`membership_changes`；`products` 去掉 `grants`、`purchase_requires`，加 `level`、`duration`；
+  `product_listings` 加 `amount_cents`；`awards`、`redeem_batches` 改为级别 + 时长；`trials` 改为全项目一行；`promotions` 的减价
+  金额改为一个数。已执行过旧迁移的数据库不会随升级变更，要删库重建。
+- 商品类型只剩 `membership_card`（原 `non_renewing`）和 `subscription`；消耗型、买断、商品的权益声明（`grants`）、退款策略
+  （`on_refund`）和购买资格（`purchase_requires`）删除。授予、兑换码批次、免费试用直接给"级别 + 时长"，不再引用商品。
+- 业务能力清单只登记级别和资格规则：`AddTierGroup` 改为 `SetLevels`，`TierLevel` 改为 `Level`；`AddFeature`、`AddQuota`、
+  `AddMeter`、`Available`、`Quote`、`Entitlements` 删除；条件的 `min_tier` 改为 `min_level`。
+- 事件：`billing_entitlement_changed`（`EntitlementChanged`）改为 `billing_membership_changed`（`events.MembershipChanged`），
+  监听方改为实现 `billing.MembershipListener`、用 `AddMembershipListener` 登记；入站事件 `billing_usage_recorded` 删除；
+  `GrantRequested` 的 `product_code`、`quantity` 改为 `level`、`duration`。
+- 前台接口：`GET /v1/billing/entitlements`、`/quota`、`/quota/usages` 删除，改用 `GET /v1/billing/membership`；
+  `GET`、`POST /v1/billing/trials` 改为不带参数的 `/v1/billing/trial`；商品列表改为按级别排列的会员卡和订阅，每项带能不能买和
+  原因，上架项只有一个价格；下单去掉 `currency`。新错误码 `subscription_active`、`subscription_on_hold`、
+  `subscription_family_shared`：订阅期间不能买卡、兑换、领试用。
+- 后台：「用量计费」菜单和计量项、费率、用户额度、回收桶接口删除；用户详情的「权益与额度」页签改为「会员」，接口
+  `/admin/v1/billing/users/{id}/membership`（只返回现在的会员），全部时段、变动记录另有分页接口 `/membership-segments`、
+  `/membership-changes`；优惠的适用商品只能是会员卡（选订阅返回 `promotion_product_not_card`）；免费试用改为一份设置（`/admin/v1/billing/trial`，后台页面
+  `/billing/trials` 改为 `/billing/trial`）。权限码 `billing_meter:*`、`billing_quota:write` 删除，`billing_quota:read` 改名 `billing_membership:read`。
+- 注销前可确认的事项 `billing_topup_balance` 改为 `billing_membership_remaining`（还有未用完的付费会员卡时长）。
+
+### 新增
+
+- `BILLING_CURRENCY`（默认 `CNY`）：项目唯一的币种。启动时校验每个启用的我方定价渠道能收它；订单记下自己的币种，改配置只
+  影响之后的新订单，改时要同时改全部上架价格和优惠金额。
+- 放置规则：卡按"级别从高到低、同级按发放先后"排队，订阅出现或续费时卡排到订阅后面，订阅不再覆盖现在时排队的卡接上；
+  定时任务 `billing_entitlement_sweep` 改名 `billing_membership_sweep`，改为对到期快照调同一个重排。变动记录 `membership_changes` 记下每份时长的加入、截断、收回。
+
+### 升级说明
+
+#### 合并前
+
+- billing 的初始迁移是原地改写的：开发库、测试环境删卷重建（`docker compose down -v` 后重新迁移）；有要保留的 billing 数据时
+  先停下，按两版迁移文件的差异手工写一次性 SQL，不要对已执行的版本号做 down。
+- 改写业务能力清单 `internal/app/capabilities_billing.go`（项目所有）：用 `SetLevels` 登记 1 到 3 个级别，删掉功能、额度、
+  计量项的登记；资格规则不变（`EligibilityQuery.TrialID` 改为 `Trial`）。
+- 业务代码改用 `Level(ctx, userID)` 按级别判断功能；用了额度、用量上报、`EntitlementListener` 的模块改为自己实现积分或改用
+  `MembershipListener`；业务发放的适配器改为传级别和时长。
+- 项目改过 `api/openapi.yaml`、`api/admin.yaml` 时保留自己的操作，合入 billing 改写过的 paths 和 schemas，再运行
+  `go generate ./...` 与 `cd web/admin && pnpm gen:api && pnpm gen:routes`，不要覆盖整份 spec。项目代码里指向
+  `/billing/meters`、`/billing/trials` 的后台链接改掉（`/billing/meters` 页面已删除，后台路由 `/billing/trials` 改成了
+  `/billing/trial`），调用后台接口 `/billing/trials` 的代码改为 `/billing/trial`（接口早已改名，`openapi-fetch` 的路径类型
+  会让 `tsc` 报错），否则 `tsc` 失败。
+
+#### 部署后
+
+- 给原来有 `billing_quota:read` 的角色勾上 `billing_membership:read`；删除的权限码在角色页标为"已失效"，可以去掉。
+- 保留了旧数据库时，队列里旧 kind（`billing_entitlement_changed`、`billing_usage_recorded`、`billing_quota_allowance`）的任务
+  没有 worker 了，执行 `api queue cancel-orphans`。
+- 客户端改用 `GET /v1/billing/membership` 和 `/v1/billing/trial`，按新错误码提示。
+
 ## v0.10.1 — 2026-12-11
 
 ### 修复

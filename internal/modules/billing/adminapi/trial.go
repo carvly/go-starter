@@ -9,93 +9,43 @@ import (
 	"app.local/internal/modules/billing/domain"
 )
 
-func (h *Handler) ListBillingTrials(c *echo.Context) error {
-	ctx := c.Request().Context()
-	trials, err := h.service.Trials(ctx)
+func (h *Handler) GetBillingTrial(c *echo.Context) error {
+	v, err := h.service.GetTrial(c.Request().Context())
 	if err != nil {
 		return err
 	}
-	ids := make([]string, len(trials))
-	for i, v := range trials {
-		ids[i] = v.ID
-	}
-	claims, err := h.service.TrialClaims(ctx, ids)
-	if err != nil {
-		return err
-	}
-	contents, err := h.service.TrialContents(ctx, trials)
-	if err != nil {
-		return err
-	}
-	resp := oapi.BillingTrialList{Items: make([]oapi.BillingTrial, 0, len(trials))}
-	for _, v := range trials {
-		resp.Items = append(resp.Items, toTrial(v, contents[v.ProductID], claims[v.ID]))
-	}
-	return c.JSON(http.StatusOK, resp)
+	return h.respondTrial(c, v)
 }
 
-func (h *Handler) CreateBillingTrial(c *echo.Context) error {
-	var req oapi.BillingTrialInput
+func (h *Handler) SaveBillingTrial(c *echo.Context) error {
+	var req oapi.BillingTrialSaveRequest
 	if err := c.Bind(&req); err != nil {
 		return err
 	}
 	if err := c.Validate(req); err != nil {
 		return err
 	}
-	v := fromTrialInput(req)
-	return h.respondTrial(c, func() (*domain.Trial, error) { return v, h.service.CreateTrial(c.Request().Context(), v) })
-}
-
-func (h *Handler) GetBillingTrial(c *echo.Context, id oapi.ID) error {
-	return h.respondTrial(c, func() (*domain.Trial, error) { return h.service.GetTrial(c.Request().Context(), id.String()) })
-}
-
-func (h *Handler) UpdateBillingTrial(c *echo.Context, id oapi.ID) error {
-	var req oapi.BillingTrialUpdateRequest
-	if err := c.Bind(&req); err != nil {
+	v := &domain.Trial{
+		Enabled: req.Enabled, Level: req.Level, Duration: req.Duration, Conditions: fromConditions(&req.Conditions), Version: req.Version,
+	}
+	if err := h.service.SaveTrial(c.Request().Context(), v); err != nil {
 		return err
 	}
-	if err := c.Validate(req); err != nil {
-		return err
-	}
-	v := fromTrialInput(oapi.BillingTrialInput{ProductId: req.ProductId, Duration: req.Duration, Conditions: req.Conditions, Status: req.Status})
-	v.ID, v.Version = id.String(), req.Version
-	return h.respondTrial(c, func() (*domain.Trial, error) { return v, h.service.UpdateTrial(c.Request().Context(), v) })
+	return h.respondTrial(c, v)
 }
 
-// respondTrial 返回 load 得到的试用，带内容商品和领取人数。
-func (h *Handler) respondTrial(c *echo.Context, load func() (*domain.Trial, error)) error {
-	v, err := load()
+// respondTrial 返回试用设置和领取人数。
+func (h *Handler) respondTrial(c *echo.Context, v *domain.Trial) error {
+	claimed, err := h.service.TrialClaims(c.Request().Context())
 	if err != nil {
 		return err
 	}
-	ctx := c.Request().Context()
-	claims, err := h.service.TrialClaims(ctx, []string{v.ID})
-	if err != nil {
-		return err
-	}
-	contents, err := h.service.TrialContents(ctx, []*domain.Trial{v})
-	if err != nil {
-		return err
-	}
-	return c.JSON(http.StatusOK, toTrial(v, contents[v.ProductID], claims[v.ID]))
-}
-
-func fromTrialInput(in oapi.BillingTrialInput) *domain.Trial {
-	return &domain.Trial{
-		ProductID: in.ProductId, Duration: in.Duration, Conditions: fromConditions(&in.Conditions), Status: domain.TrialStatus(in.Status),
-	}
-}
-
-// toTrial 带上内容商品的级别、名称和状态；内容商品不存在时（不该发生，商品不能删除）这三项为零值。
-func toTrial(v *domain.Trial, content *domain.Product, claimed int64) oapi.BillingTrial {
 	out := oapi.BillingTrial{
-		Id: v.ID, TierGroup: v.TierGroup, ProductId: v.ProductID, Duration: v.Duration, Conditions: toConditions(v.Conditions),
-		Status: oapi.BillingTrialStatus(v.Status), ClaimedCount: claimed, Version: v.Version, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		Enabled: v.Enabled, Level: v.Level, Duration: v.Duration, Conditions: toConditions(v.Conditions), Version: v.Version,
+		ClaimedCount: claimed,
 	}
-	if content != nil {
-		_, out.Level, _ = content.Tier()
-		out.ProductTitle, out.ProductStatus = content.Title, oapi.BillingProductStatus(content.Status)
+	if !v.UpdatedAt.IsZero() {
+		out.UpdatedAt = &v.UpdatedAt
 	}
-	return out
+	return c.JSON(http.StatusOK, out)
 }

@@ -9,10 +9,7 @@ import { type ConditionPart, ConditionsField, conditionsText, type ConditionsVal
 import type { DefinitionsView } from "./definitions";
 
 const definitions = {
-  features: [],
-  quotas: [],
-  meters: [],
-  tier_groups: [{ name: "plan", title: "会员", description: "", levels: [{ level: 1, title: "基础版" }] }],
+  levels: [{ level: 1, title: "基础版" }],
   eligibility_rules: [{ name: "new_user", title: "注册 7 天内的新用户", description: "" }],
   platforms: [{ name: "web", title: "网页", description: "" }],
   os: [{ name: "ios", title: "iOS", description: "" }],
@@ -68,19 +65,17 @@ describe("ConditionsField", () => {
     expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ rules: ["new_user"] }));
   });
 
-  it("客户端条件和会员级别；只有一个档位组和级别时直接选上", async () => {
+  it("客户端条件和会员级别；限定级别时先选上最低一级", async () => {
     const onSubmit = vi.fn();
-    await mount(["client", "tier"], onSubmit);
+    await mount(["client", "level"], onSubmit);
     expect(document.body.textContent).toContain("网页");
     expect(document.body.textContent).not.toContain("注册 7 天内的新用户");
     await act(async () => document.querySelector<HTMLElement>("#c-platforms-web")!.click());
     const limit = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "限定会员级别")!;
     await act(async () => limit.click());
-    expect(document.getElementById("c-group")).not.toBeNull();
+    expect(document.getElementById("c-level")).not.toBeNull();
     await act(async () => document.querySelector("form")!.requestSubmit());
-    expect(onSubmit).toHaveBeenLastCalledWith(
-      expect.objectContaining({ platforms: ["web"], min_tier: { group: "plan", min_tier_level: "1" } }),
-    );
+    expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ platforms: ["web"], min_level: "1" }));
   });
 });
 
@@ -89,13 +84,13 @@ describe("conditionsText", () => {
     const defs = {
       platformTitle: (v: string) => (v === "web" ? "网页" : v),
       osTitle: (v: string) => v,
-      tierText: () => "会员 · 基础版",
+      levelTitle: () => "基础版",
       ruleTitle: (v: string) => (v === "new_user" ? "新用户" : v),
     } as unknown as DefinitionsView;
     expect(conditionsText(undefined, defs)).toBe("所有用户");
     expect(conditionsText({}, defs, "不限")).toBe("不限");
-    expect(
-      conditionsText({ platforms: ["web"], min_version: "2.0", min_tier: { group: "plan", min_tier_level: 1 }, rules: ["new_user"] }, defs),
-    ).toBe("网页；版本 ≥ 2.0；会员 · 基础版及以上；新用户");
+    expect(conditionsText({ platforms: ["web"], min_version: "2.0", min_level: 1, rules: ["new_user"] }, defs)).toBe(
+      "网页；版本 ≥ 2.0；基础版及以上会员；新用户",
+    );
   });
 });

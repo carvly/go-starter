@@ -94,13 +94,13 @@ func TestBilling_WeChatXPay(t *testing.T) {
 	domaintest.Define(m.Service)
 	svc := m.Service
 
-	p := &domain.Product{Code: "topup_credits", Kind: domain.ProductConsumable, Title: "充值", Status: domain.ProductActive,
-		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 100, Kind: domain.BucketTopup}}}
+	p := &domain.Product{Code: "pro_monthly", Kind: domain.ProductMembershipCard, Title: "专业版会员卡", Level: 1, Duration: "P1M",
+		Status: domain.ProductActive}
 	if err := svc.CreateProduct(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	l := &domain.Listing{ProductID: p.ID, Channel: "wechatxpay", ExternalRef: map[string]string{"productId": "item-topup"},
-		PriceSource: domain.PriceMerchant, Status: domain.ListingActive, Prices: []domain.Price{{Currency: "CNY", AmountCents: 600}}}
+	l := &domain.Listing{ProductID: p.ID, Channel: "wechatxpay", ExternalRef: map[string]string{"productId": "item-card"},
+		PriceSource: domain.PriceMerchant, Status: domain.ListingActive, AmountCents: 600}
 	if err := svc.CreateListing(ctx, l); err != nil {
 		t.Fatal(err)
 	}
@@ -122,18 +122,14 @@ func TestBilling_WeChatXPay(t *testing.T) {
 		}
 		return got
 	}
-	credits := func(user string) int64 {
+	// terms 是用户没被收回的会员卡时长份数。
+	terms := func(user string) int {
 		t.Helper()
-		bs, err := svc.Balances(ctx, user)
-		if err != nil {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM membership_terms WHERE user_id = $1 AND revoked_at IS NULL`, user).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
-		for _, b := range bs {
-			if b.Key == "credits" {
-				return b.Total
-			}
-		}
-		return 0
+		return n
 	}
 	notify := func(event any) domain.NotificationAck {
 		t.Helper()
@@ -162,8 +158,8 @@ func TestBilling_WeChatXPay(t *testing.T) {
 		}
 	}
 	if got := get(o); got.Status != domain.OrderPaid || got.Fulfillment != domain.FulfillmentDelivered || got.ChannelTxnID != "wx-1" ||
-		credits(user) != 100 {
-		t.Fatalf("入账一次、发放一次：%+v %d", got, credits(user))
+		terms(user) != 1 {
+		t.Fatalf("入账一次、发放一次：%+v %d", got, terms(user))
 	}
 	srv.SetOrder(wechatxpay.Order{OrderID: o.Number(), Status: wechatxpay.StatusProvided, PaidFee: 600, PaidTime: paidTime, WxOrderID: "wx-1"})
 
@@ -219,8 +215,8 @@ func TestBilling_WeChatXPay(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(rs) != 1 || rs[0].Initiator != domain.RefundByChannel || rs[0].ChannelRefundID != "wxrf-1" || get(o).RefundedCents != 600 ||
-		credits(user) != 100 {
-		t.Fatalf("渠道发起的退款记账、收回这一单的额度：%+v %d", rs, credits(user))
+		terms(user) != 1 {
+		t.Fatalf("渠道发起的全额退款记账、收回这一单的会员时长：%+v %d", rs, terms(user))
 	}
 
 	ack := notify(map[string]any{"Event": wechatxpay.EventIOSRefundInquiry, "pay_order_id": "p1"})

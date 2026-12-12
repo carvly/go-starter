@@ -9,29 +9,26 @@ import (
 	"time"
 
 	"app.local/internal/kit/page"
+	"app.local/internal/modules/billing/events"
 )
 
 // RedeemBatchInput 是新建一批兑换码的参数（后台）。
 type RedeemBatchInput struct {
-	Name      string
-	Purpose   RedeemPurpose
-	ProductID string
-	// Quantity 为 0 时按 1。
-	Quantity         int64
+	Name             string
+	Purpose          RedeemPurpose
+	Level            int
+	Duration         string
 	CodeCount        int
 	OncePerUser      bool
 	StartsAt         *time.Time
 	ExpiresAt        *time.Time
 	SettlePriceCents int64
-	SettleCurrency   string
 	StaffID          string
 	IdempotencyKey   string
 }
 
 type RedeemBatchFilter struct {
 	Status []RedeemBatchStatus
-	// ProductID 非空时只列兑换这个商品的批次。
-	ProductID string
 }
 
 type RedeemBatchStats struct {
@@ -48,14 +45,11 @@ type RedeemBatchDetail struct {
 
 // CreateRedeemBatch 新建一批兑换码（后台），返回批次和全部码的明文。明文只在这里出现一次，由后台导出给员工，库里只存哈希。
 func (s *Service) CreateRedeemBatch(ctx context.Context, in RedeemBatchInput) (*RedeemBatch, []string, error) {
-	if in.Quantity == 0 {
-		in.Quantity = 1
-	}
 	b := &RedeemBatch{
-		ID: newID(), Name: strings.TrimSpace(in.Name), Purpose: in.Purpose, ProductID: in.ProductID, Quantity: in.Quantity,
+		ID: newID(), Name: strings.TrimSpace(in.Name), Purpose: in.Purpose, Level: in.Level, Duration: strings.TrimSpace(in.Duration),
 		CodeCount: in.CodeCount, OncePerUser: in.OncePerUser, StartsAt: storedTime(in.StartsAt), ExpiresAt: storedTime(in.ExpiresAt),
-		SettlePriceCents: in.SettlePriceCents, SettleCurrency: strings.ToUpper(strings.TrimSpace(in.SettleCurrency)),
-		Status: RedeemBatchActive, CreatedBy: in.StaffID, IdempotencyKey: in.IdempotencyKey,
+		SettlePriceCents: in.SettlePriceCents,
+		Status:           RedeemBatchActive, CreatedBy: in.StaffID, IdempotencyKey: in.IdempotencyKey,
 	}
 	if b.IdempotencyKey != "" {
 		existing, ok, err := s.replayRedeemBatch(ctx, b)
@@ -66,15 +60,8 @@ func (s *Service) CreateRedeemBatch(ctx context.Context, in RedeemBatchInput) (*
 	if err := b.validate(); err != nil {
 		return nil, nil, err
 	}
-	p, err := s.catalog.GetProduct(ctx, b.ProductID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if p.Status == ProductDraft {
-		return nil, nil, ErrAwardProductInvalid
-	}
-	if b.Quantity < 1 || b.Quantity > maxQuantity || p.Kind == ProductNonConsumable && b.Quantity != 1 {
-		return nil, nil, ErrQuantityInvalid
+	if err := s.requireLevel(b.Level); err != nil {
+		return nil, nil, invalidRedeemBatch(err.Error())
 	}
 	codes := make([]string, b.CodeCount)
 	hashes := make([]string, b.CodeCount)
@@ -102,9 +89,9 @@ func (s *Service) replayRedeemBatch(ctx context.Context, b *RedeemBatch) (*Redee
 	if err != nil {
 		return nil, false, err
 	}
-	if existing.Name != b.Name || existing.Purpose != b.Purpose || existing.ProductID != b.ProductID || existing.Quantity != b.Quantity ||
+	if existing.Name != b.Name || existing.Purpose != b.Purpose || existing.Level != b.Level || existing.Duration != b.Duration ||
 		existing.CodeCount != b.CodeCount || existing.OncePerUser != b.OncePerUser || !equalTime(existing.StartsAt, b.StartsAt) ||
-		!equalTime(existing.ExpiresAt, b.ExpiresAt) || existing.SettlePriceCents != b.SettlePriceCents || existing.SettleCurrency != b.SettleCurrency {
+		!equalTime(existing.ExpiresAt, b.ExpiresAt) || existing.SettlePriceCents != b.SettlePriceCents {
 		return nil, false, ErrIdempotencyKeyReused
 	}
 	return existing, true, nil
@@ -124,9 +111,6 @@ func (s *Service) GetRedeemBatch(ctx context.Context, id string) (*RedeemBatch, 
 }
 
 func (s *Service) ListRedeemBatches(ctx context.Context, f RedeemBatchFilter, p page.Request) (page.Result[*RedeemBatchDetail], error) {
-	if err := normalizeProductFilter(&f.ProductID); err != nil {
-		return page.Result[*RedeemBatchDetail]{}, err
-	}
 	return s.redeem.ListRedeemBatches(ctx, f, p)
 }
 
@@ -157,6 +141,9 @@ func (s *Service) Redeem(ctx context.Context, userID, code string, client Client
 	hash := hashRedeemCode(normalized)
 	var a *Award
 	err := s.uow.Run(ctx, func(ctx context.Context) error {
+		if err := s.memberships.LockUser(ctx, userID); err != nil {
+			return err
+		}
 		now := s.now()
 		c, err := s.redeem.GetRedeemCode(ctx, hash)
 		if err != nil {
@@ -172,6 +159,14 @@ func (s *Service) Redeem(ctx context.Context, userID, code string, client Client
 		if c.Status != RedeemCodeUnused || !b.open(now) {
 			return ErrRedeemCodeInvalid
 		}
+		// 判断不通过时整个事务回滚，码仍然可用。
+		st, err := s.standing(ctx, userID, now)
+		if err != nil {
+			return err
+		}
+		if err := st.allowCard(b.Level); err != nil {
+			return err
+		}
 		// 上面只是读，真正的判断在这条条件更新里：并发兑换同一个码时只有一个成功，其余按无效处理。
 		if _, err := s.redeem.ClaimRedeemCode(ctx, hash, userID, now); err != nil {
 			return err
@@ -185,12 +180,8 @@ func (s *Service) Redeem(ctx context.Context, userID, code string, client Client
 				return ErrRedeemLimitReached
 			}
 		}
-		p, err := s.catalog.GetProduct(ctx, b.ProductID)
-		if err != nil {
-			return err
-		}
-		a = &Award{ID: newID(), UserID: userID, Source: AwardRedeem, SourceRef: b.ID, ProductID: p.ID, Quantity: b.Quantity}
-		if err := s.award(ctx, a, p); err != nil {
+		a = &Award{ID: newID(), UserID: userID, Source: AwardRedeem, SourceRef: b.ID, Level: b.Level, Duration: b.Duration}
+		if err := s.award(ctx, a, now); err != nil {
 			return err
 		}
 		return s.redeem.SetRedeemCodeAward(ctx, hash, a.ID)
@@ -238,31 +229,31 @@ func (s *Service) VoidRedeemCodeByHash(ctx context.Context, hash string, revoke 
 	if err != nil || len(decoded) != 32 {
 		return ErrRedeemCodeInvalid
 	}
+	before, err := s.redeem.GetRedeemCode(ctx, hash)
+	if err != nil {
+		return err
+	}
 	return s.uow.Run(ctx, func(ctx context.Context) error {
+		// 先锁用户再改码（与兑换的锁顺序相同）：读到的码已兑换时，按兑换人加锁。
+		if revoke && before.RedeemedBy != "" {
+			if err := s.memberships.LockUser(ctx, before.RedeemedBy); err != nil {
+				return err
+			}
+		}
 		c, err := s.redeem.VoidRedeemCode(ctx, hash, staffID, strings.TrimSpace(reason))
 		if err != nil || !revoke || c.AwardID == "" {
 			return err
 		}
-		return s.revokeAwardByID(ctx, c.AwardID, staffID, reason)
+		if c.RedeemedBy != before.RedeemedBy {
+			if err := s.memberships.LockUser(ctx, c.RedeemedBy); err != nil {
+				return err
+			}
+		}
+		return s.revokeLockedAward(ctx, c.AwardID, staffID, reason, cause{Cause: CauseAwardRevoke, CauseID: c.AwardID, Reason: events.ReasonRevoked})
 	})
 }
 
 // RevokeAwardFromBatch 是批次作废后的单授予任务；重复执行时已经收回的直接成功。
 func (s *Service) RevokeAwardFromBatch(ctx context.Context, awardID, batchID, staffID, reason string) error {
-	return s.uow.Run(ctx, func(ctx context.Context) error {
-		a, err := s.awards.LockAward(ctx, awardID)
-		if err != nil || a.RevokedAt != nil {
-			return err
-		}
-		return s.revokeAwardWithCause(ctx, a, staffID, strings.TrimSpace(reason), "redeem_batch_void", batchID)
-	})
-}
-
-// revokeAwardByID 加锁读出授予，还没收回的收回。必须在事务里调用。
-func (s *Service) revokeAwardByID(ctx context.Context, id, staffID, reason string) error {
-	a, err := s.awards.LockAward(ctx, id)
-	if err != nil || a.RevokedAt != nil {
-		return err
-	}
-	return s.revokeAward(ctx, a, staffID, strings.TrimSpace(reason))
+	return s.revokeAward(ctx, awardID, staffID, reason, cause{Cause: CauseBatchVoid, CauseID: batchID, Reason: events.ReasonRevoked})
 }

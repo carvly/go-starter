@@ -1,12 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { billingIssueKindMeta, billingIssueStatusMeta, billingNotificationStatusMeta, billingSourceTypeMeta } from "@/api/meta.gen";
+import {
+  billingChangeCauseMeta,
+  billingIssueKindMeta,
+  billingIssueStatusMeta,
+  billingNotificationStatusMeta,
+  billingSourceTypeMeta,
+} from "@/api/meta.gen";
 import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
 import { SelectFilter } from "@/components/filters";
 import { TitleWithTip } from "@/components/info-tip";
 import { GuardedLink } from "@/components/guarded-link";
-import { formatPeriod } from "@/lib/period";
+import { formatMoney } from "@/lib/money";
 
 import { billingChannelsQuery, type Issue, type Notification } from "../queries";
 
@@ -24,6 +30,18 @@ export function useChannel(name: string) {
   return data?.items.find((c) => c.name === name);
 }
 
+// useCurrency 是项目的币种（上架价格、优惠减价金额、兑换码结算价都按它），渠道列表还没取到时为 undefined。
+export function useCurrency() {
+  const { data } = useQuery(billingChannelsQuery());
+  return data?.currency;
+}
+
+// MinimumPrice 是优惠后每件至少要付的钱：项目币种的一个最小单位（人民币是 ¥0.01，日元是 JPY 1）。
+export function MinimumPrice() {
+  const currency = useCurrency();
+  return <>{currency ? formatMoney(1, currency) : "一个最小的货币单位"}</>;
+}
+
 export function ChannelFilter({ value, onChange }: { value: string | undefined; onChange: (v: string | undefined) => void }) {
   const { data } = useQuery(billingChannelsQuery());
   const options = (data?.items ?? []).map((c) => ({ value: c.name, label: c.title }));
@@ -31,7 +49,7 @@ export function ChannelFilter({ value, onChange }: { value: string | undefined; 
   return <SelectFilter label="渠道" options={options} value={value} onChange={onChange} />;
 }
 
-// UserRef 链到用户详情的「权益与额度」页签；进不去（缺用户查看或权益查看权限）时只显示 ID（GuardedLink）。
+// UserRef 链到用户详情的「会员」页签；进不去（缺用户查看或会员查看权限）时只显示 ID（GuardedLink）。
 export function UserRef({ id }: { id: string }) {
   return (
     <GuardedLink to="/users/$id/billing" params={{ id }} className="font-mono text-xs hover:underline">
@@ -66,7 +84,7 @@ export function paymentSceneText(scene: string | undefined): string {
 
 const sourceLabels: Record<string, string> = billingSourceTypeMeta.labels;
 
-// SourceLink 显示权益或额度从哪来：订单、订阅链接到详情，其余只写来源类型。
+// SourceLink 显示会员时长从哪来：订单、订阅链接到详情，授予只写来源类型（授予记录在用户的「会员」页签里）。
 export function SourceLink({ type, id }: { type: string; id: string }) {
   const label = sourceLabels[type] ?? type;
   if (type === "order")
@@ -84,26 +102,24 @@ export function SourceLink({ type, id }: { type: string; id: string }) {
   return <span>{label}</span>;
 }
 
-// allowanceText 把发放计划写成一句话，如"每 1 个月发 100，已发 3 期"。
-export function allowanceText(a: { amount: number; per: string; issued: number; suspended?: boolean }) {
-  return `每 ${formatPeriod(a.per) || a.per}发 ${a.amount}，已发 ${a.issued} 期${a.suspended ? "（已暂停）" : ""}`;
-}
+const causeLabels: Record<string, string> = billingChangeCauseMeta.labels;
 
-// allowanceEnded 是发放计划已经停止（到期或被收回）：停止后不再有“下次发放”。
-export function allowanceEnded(a: { ends_at?: string }, now = Date.now()): boolean {
-  return !!a.ends_at && new Date(a.ends_at).getTime() <= now;
-}
-
-const causeLabels: Record<string, string> = {
-  refund: "退款",
-  subscription: "订阅状态变化",
-  award_revoke: "收回授予",
-  bucket_revoke: "作废剩余额度",
-  redeem_batch_void: "作废兑换码批次",
-};
-
+// CauseLink 显示会员时长变动的起因：订单、订阅、退款、作废的兑换码批次链接到详情，其余（试用、兑换、发放的 ID 是授予）只写起因。
 export function CauseLink({ type, id }: { type: string; id: string }) {
   const label = causeLabels[type] ?? type;
+  if (!id) return <span>{label}</span>;
+  if (type === "order")
+    return (
+      <GuardedLink to="/billing/orders/$id" params={{ id }} className="hover:underline">
+        {label}
+      </GuardedLink>
+    );
+  if (type === "subscription")
+    return (
+      <GuardedLink to="/billing/subscriptions/$id" params={{ id }} className="hover:underline">
+        {label}
+      </GuardedLink>
+    );
   if (type === "refund")
     return (
       <GuardedLink to="/billing/refunds/$id" params={{ id }} className="hover:underline">
@@ -126,15 +142,15 @@ export const issueHelp: Record<IssueKind, ReactNode> = {
   notification_failed:
     "渠道发来的付款或退款消息没能对上订单（如金额不符、找不到订单）。打开订单核对渠道后台的实际支付情况，必要时在渠道后台退款，处理完标记已处理。",
   payment_mismatch:
-    "向渠道核对时发现实际支付与订单不符（渠道、应用、金额或币种不同），这笔钱没有入账、用户没有拿到权益。到渠道后台核实后，退款或联系用户。",
+    "向渠道核对时发现实际支付与订单不符（渠道、应用、金额或币种不同），这笔钱没有入账、用户没有拿到会员。到渠道后台核实后，退款或联系用户。",
   duplicate_payment: "同一个订单被付了两次，后付的那一笔需要退回给用户。到渠道后台退还多付的那笔，处理完标记已处理。",
   ineligible_payment:
-    "用户付款时已经不满足购买条件（如付款前已买了更高档位），没有发放，系统已自动发起全额退款。到退款页确认退款成功即可。",
+    "用户付款时已经不满足购买条件（如付款前已有更高级别的会员或订阅），没有发放，系统已自动发起全额退款。到退款页确认退款成功即可。",
   refund_failed: "渠道退款失败。打开退款单查看失败原因，在渠道后台处理或重新发起退款。",
   refund_blocked: "退款暂时发不出去，通常是商户在渠道的余额不足。补足余额后系统会自动重试，不需要重新发起。",
   refund_abnormal: "渠道退款异常（如用户的银行卡已注销），需要在渠道的商户平台人工处理，处理后退款单状态会自动更新。",
   refund_unavailable:
-    "需要退款，但这个渠道不能在后台退款或已停用。打开订单，按页面上的退款说明到渠道后台退款，退完把这条标记为已处理。渠道会通知退款结果的（如小程序虚拟支付），系统会自动记一笔退款并收回权益，但这条提醒仍要手动标记。",
+    "需要退款，但这个渠道不能在后台退款或已停用。打开订单，按页面上的退款说明到渠道后台退款，退完把这条标记为已处理。渠道会通知退款结果的（如小程序虚拟支付），系统会自动记一笔退款并收回会员时长，但这条提醒仍要手动标记。",
   order_check_failed:
     "系统定时向支付渠道核对这笔订单（过期关单、向渠道确认发货）已经多次没有结果，还在自动重试，但间隔越来越长。打开订单点“同步订单”看是否恢复；一直失败时联系技术人员检查渠道配置。恢复后标记已处理。",
   duplicate_subscription:
@@ -145,7 +161,7 @@ export const issueHelp: Record<IssueKind, ReactNode> = {
     "这笔 Apple 交易和别的账号的订单或订阅冲突（可能是同一个 Apple ID 登录了多个账号），没有发放。联系用户确认后人工处理。",
   subscription_sync_failed:
     "超过 24 小时没能从 Apple 取到这个订阅的最新状态。打开订阅点“同步”；一直失败时联系技术人员检查 Apple 接入配置。",
-  deleted_user_transaction: "已注销的用户又产生了新的交易，只记录了订单和退款，不会恢复权益。按需联系用户或通过渠道退款。",
+  deleted_user_transaction: "已注销的用户又产生了新的交易，只记录了订单和退款，不会恢复会员。按需联系用户或通过渠道退款。",
 };
 
 export function issueTip(kind: string): ReactNode {

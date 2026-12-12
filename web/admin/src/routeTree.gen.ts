@@ -23,8 +23,6 @@ import { Route as AuthedUsersIndexRouteImport } from './routes/_authed/users/ind
 import { Route as AuthedUsersIdRouteImport } from './routes/_authed/users/$id'
 import { Route as AuthedBillingCapabilitiesIndexRouteImport } from './routes/_authed/billing/capabilities/index'
 import { Route as AuthedBillingIssuesIndexRouteImport } from './routes/_authed/billing/issues/index'
-import { Route as AuthedBillingMetersIndexRouteImport } from './routes/_authed/billing/meters/index'
-import { Route as AuthedBillingMetersCodeRouteImport } from './routes/_authed/billing/meters/$code'
 import { Route as AuthedBillingNotificationsIndexRouteImport } from './routes/_authed/billing/notifications/index'
 import { Route as AuthedBillingNotificationsIdRouteImport } from './routes/_authed/billing/notifications/$id'
 import { Route as AuthedBillingOrdersIndexRouteImport } from './routes/_authed/billing/orders/index'
@@ -39,7 +37,7 @@ import { Route as AuthedBillingRefundsIndexRouteImport } from './routes/_authed/
 import { Route as AuthedBillingRefundsIdRouteImport } from './routes/_authed/billing/refunds/$id'
 import { Route as AuthedBillingSubscriptionsIndexRouteImport } from './routes/_authed/billing/subscriptions/index'
 import { Route as AuthedBillingSubscriptionsIdRouteImport } from './routes/_authed/billing/subscriptions/$id'
-import { Route as AuthedBillingTrialsIndexRouteImport } from './routes/_authed/billing/trials/index'
+import { Route as AuthedBillingTrialIndexRouteImport } from './routes/_authed/billing/trial/index'
 import { Route as AuthedUsersIdIndexRouteImport } from './routes/_authed/users/$id/index'
 import { Route as AuthedUsersIdBillingRouteImport } from './routes/_authed/users/$id/billing'
 
@@ -114,17 +112,6 @@ const AuthedBillingIssuesIndexRoute =
     path: '/billing/issues/',
     getParentRoute: () => AuthedRoute,
   } as any)
-const AuthedBillingMetersIndexRoute =
-  AuthedBillingMetersIndexRouteImport.update({
-    id: '/billing/meters/',
-    path: '/billing/meters/',
-    getParentRoute: () => AuthedRoute,
-  } as any)
-const AuthedBillingMetersCodeRoute = AuthedBillingMetersCodeRouteImport.update({
-  id: '/billing/meters/$code',
-  path: '/billing/meters/$code',
-  getParentRoute: () => AuthedRoute,
-} as any)
 const AuthedBillingNotificationsIndexRoute =
   AuthedBillingNotificationsIndexRouteImport.update({
     id: '/billing/notifications/',
@@ -205,12 +192,11 @@ const AuthedBillingSubscriptionsIdRoute =
     path: '/billing/subscriptions/$id',
     getParentRoute: () => AuthedRoute,
   } as any)
-const AuthedBillingTrialsIndexRoute =
-  AuthedBillingTrialsIndexRouteImport.update({
-    id: '/billing/trials/',
-    path: '/billing/trials/',
-    getParentRoute: () => AuthedRoute,
-  } as any)
+const AuthedBillingTrialIndexRoute = AuthedBillingTrialIndexRouteImport.update({
+  id: '/billing/trial/',
+  path: '/billing/trial/',
+  getParentRoute: () => AuthedRoute,
+} as any)
 const AuthedUsersIdIndexRoute = AuthedUsersIdIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -234,7 +220,6 @@ export interface FileRoutesByFullPath {
   '/users/$id': typeof AuthedUsersIdRouteWithChildren
   '/accounts/': typeof AuthedAccountsIndexRoute
   '/users/': typeof AuthedUsersIndexRoute
-  '/billing/meters/$code': typeof AuthedBillingMetersCodeRoute
   '/billing/notifications/$id': typeof AuthedBillingNotificationsIdRoute
   '/billing/orders/$id': typeof AuthedBillingOrdersIdRoute
   '/billing/products/$id': typeof AuthedBillingProductsIdRoute
@@ -245,7 +230,6 @@ export interface FileRoutesByFullPath {
   '/users/$id/billing': typeof AuthedUsersIdBillingRoute
   '/billing/capabilities/': typeof AuthedBillingCapabilitiesIndexRoute
   '/billing/issues/': typeof AuthedBillingIssuesIndexRoute
-  '/billing/meters/': typeof AuthedBillingMetersIndexRoute
   '/billing/notifications/': typeof AuthedBillingNotificationsIndexRoute
   '/billing/orders/': typeof AuthedBillingOrdersIndexRoute
   '/billing/products/': typeof AuthedBillingProductsIndexRoute
@@ -253,7 +237,7 @@ export interface FileRoutesByFullPath {
   '/billing/redeem/': typeof AuthedBillingRedeemIndexRoute
   '/billing/refunds/': typeof AuthedBillingRefundsIndexRoute
   '/billing/subscriptions/': typeof AuthedBillingSubscriptionsIndexRoute
-  '/billing/trials/': typeof AuthedBillingTrialsIndexRoute
+  '/billing/trial/': typeof AuthedBillingTrialIndexRoute
   '/users/$id/': typeof AuthedUsersIdIndexRoute
 }
 export interface FileRoutesByTo {
@@ -267,7 +251,6 @@ export interface FileRoutesByTo {
   '/accounts/$id': typeof AuthedAccountsIdRoute
   '/accounts': typeof AuthedAccountsIndexRoute
   '/users': typeof AuthedUsersIndexRoute
-  '/billing/meters/$code': typeof AuthedBillingMetersCodeRoute
   '/billing/notifications/$id': typeof AuthedBillingNotificationsIdRoute
   '/billing/orders/$id': typeof AuthedBillingOrdersIdRoute
   '/billing/products/$id': typeof AuthedBillingProductsIdRoute
@@ -278,7 +261,6 @@ export interface FileRoutesByTo {
   '/users/$id/billing': typeof AuthedUsersIdBillingRoute
   '/billing/capabilities': typeof AuthedBillingCapabilitiesIndexRoute
   '/billing/issues': typeof AuthedBillingIssuesIndexRoute
-  '/billing/meters': typeof AuthedBillingMetersIndexRoute
   '/billing/notifications': typeof AuthedBillingNotificationsIndexRoute
   '/billing/orders': typeof AuthedBillingOrdersIndexRoute
   '/billing/products': typeof AuthedBillingProductsIndexRoute
@@ -286,7 +268,7 @@ export interface FileRoutesByTo {
   '/billing/redeem': typeof AuthedBillingRedeemIndexRoute
   '/billing/refunds': typeof AuthedBillingRefundsIndexRoute
   '/billing/subscriptions': typeof AuthedBillingSubscriptionsIndexRoute
-  '/billing/trials': typeof AuthedBillingTrialsIndexRoute
+  '/billing/trial': typeof AuthedBillingTrialIndexRoute
   '/users/$id': typeof AuthedUsersIdIndexRoute
 }
 export interface FileRoutesById {
@@ -303,7 +285,6 @@ export interface FileRoutesById {
   '/_authed/users/$id': typeof AuthedUsersIdRouteWithChildren
   '/_authed/accounts/': typeof AuthedAccountsIndexRoute
   '/_authed/users/': typeof AuthedUsersIndexRoute
-  '/_authed/billing/meters/$code': typeof AuthedBillingMetersCodeRoute
   '/_authed/billing/notifications/$id': typeof AuthedBillingNotificationsIdRoute
   '/_authed/billing/orders/$id': typeof AuthedBillingOrdersIdRoute
   '/_authed/billing/products/$id': typeof AuthedBillingProductsIdRoute
@@ -314,7 +295,6 @@ export interface FileRoutesById {
   '/_authed/users/$id/billing': typeof AuthedUsersIdBillingRoute
   '/_authed/billing/capabilities/': typeof AuthedBillingCapabilitiesIndexRoute
   '/_authed/billing/issues/': typeof AuthedBillingIssuesIndexRoute
-  '/_authed/billing/meters/': typeof AuthedBillingMetersIndexRoute
   '/_authed/billing/notifications/': typeof AuthedBillingNotificationsIndexRoute
   '/_authed/billing/orders/': typeof AuthedBillingOrdersIndexRoute
   '/_authed/billing/products/': typeof AuthedBillingProductsIndexRoute
@@ -322,7 +302,7 @@ export interface FileRoutesById {
   '/_authed/billing/redeem/': typeof AuthedBillingRedeemIndexRoute
   '/_authed/billing/refunds/': typeof AuthedBillingRefundsIndexRoute
   '/_authed/billing/subscriptions/': typeof AuthedBillingSubscriptionsIndexRoute
-  '/_authed/billing/trials/': typeof AuthedBillingTrialsIndexRoute
+  '/_authed/billing/trial/': typeof AuthedBillingTrialIndexRoute
   '/_authed/users/$id/': typeof AuthedUsersIdIndexRoute
 }
 export interface FileRouteTypes {
@@ -339,7 +319,6 @@ export interface FileRouteTypes {
     | '/users/$id'
     | '/accounts/'
     | '/users/'
-    | '/billing/meters/$code'
     | '/billing/notifications/$id'
     | '/billing/orders/$id'
     | '/billing/products/$id'
@@ -350,7 +329,6 @@ export interface FileRouteTypes {
     | '/users/$id/billing'
     | '/billing/capabilities/'
     | '/billing/issues/'
-    | '/billing/meters/'
     | '/billing/notifications/'
     | '/billing/orders/'
     | '/billing/products/'
@@ -358,7 +336,7 @@ export interface FileRouteTypes {
     | '/billing/redeem/'
     | '/billing/refunds/'
     | '/billing/subscriptions/'
-    | '/billing/trials/'
+    | '/billing/trial/'
     | '/users/$id/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -372,7 +350,6 @@ export interface FileRouteTypes {
     | '/accounts/$id'
     | '/accounts'
     | '/users'
-    | '/billing/meters/$code'
     | '/billing/notifications/$id'
     | '/billing/orders/$id'
     | '/billing/products/$id'
@@ -383,7 +360,6 @@ export interface FileRouteTypes {
     | '/users/$id/billing'
     | '/billing/capabilities'
     | '/billing/issues'
-    | '/billing/meters'
     | '/billing/notifications'
     | '/billing/orders'
     | '/billing/products'
@@ -391,7 +367,7 @@ export interface FileRouteTypes {
     | '/billing/redeem'
     | '/billing/refunds'
     | '/billing/subscriptions'
-    | '/billing/trials'
+    | '/billing/trial'
     | '/users/$id'
   id:
     | '__root__'
@@ -407,7 +383,6 @@ export interface FileRouteTypes {
     | '/_authed/users/$id'
     | '/_authed/accounts/'
     | '/_authed/users/'
-    | '/_authed/billing/meters/$code'
     | '/_authed/billing/notifications/$id'
     | '/_authed/billing/orders/$id'
     | '/_authed/billing/products/$id'
@@ -418,7 +393,6 @@ export interface FileRouteTypes {
     | '/_authed/users/$id/billing'
     | '/_authed/billing/capabilities/'
     | '/_authed/billing/issues/'
-    | '/_authed/billing/meters/'
     | '/_authed/billing/notifications/'
     | '/_authed/billing/orders/'
     | '/_authed/billing/products/'
@@ -426,7 +400,7 @@ export interface FileRouteTypes {
     | '/_authed/billing/redeem/'
     | '/_authed/billing/refunds/'
     | '/_authed/billing/subscriptions/'
-    | '/_authed/billing/trials/'
+    | '/_authed/billing/trial/'
     | '/_authed/users/$id/'
   fileRoutesById: FileRoutesById
 }
@@ -536,20 +510,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedBillingIssuesIndexRouteImport
       parentRoute: typeof AuthedRoute
     }
-    '/_authed/billing/meters/': {
-      id: '/_authed/billing/meters/'
-      path: '/billing/meters'
-      fullPath: '/billing/meters/'
-      preLoaderRoute: typeof AuthedBillingMetersIndexRouteImport
-      parentRoute: typeof AuthedRoute
-    }
-    '/_authed/billing/meters/$code': {
-      id: '/_authed/billing/meters/$code'
-      path: '/billing/meters/$code'
-      fullPath: '/billing/meters/$code'
-      preLoaderRoute: typeof AuthedBillingMetersCodeRouteImport
-      parentRoute: typeof AuthedRoute
-    }
     '/_authed/billing/notifications/': {
       id: '/_authed/billing/notifications/'
       path: '/billing/notifications'
@@ -648,11 +608,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedBillingSubscriptionsIdRouteImport
       parentRoute: typeof AuthedRoute
     }
-    '/_authed/billing/trials/': {
-      id: '/_authed/billing/trials/'
-      path: '/billing/trials'
-      fullPath: '/billing/trials/'
-      preLoaderRoute: typeof AuthedBillingTrialsIndexRouteImport
+    '/_authed/billing/trial/': {
+      id: '/_authed/billing/trial/'
+      path: '/billing/trial'
+      fullPath: '/billing/trial/'
+      preLoaderRoute: typeof AuthedBillingTrialIndexRouteImport
       parentRoute: typeof AuthedRoute
     }
     '/_authed/users/$id/': {
@@ -696,7 +656,6 @@ interface AuthedRouteChildren {
   AuthedUsersIdRoute: typeof AuthedUsersIdRouteWithChildren
   AuthedAccountsIndexRoute: typeof AuthedAccountsIndexRoute
   AuthedUsersIndexRoute: typeof AuthedUsersIndexRoute
-  AuthedBillingMetersCodeRoute: typeof AuthedBillingMetersCodeRoute
   AuthedBillingNotificationsIdRoute: typeof AuthedBillingNotificationsIdRoute
   AuthedBillingOrdersIdRoute: typeof AuthedBillingOrdersIdRoute
   AuthedBillingProductsIdRoute: typeof AuthedBillingProductsIdRoute
@@ -706,7 +665,6 @@ interface AuthedRouteChildren {
   AuthedBillingSubscriptionsIdRoute: typeof AuthedBillingSubscriptionsIdRoute
   AuthedBillingCapabilitiesIndexRoute: typeof AuthedBillingCapabilitiesIndexRoute
   AuthedBillingIssuesIndexRoute: typeof AuthedBillingIssuesIndexRoute
-  AuthedBillingMetersIndexRoute: typeof AuthedBillingMetersIndexRoute
   AuthedBillingNotificationsIndexRoute: typeof AuthedBillingNotificationsIndexRoute
   AuthedBillingOrdersIndexRoute: typeof AuthedBillingOrdersIndexRoute
   AuthedBillingProductsIndexRoute: typeof AuthedBillingProductsIndexRoute
@@ -714,7 +672,7 @@ interface AuthedRouteChildren {
   AuthedBillingRedeemIndexRoute: typeof AuthedBillingRedeemIndexRoute
   AuthedBillingRefundsIndexRoute: typeof AuthedBillingRefundsIndexRoute
   AuthedBillingSubscriptionsIndexRoute: typeof AuthedBillingSubscriptionsIndexRoute
-  AuthedBillingTrialsIndexRoute: typeof AuthedBillingTrialsIndexRoute
+  AuthedBillingTrialIndexRoute: typeof AuthedBillingTrialIndexRoute
 }
 
 const AuthedRouteChildren: AuthedRouteChildren = {
@@ -727,7 +685,6 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedUsersIdRoute: AuthedUsersIdRouteWithChildren,
   AuthedAccountsIndexRoute: AuthedAccountsIndexRoute,
   AuthedUsersIndexRoute: AuthedUsersIndexRoute,
-  AuthedBillingMetersCodeRoute: AuthedBillingMetersCodeRoute,
   AuthedBillingNotificationsIdRoute: AuthedBillingNotificationsIdRoute,
   AuthedBillingOrdersIdRoute: AuthedBillingOrdersIdRoute,
   AuthedBillingProductsIdRoute: AuthedBillingProductsIdRoute,
@@ -737,7 +694,6 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedBillingSubscriptionsIdRoute: AuthedBillingSubscriptionsIdRoute,
   AuthedBillingCapabilitiesIndexRoute: AuthedBillingCapabilitiesIndexRoute,
   AuthedBillingIssuesIndexRoute: AuthedBillingIssuesIndexRoute,
-  AuthedBillingMetersIndexRoute: AuthedBillingMetersIndexRoute,
   AuthedBillingNotificationsIndexRoute: AuthedBillingNotificationsIndexRoute,
   AuthedBillingOrdersIndexRoute: AuthedBillingOrdersIndexRoute,
   AuthedBillingProductsIndexRoute: AuthedBillingProductsIndexRoute,
@@ -745,7 +701,7 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedBillingRedeemIndexRoute: AuthedBillingRedeemIndexRoute,
   AuthedBillingRefundsIndexRoute: AuthedBillingRefundsIndexRoute,
   AuthedBillingSubscriptionsIndexRoute: AuthedBillingSubscriptionsIndexRoute,
-  AuthedBillingTrialsIndexRoute: AuthedBillingTrialsIndexRoute,
+  AuthedBillingTrialIndexRoute: AuthedBillingTrialIndexRoute,
 }
 
 const AuthedRouteWithChildren =

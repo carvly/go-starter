@@ -16,8 +16,7 @@ var web = domain.ClientContext{Platform: "web"}
 func TestService_ConcurrentRedeemOnce(t *testing.T) {
 	e := newPGService(t)
 	ctx := t.Context()
-	l := e.sell(t, proCard(), 5800)
-	_, codes, err := e.svc.CreateRedeemBatch(ctx, domain.RedeemBatchInput{Name: "卡密", Purpose: domain.RedeemDistribution, ProductID: l.ProductID, CodeCount: 1})
+	_, codes, err := e.svc.CreateRedeemBatch(ctx, domain.RedeemBatchInput{Name: "卡密", Purpose: domain.RedeemDistribution, Level: 2, Duration: "P1M", CodeCount: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +47,7 @@ func TestService_ConcurrentRedeemOnce(t *testing.T) {
 func TestService_RedeemLimitRollsBack(t *testing.T) {
 	e := newPGService(t)
 	ctx := t.Context()
-	l := e.sell(t, proCard(), 5800)
-	_, codes, err := e.svc.CreateRedeemBatch(ctx, domain.RedeemBatchInput{Name: "活动", Purpose: domain.RedeemCampaign, ProductID: l.ProductID, CodeCount: 2, OncePerUser: true})
+	_, codes, err := e.svc.CreateRedeemBatch(ctx, domain.RedeemBatchInput{Name: "活动", Purpose: domain.RedeemCampaign, Level: 2, Duration: "P1M", CodeCount: 2, OncePerUser: true})
 	if err != nil {
 		t.Fatal(err)
 	}

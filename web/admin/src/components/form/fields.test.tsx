@@ -85,6 +85,35 @@ describe("字段组件", () => {
     act(() => root.unmount());
   });
 
+  it("金额输入框后面显示币种的单位：人民币是元，其它币种写代码；JPY 按整数换算", async () => {
+    const onSubmit = vi.fn();
+    function Money({ currency }: { currency?: string }) {
+      const money = z.object({ price: moneyInput({ title: "价格", required: true, currency }) });
+      const form = useAppForm({
+        defaultValues: { price: "" },
+        validators: { onSubmit: money },
+        onSubmit: ({ value }) => onSubmit(money.parse(value)),
+      });
+      return (
+        <form onSubmit={onFormSubmit(form)}>
+          <form.AppField name="price">{(f) => <f.MoneyField label="价格" currency={currency} />}</form.AppField>
+        </form>
+      );
+    }
+    const unit = () => document.querySelector('input[name="price"]')!.nextElementSibling?.textContent;
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root.render(<Money currency="CNY" />));
+    expect(unit()).toBe("元");
+    act(() => root.render(<Money currency="USD" />));
+    expect(unit()).toBe("USD");
+    act(() => root.render(<Money currency="JPY" />));
+    expect(unit()).toBe("JPY");
+    act(() => type(document.querySelector<HTMLInputElement>('input[name="price"]')!, "1000"));
+    await act(async () => document.querySelector("form")!.requestSubmit());
+    expect(onSubmit).toHaveBeenLastCalledWith({ price: 1000 });
+    act(() => root.unmount());
+  });
+
   it("clearable 的下拉框选过之后可以清回未选择", async () => {
     const onSubmit = vi.fn();
     const optional = z.object({ color: enumInput(["red", "blue"], { title: "颜色" }) });
@@ -216,8 +245,8 @@ describe("字段组件", () => {
   it("PickerField 显示名称、提交 ID：搜索结果里选，已选的可以移除，多选不重复", async () => {
     const onSubmit = vi.fn();
     const all = [
-      { value: "p1", label: "Pro 月卡" },
-      { value: "p2", label: "加油包" },
+      { value: "p1", label: "Pro 会员卡" },
+      { value: "p2", label: "基础会员卡" },
     ];
     const useSource = ({ q }: { q: string; selected: readonly string[] }) => ({
       results: all.filter((o) => o.label.includes(q)),
@@ -237,9 +266,9 @@ describe("字段组件", () => {
     act(() => root.render(<Picker />));
     const pick = (label: string) =>
       [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith(label))!;
-    expect(pick("Pro 月卡").disabled).toBe(true);
-    await act(async () => pick("加油包").click());
-    await act(async () => document.querySelector<HTMLElement>('button[aria-label="移除 Pro 月卡"]')!.click());
+    expect(pick("Pro 会员卡").disabled).toBe(true);
+    await act(async () => pick("基础会员卡").click());
+    await act(async () => document.querySelector<HTMLElement>('button[aria-label="移除 Pro 会员卡"]')!.click());
     await act(async () => document.querySelector("form")!.requestSubmit());
     expect(onSubmit).toHaveBeenLastCalledWith({ ids: ["p2"] });
     act(() => root.unmount());

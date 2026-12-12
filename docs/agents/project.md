@@ -23,11 +23,11 @@
    项目规则不要写进 starter 的 `AGENTS.md` 或 `docs/ARCHITECTURE.md`。
 4. 照 `configs/.env.example` 写 `.env`，只填保留模块的必需配置。执行 `make setup`、
    `go run ./cmd/api migrate up`；保留 staff 时执行 `api staff create -username <名字>`。
-5. 保留 billing 时，按产品修改业务能力清单 `internal/app/capabilities_billing.go`（项目所有）：starter 预置了会员
-   （基础版、专业版）、积分和三条资格条件（从没付过款、付过款但现在不是会员、注册 7 天内），后台搭好就能建商品、试用和
-   优惠；会员分几级、额度叫什么、条件的口径照产品改，不需要的删掉。之后每做一个要收费的
-   功能、要按用量扣费的能力或资格条件，都在这里加一行，运营才能在后台选到它。写法见文件注释和
-   [billing.md](../../internal/modules/billing/docs/billing.md) 的"业务登记的名字"。
+5. 保留 billing 时，按产品修改业务能力清单 `internal/app/capabilities_billing.go`（项目所有）：starter 预置了两级会员
+   （基础版、专业版）和三条资格条件（从没付过款、付过款但现在不是会员、注册 7 天内），后台搭好就能建商品、试用和
+   优惠；会员分几级（1 到 3 级）、叫什么、条件的口径照产品改，不需要的删掉。之后每加一个免费试用、优惠要用的资格条件，
+   都在这里加一行，运营才能在后台选到它。功能按会员级别判断写在业务代码里（`Level`），billing 不认识功能。写法见文件注释和
+   [billing.md](../../internal/modules/billing/docs/billing.md) 的"业务登记的名字"。项目币种用 `BILLING_CURRENCY` 配置（默认 `CNY`）。
 6. 项目模块的 CI 配置放 `project/ci/env`，业务冒烟放 `project/ci/smoke.sh`，E2E 放
    `web/admin/e2e/project/`。最后跑 `make ci`、`make check-modules` 并提交项目起点。
 
@@ -43,7 +43,8 @@
   （[admin.md](admin.md) 的"详情页的子页签"）。
 - 前台接口挂 `userM.Middleware()`，敏感操作再挂 `RequireRecentAuth()`；后台操作写 `x-permission`。
   前台路径放在模块自己的命名空间下，当前用户的资料写成 `/<模块>/x`，不放进 user 的 `/me/`（[http.md](http.md)）。
-- 业务模块要卖的功能、要扣的额度、要上报的计量项、要用的资格条件，加进 `internal/app/capabilities_billing.go`。
+- 业务功能按会员级别开放时，经组合根适配器读 billing 的 `Level`，按自己的产品规则判断；会员级别和资格条件加进
+  `internal/app/capabilities_billing.go`。需要积分的做法见 [billing.md](../../internal/modules/billing/docs/billing.md) 的"业务模块怎么接入"。
 - 跨模块同步调用经 `internal/app/adapters_*.go`；构造行推导不出的必需依赖写在可选的 `moduleRequires` 里（只在有这类依赖时写）。
 - 模块配置在自己的包里定义 `Config` / `LoadConfig`，在组合根加一行；CI 配置写 `project/ci/env`。
 - 集成测试传本模块 `Migrations`；业务链路放项目冒烟，项目文档更新 `docs/PROJECT.md`。

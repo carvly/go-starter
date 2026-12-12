@@ -3,7 +3,6 @@ package domaintest
 import (
 	"cmp"
 	"context"
-	"maps"
 	"slices"
 
 	"app.local/internal/kit/page"
@@ -15,7 +14,6 @@ import (
 func clonePromotion(v *domain.Promotion) *domain.Promotion {
 	c := clone(v)
 	c.ProductIDs = slices.Clone(v.ProductIDs)
-	c.Discount.Amounts = maps.Clone(v.Discount.Amounts)
 	c.Conditions = cloneConditions(v.Conditions)
 	return c
 }

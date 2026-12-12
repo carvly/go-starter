@@ -152,7 +152,8 @@ func (c *weChatXPay) clock() time.Time {
 func (*weChatXPay) Name() string  { return WeChatXPayName }
 func (*weChatXPay) Title() string { return "微信小程序虚拟支付" }
 
-func (*weChatXPay) Currencies() []string { return []string{"CNY"} }
+// Currencies：小程序虚拟支付只收人民币。
+func (WeChatXPay) Currencies() []string { return []string{"CNY"} }
 
 func (*weChatXPay) ProductRefKeys() []domain.RefKey {
 	return []domain.RefKey{{Key: WeChatXPayProductRefKey, Title: "道具 ID",

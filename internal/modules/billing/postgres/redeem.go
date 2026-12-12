@@ -22,8 +22,8 @@ func NewRedeemRepository(handle *dbtx.Handle) *RedeemRepository {
 	return &RedeemRepository{handle: handle}
 }
 
-const redeemBatchColumns = `id, name, purpose, product_id, quantity, code_count, once_per_user, starts_at, expires_at,
-	settle_price_cents, settle_currency, status, coalesce(created_by::text, ''), idempotency_key, coalesce(voided_by::text, ''), void_reason, created_at`
+const redeemBatchColumns = `id, name, purpose, level, duration, code_count, once_per_user, starts_at, expires_at,
+	settle_price_cents, status, coalesce(created_by::text, ''), idempotency_key, coalesce(voided_by::text, ''), void_reason, created_at`
 
 const redeemCodeColumns = `code_hash, batch_id, status, coalesce(redeemed_by::text, ''), redeemed_at, coalesce(award_id::text, ''), coalesce(voided_by::text, ''), void_reason`
 
@@ -39,12 +39,12 @@ func (r *RedeemRepository) CreateRedeemBatch(ctx context.Context, b *domain.Rede
 	}
 	q := r.handle.Resolve(ctx)
 	err := q.QueryRow(ctx, `
-		INSERT INTO redeem_batches (id, name, purpose, product_id, quantity, code_count, once_per_user, starts_at, expires_at,
-			settle_price_cents, settle_currency, status, created_by, idempotency_key, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULLIF($13, '')::uuid, $14, now(), now())
+		INSERT INTO redeem_batches (id, name, purpose, level, duration, code_count, once_per_user, starts_at, expires_at,
+			settle_price_cents, status, created_by, idempotency_key, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULLIF($12, '')::uuid, $13, now(), now())
 		RETURNING created_at`,
-		b.ID, b.Name, b.Purpose, b.ProductID, b.Quantity, b.CodeCount, b.OncePerUser, b.StartsAt, b.ExpiresAt,
-		b.SettlePriceCents, b.SettleCurrency, b.Status, b.CreatedBy, b.IdempotencyKey).Scan(&b.CreatedAt)
+		b.ID, b.Name, b.Purpose, b.Level, b.Duration, b.CodeCount, b.OncePerUser, b.StartsAt, b.ExpiresAt,
+		b.SettlePriceCents, b.Status, b.CreatedBy, b.IdempotencyKey).Scan(&b.CreatedAt)
 	if platformpg.UniqueViolation(err) == "uk_redeem_batches_created_by_idempotency_key" {
 		return domain.ErrRedeemBatchKeyTaken
 	}

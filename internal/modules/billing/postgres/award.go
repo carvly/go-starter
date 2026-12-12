@@ -23,24 +23,24 @@ func NewAwardRepository(handle *dbtx.Handle) *AwardRepository {
 	return &AwardRepository{handle: handle}
 }
 
-const awardColumns = `id, user_id, source, source_ref, product_id, quantity, duration, tier_group, coalesce(staff_id::text, ''), reason, idempotency_key,
+const awardColumns = `id, user_id, source, source_ref, level, duration, coalesce(staff_id::text, ''), reason, idempotency_key,
 	revoked_at, coalesce(revoked_by::text, ''), revoke_reason, created_at`
 
 func scanAward(row pgx.CollectableRow) (*domain.Award, error) {
 	var v domain.Award
-	err := row.Scan(&v.ID, &v.UserID, &v.Source, &v.SourceRef, &v.ProductID, &v.Quantity, &v.Duration, &v.TierGroup, &v.StaffID, &v.Reason, &v.IdempotencyKey,
+	err := row.Scan(&v.ID, &v.UserID, &v.Source, &v.SourceRef, &v.Level, &v.Duration, &v.StaffID, &v.Reason, &v.IdempotencyKey,
 		&v.RevokedAt, &v.RevokedBy, &v.RevokeReason, &v.CreatedAt)
 	return &v, err
 }
 
 func (r *AwardRepository) CreateAward(ctx context.Context, v *domain.Award) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO awards (id, user_id, source, source_ref, product_id, quantity, duration, tier_group, staff_id, reason, idempotency_key, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, '')::uuid, $10, $11, now())
+		INSERT INTO awards (id, user_id, source, source_ref, level, duration, staff_id, reason, idempotency_key, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, '')::uuid, $8, $9, now())
 		RETURNING created_at`,
-		v.ID, v.UserID, v.Source, v.SourceRef, v.ProductID, v.Quantity, v.Duration, v.TierGroup, v.StaffID, v.Reason, v.IdempotencyKey).Scan(&v.CreatedAt)
+		v.ID, v.UserID, v.Source, v.SourceRef, v.Level, v.Duration, v.StaffID, v.Reason, v.IdempotencyKey).Scan(&v.CreatedAt)
 	switch platformpg.UniqueViolation(err) {
-	case "uk_awards_user_id_tier_group":
+	case "uk_awards_user_id_trial":
 		return domain.ErrTrialUsed
 	case "uk_awards_staff_id_idempotency_key":
 		return domain.ErrAwardKeyTaken
@@ -90,42 +90,21 @@ func (r *AwardRepository) RevokeAward(ctx context.Context, id string, at time.Ti
 	return nil
 }
 
-func (r *AwardRepository) TrialGroups(ctx context.Context, userID string) ([]string, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		SELECT tier_group FROM awards WHERE user_id = $1 AND source = 'trial' ORDER BY tier_group`, userID)
+func (r *AwardRepository) TrialClaimed(ctx context.Context, userID string) (bool, error) {
+	var ok bool
+	err := r.handle.Resolve(ctx).QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM awards WHERE user_id = $1 AND source = 'trial')`, userID).Scan(&ok)
 	if err != nil {
-		return nil, fmt.Errorf("postgres: trial groups: %w", err)
+		return false, fmt.Errorf("postgres: trial claimed: %w", err)
 	}
-	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		return nil, fmt.Errorf("postgres: trial groups: %w", err)
-	}
-	return out, nil
+	return ok, nil
 }
 
-func (r *AwardRepository) TrialClaims(ctx context.Context, trialIDs []string) (map[string]int64, error) {
-	out := map[string]int64{}
-	if len(trialIDs) == 0 {
-		return out, nil
+func (r *AwardRepository) TrialClaims(ctx context.Context) (int64, error) {
+	var n int64
+	if err := r.handle.Resolve(ctx).QueryRow(ctx, `SELECT count(*) FROM awards WHERE source = 'trial'`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("postgres: trial claims: %w", err)
 	}
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		SELECT source_ref, count(*) FROM awards WHERE source = 'trial' AND source_ref = ANY($1) GROUP BY source_ref`, trialIDs)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: trial claims: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var n int64
-		if err := rows.Scan(&id, &n); err != nil {
-			return nil, fmt.Errorf("postgres: trial claims: %w", err)
-		}
-		out[id] = n
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("postgres: trial claims: %w", err)
-	}
-	return out, nil
+	return n, nil
 }
 
 func (r *AwardRepository) PageAwardsByUser(ctx context.Context, userID string, p page.Request) (page.Result[*domain.Award], error) {

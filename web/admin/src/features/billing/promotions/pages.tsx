@@ -13,6 +13,7 @@ import { enumOptions } from "@/lib/enum-options";
 import { useCan } from "@/lib/session";
 
 import { conditionsText } from "../shared/conditions";
+import { useCurrency } from "../shared/display";
 import { useDefinitions } from "../shared/definitions";
 import { ProductName, useProductTitles } from "../shared/products";
 import { BillingPageHeader } from "../shared/guides";
@@ -20,14 +21,11 @@ import { PromotionFormDrawer } from "./form";
 import { billingPromotionQuery, billingPromotionsQuery, type Promotion, type PromotionFilters } from "../queries";
 
 function Discount({ promotion }: { promotion: Promotion }) {
+  const currency = useCurrency();
   if (promotion.discount.type === "percent") return <span>减 {promotion.discount.percent}%</span>;
   return (
-    <span>
-      {promotion.discount.amounts?.map((v) => (
-        <span key={v.currency} className="mr-2">
-          <MoneyCell cents={v.amount_cents} currency={v.currency} />
-        </span>
-      )) ?? "—"}
+    <span className="whitespace-nowrap">
+      每件减 <MoneyCell cents={promotion.discount.amount_cents} currency={currency} />
     </span>
   );
 }

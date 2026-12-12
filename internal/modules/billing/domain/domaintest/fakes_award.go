@@ -17,7 +17,7 @@ func (f *Store) CreateAward(_ context.Context, v *domain.Award) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, a := range f.awards {
-		if v.Source == domain.AwardTrial && a.Source == domain.AwardTrial && a.UserID == v.UserID && a.TierGroup == v.TierGroup {
+		if v.Source == domain.AwardTrial && a.Source == domain.AwardTrial && a.UserID == v.UserID {
 			return domain.ErrTrialUsed
 		}
 		if v.IdempotencyKey != "" && a.StaffID == v.StaffID && a.IdempotencyKey == v.IdempotencyKey {
@@ -54,31 +54,6 @@ func (f *Store) RevokeAward(_ context.Context, id string, at time.Time, staffID,
 	return nil
 }
 
-func (f *Store) TrialGroups(_ context.Context, userID string) ([]string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := []string{}
-	for _, a := range f.awards {
-		if a.Source == domain.AwardTrial && a.UserID == userID {
-			out = append(out, a.TierGroup)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
-func (f *Store) TrialClaims(_ context.Context, trialIDs []string) (map[string]int64, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := map[string]int64{}
-	for _, a := range f.awards {
-		if a.Source == domain.AwardTrial && slices.Contains(trialIDs, a.SourceRef) {
-			out[a.SourceRef]++
-		}
-	}
-	return out, nil
-}
-
 func (f *Store) PageAwardsByUser(_ context.Context, userID string, p page.Request) (page.Result[*domain.Award], error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -103,4 +78,27 @@ func (f *Store) AwardByKey(_ context.Context, staffID, key string) (*domain.Awar
 		}
 	}
 	return nil, domain.ErrAwardNotFound
+}
+
+func (f *Store) TrialClaimed(_ context.Context, userID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, a := range f.awards {
+		if a.Source == domain.AwardTrial && a.UserID == userID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *Store) TrialClaims(context.Context) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var n int64
+	for _, a := range f.awards {
+		if a.Source == domain.AwardTrial {
+			n++
+		}
+	}
+	return n, nil
 }

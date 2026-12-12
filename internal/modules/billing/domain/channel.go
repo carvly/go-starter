@@ -24,8 +24,6 @@ type Checkout interface {
 	// 没有配置或这个端不能用时返回 ErrPaymentSceneUnavailable。没有场景之分的渠道返回空串。下单前调用，场景和应用都存在
 	// 订单上：场景参与幂等比较，应用用于重新预下单和入账时核对。
 	ResolveScene(client ClientContext, scene string) (resolved, app string, err error)
-	// Currencies 是渠道能收的币种（ISO 4217，大写）；上架项的价格只能用这些币种，建上架项时校验。
-	Currencies() []string
 	// CreatePayment 在渠道预下单，返回给客户端调起支付的参数和它们的有效期。在事务外调用；订单还能支付、调起参数过期时
 	// 会用同样的订单再调一次，渠道要给出新的参数。请求本身不合适（缺付款人身份、付款人凭据无效或不是这个用户的）时返回
 	// ErrPayerIdentityRequired（原样返回给客户端）；离订单过期太近、或渠道不再接受这个订单号时返回 ErrPaymentWindowClosed；
@@ -335,8 +333,6 @@ type ChannelOption struct {
 	PriceSource PriceSource
 	// ProductKinds 是这个渠道能卖的商品类型，为空表示目前什么都不能卖。
 	ProductKinds []ProductKind
-	// Currencies 是我方定价时价格能用的币种；渠道定价时为空。
-	Currencies []string
 	// RequiresApp 表示上架项必须写渠道应用（如 Apple 的 bundle ID）。
 	RequiresApp bool
 	// RefKeys 是上架项必须写的渠道商品标识（external_ref 的 key），由 ProductRefs 声明；没声明的商店渠道是
@@ -363,10 +359,9 @@ func (c Channels) Options() []ChannelOption {
 			o.ProductKinds = []ProductKind{ProductSubscription}
 		} else {
 			o.PriceSource = PriceMerchant
-			for _, k := range []ProductKind{ProductSubscription, ProductNonRenewing, ProductConsumable, ProductNonConsumable} {
-				if co, ok := checkoutFor(ch, k); ok {
+			for _, k := range []ProductKind{ProductSubscription, ProductMembershipCard} {
+				if _, ok := checkoutFor(ch, k); ok {
 					o.ProductKinds = append(o.ProductKinds, k)
-					o.Currencies = co.Currencies()
 				}
 			}
 		}

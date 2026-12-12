@@ -36,22 +36,21 @@ const (
 	RedeemBatchVoided RedeemBatchStatus = "voided"
 )
 
-// RedeemBatch 是一批兑换码：每个码兑换一次，得到一份 ProductID × Quantity 的授予（来源 redeem）。
+// RedeemBatch 是一批兑换码：每个码兑换一次，得到一份“级别 + 时长”的授予（来源 redeem）。
 type RedeemBatch struct {
-	ID        string
-	Name      string
-	Purpose   RedeemPurpose
-	ProductID string
-	// Quantity 是每个码兑换几个计费周期或几件。
-	Quantity  int64
+	ID      string
+	Name    string
+	Purpose RedeemPurpose
+	Level   int
+	// Duration 是每个码兑换的时长。
+	Duration  string
 	CodeCount int
 	// OncePerUser 为 true 时同一用户在这批里只能兑换一个码。
 	OncePerUser bool
 	StartsAt    *time.Time
 	ExpiresAt   *time.Time
-	// SettlePriceCents、SettleCurrency 是每个码的结算价，只用于报表，不计收入；没有时为 0 和空串。
+	// SettlePriceCents 是每个码的结算价，项目币种的最小货币单位，只用于报表，不计收入；没有时为 0。
 	SettlePriceCents int64
-	SettleCurrency   string
 	Status           RedeemBatchStatus
 	CreatedBy        string
 	IdempotencyKey   string
@@ -153,9 +152,11 @@ func (b *RedeemBatch) validate() error {
 		return invalidRedeemBatch("一批生成 1 到 10000 个码")
 	case b.StartsAt != nil && b.ExpiresAt != nil && !b.ExpiresAt.After(*b.StartsAt):
 		return invalidRedeemBatch("过期时间要晚于开始时间")
-	case b.SettlePriceCents < 0 || (b.SettlePriceCents > 0) != (b.SettleCurrency != ""),
-		b.SettleCurrency != "" && !currencyPattern.MatchString(b.SettleCurrency):
-		return invalidRedeemBatch("结算价要同时写金额（最小货币单位）和三位大写币种代码，或者都不写")
+	case b.SettlePriceCents < 0:
+		return invalidRedeemBatch("结算价不能小于 0")
+	}
+	if _, err := parseDuration(b.Duration); err != nil {
+		return invalidRedeemBatch(err.Error())
 	}
 	return nil
 }

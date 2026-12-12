@@ -44,7 +44,7 @@ func newClient(t *testing.T, gateway string) *alipay.Client {
 }
 
 func pay() alipay.Pay {
-	return alipay.Pay{OutTradeNo: "01KB0000000000000000000000", TotalCents: 5800, Subject: "Pro 月卡",
+	return alipay.Pay{OutTradeNo: "01KB0000000000000000000000", TotalCents: 5800, Subject: "Pro 会员卡",
 		TimeExpire: now.Add(30 * time.Minute), NotifyURL: "https://api.example.com/v1/billing/notify/alipay",
 		ReturnURL: "https://www.example.com/pay/done", QuitURL: "https://www.example.com/pay"}
 }
@@ -94,7 +94,7 @@ func TestPayStrings(t *testing.T) {
 			if params.Get("method") != tc.method || params.Get("timestamp") != "2026-11-28 10:00:00" || params.Get("version") != "1.0" ||
 				params.Get("notify_url") != "https://api.example.com/v1/billing/notify/alipay" ||
 				b["total_amount"] != "58.00" || b["product_code"] != tc.product || b["time_expire"] != "2026-11-28 10:30:00" ||
-				b["out_trade_no"] != "01KB0000000000000000000000" || b["subject"] != "Pro 月卡" {
+				b["out_trade_no"] != "01KB0000000000000000000000" || b["subject"] != "Pro 会员卡" {
 				t.Errorf("参数 = %v %v", params, b)
 			}
 			if tc.isURL != (params.Get("return_url") != "") {

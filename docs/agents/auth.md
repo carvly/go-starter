@@ -168,6 +168,6 @@ func Register(g *echo.Group, h *Handler, mw Middlewares) {
 订阅返回 `billing_active_subscription`，Apple 状态不可确认返回 `billing_subscription_status_unknown`，都阻止注销；本地已取消
 也要向 Apple 复核，家庭共享不阻塞。用户先取消续费并等已付期结束，或处理完阻塞项后再注销。
 
-实际删除由 `DataCleaner` 与订阅入账共用用户锁串行：保留订阅 tombstone 和财务事实，删除权益；迟到通知只补财务记录，不能
-重建权益。通用注销流程见 `internal/modules/user/docs/user.md`，订阅状态与保留窗口见
+实际删除由 `DataCleaner` 与订阅入账共用用户锁串行：保留订阅 tombstone 和财务事实，删除会员数据；迟到通知只补财务记录，不能
+重建会员。通用注销流程见 `internal/modules/user/docs/user.md`，订阅状态与保留窗口见
 `internal/modules/billing/docs/billing.md`。

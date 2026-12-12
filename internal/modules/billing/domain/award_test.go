@@ -5,16 +5,18 @@ import (
 	"slices"
 	"testing"
 
+	"app.local/internal/kit/errs"
 	"app.local/internal/kit/page"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/modules/billing/events"
 )
 
-func (e *env) award(user string, p *domain.Product, qty int64) *domain.Award {
+// award 是员工给 user 补偿 level 级、duration 的会员。
+func (e *env) award(user string, level int, duration string) *domain.Award {
 	e.t.Helper()
 	e.users.Live[user] = true
 	a, err := e.svc.GrantAward(e.t.Context(), domain.AwardInput{
-		UserID: user, ProductID: p.ID, Quantity: qty, Source: domain.AwardCompensation, StaffID: newUser(), Reason: "故障补偿",
+		UserID: user, Level: level, Duration: duration, Source: domain.AwardCompensation, StaffID: newUser(), Reason: "故障补偿",
 	})
 	if err != nil {
 		e.t.Fatalf("GrantAward: %v", err)
@@ -29,53 +31,57 @@ func (e *env) revoke(a *domain.Award) {
 	}
 }
 
-// 授予和买一样发放：时长接在同档位已有的卡后面，周期额度按卡发，事件原因是 award。
+// 授予和买一样放置：同级的时长接在已有的卡后面；事件原因是 award。
 func TestAward_ChainsLikePurchase(t *testing.T) {
 	e := newEnv(t)
 	p := e.product(proMonthCard())
 	user := newUser()
 	e.buy(user, e.listing(p, 5800), 1)
-	e.award(user, p, 1)
-	if lvl, until := e.tier(user, "plan"), e.planUntil(user); lvl != 2 || !until.Equal(date(3, 15)) {
+	e.award(user, 2, "P1M")
+	if lvl, until := e.level(user), e.planUntil(user); lvl != 2 || !until.Equal(date(3, 15)) {
 		t.Fatalf("补偿的一个月接在付费卡后面：%d %s", lvl, until)
 	}
-	e.at(date(2, 15))
-	if n, err := e.svc.IssueDueAllowances(t.Context()); err != nil || n != 1 {
-		t.Fatalf("2 月 15 日授予的卡开始发周期额度：%d %v", n, err)
-	}
-	if b := e.balance(user, "credits"); b.ByKind[domain.BucketPeriod] != 5000 {
-		t.Fatalf("%+v", b)
+	other := newUser()
+	e.award(other, 1, "P7D")
+	if last := e.pub.Events[len(e.pub.Events)-1]; last.UserID != other || last.Level != 1 || last.Reason != events.ReasonAward {
+		t.Fatalf("授予的事件：%+v", last)
 	}
 }
 
-// 收回授予：已经开始的截到现在，排在它后面的付费卡前移补上；用掉的额度不追扣。
+// 收回授予：已经开始的截到现在，排在它后面的付费卡前移补上。
 func TestAward_RevokeMovesLaterCardsForward(t *testing.T) {
 	e := newEnv(t)
 	p := e.product(proMonthCard())
 	user := newUser()
-	a := e.award(user, p, 1)
+	a := e.award(user, 2, "P1M")
 	e.buy(user, e.listing(p, 5800), 1)
 	e.advance(10 * day)
 	events0 := len(e.pub.Events)
 	e.revoke(a)
-	if lvl, until := e.tier(user, "plan"), e.planUntil(user); lvl != 2 || !until.Equal(date(2, 25)) {
+	if lvl, until := e.level(user), e.planUntil(user); lvl != 2 || !until.Equal(date(2, 25)) {
 		t.Fatalf("付费卡从现在开始：%d %s", lvl, until)
 	}
 	if len(e.pub.Events) != events0 {
-		t.Errorf("一直是 Pro，不发事件：%+v", e.pub.Events[events0:])
-	}
-	if b := e.balance(user, "credits"); b.Total != 5000 || !b.NextExpiry.At.Equal(date(2, 25)) {
-		t.Fatalf("授予的周期额度作废，付费卡立即发第一个周期：%+v", b)
+		t.Errorf("一直是同一级，不发事件：%+v", e.pub.Events[events0:])
 	}
 	got, err := e.svc.Awards(t.Context(), user, firstPage(t))
 	if err != nil || len(got.Items) != 1 || got.Items[0].RevokedAt == nil || got.Items[0].RevokeReason != "发错了" {
 		t.Fatalf("记下收回：%+v %v", got, err)
 	}
-	logs, err := e.svc.ReclaimLogsBySource(t.Context(), domain.SourceAward, a.ID)
-	if err != nil || len(logs) != 1 || logs[0].CauseType != "award_revoke" || len(logs[0].Items) == 0 {
-		t.Fatalf("收回授予留下记录：%+v %v", logs, err)
+	m, err := e.svc.UserMembershipChanges(t.Context(), user, firstPage(t))
+	if err != nil || !slices.ContainsFunc(m.Items, func(c *domain.MembershipChange) bool {
+		return c.SourceID == a.ID && c.Kind == domain.ChangeRevoked && c.Cause == domain.CauseAwardRevoke
+	}) {
+		t.Fatalf("收回授予留下记录：%+v %v", m, err)
 	}
+	n := m.Total
 	e.revoke(a) // 重复收回什么也不做
+	if m, _ := e.svc.UserMembershipChanges(t.Context(), user, firstPage(t)); m.Total != n {
+		t.Fatal("重复收回不新增记录")
+	}
+	if last := e.pub.Events[len(e.pub.Events)-1]; len(e.pub.Events) != events0 && last.Reason != events.ReasonRevoked {
+		t.Fatalf("收回的事件原因：%+v", last)
+	}
 }
 
 // 退掉付费卡时，排在后面的授予前移。
@@ -84,126 +90,107 @@ func TestAward_MovesForwardWhenCardRefunded(t *testing.T) {
 	p := e.product(proMonthCard())
 	user := newUser()
 	o := e.buy(user, e.listing(p, 5800), 1)
-	e.award(user, p, 1)
+	e.award(user, 2, "P1M")
 	e.advance(10 * day)
 	e.refund(o, o.AmountCents, 0)
-	if lvl, until := e.tier(user, "plan"), e.planUntil(user); lvl != 2 || !until.Equal(date(2, 25)) {
+	if lvl, until := e.level(user), e.planUntil(user); lvl != 2 || !until.Equal(date(2, 25)) {
 		t.Fatalf("授予的一个月从现在开始：%d %s", lvl, until)
 	}
-	if b := e.balance(user, "credits"); b.Total != 5000 {
-		t.Fatalf("授予的卡立即发第一个周期：%+v", b)
-	}
 }
 
-// 授予的一次性额度是 award 种类（不算花钱买的，扣减排在加油包之后）；收回时作废剩余，不形成欠额；收回档位时发布 revoked。
-func TestAward_OneTimeQuotaAndRevokedEvent(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	if err := e.svc.CreateRate(ctx, &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1}); err != nil {
-		t.Fatal(err)
-	}
-	addon := addon2000()
-	addon.PurchaseRequires = domain.Conditions{}
-	user := newUser()
-	a := e.award(user, e.product(addon), 2)
-	if b := e.balance(user, "credits"); b.ByKind[domain.BucketAward] != 4000 || b.ByKind[domain.BucketAddon] != 0 {
-		t.Fatalf("授予的额度：%+v", b)
-	}
-	e.use(user, 1000, e.clock)
-	e.revoke(a)
-	if b := e.balance(user, "credits"); b.Total != 0 || b.Debt != 0 {
-		t.Fatalf("剩余作废，用掉的不追扣：%+v", b)
-	}
-
-	card := e.award(user, e.product(proMonthCard()), 1)
-	e.revoke(card)
-	var reasons []string
-	for _, x := range e.pub.Events {
-		if x.Type == domain.EntitlementTier {
-			reasons = append(reasons, x.Reason)
-		}
-	}
-	if !slices.Equal(reasons, []string{events.ReasonAward, events.ReasonRevoked}) {
-		t.Fatalf("档位事件的原因：%v", reasons)
-	}
-}
-
+// 校验：用户必须存在；级别必须已登记；时长不超过 P10Y；来源只能是员工的两种。
 func TestAward_Validation(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
 	user := newUser()
-	draft := proMonthCard()
-	draft.Status = domain.ProductDraft
-	if err := e.svc.CreateProduct(ctx, &draft); err != nil {
-		t.Fatal(err)
-	}
-	p := e.product(maxMonthCard())
-	in := domain.AwardInput{UserID: user, ProductID: p.ID, Source: domain.AwardAdmin}
-	if _, err := e.svc.GrantAward(ctx, in); err != domain.ErrUserNotFound {
+	in := domain.AwardInput{UserID: user, Level: 3, Duration: "P1M", Source: domain.AwardAdmin}
+	if _, err := e.svc.GrantAward(ctx, in); !errors.Is(err, domain.ErrUserNotFound) {
 		t.Fatalf("用户不存在：%v", err)
 	}
 	e.users.Live[user] = true
-	in.ProductID = draft.ID
-	wantIs(t, func() error { _, err := e.svc.GrantAward(ctx, in); return err }(), domain.ErrAwardProductInvalid)
-	in.ProductID, in.Quantity = p.ID, 101
-	wantIs(t, func() error { _, err := e.svc.GrantAward(ctx, in); return err }(), domain.ErrQuantityInvalid)
+	for name, mutate := range map[string]func(*domain.AwardInput){
+		"级别没登记":     func(v *domain.AwardInput) { v.Level = 4 },
+		"级别为 0":     func(v *domain.AwardInput) { v.Level = 0 },
+		"时长超过 10 年": func(v *domain.AwardInput) { v.Duration = "P10Y1D" },
+		"时长格式不对":    func(v *domain.AwardInput) { v.Duration = "30 天" },
+	} {
+		v := in
+		mutate(&v)
+		_, err := e.svc.GrantAward(ctx, v)
+		if x, ok := errs.As(err); !ok || x.Code != "billing_award_invalid" {
+			t.Errorf("%s：%v", name, err)
+		}
+	}
+	in.Source = domain.AwardBusiness
+	wantIs(t, func() error { _, err := e.svc.GrantAward(ctx, in); return err }(), domain.ErrAwardSourceInvalid)
+	in.Source, in.Duration = domain.AwardAdmin, "P10Y"
+	if _, err := e.svc.GrantAward(ctx, in); err != nil {
+		t.Fatalf("10 年整可以：%v", err)
+	}
 }
 
 func TestAward_StaffIdempotency(t *testing.T) {
 	e := newEnv(t)
-	p := e.product(topup100())
-	in := domain.AwardInput{UserID: newUser(), ProductID: p.ID, Quantity: 1, Source: domain.AwardAdmin, StaffID: newUser(), Reason: "活动补偿", IdempotencyKey: "grant-1"}
+	in := domain.AwardInput{UserID: newUser(), Level: 1, Duration: "P1M", Source: domain.AwardAdmin, StaffID: newUser(), Reason: "活动补偿", IdempotencyKey: "grant-1"}
 	e.users.Live[in.UserID] = true
 	first, err := e.svc.GrantAward(t.Context(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	again, err := e.svc.GrantAward(t.Context(), in)
-	if err != nil || again.ID != first.ID || e.balance(in.UserID, "credits").Total != 100 {
+	if err != nil || again.ID != first.ID || e.cards(in.UserID) != 1 {
 		t.Fatalf("重放返回同一授予且不重复发放：%+v %+v %v", first, again, err)
 	}
-	in.Reason = "不同内容"
-	if _, err := e.svc.GrantAward(t.Context(), in); !errors.Is(err, domain.ErrIdempotencyKeyReused) {
-		t.Fatalf("同 Key 换内容 = %v", err)
+	for name, mutate := range map[string]func(*domain.AwardInput){
+		"原因": func(v *domain.AwardInput) { v.Reason = "不同内容" },
+		"级别": func(v *domain.AwardInput) { v.Level = 2 },
+		"时长": func(v *domain.AwardInput) { v.Duration = "P2M" },
+	} {
+		v := in
+		mutate(&v)
+		if _, err := e.svc.GrantAward(t.Context(), v); !errors.Is(err, domain.ErrIdempotencyKeyReused) {
+			t.Fatalf("同 Key 换%s = %v", name, err)
+		}
 	}
 }
 
-// 业务模块请求的发放：按 grant_id 幂等，来源是业务发放、可以收回；事件不合法、商品是草稿或不存在、用户已注销、同一个
-// grant_id 内容变了时丢弃不重试（返回 nil），发不出去也不扣用户任何东西。
+// 业务模块请求的发放：直接给级别 + 时长，按 grant_id 幂等（比较用户、级别、时长），来源是业务发放、可以收回；事件不合法、
+// 级别没登记、时长不合法、用户已注销、同一个 grant_id 内容变了时丢弃不重试（返回 nil）。
 func TestGrantRequested(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	p := e.product(topup100())
 	user := newUser()
 	e.users.Live[user] = true
-	ev := events.GrantRequested{GrantID: newUser(), UserID: user, ProductCode: p.Code, Reason: "签到 7 天"}
+	ev := events.GrantRequested{GrantID: newUser(), UserID: user, Level: 2, Duration: "P7D", Reason: "签到 7 天"}
 	for range 2 {
 		if err := e.svc.HandleGrantRequested(ctx, ev); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// 原因不参与幂等比较：重投时原因变了也是同一次发放。
+	retried := ev
+	retried.Reason = "签到七天"
+	if err := e.svc.HandleGrantRequested(ctx, retried); err != nil {
+		t.Fatal(err)
+	}
 	first, _ := page.New(1, 20)
 	awards, err := e.svc.Awards(ctx, user, first)
 	if err != nil || len(awards.Items) != 1 || awards.Items[0].Source != domain.AwardBusiness || awards.Items[0].Reason != "签到 7 天" ||
-		e.balance(user, "credits").Total != 100 {
+		awards.Items[0].Level != 2 || awards.Items[0].Duration != "P7D" || e.level(user) != 2 {
 		t.Fatalf("同一个 grant_id 只发一次：%+v %v", awards.Items, err)
 	}
 	if err := e.svc.RevokeAward(ctx, awards.Items[0].ID, newUser(), "误发"); err != nil {
 		t.Fatalf("业务发放可以在后台收回：%v", err)
 	}
 
-	draft := proMonthCard()
-	draft.Status = domain.ProductDraft
-	if err := e.svc.CreateProduct(ctx, &draft); err != nil {
-		t.Fatal(err)
-	}
 	gone := newUser()
 	for name, bad := range map[string]events.GrantRequested{
-		"grant_id 不是 UUID": {GrantID: "x", UserID: user, ProductCode: p.Code},
-		"商品不存在":            {GrantID: newUser(), UserID: user, ProductCode: "nope"},
-		"商品是草稿":            {GrantID: newUser(), UserID: user, ProductCode: draft.Code},
-		"用户不存在或已注销":        {GrantID: newUser(), UserID: gone, ProductCode: p.Code},
-		"同一个 grant_id 换内容": {GrantID: ev.GrantID, UserID: user, ProductCode: p.Code, Quantity: 2, Reason: "签到 7 天"},
+		"grant_id 不是 UUID": {GrantID: "x", UserID: user, Level: 1, Duration: "P7D"},
+		"级别没登记":            {GrantID: newUser(), UserID: user, Level: 4, Duration: "P7D"},
+		"时长超过上限":           {GrantID: newUser(), UserID: user, Level: 1, Duration: "P11Y"},
+		"用户不存在或已注销":        {GrantID: newUser(), UserID: gone, Level: 1, Duration: "P7D"},
+		"同一个 grant_id 换级别": {GrantID: ev.GrantID, UserID: user, Level: 3, Duration: "P7D"},
+		"同一个 grant_id 换时长": {GrantID: ev.GrantID, UserID: user, Level: 2, Duration: "P8D"},
 	} {
 		if err := e.svc.HandleGrantRequested(ctx, bad); err != nil {
 			t.Errorf("%s：丢弃，不交给队列重试：%v", name, err)

@@ -173,7 +173,7 @@ func (c *alipayChannel) clock() time.Time {
 }
 
 // Currencies：支付宝（国内）只收人民币。
-func (*alipayChannel) Currencies() []string { return []string{"CNY"} }
+func (Alipay) Currencies() []string { return []string{"CNY"} }
 
 // ResolveScene 解析支付场景：没声明时按端选默认的，场景要在 ALIPAY_SCENES 里开通；应用是 ALIPAY_APP_ID（三种场景共用）。
 func (c *alipayChannel) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {

@@ -79,7 +79,7 @@ const (
 	IssuePaymentMismatch IssueKind = "payment_mismatch"
 	// IssueDuplicatePayment 是订单已被另一笔交易支付过，后到的那笔要退款。
 	IssueDuplicatePayment IssueKind = "duplicate_payment"
-	// IssueIneligiblePayment 是入账时已不满足购买资格（如付款前买了更高档位），不发放，已自动发起全额退款。
+	// IssueIneligiblePayment 是入账时判断已不通过（如付款前订阅出现、买了更高级别），不发放，已自动发起全额退款。
 	IssueIneligiblePayment IssueKind = "ineligible_payment"
 	IssueRefundFailed      IssueKind = "refund_failed"
 	// IssueRefundBlocked 是退款暂时发不出去（商户在渠道的余额不足）：退款单保持 pending，补足余额后定时对齐用原单号重试。

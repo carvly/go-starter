@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 
-import { billingBucketKindMeta, billingRefundPolicyMeta } from "@/api/meta.gen";
 import { formatPeriod } from "@/lib/period";
 
-import type { Channel, Grant, Listing, Trial } from "../queries";
+import type { Channel, Listing, Product } from "../queries";
 import type { DefinitionsView } from "../shared/definitions";
 
 // 商品与上架项页面上字段的说明（ⓘ）和展示文字。写给运营看：说清是什么、对用户有什么影响、怎么填，不出现开发用语。
@@ -12,101 +11,50 @@ function List({ children }: { children: ReactNode }) {
   return <ul className="list-disc space-y-1 pl-5">{children}</ul>;
 }
 
-// timed 是有计费周期、能给档位的商品类型。
-export const timed = (kind: string) => kind === "subscription" || kind === "non_renewing";
+// isCard 是会员卡：一次性付费、带时长的商品；订阅的周期由商店决定。
+export const isCard = (kind: string) => kind === "membership_card";
+
+// productContent 是商品给用户什么，例如“专业版 · 1 个月”“专业版 · 自动续费”。
+export function productContent(p: Pick<Product, "kind" | "level" | "duration">, defs: DefinitionsView): string {
+  const level = defs.levelTitle(p.level);
+  return isCard(p.kind) ? `${level} · ${formatPeriod(p.duration) || "—"}` : `${level} · 自动续费`;
+}
 
 export const productTips = {
   code: (
     <>
-      <p>商品的唯一标识，开发对接、对账时用它找到这个商品，例如 pro_monthly、credits_100。</p>
+      <p>商品的唯一标识，开发对接、对账时用它找到这个商品，例如 pro_monthly、pro_yearly。</p>
       <p>只能用小写字母、数字和下划线，以字母开头。发布后不能再改。</p>
     </>
   ),
-  title: "用户在购买页看到的商品名，例如“专业版月卡”。",
+  title: "用户在购买页看到的商品名，例如“专业版会员卡”。",
   description: "用户在购买页看到的介绍，可以不填。",
   kind: (
     <List>
-      <li>订阅：自动续费，每个周期自动扣款（目前只能通过 Apple 应用内购买销售）。</li>
-      <li>月卡：买一次得到一段时长，到期不自动续费；季卡、年卡也选它，用“计费周期”区分。</li>
-      <li>消耗型：可以反复购买，例如加油包、充值。</li>
-      <li>买断：一次购买永久拥有某个功能，已拥有的用户不能重复购买。</li>
+      <li>
+        会员卡：付一次钱得到一段时长的会员，到期不自动续费；一个月、一季度、一年的会员卡都选它，用“每件时长”区分。用户可以一次买多张，时长接着用。
+      </li>
+      <li>订阅：自动续费的会员，每个周期自动扣款（目前只能通过 Apple 应用内购买销售），周期在 App Store Connect 里设置。</li>
     </List>
   ),
-  period: (
+  level: (
     <>
-      <p>订阅、月卡每买一次得到多长时间，例如 1 个月、3 个月、1 年。</p>
-      <p>同一档位连续购买时，新买的时长接在原来的到期时间之后。</p>
+      <p>用户买了得到哪一级会员。列表从低到高排列，可选的级别见「系统 › 业务能力」。</p>
+      <p>同一时间用户只有一个级别：买了更高级别时立即生效，原来的剩余时长排到后面接着用；已经是更高级别的用户买不了低级别。</p>
+    </>
+  ),
+  duration: (
+    <>
+      <p>每张会员卡有多长时间，例如 1 个月、3 个月、1 年，最长 10 年。</p>
+      <p>同级连续购买时，新买的时长接在原来的到期时间之后。</p>
     </>
   ),
   status: (
     <List>
       <li>草稿：还在配置，用户看不到。草稿可以随意修改。</li>
-      <li>已发布：可以售卖；还要添加并上架至少一个上架项，用户才能买到。发布后编码、类型、计费周期和权益不能再改，要改就新建商品。</li>
+      <li>已发布：可以售卖；还要添加并上架至少一个上架项，用户才能买到。发布后编码、类型、级别和时长不能再改，要改就新建商品。</li>
       <li>已归档：不再售卖，已买到的用户不受影响。</li>
     </List>
-  ),
-  grants: (
-    <>
-      <p>用户买了这个商品得到什么。可以组合多项，例如“专业版档位 + 每月 1000 次额度”。</p>
-      <List>
-        <li>档位：会员等级，例如基础版、专业版。只有订阅和月卡能给，且必须给一项。</li>
-        <li>功能开关：开通某个单项功能，例如导出 PDF。</li>
-        <li>额度：可以消耗的次数或点数，例如积分。</li>
-      </List>
-    </>
-  ),
-  tierGroup: (
-    <>
-      <p>一组互相替代的会员等级，例如“会员”下有基础版、专业版、旗舰版。</p>
-      <p>同一个用户在同一组里同时只按最高的那一级生效。可选的档位组和级别见「系统 › 业务能力」。</p>
-    </>
-  ),
-  tierLevel: "用户买了得到哪一级。列表从低到高排列。",
-  featureKey: "用户买了能用哪个功能，例如导出 PDF。可选的功能见「系统 › 业务能力」。",
-  featureDuration: (
-    <>
-      <p>开通多久。不填表示永久。</p>
-      <p>只有消耗型商品能设；订阅、月卡的功能跟着会员时长走；买断商品的功能一定是永久的。</p>
-    </>
-  ),
-  quotaKey: (
-    <>
-      <p>用户买了得到哪种额度，例如积分。可选的额度见「系统 › 业务能力」。</p>
-      <p>“用量计费”里配置每次使用扣哪种额度，用户的余额按种类分别计算。</p>
-    </>
-  ),
-  quotaAmount: "每次发放多少额度。",
-  quotaKind: (
-    <List>
-      <li>加油包：一次性的一笔额度，可以设有效期，过期作废。</li>
-      <li>充值：一次性的一笔额度，永不过期。只有消耗型商品能卖充值。</li>
-    </List>
-  ),
-  quotaPer: (
-    <>
-      <p>订阅、月卡的额度按周期发放，例如“每 1 个月发 1000”，每个周期开始时发新的一笔，上个周期没用完的清零。</p>
-      <p>计费周期要是它的整数倍，例如年卡可以每月发放，按月的不能配按周的。</p>
-    </>
-  ),
-  quotaValidFor: "这笔额度发放后多久内有效，过期作废。不填表示永不过期。",
-  onRefund: (
-    <>
-      <p>用户退款成功后，这项权益怎么处理。不选时按默认处理。已经用掉的额度不会追回。</p>
-      <List>
-        <li>收回（档位、功能开关的默认）：全额退款时立即失效；部分退款时保留。</li>
-        <li>保留：退款后照常可用。</li>
-        <li>剩余作废（额度的默认）：全额退款时还没用的额度作废；部分退款时保留。</li>
-        <li>按比例扣减：全额退款时剩余作废；部分退款时按退款比例扣掉一部分剩余额度。</li>
-        <li>按退款折算（充值固定用它）：按退款金额占实付的比例扣减剩余额度。</li>
-      </List>
-    </>
-  ),
-  purchaseRequires: "只有已经达到某个会员等级的用户才能买，例如只卖给专业版及以上的用户的加油包。不设表示所有人都能买。",
-  trialContent: (
-    <>
-      <p>免费试用按这个商品的权益发放：用户领取后得到它的会员级别、功能和周期额度，时长按试用设置的算。</p>
-      <p>归档商品只是停止售卖，用它的免费试用照常可以领取；要停掉试用，请在「免费试用」页停用。</p>
-    </>
   ),
 } satisfies Record<string, ReactNode>;
 
@@ -131,7 +79,16 @@ export const listingTips = {
     </List>
   ),
   channelApp: "在哪个 App 里卖。Apple 填 App 的 Bundle ID（例如 com.example.app），要和服务端配置的一致。",
-  prices: "每个币种一个价格，用户按自己的币种付款。渠道只收列出的币种。",
+  price: "用户付的单价，买多张会员卡时按张数乘。全项目用同一种币种，由技术人员在服务端配置。",
+  appleRank: (
+    <>
+      <p>
+        App Store Connect 里这个订阅组内的级别顺序，必须和这里的会员级别大小一致（级别越高，在组里排得越高）。顺序反了，用户在 Apple
+        里“升级”会被当成降级处理，反之亦然。
+      </p>
+      <p>一个项目只用一个订阅组。</p>
+    </>
+  ),
   status: (
     <List>
       <li>草稿：还在配置，用户看不到。</li>
@@ -149,29 +106,6 @@ export const listingTips = {
     </>
   ),
 } satisfies Record<string, ReactNode>;
-
-const refundLabels: Record<string, string> = billingRefundPolicyMeta.labels;
-
-// defaultRefund 是不选退款策略时的默认值，与服务端补默认值的规则一致。
-function defaultRefund(g: Pick<Grant, "type" | "kind">) {
-  if (g.type !== "quota") return "revoke";
-  return g.kind === "topup" ? "revoke_refunded" : "revoke_remaining";
-}
-
-export function refundText(g: Grant) {
-  return g.on_refund ? refundLabels[g.on_refund] : `${refundLabels[defaultRefund(g)]}（默认）`;
-}
-
-// grantText 是一项权益的白话描述，例如“会员 · 专业版”“积分 每 1 个月发 1000”。
-export function grantText(g: Grant, defs: DefinitionsView): string {
-  if (g.type === "tier") return defs.tierText(g.group ?? "", g.level ?? 0);
-  if (g.type === "feature") return `开通 ${defs.featureTitle(g.key ?? "")}，${g.duration ? formatPeriod(g.duration) : "永久"}`;
-  const quota = defs.quotaTitle(g.key ?? "");
-  if (g.per) return `${quota} 每 ${formatPeriod(g.per)}发 ${g.amount}，周期结束清零`;
-  const kind = g.kind ? billingBucketKindMeta.labels[g.kind] : "加油包";
-  if (g.kind === "topup") return `${quota} ${g.amount}（${kind}，永不过期）`;
-  return `${quota} ${g.amount}（${kind}，${g.valid_for ? `${formatPeriod(g.valid_for)}内有效` : "永不过期"}）`;
-}
 
 // listingAvailability 说明一个上架项此刻用户能不能买。不能买时 short 是表格里的一句话，detail 是页面顶部提示里的完整原因和处理办法。
 export function listingAvailability(
@@ -191,10 +125,4 @@ export function listingAvailability(
     };
   }
   return { ok: true };
-}
-
-// isTrialOnly 判断商品是不是专门给免费试用的：没有任何上架项，且被启用的免费试用引用。有上架项却卖不出去（渠道未开通、
-// 已下架等）是配置问题，要照常提示原因，不能算作只用于试用。
-export function isTrialOnly(productId: string, listingCount: number, trials: readonly Trial[] | undefined): boolean {
-  return listingCount === 0 && (trials ?? []).some((t) => t.product_id === productId && t.status === "active");
 }

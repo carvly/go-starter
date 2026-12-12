@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-// DeletionBlocker 是注销前要用户知道的一件事：Acknowledgeable 为 true 的（如未用完的充值余额）用户明确确认后可以注销，
+// DeletionBlocker 是注销前要用户知道的一件事：Acknowledgeable 为 true 的（如未用完的付费会员卡时长）用户明确确认后可以注销，
 // 否则（如仍在自动续费的商店订阅，我方无法替用户取消）要先处理掉。Message 直接显示给用户。
 type DeletionBlocker struct {
 	Code            string

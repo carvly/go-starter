@@ -28,10 +28,8 @@ func Register(g *echo.Group, h *Handler, mw Middlewares) {
 			"submitBillingPurchase":    {mw.Auth},
 			"listBillingSubscriptions": {mw.Auth},
 			"getBillingSubscription":   {mw.Auth},
-			"listBillingEntitlements":  {mw.Auth},
-			"getBillingQuota":          {mw.Auth},
-			"listBillingUsages":        {mw.Auth},
-			"listBillingTrials":        {mw.Auth},
+			"getBillingMembership":     {mw.Auth},
+			"getBillingTrial":          {mw.Auth},
 			"startBillingTrial":        {mw.Auth},
 			// 先按 IP 限流（未登录的爆破也挡住），登录后再按用户限流。
 			"redeemBillingCode": {mw.RedeemByIP, mw.Auth, mw.RedeemByUser},

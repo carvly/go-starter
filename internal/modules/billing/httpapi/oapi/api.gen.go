@@ -42,46 +42,40 @@ func (e BillingAwardSource) Valid() bool {
 
 // Defines values for BillingCatalogItemKind.
 const (
-	Consumable    BillingCatalogItemKind = "consumable"
-	NonConsumable BillingCatalogItemKind = "non_consumable"
-	NonRenewing   BillingCatalogItemKind = "non_renewing"
-	Subscription  BillingCatalogItemKind = "subscription"
+	BillingCatalogItemKindMembershipCard BillingCatalogItemKind = "membership_card"
+	BillingCatalogItemKindSubscription   BillingCatalogItemKind = "subscription"
 )
 
 // Valid indicates whether the value is a known member of the BillingCatalogItemKind enum.
 func (e BillingCatalogItemKind) Valid() bool {
 	switch e {
-	case Consumable:
+	case BillingCatalogItemKindMembershipCard:
 		return true
-	case NonConsumable:
-		return true
-	case NonRenewing:
-		return true
-	case Subscription:
+	case BillingCatalogItemKindSubscription:
 		return true
 	default:
 		return false
 	}
 }
 
-// Defines values for BillingCatalogItemRelation.
+// Defines values for BillingCatalogItemUnavailableReason.
 const (
-	Current   BillingCatalogItemRelation = "current"
-	Downgrade BillingCatalogItemRelation = "downgrade"
-	New       BillingCatalogItemRelation = "new"
-	Upgrade   BillingCatalogItemRelation = "upgrade"
+	BillingCatalogItemUnavailableReasonPlanChangeUnsupported    BillingCatalogItemUnavailableReason = "plan_change_unsupported"
+	BillingCatalogItemUnavailableReasonSubscriptionActive       BillingCatalogItemUnavailableReason = "subscription_active"
+	BillingCatalogItemUnavailableReasonSubscriptionFamilyShared BillingCatalogItemUnavailableReason = "subscription_family_shared"
+	BillingCatalogItemUnavailableReasonSubscriptionOnHold       BillingCatalogItemUnavailableReason = "subscription_on_hold"
 )
 
-// Valid indicates whether the value is a known member of the BillingCatalogItemRelation enum.
-func (e BillingCatalogItemRelation) Valid() bool {
+// Valid indicates whether the value is a known member of the BillingCatalogItemUnavailableReason enum.
+func (e BillingCatalogItemUnavailableReason) Valid() bool {
 	switch e {
-	case Current:
+	case BillingCatalogItemUnavailableReasonPlanChangeUnsupported:
 		return true
-	case Downgrade:
+	case BillingCatalogItemUnavailableReasonSubscriptionActive:
 		return true
-	case New:
+	case BillingCatalogItemUnavailableReasonSubscriptionFamilyShared:
 		return true
-	case Upgrade:
+	case BillingCatalogItemUnavailableReasonSubscriptionOnHold:
 		return true
 	default:
 		return false
@@ -130,60 +124,21 @@ func (e BillingChannel) Valid() bool {
 	}
 }
 
-// Defines values for BillingEntitlementType.
+// Defines values for BillingMembershipSegmentSource.
 const (
-	BillingEntitlementTypeFeature BillingEntitlementType = "feature"
-	BillingEntitlementTypeTier    BillingEntitlementType = "tier"
+	BillingMembershipSegmentSourceAward        BillingMembershipSegmentSource = "award"
+	BillingMembershipSegmentSourceOrder        BillingMembershipSegmentSource = "order"
+	BillingMembershipSegmentSourceSubscription BillingMembershipSegmentSource = "subscription"
 )
 
-// Valid indicates whether the value is a known member of the BillingEntitlementType enum.
-func (e BillingEntitlementType) Valid() bool {
+// Valid indicates whether the value is a known member of the BillingMembershipSegmentSource enum.
+func (e BillingMembershipSegmentSource) Valid() bool {
 	switch e {
-	case BillingEntitlementTypeFeature:
+	case BillingMembershipSegmentSourceAward:
 		return true
-	case BillingEntitlementTypeTier:
+	case BillingMembershipSegmentSourceOrder:
 		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BillingGrantKind.
-const (
-	Addon  BillingGrantKind = "addon"
-	Period BillingGrantKind = "period"
-	Topup  BillingGrantKind = "topup"
-)
-
-// Valid indicates whether the value is a known member of the BillingGrantKind enum.
-func (e BillingGrantKind) Valid() bool {
-	switch e {
-	case Addon:
-		return true
-	case Period:
-		return true
-	case Topup:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for BillingGrantType.
-const (
-	BillingGrantTypeFeature BillingGrantType = "feature"
-	BillingGrantTypeQuota   BillingGrantType = "quota"
-	BillingGrantTypeTier    BillingGrantType = "tier"
-)
-
-// Valid indicates whether the value is a known member of the BillingGrantType enum.
-func (e BillingGrantType) Valid() bool {
-	switch e {
-	case BillingGrantTypeFeature:
-		return true
-	case BillingGrantTypeQuota:
-		return true
-	case BillingGrantTypeTier:
+	case BillingMembershipSegmentSourceSubscription:
 		return true
 	default:
 		return false
@@ -301,6 +256,42 @@ func (e BillingPaymentScene) Valid() bool {
 	}
 }
 
+// Defines values for BillingQueuedTermSource.
+const (
+	BillingQueuedTermSourceAward BillingQueuedTermSource = "award"
+	BillingQueuedTermSourceOrder BillingQueuedTermSource = "order"
+)
+
+// Valid indicates whether the value is a known member of the BillingQueuedTermSource enum.
+func (e BillingQueuedTermSource) Valid() bool {
+	switch e {
+	case BillingQueuedTermSourceAward:
+		return true
+	case BillingQueuedTermSourceOrder:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BillingQueuedTermWaitingFor.
+const (
+	BillingQueuedTermWaitingForMembership   BillingQueuedTermWaitingFor = "membership"
+	BillingQueuedTermWaitingForSubscription BillingQueuedTermWaitingFor = "subscription"
+)
+
+// Valid indicates whether the value is a known member of the BillingQueuedTermWaitingFor enum.
+func (e BillingQueuedTermWaitingFor) Valid() bool {
+	switch e {
+	case BillingQueuedTermWaitingForMembership:
+		return true
+	case BillingQueuedTermWaitingForSubscription:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BillingSubscriptionOwnership.
 const (
 	BillingSubscriptionOwnershipFamilyShared BillingSubscriptionOwnership = "family_shared"
@@ -346,6 +337,33 @@ func (e BillingSubscriptionStatus) Valid() bool {
 	}
 }
 
+// Defines values for BillingTrialUnavailableReason.
+const (
+	BillingTrialUnavailableReasonSubscriptionActive       BillingTrialUnavailableReason = "subscription_active"
+	BillingTrialUnavailableReasonSubscriptionFamilyShared BillingTrialUnavailableReason = "subscription_family_shared"
+	BillingTrialUnavailableReasonSubscriptionOnHold       BillingTrialUnavailableReason = "subscription_on_hold"
+	BillingTrialUnavailableReasonTrialUnavailable         BillingTrialUnavailableReason = "trial_unavailable"
+	BillingTrialUnavailableReasonTrialUsed                BillingTrialUnavailableReason = "trial_used"
+)
+
+// Valid indicates whether the value is a known member of the BillingTrialUnavailableReason enum.
+func (e BillingTrialUnavailableReason) Valid() bool {
+	switch e {
+	case BillingTrialUnavailableReasonSubscriptionActive:
+		return true
+	case BillingTrialUnavailableReasonSubscriptionFamilyShared:
+		return true
+	case BillingTrialUnavailableReasonSubscriptionOnHold:
+		return true
+	case BillingTrialUnavailableReasonTrialUnavailable:
+		return true
+	case BillingTrialUnavailableReasonTrialUsed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SubmitBillingPurchaseParamsChannel.
 const (
 	SubmitBillingPurchaseParamsChannelApple SubmitBillingPurchaseParamsChannel = "apple"
@@ -366,16 +384,21 @@ type BillingAward struct {
 	// CreatedAt Examples: 2026-11-06T08:00:00Z
 	CreatedAt time.Time `json:"created_at"`
 
+	// Duration 得到的时长（ISO 8601），按放置规则排队。
+	//
+	// Examples: P7D
+	Duration string `json:"duration"`
+
 	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	Id string `json:"id"`
 
-	// ProductCode 按哪个商品的权益发放；之后查 listBillingEntitlements、getBillingQuota 看结果。
+	// Level 得到的会员级别；之后查 [当前会员](#/billing/getbillingmembership) 看结果。
 	//
-	// Examples: plan_pro_card
-	ProductCode string `json:"product_code"`
+	// Examples: 2
+	Level int `json:"level"`
 
-	// Quantity Examples: 1
-	Quantity int64 `json:"quantity"`
+	// LevelTitle Examples: 专业版
+	LevelTitle string `json:"level_title"`
 
 	// Source trial 免费试用、redeem 兑换码、admin 运营发放、compensation 故障补偿、business 业务发放。
 	//
@@ -390,100 +413,92 @@ type BillingAwardSource string
 
 // BillingCatalog defines model for BillingCatalog.
 type BillingCatalog struct {
-	// Addons 消耗型商品（加油包、充值等）、买断。
-	Addons []BillingCatalogItem `json:"addons"`
-
-	// Groups 订阅、月卡，按档位组分组。
-	Groups []BillingCatalogGroup `json:"groups"`
-
-	// Quota 当前额度余额。
-	Quota []BillingQuotaBalance `json:"quota"`
-}
-
-// BillingCatalogGroup defines model for BillingCatalogGroup.
-type BillingCatalogGroup struct {
-	// CurrentLevel 当前在这个组里的级别，0 表示没有。
+	// Currency 项目的币种（ISO 4217）：上架项的价格、优惠价都按它，金额是它的最小货币单位。
 	//
-	// Examples: 2
-	CurrentLevel int `json:"current_level"`
+	// Examples: CNY
+	Currency string `json:"currency"`
 
-	// CurrentValidUntil 当前级别最晚到什么时候会变；不会因时间而变时不返回。
-	//
-	// Examples: 2026-12-01T08:00:00Z
-	CurrentValidUntil *time.Time `json:"current_valid_until,omitempty"`
-
-	// Group 档位组。
-	//
-	// Examples: plan
-	Group string `json:"group"`
-
-	// Tiers 按级别从低到高。
-	Tiers []BillingCatalogItem `json:"tiers"`
+	// Items 会员卡和订阅，按级别从低到高。
+	Items []BillingCatalogItem `json:"items"`
 }
 
 // BillingCatalogItem defines model for BillingCatalogItem.
 type BillingCatalogItem struct {
-	// Description Examples: 每月发放 5000 credits
+	// Description Examples: 一个月的专业版会员
 	Description string `json:"description"`
 
-	// Eligible 为 false 时展示但不能买（不满足购买资格，如只有订阅用户能买的加油包；或者是比当前档位低的卡）。
+	// Duration 会员卡每件的时长（ISO 8601）；订阅不返回，周期由商店决定。
 	//
-	// Examples: true
-	Eligible bool `json:"eligible"`
+	// Examples: P1M
+	Duration *string `json:"duration,omitempty"`
 
-	// Grants 购买后得到什么。
-	Grants []BillingGrant `json:"grants"`
-
-	// Kind subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 消耗型商品（加油包、充值等）、non_consumable 买断。
+	// Kind membership_card 会员卡（一次性付费，可以一次买多件）、subscription 自动续费订阅（App Store）。
 	//
-	// Examples: non_renewing
+	// Examples: membership_card
 	Kind BillingCatalogItemKind `json:"kind"`
 
-	// Level 订阅、月卡的档位级别；其它类型不返回。
+	// Level 会员级别，越大越高。
 	//
 	// Examples: 2
-	Level *int `json:"level,omitempty"`
+	Level int `json:"level"`
+
+	// LevelTitle 级别的名称。
+	//
+	// Examples: 专业版
+	LevelTitle string `json:"level_title"`
 
 	// Options 可选的支付渠道（上架项）。
 	Options []BillingCatalogOption `json:"options"`
 
-	// Period 订阅、月卡的计费周期（ISO 8601）；其它类型不返回。
-	//
-	// Examples: P1M
-	Period *string `json:"period,omitempty"`
-
-	// ProductCode Examples: plan_pro_card
+	// ProductCode Examples: pro_monthly_card
 	ProductCode string `json:"product_code"`
 
-	// Relation 订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 upgrade 按原价购买一张新卡，与当前档位并行，有效级别取
-	// 最高。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
-	// 低档位会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported；商店订阅由渠道延期降级。
+	// Purchasable 现在能不能买；为 false 时展示但不能买，原因见 unavailable_reason。
 	//
-	//
-	// Examples: upgrade
-	Relation *BillingCatalogItemRelation `json:"relation,omitempty"`
+	// Examples: true
+	Purchasable bool `json:"purchasable"`
 
 	// Subscription 当前生效、宽限期或账单重试中的订阅；仅在该商品是这条订阅的当前商品时返回。
 	Subscription *BillingSubscription `json:"subscription,omitempty"`
 
-	// Title Examples: Pro 月卡
+	// Title Examples: 专业版月卡
 	Title string `json:"title"`
+
+	// UnavailableMessage 不能买的原因，直接显示给用户。
+	//
+	// Examples: 你已有订阅会员，订阅到期后再买；想换级别请在 App Store 的订阅里升级
+	UnavailableMessage *string `json:"unavailable_message,omitempty"`
+
+	// UnavailableReason 不能买的原因，与下单返回的错误码相同：subscription_active 有本人的订阅（到期后再买，想换级别在商店的订阅里升级）、
+	// subscription_on_hold 本人的订阅扣款失败、subscription_family_shared 已通过家庭共享获得会员（或它扣款失败）、
+	// plan_change_unsupported 现在的级别更高：会员卡等当前级别用完后再买；订阅只看不含本人订阅的级别（本人订阅之间的
+	// 升降级交给商店）。
+	//
+	//
+	// Examples: subscription_active
+	UnavailableReason *BillingCatalogItemUnavailableReason `json:"unavailable_reason,omitempty"`
 }
 
-// BillingCatalogItemKind subscription 自动续费订阅、non_renewing 月卡等一次性时长、consumable 消耗型商品（加油包、充值等）、non_consumable 买断。
+// BillingCatalogItemKind membership_card 会员卡（一次性付费，可以一次买多件）、subscription 自动续费订阅（App Store）。
 //
-// Examples: non_renewing
+// Examples: membership_card
 type BillingCatalogItemKind string
 
-// BillingCatalogItemRelation 订阅、月卡相对当前有效档位的关系；其它类型不返回。月卡的 upgrade 按原价购买一张新卡，与当前档位并行，有效级别取
-// 最高。月卡的 downgrade 不能买（eligible 为 false）：当前档位更高时
-// 低档位会被盖住，要等当前档位到期后再买，下单返回 409 plan_change_unsupported；商店订阅由渠道延期降级。
+// BillingCatalogItemUnavailableReason 不能买的原因，与下单返回的错误码相同：subscription_active 有本人的订阅（到期后再买，想换级别在商店的订阅里升级）、
+// subscription_on_hold 本人的订阅扣款失败、subscription_family_shared 已通过家庭共享获得会员（或它扣款失败）、
+// plan_change_unsupported 现在的级别更高：会员卡等当前级别用完后再买；订阅只看不含本人订阅的级别（本人订阅之间的
+// 升降级交给商店）。
 //
-// Examples: upgrade
-type BillingCatalogItemRelation string
+// Examples: subscription_active
+type BillingCatalogItemUnavailableReason string
 
 // BillingCatalogOption defines model for BillingCatalogOption.
 type BillingCatalogOption struct {
+	// AmountCents 单价，项目币种（BillingCatalog.currency）的最小货币单位；渠道定价且没有参考价时不返回。
+	//
+	// Examples: 5800
+	AmountCents *int64 `json:"amount_cents,omitempty"`
+
 	// Channel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
 	// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
 	// - alipay：支付宝，网页（电脑、手机浏览器）和 App
@@ -504,19 +519,16 @@ type BillingCatalogOption struct {
 	// ListingId Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	ListingId string `json:"listing_id"`
 
-	// PriceSource merchant 我方定价（prices 就是下单价）；channel 渠道定价（prices 只是参考价，以商店 SDK 查到的为准）。
+	// PriceSource merchant 我方定价（amount_cents 就是下单单价）；channel 渠道定价（amount_cents 只是参考价，以商店 SDK 查到的为准）。
 	//
 	// Examples: merchant
 	PriceSource BillingCatalogOptionPriceSource `json:"price_source"`
 
-	// Prices 各币种的原价单价；下单时用 `currency` 选币种。
-	Prices []BillingPrice `json:"prices"`
-
-	// PromotionPrices 当前用户自动适用的优惠后的单价，没有优惠的币种不列出；下单时不填优惠码就按这个价格。
-	PromotionPrices *[]BillingPromotionPrice `json:"promotion_prices,omitempty"`
+	// PromotionPrice 当前用户自动适用的优惠后的单价，没有时不返回；下单时不填优惠码就按这个价格。
+	PromotionPrice *BillingPromotionPrice `json:"promotion_price,omitempty"`
 }
 
-// BillingCatalogOptionPriceSource merchant 我方定价（prices 就是下单价）；channel 渠道定价（prices 只是参考价，以商店 SDK 查到的为准）。
+// BillingCatalogOptionPriceSource merchant 我方定价（amount_cents 就是下单单价）；channel 渠道定价（amount_cents 只是参考价，以商店 SDK 查到的为准）。
 //
 // Examples: merchant
 type BillingCatalogOptionPriceSource string
@@ -530,96 +542,63 @@ type BillingCatalogOptionPriceSource string
 // Examples: wechatpay
 type BillingChannel string
 
-// BillingEntitlement defines model for BillingEntitlement.
-type BillingEntitlement struct {
-	// Level 档位级别；功能开关为 1。
+// BillingMembership defines model for BillingMembership.
+type BillingMembership struct {
+	// Current 覆盖现在的时段：会员卡至多一段；多个订阅（本人和家庭共享）可能同时有。
+	Current []BillingMembershipSegment `json:"current"`
+
+	// Level 现在的会员级别，0 表示没有会员。
 	//
 	// Examples: 2
 	Level int `json:"level"`
 
-	// Name 档位组或功能 key。
+	// LevelTitle 现在级别的名称；没有会员时不返回。
 	//
-	// Examples: plan
-	Name string `json:"name"`
+	// Examples: 专业版
+	LevelTitle *string `json:"level_title,omitempty"`
 
-	// Type tier 档位、feature 功能开关。
-	//
-	// Examples: tier
-	Type BillingEntitlementType `json:"type"`
+	// Queued 排队等着接上的会员时长，按开始时间排序。
+	Queued []BillingQueuedTerm `json:"queued"`
 
-	// ValidUntil 最晚到什么时候会变；永久或不会因时间而变时不返回。
+	// Subscriptions 有效的订阅（active、grace、on_hold），管理入口见各自的 manage_url。
+	Subscriptions []BillingSubscription `json:"subscriptions"`
+
+	// ValidUntil 级别最晚到什么时候会变（到期、排队的更高或更低级别接上）；不会因时间而变时不返回。
 	//
 	// Examples: 2026-12-01T08:00:00Z
 	ValidUntil *time.Time `json:"valid_until,omitempty"`
 }
 
-// BillingEntitlementType tier 档位、feature 功能开关。
-//
-// Examples: tier
-type BillingEntitlementType string
+// BillingMembershipSegment defines model for BillingMembershipSegment.
+type BillingMembershipSegment struct {
+	// EndsAt 现在排定的结束时间；订阅续费、更高级别接上时会变。
+	//
+	// Examples: 2026-12-01T08:00:00Z
+	EndsAt time.Time `json:"ends_at"`
 
-// BillingEntitlementList defines model for BillingEntitlementList.
-type BillingEntitlementList struct {
-	Items []BillingEntitlement `json:"items"`
+	// Level Examples: 2
+	Level int `json:"level"`
+
+	// LevelTitle Examples: 专业版
+	LevelTitle string `json:"level_title"`
+
+	// Source order 会员卡订单、award 免费试用、兑换码或发放、subscription 订阅。
+	//
+	// Examples: order
+	Source BillingMembershipSegmentSource `json:"source"`
+
+	// StartsAt Examples: 2026-11-01T08:00:00Z
+	StartsAt time.Time `json:"starts_at"`
 }
 
-// BillingGrant defines model for BillingGrant.
-type BillingGrant struct {
-	// Amount quota 的数量。
-	//
-	// Examples: 5000
-	Amount *int64 `json:"amount,omitempty"`
-
-	// Duration 消耗型商品上 feature 的时长（ISO 8601），不返回表示永久；买断的 feature 永久。
-	//
-	// Examples: P30D
-	Duration *string `json:"duration,omitempty"`
-
-	// Group tier 的档位组。
-	//
-	// Examples: plan
-	Group *string `json:"group,omitempty"`
-
-	// Key feature 或 quota 的 key。
-	//
-	// Examples: credits
-	Key *string `json:"key,omitempty"`
-
-	// Kind quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 充值，永不过期。
-	//
-	// Examples: period
-	Kind *BillingGrantKind `json:"kind,omitempty"`
-
-	// Level tier 的级别。
-	//
-	// Examples: 2
-	Level *int `json:"level,omitempty"`
-
-	// Per period 额度的额度周期（ISO 8601）。
-	//
-	// Examples: P1M
-	Per *string `json:"per,omitempty"`
-
-	// Type Examples: quota
-	Type BillingGrantType `json:"type"`
-
-	// ValidFor addon 额度的有效期（ISO 8601），不返回表示永久。
-	//
-	// Examples: P30D
-	ValidFor *string `json:"valid_for,omitempty"`
-}
-
-// BillingGrantKind quota 的种类：period 每个额度周期发放、周期结束清零；addon 加油包；topup 充值，永不过期。
+// BillingMembershipSegmentSource order 会员卡订单、award 免费试用、兑换码或发放、subscription 订阅。
 //
-// Examples: period
-type BillingGrantKind string
-
-// BillingGrantType Examples: quota
-type BillingGrantType string
+// Examples: order
+type BillingMembershipSegmentSource string
 
 // BillingOrder defines model for BillingOrder.
 type BillingOrder struct {
-	// AmountCents 下单金额，最小货币单位（分）：原价 × 件数减去优惠；升级订单是差价。
+	// AmountCents 下单金额，最小货币单位：原价 × 件数减去优惠。
 	//
 	// Examples: 5800
 	AmountCents int64 `json:"amount_cents"`
@@ -657,7 +636,7 @@ type BillingOrder struct {
 	// Currency Examples: CNY
 	Currency string `json:"currency"`
 
-	// DiscountCents 优惠减了多少（分）；没有优惠不返回。
+	// DiscountCents 优惠减了多少，最小货币单位；没有优惠不返回。
 	//
 	// Examples: 1000
 	DiscountCents *int64 `json:"discount_cents,omitempty"`
@@ -675,7 +654,7 @@ type BillingOrder struct {
 	// Examples: purchase
 	Kind BillingOrderKind `json:"kind"`
 
-	// ListAmountCents 原价 × 件数（分）。
+	// ListAmountCents 原价 × 件数，最小货币单位。
 	//
 	// Examples: 5800
 	ListAmountCents int64 `json:"list_amount_cents"`
@@ -723,8 +702,8 @@ type BillingOrder struct {
 	// Quantity Examples: 1
 	Quantity int64 `json:"quantity"`
 
-	// RefundedCents 已退款的金额（分）。退款可能由后台发起、由系统自动发起（如入账时已不满足购买资格），也可能在渠道里发起（如小程序
-	// 虚拟支付在小程序后台退款、用户向 Apple 申请退款）；退款成功后按商品的退款策略收回对应的权益。
+	// RefundedCents 已退款的金额，最小货币单位。退款可能由后台发起、由系统自动发起（如入账时已不满足购买资格），也可能在渠道里发起（如小程序
+	// 虚拟支付在小程序后台退款、用户向 Apple 申请退款）；全额退款后收回这笔订单的会员时长，部分退款只退钱。
 	//
 	//
 	// Examples: 0
@@ -735,7 +714,7 @@ type BillingOrder struct {
 	// Examples: false
 	Sandbox bool `json:"sandbox"`
 
-	// Status pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
+	// Status pending 待支付、paid 已支付（判断通过时会员时长已放进时间线）、closed 已关闭。
 	//
 	// Examples: pending
 	Status BillingOrderStatus `json:"status"`
@@ -761,7 +740,7 @@ type BillingOrderOrigin string
 // Examples: purchased
 type BillingOrderOwnership string
 
-// BillingOrderStatus pending 待支付、paid 已支付（满足购买资格时权益已发放）、closed 已关闭。
+// BillingOrderStatus pending 待支付、paid 已支付（判断通过时会员时长已放进时间线）、closed 已关闭。
 //
 // Examples: pending
 type BillingOrderStatus string
@@ -787,26 +766,12 @@ type BillingOrderList struct {
 // Examples: native
 type BillingPaymentScene string
 
-// BillingPrice defines model for BillingPrice.
-type BillingPrice struct {
-	// AmountCents 最小货币单位（分）。
-	//
-	// Examples: 5800
-	AmountCents int64 `json:"amount_cents"`
-
-	// Currency Examples: CNY
-	Currency string `json:"currency"`
-}
-
 // BillingPromotionPrice defines model for BillingPromotionPrice.
 type BillingPromotionPrice struct {
-	// AmountCents 优惠后的单价，最小货币单位（分）。
+	// AmountCents 优惠后的单价，项目币种的最小货币单位。
 	//
 	// Examples: 4640
 	AmountCents int64 `json:"amount_cents"`
-
-	// Currency Examples: CNY
-	Currency string `json:"currency"`
 
 	// PromotionName Examples: 首单八折
 	PromotionName string `json:"promotion_name"`
@@ -818,46 +783,44 @@ type BillingPurchase struct {
 	Subscription BillingSubscription `json:"subscription"`
 }
 
-// BillingQuota defines model for BillingQuota.
-type BillingQuota struct {
-	Items []BillingQuotaBalance `json:"items"`
+// BillingQueuedTerm defines model for BillingQueuedTerm.
+type BillingQueuedTerm struct {
+	// EndsAt 现在排定的结束时间。
+	//
+	// Examples: 2027-01-01T08:00:00Z
+	EndsAt time.Time `json:"ends_at"`
+
+	// Level Examples: 1
+	Level int `json:"level"`
+
+	// LevelTitle Examples: 基础版
+	LevelTitle string `json:"level_title"`
+
+	// Source order 会员卡订单、award 免费试用、兑换码或发放。
+	//
+	// Examples: order
+	Source BillingQueuedTermSource `json:"source"`
+
+	// StartsAt 现在排定的开始时间，前面的时长变化（订阅续费、收回）时跟着移动。
+	//
+	// Examples: 2026-12-01T08:00:00Z
+	StartsAt time.Time `json:"starts_at"`
+
+	// WaitingFor subscription 等订阅结束后接上；membership 等前面的会员时长用完后接上。
+	//
+	// Examples: subscription
+	WaitingFor BillingQueuedTermWaitingFor `json:"waiting_for"`
 }
 
-// BillingQuotaBalance defines model for BillingQuotaBalance.
-type BillingQuotaBalance struct {
-	// ByKind 按额度种类分开的余额，合计等于 total，没有余额的种类不出现：period（订阅、月卡的周期额度，周期结束清零）、
-	// addon（加油包）、award（免费试用、兑换码、运营发放的一次性额度）、topup（充值，永不过期）。
-	// 以后新增的种类也放在这里，客户端不认识的种类按"其它"展示。
-	//
-	//
-	// Examples: {"addon":2000,"period":1120}
-	ByKind map[string]int64 `json:"by_kind"`
+// BillingQueuedTermSource order 会员卡订单、award 免费试用、兑换码或发放。
+//
+// Examples: order
+type BillingQueuedTermSource string
 
-	// Debt 并发扣减造成的欠额，下一笔额度入账时先抵扣。
-	//
-	// Examples: 0
-	Debt int64 `json:"debt"`
-
-	// Key Examples: credits
-	Key string `json:"key"`
-
-	// NextExpiry 最早到期的那批额度；没有会到期的额度时不返回。
-	NextExpiry *BillingQuotaExpiry `json:"next_expiry,omitempty"`
-
-	// Total 当前可用的余额合计（未扣除欠额）。
-	//
-	// Examples: 3120
-	Total int64 `json:"total"`
-}
-
-// BillingQuotaExpiry 最早到期的那批额度；没有会到期的额度时不返回。
-type BillingQuotaExpiry struct {
-	// Amount Examples: 1120
-	Amount int64 `json:"amount"`
-
-	// At Examples: 2026-12-01T08:00:00Z
-	At time.Time `json:"at"`
-}
+// BillingQueuedTermWaitingFor subscription 等订阅结束后接上；membership 等前面的会员时长用完后接上。
+//
+// Examples: subscription
+type BillingQueuedTermWaitingFor string
 
 // BillingSubscription defines model for BillingSubscription.
 type BillingSubscription struct {
@@ -939,84 +902,49 @@ type BillingSubscriptionList struct {
 
 // BillingTrial defines model for BillingTrial.
 type BillingTrial struct {
-	// Description Examples: 每月发放 5000 credits
-	Description string `json:"description"`
+	// Available 当前用户现在能不能领。
+	//
+	// Examples: true
+	Available bool `json:"available"`
 
 	// Duration 试用时长（ISO 8601）。
 	//
 	// Examples: P3D
-	Duration string `json:"duration"`
+	Duration *string `json:"duration,omitempty"`
 
-	// Grants 试用期间得到什么；周期额度照常按周期发放，截到试用结束。
-	Grants []BillingGrant `json:"grants"`
+	// Enabled 是否开放领取；为 false 时其余设置字段不返回。
+	//
+	// Examples: true
+	Enabled bool `json:"enabled"`
 
 	// Level 试用的级别。
 	//
 	// Examples: 2
-	Level int `json:"level"`
+	Level *int `json:"level,omitempty"`
 
-	// ProductCode 按哪个商品的权益发放；这个商品不一定在售。
+	// LevelTitle 试用级别的名称。
 	//
-	// Examples: plan_pro_card
-	ProductCode string `json:"product_code"`
+	// Examples: 专业版
+	LevelTitle *string `json:"level_title,omitempty"`
 
-	// TierGroup 试用的档位组，领取时传它。
+	// UnavailableMessage 不能领的原因，直接显示给用户。
 	//
-	// Examples: plan
-	TierGroup string `json:"tier_group"`
+	// Examples: 你已经领过免费试用了
+	UnavailableMessage *string `json:"unavailable_message,omitempty"`
 
-	// Title Examples: Pro 月卡
-	Title string `json:"title"`
+	// UnavailableReason 不能领的原因，与领取返回的错误码相同：trial_used 领过了、trial_unavailable 没有开放、现在已有会员或不满足资格，
+	// subscription_* 有订阅。
+	//
+	//
+	// Examples: trial_used
+	UnavailableReason *BillingTrialUnavailableReason `json:"unavailable_reason,omitempty"`
 }
 
-// BillingTrialList defines model for BillingTrialList.
-type BillingTrialList struct {
-	// Items 按档位组排序，每个档位组最多一项。
-	Items []BillingTrial `json:"items"`
-}
-
-// BillingUsage defines model for BillingUsage.
-type BillingUsage struct {
-	// Amount 本次扣减的额度。
-	//
-	// Examples: 5
-	Amount int64 `json:"amount"`
-
-	// CreatedAt Examples: 2026-11-06T08:00:01Z
-	CreatedAt time.Time `json:"created_at"`
-
-	// Key Examples: credits
-	Key string `json:"key"`
-
-	// Meter Examples: chat_tokens
-	Meter string `json:"meter"`
-
-	// OccurredAt Examples: 2026-11-06T08:00:00Z
-	OccurredAt time.Time `json:"occurred_at"`
-
-	// Overdraft 扣减时余额不足、记为欠额的额度数量。
-	//
-	// Examples: 0
-	Overdraft int64 `json:"overdraft"`
-
-	// Quantity 用量，单位由计量项定义。
-	//
-	// Examples: 1500
-	Quantity int64 `json:"quantity"`
-
-	// UsageId Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
-	UsageId string `json:"usage_id"`
-}
-
-// BillingUsageList defines model for BillingUsageList.
-type BillingUsageList struct {
-	Items []BillingUsage `json:"items"`
-
-	// NextCursor 为空表示没有下一页。
-	//
-	// Examples: MTc2MjQxMjQwMDAwMDAwMDAwMHwwMTkzNmYzZS04YTJiLTdjNGQtOWU1Zi0wYTFiMmMzZDRlNWY
-	NextCursor *string `json:"next_cursor,omitempty"`
-}
+// BillingTrialUnavailableReason 不能领的原因，与领取返回的错误码相同：trial_used 领过了、trial_unavailable 没有开放、现在已有会员或不满足资格，
+// subscription_* 有订阅。
+//
+// Examples: trial_used
+type BillingTrialUnavailableReason string
 
 // CreateBillingOrderRequest defines model for CreateBillingOrderRequest.
 type CreateBillingOrderRequest struct {
@@ -1024,11 +952,6 @@ type CreateBillingOrderRequest struct {
 	//
 	// Examples: ["wechatpay"]
 	Channels *[]BillingChannel `json:"channels,omitempty" validate:"omitempty,max=20,dive,min=1,max=32"`
-
-	// Currency 币种；上架项只有一个币种时可以不传。
-	//
-	// Examples: CNY
-	Currency *string `json:"currency,omitempty" validate:"omitempty,len=3"`
 
 	// ListingId Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	ListingId string `json:"listing_id" validate:"required,uuid"`
@@ -1045,15 +968,15 @@ type CreateBillingOrderRequest struct {
 	// Examples: native
 	PaymentScene *BillingPaymentScene `json:"payment_scene,omitempty" validate:"omitempty,max=32"`
 
-	// PromotionCode 优惠码，忽略大小写；不填时用自动适用的优惠（商品列表的 promotion_prices）。码不存在、不适用这个商品或币种、
+	// PromotionCode 优惠码，忽略大小写；不填时用自动适用的优惠（商品列表的 promotion_prices）。码不存在、不适用这个商品、
 	// 不满足资格时返回 409 promotion_invalid；用完了返回 409 promotion_exhausted；每人一次的已经用过返回 409
-	// promotion_used。升级补差价不能用优惠码。
+	// promotion_used。
 	//
 	//
 	// Examples: LIVE10
 	PromotionCode *string `json:"promotion_code,omitempty" validate:"omitempty,max=32"`
 
-	// Quantity 件数，默认 1：加油包、充值可以多件，月卡是几个计费周期，买断只能是 1。
+	// Quantity 件数，默认 1：会员卡可以一次买多件（时长 × 件数），订阅只能是 1。
 	//
 	// Examples: 1
 	Quantity *int64 `json:"quantity,omitempty" validate:"omitempty,min=1,max=100"`
@@ -1096,14 +1019,6 @@ type Error struct {
 type RedeemBillingCodeRequest struct {
 	// Code Examples: 7K3M-Q9TB-X2HD-RW5N
 	Code string `json:"code" validate:"required,max=64"`
-}
-
-// StartBillingTrialRequest defines model for StartBillingTrialRequest.
-type StartBillingTrialRequest struct {
-	// TierGroup listBillingTrials 返回的 tier_group。
-	//
-	// Examples: plan
-	TierGroup string `json:"tier_group" validate:"required,max=64"`
 }
 
 // SubmitBillingPurchaseRequest defines model for SubmitBillingPurchaseRequest.
@@ -1256,15 +1171,6 @@ type CreateBillingOrderParams struct {
 // SubmitBillingPurchaseParamsChannel defines parameters for SubmitBillingPurchase.
 type SubmitBillingPurchaseParamsChannel string
 
-// ListBillingUsagesParams defines parameters for ListBillingUsages.
-type ListBillingUsagesParams struct {
-	// Cursor 上一页响应里的 next_cursor；不传表示取第一页。
-	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
-
-	// Limit 默认 20，不在 1–100 内时按 20 处理。
-	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
-}
-
 // RedeemBillingCodeParams defines parameters for RedeemBillingCode.
 type RedeemBillingCodeParams struct {
 	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
@@ -1287,8 +1193,8 @@ type ListBillingSubscriptionsParams struct {
 	Limit *Limit `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
-// ListBillingTrialsParams defines parameters for ListBillingTrials.
-type ListBillingTrialsParams struct {
+// GetBillingTrialParams defines parameters for GetBillingTrial.
+type GetBillingTrialParams struct {
 	// XClientPlatform 端：android、ios、harmonyos、web，或 `<生态>-<形态>`（如 wechat-miniprogram），小写字母、数字和连字符，
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
 	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
@@ -1322,17 +1228,14 @@ type SubmitBillingPurchaseJSONRequestBody = SubmitBillingPurchaseRequest
 // RedeemBillingCodeJSONRequestBody defines body for RedeemBillingCode for application/json ContentType.
 type RedeemBillingCodeJSONRequestBody = RedeemBillingCodeRequest
 
-// StartBillingTrialJSONRequestBody defines body for StartBillingTrial for application/json ContentType.
-type StartBillingTrialJSONRequestBody = StartBillingTrialRequest
-
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// GetBillingCatalog 商品列表
 	// (GET /billing/catalog)
 	GetBillingCatalog(ctx *echo.Context, params GetBillingCatalogParams) error
-	// ListBillingEntitlements 当前权益
-	// (GET /billing/entitlements)
-	ListBillingEntitlements(ctx *echo.Context) error
+	// GetBillingMembership 当前会员
+	// (GET /billing/membership)
+	GetBillingMembership(ctx *echo.Context) error
 	// VerifyBillingNotificationEndpoint 校验支付渠道的通知地址
 	// (GET /billing/notify/{channel})
 	VerifyBillingNotificationEndpoint(ctx *echo.Context, channel NotifyChannel, params VerifyBillingNotificationEndpointParams) error
@@ -1354,12 +1257,6 @@ type ServerInterface interface {
 	// SubmitBillingPurchase 提交商店购买
 	// (POST /billing/purchases/{channel})
 	SubmitBillingPurchase(ctx *echo.Context, channel SubmitBillingPurchaseParamsChannel) error
-	// GetBillingQuota 额度余额
-	// (GET /billing/quota)
-	GetBillingQuota(ctx *echo.Context) error
-	// ListBillingUsages 扣减记录
-	// (GET /billing/quota/usages)
-	ListBillingUsages(ctx *echo.Context, params ListBillingUsagesParams) error
 	// RedeemBillingCode 兑换码兑换
 	// (POST /billing/redeem)
 	RedeemBillingCode(ctx *echo.Context, params RedeemBillingCodeParams) error
@@ -1369,11 +1266,11 @@ type ServerInterface interface {
 	// GetBillingSubscription 订阅详情
 	// (GET /billing/subscriptions/{id})
 	GetBillingSubscription(ctx *echo.Context, id ID) error
-	// ListBillingTrials 能领的免费试用
-	// (GET /billing/trials)
-	ListBillingTrials(ctx *echo.Context, params ListBillingTrialsParams) error
+	// GetBillingTrial 免费试用
+	// (GET /billing/trial)
+	GetBillingTrial(ctx *echo.Context, params GetBillingTrialParams) error
 	// StartBillingTrial 领取免费试用
-	// (POST /billing/trials)
+	// (POST /billing/trial)
 	StartBillingTrial(ctx *echo.Context, params StartBillingTrialParams) error
 }
 
@@ -1447,12 +1344,12 @@ func (w *ServerInterfaceWrapper) GetBillingCatalog(ctx *echo.Context) error {
 	return err
 }
 
-// ListBillingEntitlements converts echo context to params.
-func (w *ServerInterfaceWrapper) ListBillingEntitlements(ctx *echo.Context) error {
+// GetBillingMembership converts echo context to params.
+func (w *ServerInterfaceWrapper) GetBillingMembership(ctx *echo.Context) error {
 	var err error
 
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ListBillingEntitlements(ctx)
+	err = w.Handler.GetBillingMembership(ctx)
 	return err
 }
 
@@ -1711,40 +1608,6 @@ func (w *ServerInterfaceWrapper) SubmitBillingPurchase(ctx *echo.Context) error 
 	return err
 }
 
-// GetBillingQuota converts echo context to params.
-func (w *ServerInterfaceWrapper) GetBillingQuota(ctx *echo.Context) error {
-	var err error
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.GetBillingQuota(ctx)
-	return err
-}
-
-// ListBillingUsages converts echo context to params.
-func (w *ServerInterfaceWrapper) ListBillingUsages(ctx *echo.Context) error {
-	var err error
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params ListBillingUsagesParams
-	// ------------- Optional query parameter "cursor" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", ctx.QueryParams(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter cursor: %s", err))
-	}
-
-	// ------------- Optional query parameter "limit" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", ctx.QueryParams(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
-	if err != nil {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter limit: %s", err))
-	}
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ListBillingUsages(ctx, params)
-	return err
-}
-
 // RedeemBillingCode converts echo context to params.
 func (w *ServerInterfaceWrapper) RedeemBillingCode(ctx *echo.Context) error {
 	var err error
@@ -1845,12 +1708,12 @@ func (w *ServerInterfaceWrapper) GetBillingSubscription(ctx *echo.Context) error
 	return err
 }
 
-// ListBillingTrials converts echo context to params.
-func (w *ServerInterfaceWrapper) ListBillingTrials(ctx *echo.Context) error {
+// GetBillingTrial converts echo context to params.
+func (w *ServerInterfaceWrapper) GetBillingTrial(ctx *echo.Context) error {
 	var err error
 
 	// Parameter object where we will unmarshal all parameters from the context
-	var params ListBillingTrialsParams
+	var params GetBillingTrialParams
 
 	headers := ctx.Request().Header
 	// ------------- Optional header parameter "X-Client-Platform" -------------
@@ -1900,7 +1763,7 @@ func (w *ServerInterfaceWrapper) ListBillingTrials(ctx *echo.Context) error {
 	}
 
 	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.ListBillingTrials(ctx, params)
+	err = w.Handler.GetBillingTrial(ctx, params)
 	return err
 }
 
@@ -2020,11 +1883,9 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.GET(options.BaseURL+"/billing/subscriptions/:id", wrapper.GetBillingSubscription, options.OperationMiddlewares["getBillingSubscription"]...)
 	router.GET(options.BaseURL+"/billing/notify/:channel", wrapper.VerifyBillingNotificationEndpoint, options.OperationMiddlewares["verifyBillingNotificationEndpoint"]...)
 	router.POST(options.BaseURL+"/billing/notify/:channel", wrapper.ReceiveBillingNotification, options.OperationMiddlewares["receiveBillingNotification"]...)
-	router.GET(options.BaseURL+"/billing/trials", wrapper.ListBillingTrials, options.OperationMiddlewares["listBillingTrials"]...)
-	router.POST(options.BaseURL+"/billing/trials", wrapper.StartBillingTrial, options.OperationMiddlewares["startBillingTrial"]...)
+	router.GET(options.BaseURL+"/billing/trial", wrapper.GetBillingTrial, options.OperationMiddlewares["getBillingTrial"]...)
+	router.POST(options.BaseURL+"/billing/trial", wrapper.StartBillingTrial, options.OperationMiddlewares["startBillingTrial"]...)
 	router.POST(options.BaseURL+"/billing/redeem", wrapper.RedeemBillingCode, options.OperationMiddlewares["redeemBillingCode"]...)
-	router.GET(options.BaseURL+"/billing/entitlements", wrapper.ListBillingEntitlements, options.OperationMiddlewares["listBillingEntitlements"]...)
-	router.GET(options.BaseURL+"/billing/quota", wrapper.GetBillingQuota, options.OperationMiddlewares["getBillingQuota"]...)
-	router.GET(options.BaseURL+"/billing/quota/usages", wrapper.ListBillingUsages, options.OperationMiddlewares["listBillingUsages"]...)
+	router.GET(options.BaseURL+"/billing/membership", wrapper.GetBillingMembership, options.OperationMiddlewares["getBillingMembership"]...)
 
 }

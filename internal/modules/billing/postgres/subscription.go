@@ -35,14 +35,14 @@ func subscriptionFilterValue(v string) any {
 	return v
 }
 
-const subscriptionColumns = `id, user_id, product_id, tier_group, channel, channel_app, channel_ref, channel_group, history_revision,
+const subscriptionColumns = `id, user_id, product_id, channel, channel_app, channel_ref, channel_group, history_revision,
 	status, auto_renew, ownership, sandbox, current_transaction_id, current_period_start, current_period_end, grace_until,
 	coalesce(pending_product_id::text, ''), observed_at, channel_revoked_at, next_sync_at, synced_at, sync_error, ended_at, deleted_at,
 	created_at, updated_at`
 
 func scanSubscription(row pgx.CollectableRow) (*domain.Subscription, error) {
 	var v domain.Subscription
-	err := row.Scan(&v.ID, &v.UserID, &v.ProductID, &v.TierGroup, &v.Channel, &v.ChannelApp, &v.ChannelRef, &v.ChannelGroup,
+	err := row.Scan(&v.ID, &v.UserID, &v.ProductID, &v.Channel, &v.ChannelApp, &v.ChannelRef, &v.ChannelGroup,
 		&v.HistoryRevision, &v.Status, &v.AutoRenew, &v.Ownership, &v.Sandbox, &v.CurrentTransactionID, &v.CurrentPeriodStart,
 		&v.CurrentPeriodEnd, &v.GraceUntil, &v.PendingProductID, &v.ObservedAt, &v.ChannelRevokedAt, &v.NextSyncAt, &v.SyncedAt,
 		&v.SyncError, &v.EndedAt, &v.DeletedAt, &v.CreatedAt, &v.UpdatedAt)
@@ -51,14 +51,14 @@ func scanSubscription(row pgx.CollectableRow) (*domain.Subscription, error) {
 
 func (r *SubscriptionRepository) CreateSubscription(ctx context.Context, v *domain.Subscription) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO subscriptions (id, user_id, product_id, tier_group, channel, channel_app, channel_ref, channel_group,
+		INSERT INTO subscriptions (id, user_id, product_id, channel, channel_app, channel_ref, channel_group,
 			history_revision, status, auto_renew, ownership, sandbox, current_transaction_id, current_period_start, current_period_end,
 			grace_until, pending_product_id, observed_at, channel_revoked_at, next_sync_at, synced_at, sync_error, ended_at, deleted_at,
 			created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-			NULLIF($18, '')::uuid, $19, $20, $21, $22, $23, $24, $25, now(), now())
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+			NULLIF($17, '')::uuid, $18, $19, $20, $21, $22, $23, $24, now(), now())
 		RETURNING created_at, updated_at`,
-		v.ID, v.UserID, v.ProductID, v.TierGroup, v.Channel, v.ChannelApp, v.ChannelRef, v.ChannelGroup, v.HistoryRevision,
+		v.ID, v.UserID, v.ProductID, v.Channel, v.ChannelApp, v.ChannelRef, v.ChannelGroup, v.HistoryRevision,
 		v.Status, v.AutoRenew, v.Ownership, v.Sandbox, v.CurrentTransactionID, v.CurrentPeriodStart, v.CurrentPeriodEnd,
 		v.GraceUntil, v.PendingProductID, v.ObservedAt, v.ChannelRevokedAt, v.NextSyncAt, v.SyncedAt, v.SyncError, v.EndedAt, v.DeletedAt,
 	).Scan(&v.CreatedAt, &v.UpdatedAt)
@@ -110,13 +110,13 @@ func (r *SubscriptionRepository) LockSubscriptionByChannelRef(ctx context.Contex
 
 func (r *SubscriptionRepository) SaveSubscription(ctx context.Context, v *domain.Subscription) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		UPDATE subscriptions SET user_id = $2, product_id = $3, tier_group = $4, channel_group = $5, history_revision = $6,
-			status = $7, auto_renew = $8, ownership = $9, sandbox = $10, current_transaction_id = $11,
-			current_period_start = $12, current_period_end = $13, grace_until = $14, pending_product_id = NULLIF($15, '')::uuid,
-			observed_at = $16, channel_revoked_at = $17, next_sync_at = $18, synced_at = $19, sync_error = $20,
-			ended_at = $21, deleted_at = $22, updated_at = now()
+		UPDATE subscriptions SET user_id = $2, product_id = $3, channel_group = $4, history_revision = $5,
+			status = $6, auto_renew = $7, ownership = $8, sandbox = $9, current_transaction_id = $10,
+			current_period_start = $11, current_period_end = $12, grace_until = $13, pending_product_id = NULLIF($14, '')::uuid,
+			observed_at = $15, channel_revoked_at = $16, next_sync_at = $17, synced_at = $18, sync_error = $19,
+			ended_at = $20, deleted_at = $21, updated_at = now()
 		WHERE id = $1 RETURNING updated_at`,
-		v.ID, v.UserID, v.ProductID, v.TierGroup, v.ChannelGroup, v.HistoryRevision, v.Status, v.AutoRenew, v.Ownership,
+		v.ID, v.UserID, v.ProductID, v.ChannelGroup, v.HistoryRevision, v.Status, v.AutoRenew, v.Ownership,
 		v.Sandbox, v.CurrentTransactionID, v.CurrentPeriodStart, v.CurrentPeriodEnd, v.GraceUntil, v.PendingProductID,
 		v.ObservedAt, v.ChannelRevokedAt, v.NextSyncAt, v.SyncedAt, v.SyncError, v.EndedAt, v.DeletedAt,
 	).Scan(&v.UpdatedAt)

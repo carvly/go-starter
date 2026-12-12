@@ -8,11 +8,11 @@ import (
 	"app.local/internal/modules/billing/domain"
 )
 
-// awardContract 锁住授予的读写：同一用户同一档位组只能试用一次（含已收回的），其它来源不受限制；收回记下时间、员工和原因。
+// awardContract 锁住授予的读写：每人只能领一次免费试用（含已收回的），其它来源不受限制；收回记下时间、员工和原因。
 func awardContract(t *testing.T, s Stores) {
 	ctx := t.Context()
 	user := id()
-	trial := &domain.Award{ID: id(), UserID: user, Source: domain.AwardTrial, ProductID: id(), Quantity: 1, Duration: "P7D", TierGroup: "plan"}
+	trial := &domain.Award{ID: id(), UserID: user, Source: domain.AwardTrial, Level: 2, Duration: "P7D"}
 	check(t, s.Awards.CreateAward(ctx, trial))
 	if trial.CreatedAt.IsZero() {
 		t.Fatal("CreateAward 回填 created_at")
@@ -20,32 +20,24 @@ func awardContract(t *testing.T, s Stores) {
 	got, err := s.Awards.GetAward(ctx, trial.ID)
 	check(t, err)
 	same(t, "试用", trial, got)
-	wantErr(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: user, Source: domain.AwardTrial, ProductID: id(), Quantity: 1, Duration: "P7D", TierGroup: "plan"}), domain.ErrTrialUsed)
-	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: user, Source: domain.AwardTrial, ProductID: id(), Quantity: 1, Duration: "P7D", TierGroup: "team"}))
-	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardTrial, ProductID: id(), Quantity: 1, Duration: "P7D", TierGroup: "plan"}))
+	wantErr(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: user, Source: domain.AwardTrial, Level: 2, Duration: "P7D"}), domain.ErrTrialUsed)
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: user, Source: domain.AwardRedeem, SourceRef: id(), Level: 1, Duration: "P7D"}))
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardTrial, Level: 2, Duration: "P7D"}))
 
 	staff := id()
-	admin := &domain.Award{ID: id(), UserID: user, Source: domain.AwardCompensation, SourceRef: "incident-1", ProductID: id(), Quantity: 2, StaffID: staff, Reason: "故障补偿", IdempotencyKey: "award-key"}
+	admin := &domain.Award{ID: id(), UserID: user, Source: domain.AwardCompensation, SourceRef: "incident-1", Level: 3, Duration: "P1M", StaffID: staff, Reason: "故障补偿", IdempotencyKey: "award-key"}
 	check(t, s.Awards.CreateAward(ctx, admin))
-	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: user, Source: domain.AwardAdmin, ProductID: id(), Quantity: 1}))
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: user, Source: domain.AwardAdmin, Level: 1, Duration: "P1M"}))
 
-	trialA, trialB := id(), id()
-	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardTrial, SourceRef: trialA, ProductID: id(), Quantity: 1, Duration: "P3D", TierGroup: "plan"}))
-	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardTrial, SourceRef: trialA, ProductID: id(), Quantity: 1, Duration: "P3D", TierGroup: "plan"}))
-	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardRedeem, SourceRef: trialB, ProductID: id(), Quantity: 1}))
-	claims, err := s.Awards.TrialClaims(ctx, []string{trialA, trialB})
-	check(t, err)
-	if len(claims) != 1 || claims[trialA] != 2 {
-		t.Fatalf("TrialClaims 只数试用来源、按试用 ID：%v", claims)
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardTrial, Level: 1, Duration: "P3D"}))
+	check(t, s.Awards.CreateAward(ctx, &domain.Award{ID: id(), UserID: id(), Source: domain.AwardRedeem, SourceRef: id(), Level: 1, Duration: "P3D"}))
+	if n, err := s.Awards.TrialClaims(ctx); err != nil || n != 3 {
+		t.Fatalf("TrialClaims 只数试用来源：%d %v", n, err)
 	}
-	if claims, err := s.Awards.TrialClaims(ctx, nil); err != nil || len(claims) != 0 {
-		t.Fatalf("没有试用 ID 时为空：%v %v", claims, err)
-	}
-
-	groups, err := s.Awards.TrialGroups(ctx, user)
-	check(t, err)
-	if len(groups) != 2 || groups[0] != "plan" || groups[1] != "team" {
-		t.Fatalf("TrialGroups 只列试用的组，按名字排序：%v", groups)
+	for u, want := range map[string]bool{user: true, id(): false} {
+		if got, err := s.Awards.TrialClaimed(ctx, u); err != nil || got != want {
+			t.Fatalf("TrialClaimed(%s) = %v %v", u, got, err)
+		}
 	}
 
 	check(t, s.UoW.Run(ctx, func(ctx context.Context) error {
@@ -84,7 +76,7 @@ func awardContract(t *testing.T, s Stores) {
 	wantErr(t, s.Awards.CreateAward(ctx, &dup), domain.ErrAwardKeyTaken)
 
 	// 业务发放没有员工，幂等键在没有员工的授予之间唯一。
-	business := &domain.Award{ID: id(), UserID: user, Source: domain.AwardBusiness, ProductID: id(), Quantity: 1, Reason: "邀请奖励", IdempotencyKey: "grant-1"}
+	business := &domain.Award{ID: id(), UserID: user, Source: domain.AwardBusiness, Level: 1, Duration: "P7D", Reason: "邀请奖励", IdempotencyKey: "grant-1"}
 	check(t, s.Awards.CreateAward(ctx, business))
 	byKey, err = s.Awards.AwardByKey(ctx, "", "grant-1")
 	check(t, err)

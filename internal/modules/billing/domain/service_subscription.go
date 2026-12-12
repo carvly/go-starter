@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"app.local/internal/modules/billing/events"
 )
 
 // ApplyStoreState 是商店订阅唯一对齐事务：所有 Apple IO 已由调用方在事务外完成。
@@ -35,7 +33,7 @@ func (s *Service) ApplyStoreState(ctx context.Context, in ApplyStoreStateInput) 
 		return ErrPurchaseInvalid
 	}
 	return s.uow.Run(ctx, func(ctx context.Context) error {
-		if err := s.entitlements.LockUser(ctx, in.OwnerID); err != nil {
+		if err := s.memberships.LockUser(ctx, in.OwnerID); err != nil {
 			return err
 		}
 		store, err := s.subscriptionSource(current.Transaction.Channel)
@@ -87,15 +85,11 @@ func (s *Service) ApplyStoreState(ctx context.Context, in ApplyStoreStateInput) 
 		if isNew {
 			before = Subscription{}
 		}
-		var projectionEvent *StoreEvent
 		latestCurrentEventObserved := time.Time{}
 		latestCurrentEventKind := ""
 		noteEvent := func(event *StoreEvent) {
 			if !event.changesAccess() || event.Transaction.TransactionID != current.Transaction.TransactionID {
 				return
-			}
-			if event.Kind == "REFUND_REVERSED" {
-				projectionEvent = event
 			}
 			if !event.ObservedAt.Before(latestCurrentEventObserved) {
 				latestCurrentEventObserved = event.ObservedAt
@@ -239,7 +233,7 @@ func (s *Service) ApplyStoreState(ctx context.Context, in ApplyStoreStateInput) 
 		}
 		projected := isNew || historyApplied && historyComplete
 		if projected {
-			if err := s.projectSubscription(ctx, &before, sub, projectionEvent); err != nil {
+			if err := s.projectSubscription(ctx, &before, sub); err != nil {
 				return err
 			}
 		}
@@ -247,7 +241,7 @@ func (s *Service) ApplyStoreState(ctx context.Context, in ApplyStoreStateInput) 
 			return err
 		}
 		if !projected {
-			// 投影以订阅行为 before 计算换档和恢复，所以没投影时行停在上次投影的状态，只推进历史游标。
+			// 投影以订阅行为 before 计算组内升降级和恢复，所以没投影时行停在上次投影的状态，只推进历史游标。
 			revision := sub.HistoryRevision
 			*sub = before
 			sub.HistoryRevision = revision
@@ -288,17 +282,12 @@ func subscriptionSyncErrorType(err error) string {
 
 // domainSubscriptionFor 只从当前签名快照创建订阅，History 和通知不会另建一条链。
 func domainSubscriptionFor(current *StoreSnapshot, product *Product, ownerID string) Subscription {
-	return Subscription{ID: newID(), UserID: ownerID, ProductID: product.ID, ProductCode: product.Code, TierGroup: currentTierGroup(product),
+	return Subscription{ID: newID(), UserID: ownerID, ProductID: product.ID, ProductCode: product.Code,
 		Channel: current.Transaction.Channel, ChannelApp: current.ChannelApp, ChannelRef: current.Ref, ChannelGroup: current.ChannelGroup,
 		Status: current.Status, AutoRenew: current.Renewal.AutoRenew, Ownership: current.Transaction.Ownership,
 		Sandbox: current.Transaction.Sandbox, CurrentTransactionID: current.Transaction.TransactionID,
 		CurrentPeriodStart: current.Transaction.PurchaseDate, CurrentPeriodEnd: timeOrZero(current.Transaction.ExpiresDate),
 		ObservedAt: current.ObservedAt}
-}
-
-func currentTierGroup(p *Product) string {
-	group, _, _ := p.Tier()
-	return group
 }
 
 func timeOrZero(v *time.Time) time.Time {
@@ -354,7 +343,7 @@ func (s *Service) applyCurrentSubscription(ctx context.Context, store Store, sub
 			UserID: sub.UserID, Detail: "same signedDate returned contradictory subscription snapshots"})
 	}
 	previousTxn, previousStatus, previousEnded := sub.CurrentTransactionID, sub.Status, sub.EndedAt
-	sub.ProductID, sub.ProductCode, sub.TierGroup = product.ID, product.Code, currentTierGroup(product)
+	sub.ProductID, sub.ProductCode = product.ID, product.Code
 	sub.ChannelGroup, sub.Status, sub.AutoRenew = current.ChannelGroup, current.Status, current.Renewal.AutoRenew
 	sub.Ownership, sub.Sandbox = current.Transaction.Ownership, current.Transaction.Sandbox
 	sub.CurrentTransactionID = current.Transaction.TransactionID
@@ -396,8 +385,7 @@ func (s *Service) applyCurrentSubscription(ctx context.Context, store Store, sub
 		if !mapped {
 			return s.recordStoreProductIssue(ctx, sub, pendingTx)
 		}
-		group, _, _ := pending.Tier()
-		if group != sub.TierGroup || pending.Kind != ProductSubscription {
+		if pending.Kind != ProductSubscription {
 			return ErrPurchaseInvalid
 		}
 		sub.PendingProductID, sub.PendingProductCode = pending.ID, pending.Code
@@ -529,7 +517,7 @@ func (s *Service) applyStoreTransaction(ctx context.Context, store Store, sub *S
 	}
 	if sub.DeletedAt != nil {
 		return s.recordIssue(ctx, &Issue{Kind: IssueDeletedUserTransaction, DedupeKey: "deleted_user_transaction:" + o.ID,
-			UserID: sub.UserID, OrderID: o.ID, Detail: "store transaction recorded without recreating deleted entitlements"})
+			UserID: sub.UserID, OrderID: o.ID, Detail: "store transaction recorded without recreating deleted membership"})
 	}
 	return nil
 }
@@ -681,9 +669,9 @@ func (s *Service) recordDuplicateSubscription(ctx context.Context, sub *Subscrip
 		return err
 	}
 	for _, other := range subs {
-		if other.ID != sub.ID && other.DeletedAt == nil && other.TierGroup == sub.TierGroup && other.Ownership == OwnershipPurchased &&
+		if other.ID != sub.ID && other.DeletedAt == nil && other.ChannelGroup == sub.ChannelGroup && other.Ownership == OwnershipPurchased &&
 			other.AutoRenew && sub.Ownership == OwnershipPurchased && sub.AutoRenew && other.Status == SubscriptionActive && sub.Status == SubscriptionActive {
-			return s.recordIssue(ctx, &Issue{Kind: IssueDuplicateSubscription, DedupeKey: "duplicate_subscription:" + sub.UserID + ":" + sub.TierGroup + ":" + sub.ID + ":" + other.ID,
+			return s.recordIssue(ctx, &Issue{Kind: IssueDuplicateSubscription, DedupeKey: "duplicate_subscription:" + sub.UserID + ":" + sub.ChannelGroup + ":" + sub.ID + ":" + other.ID,
 				UserID: sub.UserID, Detail: fmt.Sprintf("subscriptions %s and %s are both paid and auto-renewing", sub.ID, other.ID)})
 		}
 	}
@@ -714,20 +702,4 @@ func nextSubscriptionSync(sub *Subscription, now time.Time) *time.Time {
 		next = now.Add(24 * time.Hour)
 	}
 	return &next
-}
-
-func subscriptionEventReason(before, after *Subscription) string {
-	if after.Status == SubscriptionRevoked {
-		return events.ReasonRevoked
-	}
-	if before.Status == SubscriptionRevoked {
-		return "restored"
-	}
-	if before.CurrentTransactionID != after.CurrentTransactionID {
-		if before.ProductID != after.ProductID {
-			return "upgrade"
-		}
-		return "renewal"
-	}
-	return events.ReasonPurchase
 }

@@ -10,10 +10,9 @@ import (
 	"app.local/internal/kit/uow"
 )
 
-// Service 是 billing 的全部业务规则：商品目录、订单、权益（档位、功能开关）与额度账本。
+// Service 是 billing 的全部业务规则：会员商品、订单与支付、会员时长的放置和判断。
 type Service struct {
 	catalog       CatalogRepository
-	meters        MeterRepository
 	orders        OrderRepository
 	refunds       RefundRepository
 	issues        IssueRepository
@@ -23,9 +22,7 @@ type Service struct {
 	promotions    PromotionRepository
 	notifications ChannelNotificationRepository
 	subscriptions SubscriptionRepository
-	reclaims      ReclaimRepository
-	entitlements  EntitlementRepository
-	quota         QuotaRepository
+	memberships   MembershipRepository
 	userData      UserDataStore
 	users         UserDirectory
 	publisher     Publisher
@@ -35,14 +32,13 @@ type Service struct {
 	metrics       SubscriptionMetrics
 	cfg           Config
 	now           func() time.Time
-	// defs 是业务登记的功能、额度、档位组、计量项和资格规则，启动时登记完，之后只读。
+	// defs 是业务登记的会员级别和资格规则，启动时登记完，之后只读。
 	defs definitions
 }
 
 func NewService(d Deps) *Service {
 	s := &Service{
 		catalog:       d.Catalog,
-		meters:        d.Meters,
 		orders:        d.Orders,
 		refunds:       d.Refunds,
 		issues:        d.Issues,
@@ -52,9 +48,7 @@ func NewService(d Deps) *Service {
 		promotions:    d.Promotions,
 		notifications: d.Notifications,
 		subscriptions: d.Subscriptions,
-		reclaims:      d.Reclaims,
-		entitlements:  d.Entitlements,
-		quota:         d.Quota,
+		memberships:   d.Memberships,
 		userData:      d.UserData,
 		users:         d.Users,
 		publisher:     d.Publisher,

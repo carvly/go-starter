@@ -30,18 +30,18 @@ import {
   useSyncSubscription,
 } from "../queries";
 import { ChannelFilter, ProductRef, RelatedIssues, UserRef, useChannelTitle } from "../shared/display";
-import { QuotaCard, SegmentsCard } from "../shared/grants";
+
 import { BillingPageHeader } from "../shared/guides";
-import { ReclaimLogs } from "../shared/reclaim";
+import { ChangesCard, SegmentsCard } from "../shared/membership";
 
 const subscriptionTips = {
   status:
-    "有效：正常使用中。宽限期：自动扣款失败，Apple 还在重试，用户照常使用。账单重试：宽限期过了仍没扣成功，暂停发放每期额度，扣款成功后恢复。已到期：用户取消续费后已付费的时间用完了，或一直没扣款成功。已撤销：Apple 退款或撤销了这个订阅。",
+    "有效：正常使用中。宽限期：自动扣款失败，Apple 还在重试，用户照常使用。账单重试：宽限期过了仍没扣成功，这段时间用户没有订阅的会员，排在后面的会员卡先接上；扣款成功后订阅恢复，会员卡再让位。已到期：用户取消续费后已付费的时间用完了，或一直没扣款成功。已撤销：Apple 退款或撤销了这个订阅。",
   autoRenew: "关闭表示用户已在 App Store 取消续费，已付费的时间照常使用到当前周期结束。",
   ownership: "本人购买：用户自己付费。家庭共享：家人通过 Apple 家庭共享得到的，没有付费记录，不能退款。",
   channelRef: "这个订阅在 Apple 那边的编号（原始交易号），联系 Apple 或在 App Store Connect 查询时用。",
-  group: "App Store 的订阅组：同一组里用户同时只能订一个，换档、升降级都在组内完成。",
-  pending: "用户已在 App Store 换了档位，从下个周期开始生效。",
+  group: "App Store 的订阅组：同一组里用户同时只能订一个，换级别（升级、降级）都在组内完成。",
+  pending: "用户已在 App Store 换了级别，从下个周期开始生效。",
   sync: "立即向 Apple 查询这个订阅的最新状态和交易。系统会定期自动核对，怀疑状态不对时再手动点。",
 };
 
@@ -118,7 +118,8 @@ function SubscriptionBanner({ sub }: { sub: Subscription }) {
   const notes: string[] = [];
   if (sub.sandbox) notes.push("这是测试环境（沙盒）的订阅，没有真实扣款，不计收入。");
   if (sub.status === "grace") notes.push("自动扣款失败，Apple 正在重试；宽限期内用户照常使用。");
-  if (sub.status === "on_hold") notes.push("自动扣款一直没成功，已暂停发放每期额度；用户在 App Store 更新付款方式、扣款成功后自动恢复。");
+  if (sub.status === "on_hold")
+    notes.push("自动扣款一直没成功，用户暂时没有订阅的会员（排在后面的会员卡先接上）；用户在 App Store 更新付款方式、扣款成功后自动恢复。");
   if (sub.status === "active" && !sub.auto_renew) notes.push("用户已取消续费，已付费的时间照常使用到当前周期结束。");
   if (notes.length === 0 && !sub.sync_error) return null;
   return (
@@ -279,13 +280,12 @@ export function SubscriptionDetailPage({ id }: { id: string }) {
           </Table>
         </CardContent>
       </Card>
-      <SegmentsCard segments={d.segments} />
-      <QuotaCard allowances={d.allowances} buckets={d.buckets} />
+      <SegmentsCard segments={d.segments} title="订阅时段" empty="还没有订阅时段" />
       {d.revocations.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle>
-              <TitleWithTip tip="家庭组的组织者停止共享，或家人退出家庭组后，Apple 撤销了家人的这个订阅。没有退款，只结束权益。">
+              <TitleWithTip tip="家庭组的组织者停止共享，或家人退出家庭组后，Apple 撤销了家人的这个订阅。没有退款，只结束这个订阅的会员。">
                 家庭共享撤销
               </TitleWithTip>
             </CardTitle>
@@ -310,7 +310,7 @@ export function SubscriptionDetailPage({ id }: { id: string }) {
           <RelatedIssues issues={d.issues} notifications={d.notifications} />
         </CardContent>
       </Card>
-      {d.reclaim_logs.length > 0 && <ReclaimLogs logs={d.reclaim_logs} title="收回与恢复记录" />}
+      {d.changes.length > 0 && <ChangesCard changes={d.changes} title="让位记录" />}
     </div>
   );
 }

@@ -1,24 +1,13 @@
 SET lock_timeout = '5s';
 
--- 回滚后旧代码不认识订阅来源：先删除其权益，保留订单、退款和用量等财务事实。
-UPDATE entitlement_states SET level = 0, valid_until = now(), version = version + 1, updated_at = now()
+-- 回滚后旧代码不认识订阅来源：先删除订阅的时段，让这些用户的快照立即到期，由重排按剩下的会员时长重算；保留订单、退款等
+-- 财务事实。
+UPDATE membership_states SET valid_until = now(), updated_at = now()
 WHERE user_id IN (
     SELECT user_id FROM subscriptions
-    UNION SELECT user_id FROM entitlement_segments WHERE source_type = 'subscription'
-    UNION SELECT user_id FROM quota_allowances WHERE source_type = 'subscription');
-DELETE FROM quota_buckets WHERE source_type = 'allowance' AND source_id IN (
-    SELECT id FROM quota_allowances WHERE source_type = 'subscription');
-DELETE FROM quota_allowances WHERE source_type = 'subscription';
-DELETE FROM entitlement_segments WHERE source_type = 'subscription';
-DELETE FROM reclaim_logs WHERE source_type = 'subscription';
+    UNION SELECT user_id FROM membership_segments WHERE source_type = 'subscription');
+DELETE FROM membership_segments WHERE source_type = 'subscription';
 UPDATE orders SET status = 'closed', closed_at = now(), updated_at = now() WHERE channel = 'apple' AND status = 'pending';
-
-ALTER TABLE quota_allowances DROP CONSTRAINT uk_quota_allowances_source_type_source_id_key_anchor_at;
-ALTER TABLE quota_allowances ADD CONSTRAINT uk_quota_allowances_source_type_source_id_key
-    UNIQUE (source_type, source_id, key);
-
-DROP INDEX idx_quota_buckets_refund_id;
-ALTER TABLE quota_buckets DROP COLUMN refund_id;
 
 DROP INDEX uk_refunds_channel_refund_id;
 -- 旧结构不能表达“金额未知”，不能用 0 或虚构金额冒充真实退款。

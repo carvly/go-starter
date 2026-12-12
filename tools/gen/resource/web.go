@@ -259,7 +259,7 @@ func (f *FieldM) BlankValue() string {
 		return strconv.FormatBool(def == "true")
 	case "money":
 		if def != "" {
-			return fmt.Sprintf("centsToYuan(%s)", def)
+			return fmt.Sprintf("moneyToInput(%s)", def)
 		}
 	}
 	return strconv.Quote(def)
@@ -280,9 +280,9 @@ func (f *FieldM) EditValue(v string) string {
 		return "String(" + x + ")"
 	case "money":
 		if f.Nullable {
-			return fmt.Sprintf(`%s == null ? "" : centsToYuan(%s)`, x, x)
+			return fmt.Sprintf(`%s == null ? "" : moneyToInput(%s)`, x, x)
 		}
-		return "centsToYuan(" + x + ")"
+		return "moneyToInput(" + x + ")"
 	}
 	if f.Nullable {
 		return x + ` ?? ""`
@@ -290,8 +290,8 @@ func (f *FieldM) EditValue(v string) string {
 	return x
 }
 
-// UsesCentsToYuan 报告表单的初始值里有没有用到 centsToYuan（import 用）。
-func (m *Model) UsesCentsToYuan() bool {
+// UsesMoneyToInput 报告表单的初始值里有没有用到 moneyToInput（import 用）。
+func (m *Model) UsesMoneyToInput() bool {
 	for _, f := range m.Create {
 		if f.Type == "money" && f.Default != nil {
 			return true

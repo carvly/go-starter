@@ -207,12 +207,12 @@ type DeletionBlocker struct {
 
 	// Code 事项的机器可读标识，确认时原样放进 deleteMe 的 acknowledged。
 	//
-	// Examples: billing_topup_balance
+	// Examples: billing_membership_remaining
 	Code string `json:"code"`
 
 	// Message 直接显示给用户。
 	//
-	// Examples: 你还有未用完的充值余额 credits 1200，注销后作废，不能退回
+	// Examples: 你还有未用完的付费会员时长，注销后作废，不能退回
 	Message string `json:"message"`
 }
 

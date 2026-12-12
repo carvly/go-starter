@@ -5,10 +5,9 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"reflect"
+
 	"slices"
 	"strings"
-	"time"
 
 	"app.local/internal/kit/page"
 )
@@ -23,8 +22,8 @@ func (s *Service) CreateProduct(ctx context.Context, p *Product) error {
 	return s.catalog.CreateProduct(ctx, p)
 }
 
-// UpdateProduct 修改商品（后台），p.Version 是读到的版本。草稿可以改任何字段；发布后编码、类型、计费周期和权益声明不能改：
-// 它们是订单发放、发放计划和退款收回的依据，要改就新建商品；也不能改回草稿（ProductStatus.canBecome）。
+// UpdateProduct 修改商品（后台），p.Version 是读到的版本。草稿可以改任何字段；发布后编码、类型、级别和时长不能改：
+// 它们是订单、订阅的依据，要改就新建商品；也不能改回草稿（ProductStatus.canBecome）。
 func (s *Service) UpdateProduct(ctx context.Context, p *Product) error {
 	cur, err := s.catalog.GetProduct(ctx, p.ID)
 	if err != nil {
@@ -34,7 +33,7 @@ func (s *Service) UpdateProduct(ctx context.Context, p *Product) error {
 	if !cur.Status.canBecome(p.Status) {
 		return ErrProductUnpublishable
 	}
-	if cur.Status != ProductDraft && (p.Code != cur.Code || p.Kind != cur.Kind || p.Period != cur.Period || !reflect.DeepEqual(p.Grants, cur.Grants)) {
+	if cur.Status != ProductDraft && cur.immutableChanged(p) {
 		return ErrProductImmutable
 	}
 	if err := s.validateProduct(p, cur.Status == ProductDraft); err != nil {
@@ -43,19 +42,16 @@ func (s *Service) UpdateProduct(ctx context.Context, p *Product) error {
 	return s.catalog.UpdateProduct(ctx, p)
 }
 
-// validateProduct 检查商品的声明，以及引用的名字都已登记。发布后权益不能改，不再检查（checkGrants 为 false）：
-// 开发后来停用了某个名字时，已发布的商品照样能改名称、状态。
-func (s *Service) validateProduct(p *Product, checkGrants bool) error {
+// validateProduct 检查商品的字段，以及级别已登记。发布后级别不能改，不再检查（checkLevel 为 false）：业务减少级别后，
+// 已发布的商品照样能改名称、状态（按最高登记级别对待）。
+func (s *Service) validateProduct(p *Product, checkLevel bool) error {
 	if err := p.validate(); err != nil {
 		return err
 	}
-	if checkGrants {
-		if err := s.requireGrants(p.Grants); err != nil {
+	if checkLevel {
+		if err := s.requireLevel(p.Level); err != nil {
 			return invalidProduct(err.Error())
 		}
-	}
-	if err := s.requireConditions(p.PurchaseRequires); err != nil {
-		return invalidProduct("购买资格：" + err.Error())
 	}
 	return nil
 }
@@ -195,17 +191,11 @@ func (s *Service) prepareListing(l *Listing, p *Product) error {
 		}
 		return l.validate()
 	}
-	checkout, ok := checkoutFor(ch, p.Kind)
-	if !ok {
+	if _, ok := checkoutFor(ch, p.Kind); !ok {
 		return ErrUnknownChannel
 	}
 	if l.PriceSource != PriceMerchant {
 		return invalidListing("我方发起支付的渠道只能我方定价（merchant）")
-	}
-	for _, pr := range l.Prices {
-		if !slices.Contains(checkout.Currencies(), pr.Currency) {
-			return invalidListing(fmt.Sprintf("渠道 %s 不收 %s，只收 %s", l.Channel, pr.Currency, strings.Join(checkout.Currencies(), "、")))
-		}
 	}
 	for _, k := range refKeys(ch) {
 		if strings.TrimSpace(l.ExternalRef[k.Key]) == "" {
@@ -226,98 +216,28 @@ func (s *Service) ListingsByProduct(ctx context.Context, productID string) ([]*L
 	return s.catalog.ListingsByProduct(ctx, productID)
 }
 
-// MeterSummary 是后台计量项列表的一行：登记的计量项和现在生效的价格。
-type MeterSummary struct {
-	MeterDefinition
-	CurrentRates []*Rate
-}
-
-// ListMeters 是登记过的全部计量项和各自现在生效的价格（后台）。
-func (s *Service) ListMeters(ctx context.Context) ([]MeterSummary, error) {
-	now := s.now()
-	out := make([]MeterSummary, 0, len(s.defs.list.Meters))
-	for _, m := range s.defs.list.Meters {
-		rates, err := s.meters.Rates(ctx, m.Name)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, MeterSummary{MeterDefinition: m, CurrentRates: currentRates(rates, now)})
-	}
-	return out, nil
-}
-
-// CreateRate 新增一个费率版本（后台）。EffectiveFrom 为零值时从现在生效。计量项没登记（开发后来去掉了）返回
-// ErrMeterNotFound：已有的费率保留，但不能再调价。
-func (s *Service) CreateRate(ctx context.Context, r *Rate) error {
-	m, err := s.requireMeter(r.MeterCode)
-	if err != nil {
-		return ErrMeterNotFound
-	}
-	if err := r.validate(); err != nil {
-		return err
-	}
-	if r.TierLevel != nil {
-		if m.TierGroup == "" {
-			return invalidMeter("计量项没有设置档位组，只能添加通用费率")
-		}
-		if err := s.requireTier(m.TierGroup, *r.TierLevel); err != nil {
-			return invalidMeter(err.Error())
-		}
-	}
-	if r.EffectiveFrom.IsZero() {
-		r.EffectiveFrom = s.now()
-	}
-	r.ID = newID()
-	return s.meters.CreateRate(ctx, r)
-}
-
-func (s *Service) Rates(ctx context.Context, meterCode string) ([]*Rate, error) {
-	if _, err := s.requireMeter(meterCode); err != nil {
-		return nil, ErrMeterNotFound
-	}
-	return s.meters.Rates(ctx, meterCode)
-}
-
-// Catalog 是给某个客户端看的商品列表。
-type Catalog struct {
-	// Groups 是按档位组分组的订阅、月卡，组内按级别排序。
-	Groups []CatalogGroup
-	// Addons 是消耗型商品（加油包、充值等）、买断。
-	Addons []CatalogItem
-	Quota  []QuotaBalance
-}
-
-type CatalogGroup struct {
-	Group        string
-	CurrentLevel int
-	// CurrentValidUntil 是当前档位最晚到什么时候会变。
-	CurrentValidUntil *time.Time
-	Tiers             []CatalogItem
-}
-
+// CatalogItem 是商品列表里的一个商品：能看到的上架项、自动适用的优惠，和判断函数的结果。
 type CatalogItem struct {
 	Product  *Product
-	Level    int
-	Relation string
-	// Eligible 为 false 时客户端展示但不能买（不满足 purchase_requires）。
-	Eligible bool
 	Listings []*Listing
-	// Promotions 是自动适用的优惠（上架项 ID → 币种 → 优惠后的单价），下单时不输入优惠码就按这个价格。
-	Promotions map[string]map[string]PromotionPrice
+	// Ineligible 不为空时客户端展示但不能买（判断函数的结果，如 ErrSubscriptionActive、ErrPlanChangeUnsupported）。
+	Ineligible error
+	// Promotions 是自动适用的优惠（上架项 ID → 优惠后的单价），下单时不输入优惠码就按这个价格。
+	Promotions map[string]PromotionPrice
 	// Subscription 是这个商品对应的当前商店订阅，供客户端展示管理入口。
 	Subscription *Subscription
 }
 
-// PromotionPrice 是一个币种下优惠后的单价。
+// PromotionPrice 是优惠后的单价。
 type PromotionPrice struct {
 	PromotionID string
 	Name        string
 	AmountCents int64
 }
 
-// Catalog 返回这个客户端能看到的商品：上架项 active、在上架时间窗内、平台/系统/版本/地区匹配、渠道已启用并且在
-// 客户端声明（或平台默认）的渠道里，商品已发布。客户端自报的信息只决定展示，下单时再校验一次。
-func (s *Service) Catalog(ctx context.Context, userID string, client ClientContext) (*Catalog, error) {
+// Catalog 返回这个客户端能看到的会员卡和订阅，按级别、编码排序：上架项 active、在上架时间窗内、平台/系统/版本匹配、
+// 渠道已启用并且在客户端声明（或平台默认）的渠道里，商品已发布。客户端自报的信息只决定展示，下单时再校验一次。
+func (s *Service) Catalog(ctx context.Context, userID string, client ClientContext) ([]CatalogItem, error) {
 	listings, err := s.catalog.ActiveListings(ctx)
 	if err != nil {
 		return nil, err
@@ -346,13 +266,12 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 			}
 		}
 	}
-	held, err := s.holdings(ctx, userID)
+	now := s.now()
+	held, err := s.holdings(ctx, userID, now)
 	if err != nil {
 		return nil, err
 	}
-	now := s.now()
-	out := &Catalog{}
-	groups := map[string]*CatalogGroup{}
+	out := []CatalogItem{}
 	for _, p := range products {
 		var item *CatalogItem
 		for _, l := range byProduct[p.ID] {
@@ -364,44 +283,26 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 				continue
 			}
 			if item == nil {
-				item = &CatalogItem{Product: p, Level: o.Level, Relation: o.Relation, Eligible: o.Ineligible == nil, Subscription: currentSubscriptions[p.ID]}
+				item = &CatalogItem{Product: p, Ineligible: o.Ineligible, Subscription: currentSubscriptions[p.ID]}
 			}
 			item.Listings = append(item.Listings, l)
-			for cur, q := range o.Promotion {
-				price, _ := l.Price(cur)
+			if q := o.Promotion; q != nil {
 				if item.Promotions == nil {
-					item.Promotions = map[string]map[string]PromotionPrice{}
+					item.Promotions = map[string]PromotionPrice{}
 				}
-				if item.Promotions[l.ID] == nil {
-					item.Promotions[l.ID] = map[string]PromotionPrice{}
-				}
-				item.Promotions[l.ID][cur] = PromotionPrice{PromotionID: q.Promotion.ID, Name: q.Promotion.Name, AmountCents: price.AmountCents - q.UnitOff}
+				item.Promotions[l.ID] = PromotionPrice{PromotionID: q.Promotion.ID, Name: q.Promotion.Name, AmountCents: l.AmountCents - q.UnitOff}
 			}
 		}
-		if item == nil {
-			continue
+		if item != nil {
+			out = append(out, *item)
 		}
-		group, _, ok := p.Tier()
-		if !ok {
-			out.Addons = append(out.Addons, *item)
-			continue
-		}
-		cur := held.tiers[group]
-		g, ok := groups[group]
-		if !ok {
-			g = &CatalogGroup{Group: group, CurrentLevel: cur.Level, CurrentValidUntil: cur.ValidUntil}
-			groups[group] = g
-		}
-		g.Tiers = append(g.Tiers, *item)
 	}
-	for _, name := range slices.Sorted(maps.Keys(groups)) {
-		g := groups[name]
-		slices.SortStableFunc(g.Tiers, func(a, b CatalogItem) int { return a.Level - b.Level })
-		out.Groups = append(out.Groups, *g)
-	}
-	slices.SortStableFunc(out.Addons, func(a, b CatalogItem) int { return strings.Compare(a.Product.Code, b.Product.Code) })
-	if out.Quota, err = s.Balances(ctx, userID); err != nil {
-		return nil, err
-	}
+	slices.SortStableFunc(out, func(a, b CatalogItem) int {
+		return cmp.Or(cmp.Compare(a.Product.Level, b.Product.Level), strings.Compare(string(a.Product.Kind), string(b.Product.Kind)),
+			strings.Compare(a.Product.Code, b.Product.Code))
+	})
 	return out, nil
 }
+
+// Currency 是项目的币种（BILLING_CURRENCY）：上架项价格、优惠的减价金额、兑换码结算价都按它。
+func (s *Service) Currency() string { return s.cfg.Currency }

@@ -2,9 +2,7 @@ package adminapi
 
 import (
 	"encoding/json"
-	"maps"
-	"slices"
-	"strings"
+	"time"
 
 	"app.local/internal/modules/billing/adminapi/oapi"
 	"app.local/internal/modules/billing/domain"
@@ -83,73 +81,73 @@ func storeEventForAdmin(event *domain.StoreEvent) *map[string]interface{} {
 
 func toSegment(v *domain.Segment) oapi.BillingSegment {
 	return oapi.BillingSegment{
-		Id: v.ID, UserId: v.UserID, Type: oapi.BillingEntitlementType(v.Type), Name: v.Name, Level: v.Level,
-		SourceType: oapi.BillingSourceType(v.SourceType), SourceId: v.SourceID, ProductId: v.ProductID,
-		StartsAt: v.StartsAt, EndsAt: v.EndsAt, CreatedAt: v.CreatedAt,
+		Id: v.ID, UserId: v.UserID, Level: v.Level, SourceType: oapi.BillingSourceType(v.SourceType), SourceId: v.SourceID,
+		TermId: nonEmpty(v.TermID), ProductId: nonEmpty(v.ProductID), StartsAt: v.StartsAt, EndsAt: v.EndsAt, CreatedAt: v.CreatedAt,
 	}
 }
 
-func toAllowance(v *domain.Allowance) oapi.BillingAllowance {
-	return oapi.BillingAllowance{
-		Id: v.ID, UserId: v.UserID, Key: v.Key, Amount: v.Amount, Per: v.Per, SourceType: oapi.BillingSourceType(v.SourceType),
-		SourceId: v.SourceID, AnchorAt: v.AnchorAt, Issued: v.Issued, NextAt: v.NextAt,
-		EndsAt: v.EndsAt, Suspended: v.Suspended, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+func toSegments(vs []*domain.Segment) []oapi.BillingSegment {
+	out := make([]oapi.BillingSegment, 0, len(vs))
+	for _, v := range vs {
+		out = append(out, toSegment(v))
+	}
+	return out
+}
+
+// seconds 是剩余时长的整秒数（向下取整），给运营看；库里存的是微秒。
+func seconds(d *time.Duration) *int64 {
+	if d == nil {
+		return nil
+	}
+	s := int64(*d / time.Second)
+	return &s
+}
+
+// toTerm 输出一份时长；remaining 是由时段推导出的现在的剩余（不是库里存下的值）。
+func toTerm(v *domain.Term, remaining *time.Duration) oapi.BillingTerm {
+	return oapi.BillingTerm{
+		Id: v.ID, UserId: v.UserID, Level: v.Level, SourceType: oapi.BillingSourceType(v.SourceType), SourceId: v.SourceID,
+		GrantedAt: v.GrantedAt, Duration: v.Duration, Count: v.Count, RemainingSeconds: seconds(remaining),
+		RevokedAt: v.RevokedAt, CreatedAt: v.CreatedAt,
 	}
 }
 
-func toBucket(v *domain.Bucket) oapi.BillingBucket {
-	return oapi.BillingBucket{
-		Id: v.ID, UserId: v.UserID, Key: v.Key, Kind: oapi.BillingQuotaBucketKind(v.Kind), SourceType: oapi.BillingSourceType(v.SourceType),
-		SourceId: v.SourceID, PeriodStart: v.PeriodStart, Granted: v.Granted, Remaining: v.Remaining, StartsAt: v.StartsAt,
-		ExpiresAt: v.ExpiresAt, FrozenAt: v.FrozenAt, RevokedAt: v.RevokedAt, RevokedBy: nonEmpty(v.RevokedBy),
-		RevokeReason: nonEmpty(v.RevokeReason), RefundId: nonEmpty(v.RefundID), CreatedAt: v.CreatedAt,
-	}
+func toPosition(v domain.TermPosition) oapi.BillingTermPosition {
+	return oapi.BillingTermPosition{StartsAt: v.StartsAt, EndsAt: v.EndsAt, RemainingSeconds: seconds(v.Remaining)}
 }
 
-func toReclaimLog(v *domain.ReclaimLog) oapi.BillingReclaimLog {
-	out := oapi.BillingReclaimLog{
-		Id: v.ID, UserId: v.UserID, SourceType: oapi.BillingSourceType(v.SourceType), SourceId: v.SourceID,
-		CauseType: v.CauseType, CauseId: v.CauseID, CreatedAt: v.CreatedAt, Items: make([]oapi.BillingReclaimItem, 0, len(v.Items)),
+func toChanges(vs []*domain.MembershipChange) []oapi.BillingMembershipChange {
+	out := make([]oapi.BillingMembershipChange, 0, len(vs))
+	for _, v := range vs {
+		out = append(out, oapi.BillingMembershipChange{
+			Id: v.ID, UserId: v.UserID, TermId: v.TermID, SourceType: oapi.BillingSourceType(v.SourceType), SourceId: v.SourceID,
+			Level: v.Level, Kind: oapi.BillingChangeKind(v.Kind), Cause: oapi.BillingChangeCause(v.Cause), CauseId: v.CauseID,
+			Before: toPosition(v.Before), After: toPosition(v.After), CreatedAt: v.CreatedAt,
+		})
 	}
-	for _, item := range v.Items {
-		x := oapi.BillingReclaimItem{
-			Kind: item.Kind, Id: item.ID, ReplacementId: nonEmpty(item.ReplacementID), Type: nonEmpty(item.Type), Name: nonEmpty(item.Name),
-			StartsAt: item.StartsAt, PreviousEndsAt: item.PreviousEndsAt, EndsAt: item.EndsAt,
-		}
-		if strings.HasPrefix(item.Kind, "bucket_") {
-			x.PreviousRemaining, x.Remaining = &item.PreviousRemaining, &item.Remaining
-		}
-		out.Items = append(out.Items, x)
+	return out
+}
+
+func toMembership(v *domain.Membership) oapi.BillingMembership {
+	out := oapi.BillingMembership{
+		Level: v.Level, ValidUntil: v.ValidUntil, Current: toSegments(v.Current),
+		Queued: make([]oapi.BillingQueuedTerm, 0, len(v.Queued)), Subscriptions: make([]oapi.BillingSubscription, 0, len(v.Subscriptions)),
+	}
+	for _, q := range v.Queued {
+		out.Queued = append(out.Queued, oapi.BillingQueuedTerm{
+			Term: toTerm(q.Term, q.Remaining), StartsAt: q.StartsAt, EndsAt: q.EndsAt, WaitingFor: oapi.BillingWaitingFor(q.WaitingFor),
+		})
+	}
+	for _, s := range v.Subscriptions {
+		out.Subscriptions = append(out.Subscriptions, toSubscription(s))
 	}
 	return out
 }
 
 func toAward(v *domain.Award) oapi.BillingAward {
 	return oapi.BillingAward{
-		Id: v.ID, UserId: v.UserID, Source: oapi.BillingAwardSource(v.Source), SourceRef: v.SourceRef, ProductId: v.ProductID,
-		Quantity: v.Quantity, Duration: v.Duration, TierGroup: v.TierGroup, StaffId: nonEmpty(v.StaffID), Reason: v.Reason,
-		IdempotencyKey: v.IdempotencyKey, RevokedAt: v.RevokedAt, RevokedBy: nonEmpty(v.RevokedBy), RevokeReason: v.RevokeReason, CreatedAt: v.CreatedAt,
+		Id: v.ID, UserId: v.UserID, Source: oapi.BillingAwardSource(v.Source), SourceRef: v.SourceRef, Level: v.Level,
+		Duration: v.Duration, StaffId: nonEmpty(v.StaffID), Reason: v.Reason, IdempotencyKey: v.IdempotencyKey,
+		RevokedAt: v.RevokedAt, RevokedBy: nonEmpty(v.RevokedBy), RevokeReason: v.RevokeReason, CreatedAt: v.CreatedAt,
 	}
-}
-
-func toUsage(v *domain.Usage) oapi.BillingUsage {
-	return oapi.BillingUsage{
-		UsageId: v.UsageID, UserId: v.UserID, Key: v.Key, Meter: v.Meter, Quantity: v.Quantity, RateId: v.RateID,
-		Amount: v.Amount, Overdraft: v.Overdraft, OccurredAt: v.OccurredAt, CreatedAt: v.CreatedAt,
-	}
-}
-
-func toBalance(v domain.QuotaBalance) oapi.BillingQuotaBalance {
-	out := oapi.BillingQuotaBalance{Key: v.Key, Total: v.Total, Debt: v.Debt, ByKind: []oapi.BillingKindAmount{}}
-	for _, kind := range slices.Sorted(maps.Keys(v.ByKind)) {
-		out.ByKind = append(out.ByKind, oapi.BillingKindAmount{Kind: oapi.BillingQuotaBucketKind(kind), Amount: v.ByKind[kind]})
-	}
-	if v.NextExpiry != nil {
-		out.NextExpiry = &oapi.BillingExpiry{At: v.NextExpiry.At, Amount: v.NextExpiry.Amount}
-	}
-	return out
-}
-
-func toDebt(v *domain.Debt) oapi.BillingDebt {
-	return oapi.BillingDebt{UsageId: v.UsageID, UserId: v.UserID, Key: v.Key, Amount: v.Amount, Remaining: v.Remaining, CreatedAt: v.CreatedAt}
 }

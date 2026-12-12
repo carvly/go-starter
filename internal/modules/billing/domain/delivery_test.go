@@ -24,7 +24,7 @@ func (e *env) xpayListing(p *domain.Product, amount int64) *domain.Listing {
 	e.t.Helper()
 	l := &domain.Listing{
 		ProductID: p.ID, Channel: "xpay", ExternalRef: map[string]string{"productId": "item-" + p.Code}, PriceSource: domain.PriceMerchant,
-		Status: domain.ListingActive, Prices: []domain.Price{{Currency: "CNY", AmountCents: amount}},
+		Status: domain.ListingActive, AmountCents: amount,
 	}
 	if err := e.svc.CreateListing(e.t.Context(), l); err != nil {
 		e.t.Fatalf("CreateListing: %v", err)
@@ -68,9 +68,9 @@ func (e *env) signal(x *domaintest.ConfirmingCheckout, o *domain.Order) string {
 
 func TestListing_ProductRefsRequired(t *testing.T) {
 	e, _ := xpayEnv(t)
-	p := e.product(topup100())
+	p := e.product(payCard())
 	l := &domain.Listing{ProductID: p.ID, Channel: "xpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-		Prices: []domain.Price{{Currency: "CNY", AmountCents: 100}}}
+		AmountCents: 100}
 	if err := e.svc.CreateListing(t.Context(), l); err == nil {
 		t.Fatal("渠道声明的商品标识没填，上架项不合法")
 	}
@@ -85,7 +85,7 @@ func TestListing_ProductRefsRequired(t *testing.T) {
 func TestCreateOrder_PayerAndSandboxFromChannel(t *testing.T) {
 	e, x := xpayEnv(t)
 	user := newUser()
-	l := e.xpayListing(e.product(topup100()), 600)
+	l := e.xpayListing(e.product(payCard()), 600)
 	_, err := e.svc.CreateOrder(t.Context(), user, domain.CreateOrderInput{ListingID: l.ID, Quantity: 1, IdempotencyKey: "k1", Client: webClient,
 		PayerCredential: "code-someone-else"})
 	wantIs(t, err, domain.ErrPayerIdentityRequired)
@@ -96,7 +96,7 @@ func TestCreateOrder_PayerAndSandboxFromChannel(t *testing.T) {
 		t.Fatalf("订单记下付款人和环境：%q %v", got.Payer, got.Sandbox)
 	}
 	req := x.Inner.Requests[len(x.Inner.Requests)-1]
-	if req.ExternalRef["productId"] != "item-topup_credits" || req.Quantity != 1 || req.ListAmountCents != 600 {
+	if req.ExternalRef["productId"] != "item-pay_card" || req.Quantity != 1 || req.ListAmountCents != 600 {
 		t.Fatalf("预下单带上架项的商品标识、件数和原价：%+v", req)
 	}
 	if err := e.svc.SyncOrder(t.Context(), o.ID); err != nil {
@@ -111,7 +111,7 @@ func TestCreateOrder_PayerAndSandboxFromChannel(t *testing.T) {
 func TestCreateOrder_BelowChannelFloor(t *testing.T) {
 	e, _ := xpayEnv(t)
 	user := newUser()
-	l := e.xpayListing(e.product(topup100()), 99)
+	l := e.xpayListing(e.product(payCard()), 99)
 	_, err := e.svc.CreateOrder(t.Context(), user, domain.CreateOrderInput{ListingID: l.ID, Quantity: 2, IdempotencyKey: "k1",
 		Client: webClient, PaymentScene: "ios", PayerCredential: "code-" + user})
 	wantIs(t, err, domain.ErrPaymentAmountTooLow)
@@ -126,7 +126,7 @@ func TestCreateOrder_BelowChannelFloor(t *testing.T) {
 func TestSignal_PaysDeliversAndAcks(t *testing.T) {
 	e, x := xpayEnv(t)
 	user := newUser()
-	o := e.xpayOrder(user, e.xpayListing(e.product(topup100()), 600))
+	o := e.xpayOrder(user, e.xpayListing(e.product(payCard()), 600))
 	if body := e.signal(x, o); body != `{"ErrCode":1}` {
 		t.Fatalf("还没支付的订单回失败：%s", body)
 	}
@@ -138,13 +138,13 @@ func TestSignal_PaysDeliversAndAcks(t *testing.T) {
 	if got.Status != domain.OrderPaid || got.Fulfillment != domain.FulfillmentDelivered || got.DeliveryConfirmedAt != nil {
 		t.Fatalf("入账、发放；确认时刻要等查单核实：%+v", got)
 	}
-	if e.balance(user, "credits").Total != 100 || len(e.pub.ChannelNotifications) != 0 {
+	if e.cards(user) != 1 || len(e.pub.ChannelNotifications) != 0 {
 		t.Fatal("发放一次；信号不进收件箱")
 	}
 	if dl := x.QueryDeadlines[len(x.QueryDeadlines)-1]; dl <= 0 || dl > 4*time.Second {
 		t.Fatalf("信号的处理有 4 秒总时限：%v", dl)
 	}
-	if body := e.signal(x, o); body != `{"ErrCode":0}` || e.balance(user, "credits").Total != 100 {
+	if body := e.signal(x, o); body != `{"ErrCode":0}` || e.cards(user) != 1 {
 		t.Fatal("重推只发放一次")
 	}
 	x.MarkDelivered(o.Number()) // 渠道按应答记为已发货
@@ -164,12 +164,13 @@ func TestSignal_PaysDeliversAndAcks(t *testing.T) {
 	}
 }
 
-// 入账时不满足资格的订单不发放：推送绝不回成功，也不向渠道确认发货；渠道不能退款，记待处理。
+// 入账时判断不通过的订单不发放：推送绝不回成功，也不向渠道确认发货；渠道不能退款，记待处理。
 func TestSignal_UndeliverableNeverAcks(t *testing.T) {
-	e, x := xpayEnv(t)
 	user := newUser()
-	l := e.xpayListing(e.product(templatesPack()), 600)
-	first, second := e.xpayOrder(user, l), e.xpayOrder(user, l)
+	e, x := xpayEnv(t)
+	// 先下两单，至尊版先入账后，专业版低于现在的级别。
+	first := e.xpayOrder(user, e.xpayListing(e.product(maxMonthCard()), 600))
+	second := e.xpayOrder(user, e.xpayListing(e.product(basicMonthCard()), 600))
 	for _, o := range []*domain.Order{first, second} {
 		x.Inner.Pay(o.Number(), e.paidBy(o, "wx-"+o.ID))
 	}
@@ -198,7 +199,7 @@ func TestSignal_UndeliverableNeverAcks(t *testing.T) {
 func TestDeliverySweep_ConfirmsQueriedPayment(t *testing.T) {
 	e, x := xpayEnv(t)
 	user := newUser()
-	o := e.xpayOrder(user, e.xpayListing(e.product(topup100()), 600))
+	o := e.xpayOrder(user, e.xpayListing(e.product(payCard()), 600))
 	x.Inner.Pay(o.Number(), e.paidBy(o, "wx-1"))
 	if err := e.svc.SyncOrder(t.Context(), o.ID); err != nil {
 		t.Fatal(err)
@@ -207,7 +208,7 @@ func TestDeliverySweep_ConfirmsQueriedPayment(t *testing.T) {
 		t.Fatalf("订单同步入账后确认发货：%v", x.Confirmed)
 	}
 
-	other := e.xpayOrder(user, e.xpayListing(e.product(addonFor(t)), 800))
+	other := e.xpayOrder(user, e.xpayListing(e.product(otherCard(t)), 800))
 	x.Inner.Pay(other.Number(), e.paidBy(other, "wx-2"))
 	x.ConfirmErr = errors.New("timeout")
 	if err := e.svc.SyncOrder(t.Context(), other.ID); err == nil {
@@ -230,11 +231,11 @@ func TestDeliverySweep_ConfirmsQueriedPayment(t *testing.T) {
 	}
 }
 
-// addonFor 是不需要会员就能买的消耗型商品（与 topup100 编码不同）。
-func addonFor(t *testing.T) domain.Product {
+// otherCard 是另一张会员卡（与 payCard 编码不同）。
+func otherCard(t *testing.T) domain.Product {
 	t.Helper()
-	p := topup100()
-	p.Code = "topup_credits_2"
+	p := payCard()
+	p.Code = "other_card"
 	return p
 }
 
@@ -284,7 +285,7 @@ func (e *env) channelRefund(x *domaintest.ConfirmingCheckout, id string, o *doma
 func TestChannelRefund_RecordedOnceAndReclaims(t *testing.T) {
 	e, x := xpayEnv(t)
 	user := newUser()
-	o := e.xpayOrder(user, e.xpayListing(e.product(topup100()), 600))
+	o := e.xpayOrder(user, e.xpayListing(e.product(payCard()), 600))
 	x.Inner.Pay(o.Number(), e.paidBy(o, "wx-1"))
 	if err := e.svc.SyncOrder(t.Context(), o.ID); err != nil {
 		t.Fatal(err)
@@ -305,8 +306,8 @@ func TestChannelRefund_RecordedOnceAndReclaims(t *testing.T) {
 	if len(rs) != 1 || rs[0].Initiator != domain.RefundByChannel || rs[0].Status != domain.RefundSucceeded || rs[0].ChannelRefundID != "rf-2" {
 		t.Fatalf("记一笔渠道发起的成功退款：%+v", rs)
 	}
-	if got := e.stored(o); got.RefundedCents != 600 || e.balance(user, "credits").Total != 0 {
-		t.Fatalf("累加已退金额、收回权益：%d %+v", got.RefundedCents, e.balance(user, "credits"))
+	if got := e.stored(o); got.RefundedCents != 600 || e.cards(user) != 0 {
+		t.Fatalf("累加已退金额、收回权益：%d %+v", got.RefundedCents, e.cards(user))
 	}
 	e.channelRefund(x, "refund:rf-2:again", o, ok)
 	if len(e.store.Refunds()) != 1 || len(e.issueKinds()) != 1 {
@@ -323,7 +324,7 @@ func TestChannelRefund_RecordedOnceAndReclaims(t *testing.T) {
 func TestChannelRefund_NotReportedByOtherChannels(t *testing.T) {
 	e := newEnv(t)
 	user := newUser()
-	o := e.buy(user, e.listing(e.product(topup100()), 600), 1)
+	o := e.buy(user, e.listing(e.product(payCard()), 600), 1)
 	r := domain.ChannelRefund{State: domain.ChannelRefundSucceeded, ChannelRefundID: "rf-1", AmountCents: 600}
 	if _, err := e.svc.ReceiveNotification(t.Context(), "wechatpay",
 		e.pay.Notify(domain.Notification{NotificationID: "n1", OrderNumber: o.Number(), Refund: &r}, true)); err != nil {
@@ -332,7 +333,7 @@ func TestChannelRefund_NotReportedByOtherChannels(t *testing.T) {
 	if err := e.drain(); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.store.Refunds()) != 0 || e.balance(user, "credits").Total != 100 {
+	if len(e.store.Refunds()) != 0 || e.cards(user) != 1 {
 		t.Fatal("不记账、不收回")
 	}
 }
@@ -355,7 +356,7 @@ func (refundingReporter) ReportsChannelRefunds() {}
 func TestChannelRefund_BeforeLocalPaymentRetries(t *testing.T) {
 	e, x := xpayEnv(t)
 	user := newUser()
-	o := e.xpayOrder(user, e.xpayListing(e.product(topup100()), 600))
+	o := e.xpayOrder(user, e.xpayListing(e.product(payCard()), 600))
 	x.Inner.Pay(o.Number(), e.paidBy(o, "wx-1"))
 	r := domain.ChannelRefund{State: domain.ChannelRefundSucceeded, ChannelRefundID: "rf-1", AmountCents: 600}
 	if _, err := e.svc.ReceiveNotification(t.Context(), "xpay",
@@ -375,8 +376,8 @@ func TestChannelRefund_BeforeLocalPaymentRetries(t *testing.T) {
 	if err := e.svc.HandleChannelNotification(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.stored(o); got.RefundedCents != 600 || e.balance(user, "credits").Total != 0 {
-		t.Fatalf("入账后重试记账并收回：%d %+v", got.RefundedCents, e.balance(user, "credits"))
+	if got := e.stored(o); got.RefundedCents != 600 || e.cards(user) != 0 {
+		t.Fatalf("入账后重试记账并收回：%d %+v", got.RefundedCents, e.cards(user))
 	}
 }
 
@@ -384,7 +385,7 @@ func TestChannelRefund_BeforeLocalPaymentRetries(t *testing.T) {
 func TestCreateOrder_InvocationAfterExpiry(t *testing.T) {
 	e, x := xpayEnv(t)
 	user := newUser()
-	l := e.xpayListing(e.product(topup100()), 600)
+	l := e.xpayListing(e.product(payCard()), 600)
 	x.BeforeCreate = func() { e.advance(31 * time.Minute) }
 	_, err := e.svc.CreateOrder(t.Context(), user, domain.CreateOrderInput{ListingID: l.ID, Quantity: 1, IdempotencyKey: "k1",
 		Client: webClient, PayerCredential: "code-" + user})
@@ -394,7 +395,7 @@ func TestCreateOrder_InvocationAfterExpiry(t *testing.T) {
 // 信号处理超过时限（渠道查单没有应答）时应答失败，让渠道重推，绝不回成功。
 func TestSignal_TimeoutRepliesFailure(t *testing.T) {
 	e, x := xpayEnv(t)
-	o := e.xpayOrder(newUser(), e.xpayListing(e.product(topup100()), 600))
+	o := e.xpayOrder(newUser(), e.xpayListing(e.product(payCard()), 600))
 	x.Inner.Pay(o.Number(), e.paidBy(o, "wx-1"))
 	x.QueryBlock = true
 	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond) // 比 4 秒更早的上游时限同样生效
@@ -417,7 +418,7 @@ func TestCreateOrder_InvocationNeedsUsableWindow(t *testing.T) {
 	}{{64 * time.Second, false}, {66 * time.Second, true}} {
 		e, x := xpayEnv(t)
 		user := newUser()
-		l := e.xpayListing(e.product(topup100()), 600)
+		l := e.xpayListing(e.product(payCard()), 600)
 		x.BeforeCreate = func() { e.advance(30*time.Minute - tc.left) }
 		o, err := e.svc.CreateOrder(t.Context(), user, domain.CreateOrderInput{ListingID: l.ID, Quantity: 1, IdempotencyKey: "k1",
 			Client: webClient, PayerCredential: "code-" + user})
@@ -439,7 +440,7 @@ func TestCreateOrder_ShortLivedInvocation(t *testing.T) {
 	e := newEnv(t)
 	e.pay.InvocationTTL = 30 * time.Second
 	e.pay.Now = e.now
-	_, err := e.svc.CreateOrder(t.Context(), newUser(), domain.CreateOrderInput{ListingID: e.listing(e.product(topup100()), 100).ID,
+	_, err := e.svc.CreateOrder(t.Context(), newUser(), domain.CreateOrderInput{ListingID: e.listing(e.product(payCard()), 100).ID,
 		Quantity: 1, IdempotencyKey: "k1", Client: webClient})
 	wantIs(t, err, domain.ErrPaymentFailed)
 }
@@ -466,7 +467,7 @@ func TestCreateOrder_InvocationWriteIsBounded(t *testing.T) {
 		return d
 	}
 	e.rebuild()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	o, err := e.svc.CreateOrder(t.Context(), newUser(), domain.CreateOrderInput{ListingID: l.ID, Quantity: 1, IdempotencyKey: "k1", Client: webClient})
 	if err == nil || o != nil {
 		t.Fatalf("超时不交出参数：%v", err)
@@ -479,7 +480,7 @@ func TestCreateOrder_InvocationWriteIsBounded(t *testing.T) {
 // 扫描本身不调渠道：渠道再慢、批次再大，扫描都在自己的时限内把到期订单逐个入队，外部调用在每笔订单自己的任务里。
 func TestDeliverySweep_DoesNotCallChannel(t *testing.T) {
 	e, x := xpayEnv(t)
-	l := e.xpayListing(e.product(topup100()), 600)
+	l := e.xpayListing(e.product(payCard()), 600)
 	for range 3 {
 		user := newUser()
 		o := e.xpayOrder(user, l)

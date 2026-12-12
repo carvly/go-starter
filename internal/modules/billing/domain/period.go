@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Period 是只含年、月、周、日的 ISO 8601 时长（P1M、P1Y、P7D、P1Y6M）：计费周期、额度周期、有效期都用它。
+// Period 是只含年、月、周、日的 ISO 8601 时长（P1M、P1Y、P7D、P1Y6M）：会员卡、授予、试用的时长都用它。
 // 不支持时分秒：权益按日历计算，"一个月"不是固定秒数。
 type Period struct {
 	Years, Months, Days int

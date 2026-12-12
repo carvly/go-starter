@@ -1,92 +1,93 @@
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useSuspenseQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 
 import {
   billingAwardCreateRequestMeta,
   billingAwardSourceMeta,
-  billingQuotaBucketKindMeta,
+  billingOwnershipMeta,
   billingRevokeRequestMeta,
+  billingSubscriptionStatusMeta,
+  billingWaitingForMeta,
   listBillingUserAwardsMeta,
-  listBillingUserBucketsMeta,
+  listBillingUserMembershipChangesMeta,
+  listBillingUserSegmentsMeta,
 } from "@/api/meta.gen";
-import { DataTable, Pager, PagePager, useCursorPager, type DataTableColumn } from "@/components/data-table";
+import { DataTable, PagePager, type DataTableColumn } from "@/components/data-table";
 import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
-import { BoolFilter, FilterBar } from "@/components/filters";
 import { useAppForm } from "@/components/form";
-import { InfoTip, TitleWithTip } from "@/components/info-tip";
-import { FormDialog, useFormOpen } from "@/components/overlay";
+import { TitleWithTip } from "@/components/info-tip";
+import { GuardedLink } from "@/components/guarded-link";
+import { DescriptionItem, DescriptionList, FormDialog, useFormOpen } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
+import { formatPeriod } from "@/lib/period";
 import { useCan } from "@/lib/session";
 
 import {
   billingUserAwardsQuery,
-  billingUserBucketsQuery,
-  billingUserEntitlementsQuery,
-  billingUserQuotaQuery,
-  billingUserUsagesQuery,
+  billingUserChangesQuery,
+  billingUserMembershipQuery,
+  billingUserSegmentsQuery,
   type Award,
   type AwardFilters,
-  type Bucket,
-  type BucketFilters,
+  type UserChangeFilters,
+  type UserSegmentFilters,
   useCreateAward,
   useRevokeAward,
-  useRevokeBucket,
 } from "../queries";
-import { allowanceEnded, allowanceText, SourceLink } from "../shared/display";
-import { SegmentsCard } from "../shared/grants";
+import { type DefinitionsView, missing, only, useDefinitions, withCurrent } from "../shared/definitions";
 import { billingGuides, billingTip } from "../shared/guides";
-import { ReclaimLogs } from "../shared/reclaim";
-import { useDefinitions } from "../shared/definitions";
-import { ProductName, usePublishedProductSource } from "../shared/products";
+import { ChangesCard, formatSeconds, SegmentsCard, SegmentsTable, termLength } from "../shared/membership";
 
 const userTips = {
-  balances: "每种额度现在一共还能用多少，括号里按来源分开。欠额是用户用超了的部分，下次发放额度时先补上。",
-  allowances: "按周期自动发放的额度，来自订阅、月卡等。",
-  buckets: "每一笔实际发到用户账上的额度，各有自己的到期时间；用户使用时先扣快到期的。",
-  awards: "不经过付款、直接按某个商品发放的记录：免费试用、兑换码、运营发放、补偿。",
-  usage: "用户每次使用收费功能的记录。用量是功能本身的数量（如 1200 token），扣减是按价格换算后扣掉的额度，欠额是额度不够时透支的部分。",
-  quantity: "按商品发放几份，例如商品是 1 个月会员，填 3 就是 3 个月。留空按 1 份。",
+  level: "用户现在是哪一级会员。同一时间只有一个级别生效。",
+  validUntil: "到这个时间级别会变化（到期、或排在后面的时长接上）。订阅正常续费时以 Apple 的续费为准。",
+  current: "正在生效的那一段会员：来自哪笔购买、授予或订阅，到什么时候。",
+  queued: (
+    <>
+      <p>已经得到、但还没开始用的会员时长，按“级别从高到低、同级按得到的先后”排队，前面的用完就接上。</p>
+      <p>用户有订阅时，会员卡和授予排在订阅结束之后；用户拿到更高级别时，较低级别的剩余部分排到后面，不会丢。</p>
+    </>
+  ),
+  subscriptions: "用户在 Apple 的自动续费订阅。订阅期间用户买不了会员卡、兑换码和试用；员工发放的会员排在订阅结束之后。",
+  awards: "不经过付款、直接给用户的会员：免费试用、兑换码、运营发放、补偿和业务发放。可以收回。",
+  levelInput: "给用户哪一级会员。",
+  duration: (
+    <>
+      <p>给多长时间，例如 7 天、1 个月，最长 10 年。</p>
+      <p>用户现在是更高级别时，这段时长排在后面，等前面的用完再开始；用户有订阅时，不论级别都排在订阅结束之后。不会丢。</p>
+    </>
+  ),
   source: "运营发放：活动、合作等主动发放。补偿：因故障、投诉等给用户的补偿。两者只用于统计区分，效果相同。",
   reason: "只在后台显示，写清楚为什么发放，方便以后查账，如：工单 1234 服务中断补偿。",
 };
 
-const bucketKindLabels: Record<string, string> = billingQuotaBucketKindMeta.labels;
-
-function ReasonDialog({
-  title,
-  description,
-  done,
-  submit,
-}: {
-  title: string;
-  description: string;
-  done: string;
-  submit: (reason: string) => Promise<unknown>;
-}) {
+function RevokeAwardDialog({ id }: { id: string }) {
   const dialog = useFormOpen();
+  const revoke = useRevokeAward();
   const schema = billingRevokeRequestMeta.form;
   const form = useAppForm({
     defaultValues: { reason: "" },
     validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
-      await submit(schema.parse(value).reason);
+      await revoke.mutateAsync({ id, reason: schema.parse(value).reason });
       dialog.close();
-      toast.add({ title: done });
+      toast.add({ title: "已收回" });
     },
   });
   return (
     <FormDialog
       trigger={
         <Button variant="outline" size="sm">
-          {title}
+          收回授予
         </Button>
       }
-      title={title}
-      description={description}
-      submitText={title}
+      title="收回授予"
+      description="这次授予的会员时长收回：正在用的立即结束，还在排队的去掉，后面的时长往前接上。已经用过的不追回。"
+      submitText="收回授予"
       form={form}
       open={dialog.open}
       onOpenChange={dialog.onOpenChange}
@@ -99,45 +100,60 @@ function ReasonDialog({
   );
 }
 
+function grantDefaults(userId: string, defs: DefinitionsView) {
+  return { user_id: userId, level: only(defs.levelOptions), duration: "P7D", source: "admin", reason: "" };
+}
+
 function GrantDialog({ userId }: { userId: string }) {
   const dialog = useFormOpen();
   const create = useCreateAward();
+  const defs = useDefinitions();
   const key = useRef("");
   const schema = billingAwardCreateRequestMeta.form;
-  const blank = { user_id: userId, product_id: "", quantity: "", source: "admin", reason: "" };
+  const fields = billingAwardCreateRequestMeta.fields;
   const form = useAppForm({
-    defaultValues: blank,
+    defaultValues: grantDefaults(userId, defs),
     validators: { onSubmit: schema },
     onSubmit: async ({ value }) => {
       await create.mutateAsync({ key: key.current, body: schema.parse(value) });
       dialog.close();
-      toast.add({ title: "已发放，用户现在就能使用" });
+      toast.add({ title: "已发放", description: "用户现在没有更高级别或订阅时立即生效，否则排在后面，可以在“排队的时长”里看到。" });
     },
   });
   return (
     <FormDialog
-      trigger={<Button>发放权益</Button>}
-      title="发放权益"
-      description="不经过付款，直接把一个商品的档位、功能和额度发给这个用户。只能发放已发布的商品；发放后可以在下方“授予记录”里收回。"
+      trigger={<Button>发放会员</Button>}
+      title="发放会员"
+      description="不经过付款，直接给这个用户一段会员时长。发放后可以在下方“授予记录”里收回。"
       submitText="发放"
       form={form}
       open={dialog.open}
       onOpenChange={dialog.onOpenChange}
+      loading={!defs.loaded}
       onOpen={() => {
         key.current = crypto.randomUUID();
-        form.reset(blank);
+        form.reset(grantDefaults(userId, defs));
       }}
     >
-      <form.AppField name="product_id">
-        {(f) => (
-          <f.PickerField
-            label="商品"
-            tip="用户会得到这个商品设置的全部档位、功能和额度，和付款购买一样。只能选已发布的商品。"
-            useSource={usePublishedProductSource}
-          />
+      <form.Subscribe selector={(state) => state.values.level}>
+        {(level) => (
+          <div className="grid gap-4 @md:grid-cols-2">
+            <form.AppField name="level">
+              {(f) => (
+                <f.SelectField
+                  label={fields.level.title}
+                  tip={userTips.levelInput}
+                  options={withCurrent(defs.levelOptions, level)}
+                  description={defs.levelOptions.length === 0 ? missing("会员级别") : undefined}
+                />
+              )}
+            </form.AppField>
+            <form.AppField name="duration">
+              {(f) => <f.PeriodField label={fields.duration.title} tip={userTips.duration} defaultUnit="D" placeholder="7" />}
+            </form.AppField>
+          </div>
         )}
-      </form.AppField>
-      <form.AppField name="quantity">{(f) => <f.NumberField label="份数" tip={userTips.quantity} placeholder="1" />}</form.AppField>
+      </form.Subscribe>
       <form.AppField name="source">
         {(f) => (
           <f.SelectField
@@ -147,66 +163,40 @@ function GrantDialog({ userId }: { userId: string }) {
           />
         )}
       </form.AppField>
-      <form.AppField name="reason">{(f) => <f.TextareaField label="发放原因" tip={userTips.reason} />}</form.AppField>
+      <form.AppField name="reason">{(f) => <f.TextareaField label={fields.reason.title} tip={userTips.reason} />}</form.AppField>
     </FormDialog>
   );
 }
 
-type UserEntitlementFilters = Omit<BucketFilters, "page"> & {
-  bucket_page?: BucketFilters["page"];
+export type UserMembershipFilters = {
   award_page?: AwardFilters["page"];
+  segment_page?: UserSegmentFilters["page"];
+  change_page?: UserChangeFilters["page"];
 };
 
-export function UserEntitlementPage({
+export function UserMembershipPage({
   id,
   filters,
   onChange,
 }: {
   id: string;
-  filters: UserEntitlementFilters;
-  onChange: (filters: UserEntitlementFilters) => void;
+  filters: UserMembershipFilters;
+  onChange: (filters: UserMembershipFilters) => void;
 }) {
-  const { data: entitlements } = useSuspenseQuery(billingUserEntitlementsQuery(id));
-  const { data: quota } = useSuspenseQuery(billingUserQuotaQuery(id));
-  const bucketFilters: BucketFilters = { remaining_only: filters.remaining_only, page: filters.bucket_page };
-  const { data: buckets } = useSuspenseQuery(billingUserBucketsQuery(id, bucketFilters));
-  const awardFilters: AwardFilters = { page: filters.award_page };
-  const { data: awards } = useSuspenseQuery(billingUserAwardsQuery(id, awardFilters));
+  const { data: m } = useSuspenseQuery(billingUserMembershipQuery(id));
+  const { data: awards } = useSuspenseQuery(billingUserAwardsQuery(id, { page: filters.award_page }));
+  const { data: segments } = useSuspenseQuery(billingUserSegmentsQuery(id, { page: filters.segment_page }));
+  const { data: changes } = useSuspenseQuery(billingUserChangesQuery(id, { page: filters.change_page }));
   const canGrant = useCan("billing_grant:write");
-  const canRevokeBucket = useCan("billing_quota:write");
-  const revokeAward = useRevokeAward();
-  const revokeBucket = useRevokeBucket();
-  const usagesPager = useCursorPager(id);
   const defs = useDefinitions();
-  const { data: usages } = useQuery(billingUserUsagesQuery(id, usagesPager.cursor));
-  const bucketColumns: DataTableColumn<Bucket>[] = [
-    { header: "额度", cell: ({ row }) => defs.quotaTitle(row.original.key) },
-    { header: "种类", cell: ({ row }) => <EnumCell value={row.original.kind} labels={billingQuotaBucketKindMeta.labels} /> },
-    {
-      header: "发放 / 剩余",
-      cell: ({ row }) => <span className="whitespace-nowrap">{`${row.original.granted} / ${row.original.remaining}`}</span>,
-    },
-    { header: "来源", cell: ({ row }) => <SourceLink type={row.original.source_type} id={row.original.source_id} /> },
-    { header: "到期", cell: ({ row }) => (row.original.expires_at ? <DateTimeCell value={row.original.expires_at} /> : "永不过期") },
-    { header: "作废时间", cell: ({ row }) => (row.original.revoked_at ? <DateTimeCell value={row.original.revoked_at} /> : "—") },
-  ];
-  if (canRevokeBucket)
-    bucketColumns.push({
-      header: "操作",
-      cell: ({ row }) =>
-        row.original.remaining > 0 && !row.original.revoked_at ? (
-          <ReasonDialog
-            title="作废剩余额度"
-            description="只作废这一笔额度里还没用的部分，已经用掉的不受影响；如果是每个周期发放的额度，下个周期照常发放。"
-            done="剩余额度已作废"
-            submit={(reason) => revokeBucket.mutateAsync({ id: row.original.id, reason })}
-          />
-        ) : null,
-    });
   const awardColumns: DataTableColumn<Award>[] = [
     { header: "类型", cell: ({ row }) => <EnumCell value={row.original.source} labels={billingAwardSourceMeta.labels} /> },
-    { header: "商品", cell: ({ row }) => <ProductName id={row.original.product_id} /> },
-    { header: "份数", cell: ({ row }) => row.original.quantity },
+    {
+      header: "会员",
+      cell: ({ row }) => (
+        <span className="whitespace-nowrap">{`${defs.levelTitle(row.original.level)} · ${formatPeriod(row.original.duration)}`}</span>
+      ),
+    },
     { header: "原因", cell: ({ row }) => row.original.reason || "—" },
     { header: "发放时间", cell: ({ row }) => <DateTimeCell value={row.original.created_at} /> },
     {
@@ -225,15 +215,7 @@ export function UserEntitlementPage({
   if (canGrant)
     awardColumns.push({
       header: "操作",
-      cell: ({ row }) =>
-        !row.original.revoked_at ? (
-          <ReasonDialog
-            title="收回授予"
-            description="这次授予带来的档位和功能立即结束，剩余额度作废；已经用掉的不追回。"
-            done="已收回"
-            submit={(reason) => revokeAward.mutateAsync({ id: row.original.id, reason })}
-          />
-        ) : null,
+      cell: ({ row }) => (!row.original.revoked_at ? <RevokeAwardDialog id={row.original.id} /> : null),
     });
   return (
     <div className="flex flex-col gap-4">
@@ -246,99 +228,88 @@ export function UserEntitlementPage({
         </div>
         {canGrant && <GrantDialog userId={id} />}
       </div>
-      <SegmentsCard segments={entitlements.segments} showSource />
       <Card>
         <CardHeader>
-          <CardTitle>
-            <TitleWithTip tip={userTips.balances}>额度余额</TitleWithTip>
-          </CardTitle>
+          <CardTitle>现在的会员</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-3 text-sm">
-          {quota.balances.map((b) => (
-            <div key={b.key}>
-              <span className="font-medium">{defs.quotaTitle(b.key)}</span>：可用 {b.total}
-              {b.by_kind.length > 0 && (
-                <span className="text-muted-foreground">
-                  （{b.by_kind.map((k) => `${bucketKindLabels[k.kind] ?? k.kind} ${k.amount}`).join("，")}）
-                </span>
-              )}
-              {b.debt > 0 && <span className="text-amber-700">，欠额 {b.debt}</span>}
-              {b.next_expiry && (
-                <span className="text-muted-foreground">
-                  ；最近 <DateTimeCell value={b.next_expiry.at} /> 到期 {b.next_expiry.amount}
-                </span>
-              )}
+        <CardContent className="flex flex-col gap-4">
+          <DescriptionList>
+            <DescriptionItem label={<TitleWithTip tip={userTips.level}>级别</TitleWithTip>}>{defs.levelTitle(m.level)}</DescriptionItem>
+            <DescriptionItem label={<TitleWithTip tip={userTips.validUntil}>级别保持到</TitleWithTip>}>
+              {m.valid_until ? <DateTimeCell value={m.valid_until} /> : m.level > 0 ? "—" : "不是会员"}
+            </DescriptionItem>
+          </DescriptionList>
+          {m.current.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 className="text-sm font-medium">
+                <TitleWithTip tip={userTips.current}>正在生效</TitleWithTip>
+              </h3>
+              <SegmentsTable segments={m.current} showSource empty="" />
             </div>
-          ))}
-          {quota.allowances.length > 0 && (
-            <div className="space-y-1 pt-2">
-              <div className="flex items-center gap-1.5 font-medium">
-                按周期发放
-                <InfoTip label="按周期发放的说明">{userTips.allowances}</InfoTip>
-              </div>
-              {quota.allowances.map((a) => (
-                <div key={a.id}>
-                  {defs.quotaTitle(a.key)}：{allowanceText(a)}，
-                  {allowanceEnded(a) ? (
-                    <>
-                      已于 <DateTimeCell value={a.ends_at} /> 停止
-                    </>
-                  ) : (
-                    <>
-                      下次 <DateTimeCell value={a.next_at} />
-                      {a.ends_at && (
-                        <>
-                          ，到 <DateTimeCell value={a.ends_at} /> 停止
-                        </>
-                      )}
-                    </>
-                  )}
-                  {"，来自"}
-                  <SourceLink type={a.source_type} id={a.source_id} />
+          )}
+          <div className="flex flex-col gap-2">
+            <h3 className="text-sm font-medium">
+              <TitleWithTip tip={userTips.queued}>排队的时长</TitleWithTip>
+            </h3>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>级别</TableHead>
+                  <TableHead>时长</TableHead>
+                  <TableHead>预计开始</TableHead>
+                  <TableHead>预计结束</TableHead>
+                  <TableHead>在等什么</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {m.queued.map((q) => (
+                  <TableRow key={q.term.id}>
+                    <TableCell>{defs.levelTitle(q.term.level)}</TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      {q.term.remaining_seconds !== undefined ? `剩余 ${formatSeconds(q.term.remaining_seconds)}` : termLength(q.term)}
+                    </TableCell>
+                    <TableCell>
+                      <DateTimeCell value={q.starts_at} />
+                    </TableCell>
+                    <TableCell>
+                      <DateTimeCell value={q.ends_at} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <EnumCell value={q.waiting_for} labels={billingWaitingForMeta.labels} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {m.queued.length === 0 && (
+                  <TableRow>
+                    <TableCell colSpan={5} className="text-muted-foreground">
+                      没有排队的时长
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          </div>
+          {m.subscriptions.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 className="text-sm font-medium">
+                <TitleWithTip tip={userTips.subscriptions}>订阅</TitleWithTip>
+              </h3>
+              {m.subscriptions.map((s) => (
+                <div key={s.id} className="flex flex-wrap items-center gap-2 text-sm">
+                  <GuardedLink to="/billing/subscriptions/$id" params={{ id: s.id }} className="hover:underline">
+                    {s.product_code}
+                  </GuardedLink>
+                  <EnumCell value={s.status} labels={billingSubscriptionStatusMeta.labels} />
+                  <EnumCell value={s.ownership} labels={billingOwnershipMeta.labels} />
+                  <span className="text-muted-foreground">
+                    {s.auto_renew ? "自动续费，" : "已关闭自动续费，"}当前周期到 <DateTimeCell value={s.current_period_end} />
+                  </span>
                 </div>
               ))}
             </div>
-          )}
-          {quota.debts.length > 0 && (
-            <div className="space-y-1 pt-2">
-              <div className="font-medium">还没补上的欠额</div>
-              {quota.debts.map((d) => (
-                <div key={d.usage_id}>
-                  {defs.quotaTitle(d.key)}：欠 {d.amount}，还差 {d.remaining}（<DateTimeCell value={d.created_at} /> 产生）
-                </div>
-              ))}
-            </div>
-          )}
-          {quota.balances.length + quota.allowances.length + quota.debts.length === 0 && (
-            <span className="text-muted-foreground">这个用户没有任何额度</span>
           )}
         </CardContent>
       </Card>
-      <div>
-        <h2 className="mb-3 font-medium">
-          <TitleWithTip tip={userTips.buckets}>每一笔额度</TitleWithTip>
-        </h2>
-        <FilterBar>
-          <BoolFilter
-            label="只看有剩余且未收回"
-            value={filters.remaining_only ?? true}
-            onChange={(remaining_only) => onChange({ ...filters, remaining_only, bucket_page: undefined })}
-          />
-        </FilterBar>
-        <DataTable
-          columns={bucketColumns}
-          data={buckets.items}
-          getRowId={(v) => v.id}
-          empty={(filters.remaining_only ?? true) ? "没有还能用的额度" : "没有额度"}
-        />
-        <PagePager
-          page={filters.bucket_page ?? 1}
-          size={listBillingUserBucketsMeta.pageSize}
-          total={buckets.total}
-          totalCapped={buckets.total_capped}
-          onChange={(page) => onChange({ ...filters, bucket_page: page })}
-        />
-      </div>
       <div>
         <h2 className="mb-3 font-medium">
           <TitleWithTip tip={userTips.awards}>授予记录</TitleWithTip>
@@ -352,35 +323,33 @@ export function UserEntitlementPage({
           onChange={(page) => onChange({ ...filters, award_page: page })}
         />
       </div>
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            <TitleWithTip tip={userTips.usage}>使用记录</TitleWithTip>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <DataTable
-            columns={[
-              { header: "计量项", cell: ({ row }) => defs.meterTitle(row.original.meter) },
-              { header: "用量", cell: ({ row }) => row.original.quantity },
-              { header: "扣减额度", cell: ({ row }) => `${defs.quotaTitle(row.original.key)} ${row.original.amount}` },
-              { header: "欠额", cell: ({ row }) => row.original.overdraft || "—" },
-              { header: "发生时间", cell: ({ row }) => <DateTimeCell value={row.original.occurred_at} /> },
-            ]}
-            data={usages?.items}
-            getRowId={(v) => v.usage_id}
-            empty="还没有使用记录"
+      <SegmentsCard
+        segments={segments.items}
+        title="全部时段"
+        showSource
+        empty="还没有过会员"
+        footer={
+          <PagePager
+            page={filters.segment_page ?? 1}
+            size={listBillingUserSegmentsMeta.pageSize}
+            total={segments.total}
+            totalCapped={segments.total_capped}
+            onChange={(page) => onChange({ ...filters, segment_page: page })}
           />
-          <Pager
-            page={usagesPager.page}
-            hasPrev={usagesPager.hasPrev}
-            nextCursor={usages?.next_cursor}
-            onPrev={usagesPager.prev}
-            onNext={usagesPager.next}
+        }
+      />
+      <ChangesCard
+        changes={changes.items}
+        footer={
+          <PagePager
+            page={filters.change_page ?? 1}
+            size={listBillingUserMembershipChangesMeta.pageSize}
+            total={changes.total}
+            totalCapped={changes.total_capped}
+            onChange={(page) => onChange({ ...filters, change_page: page })}
           />
-        </CardContent>
-      </Card>
-      {entitlements.reclaim_logs.length > 0 && <ReclaimLogs logs={entitlements.reclaim_logs} />}
+        }
+      />
     </div>
   );
 }

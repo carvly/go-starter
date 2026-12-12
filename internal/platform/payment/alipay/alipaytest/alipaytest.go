@@ -310,7 +310,7 @@ func Paid(notifyID, outTradeNo, tradeNo string, cents int64, at time.Time) url.V
 		"notify_id": {notifyID}, "notify_type": {"trade_status_sync"}, "notify_time": {ts}, "charset": {"utf-8"}, "version": {"1.0"},
 		"app_id": {AppID}, "auth_app_id": {AppID}, "seller_id": {SellerID}, "out_trade_no": {outTradeNo}, "trade_no": {tradeNo},
 		"trade_status": {alipay.TradeSuccess}, "total_amount": {alipay.FormatAmount(cents)}, "receipt_amount": {alipay.FormatAmount(cents)},
-		"gmt_create": {ts}, "gmt_payment": {ts}, "subject": {"Pro 月卡 / 测试"},
+		"gmt_create": {ts}, "gmt_payment": {ts}, "subject": {"Pro 会员卡 / 测试"},
 	}
 }
 

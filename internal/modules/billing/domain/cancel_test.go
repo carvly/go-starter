@@ -10,16 +10,16 @@ import (
 	"app.local/internal/modules/billing/domain/domaintest"
 )
 
-// cancelEnv 是带一个"每人一次"优惠码 ONCE 的加油包：取消后能不能再用这个码，就是优惠有没有被释放。
+// cancelEnv 是带一个"每人一次"优惠码 ONCE 的会员卡：取消后能不能再用这个码，就是优惠有没有被释放。
 func cancelEnv(t *testing.T) (*env, *domain.Listing) {
 	e := newEnv(t)
-	p := e.product(addon2000())
+	p := e.product(basicMonthCard())
 	e.promotion(domain.Promotion{Name: "首单", Code: "ONCE", ProductIDs: []string{p.ID}, OncePerUser: true,
 		Discount: domain.Discount{Type: domain.DiscountPercent, Percent: 20}})
 	return e, e.listing(p, 2500)
 }
 
-// buyer 是满足加油包购买资格（有会员）的用户。
+// buyer 是已经有会员的用户。
 func (e *env) buyer() string {
 	e.t.Helper()
 	user := newUser()
@@ -91,7 +91,7 @@ func TestCancelOrder_NotFoundAtChannelKeepsPending(t *testing.T) {
 	if err := e.svc.SyncOrder(t.Context(), o.ID); err != nil {
 		t.Fatal(err)
 	}
-	if e.orderStatus(o) != domain.OrderPaid || e.balance(user, "credits").ByKind[domain.BucketAddon] != 2000 {
+	if e.orderStatus(o) != domain.OrderPaid || !e.delivered(o) {
 		t.Fatal("旧单到账照常入账")
 	}
 	if e.codeReusable(user, l) {
@@ -108,7 +108,7 @@ func TestCancelOrder_PaidAtChannel(t *testing.T) {
 	if got := e.cancel(o); got.Status != domain.OrderPaid {
 		t.Fatalf("已支付的入账：%s", got.Status)
 	}
-	if len(e.pay.Closed) != 0 || e.balance(user, "credits").ByKind[domain.BucketAddon] != 2000 {
+	if len(e.pay.Closed) != 0 || !e.delivered(o) {
 		t.Fatal("入账且不关单")
 	}
 }
@@ -227,7 +227,6 @@ func (n noClose) Title() string { return n.c.Title() }
 func (n noClose) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
 	return n.c.ResolveScene(client, scene)
 }
-func (n noClose) Currencies() []string { return n.c.Currencies() }
 func (n noClose) CreatePayment(ctx context.Context, r domain.PaymentRequest) (*domain.Invocation, error) {
 	return n.c.CreatePayment(ctx, r)
 }

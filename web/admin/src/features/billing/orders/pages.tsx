@@ -24,15 +24,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
+import { moneyInput } from "@/lib/field-schemas";
 import { useCan } from "@/lib/session";
 
 import { billingOrderQuery, billingOrdersQuery, type Order, type OrderFilters, useCreateRefund, useSyncOrder } from "../queries";
 import { useDefinitions } from "../shared/definitions";
 import { ProductName } from "../shared/products";
 import { ChannelFilter, paymentSceneText, ProductRef, RelatedIssues, UserRef, useChannel, useChannelTitle } from "../shared/display";
-import { QuotaCard, SegmentsCard } from "../shared/grants";
 import { BillingPageHeader } from "../shared/guides";
-import { ReclaimLogs } from "../shared/reclaim";
+import { ChangesCard, SegmentsCard, TermCard } from "../shared/membership";
 
 const orderTips = {
   kind: "购买：用户下单购买；续费：订阅到期后渠道自动扣款产生的订单。",
@@ -41,7 +41,7 @@ const orderTips = {
   txn: "支付渠道那边这笔付款的编号，到渠道商户后台查账、退款时用它搜索。",
   sync: "向支付渠道重新查询这笔订单的付款状态：已付款的入账，已过支付截止时间还没付的关闭；需要确认发货的渠道（如小程序虚拟支付）还会补做确认。用户说已付款但这里还显示待支付时用。",
   fulfillment:
-    "付款到账时有没有把买到的东西给用户。未发放：付款时用户已不满足购买条件（如已买了更高档位），系统已自动退款，或在“待处理”里提示到渠道后台退款。",
+    "付款到账时有没有把买到的会员给用户。未发放：付款时用户已不满足购买条件（如已有更高级别的会员或订阅），系统已自动退款，或在“待处理”里提示到渠道后台退款。",
   deliveryConfirmed:
     "有的渠道（如小程序虚拟支付）要求告诉它“已发货”，否则会认为交易没完成。系统会自动通知并向渠道核实，这里是核实到渠道已记为发货（或订单已转入退款）的时间。",
   payer: "付款人在渠道里的账号标识（如小程序的 openid），到渠道后台查单时用。",
@@ -146,7 +146,9 @@ function RefundFormDialog({ orderId, refundable, currency }: { orderId: string; 
   const dialog = useFormOpen();
   const create = useCreateRefund();
   const key = useRef("");
-  const schema = billingRefundCreateRequestMeta.form;
+  const schema = billingRefundCreateRequestMeta.form.extend({
+    amount_cents: moneyInput({ ...billingRefundCreateRequestMeta.fields.amount_cents, currency }),
+  });
   const form = useAppForm({
     defaultValues: { amount_cents: "", reason: "", note: "" },
     validators: { onSubmit: schema },
@@ -163,7 +165,7 @@ function RefundFormDialog({ orderId, refundable, currency }: { orderId: string; 
       description={
         <>
           最多可退 <MoneyCell cents={refundable} currency={currency} />
-          （实付减去已退和正在退的）。退款成功后，按商品设置的“退款后”处理收回用户得到的档位、功能和额度，已经用掉的额度不追回。
+          （实付减去已退和正在退的）。全额退款成功后收回这笔订单的会员时长（正在用的立即结束，排队的去掉）；部分退款只退钱，不动会员时长。
         </>
       }
       submitText="确认退款"
@@ -178,9 +180,10 @@ function RefundFormDialog({ orderId, refundable, currency }: { orderId: string; 
       <form.AppField name="amount_cents">
         {(f) => (
           <f.MoneyField
-            label="退款金额（元）"
+            label="退款金额"
+            currency={currency}
             placeholder="留空退全部可退金额"
-            tip="只退一部分时填写金额；部分退款时，档位和功能默认保留，额度按商品设置处理。"
+            tip="只退一部分时填写金额。部分退款只退钱，用户的会员时长不变；要收回会员请全额退款。"
           />
         )}
       </form.AppField>
@@ -213,7 +216,7 @@ function OrderBanner({ o }: { o: Order }) {
     return (
       <Alert>
         <CircleAlert />
-        <AlertDescription>订单已关闭：用户没有在支付截止前付款，没有发放任何权益。</AlertDescription>
+        <AlertDescription>订单已关闭：用户没有在支付截止前付款，没有发放会员。</AlertDescription>
       </Alert>
     );
   return null;
@@ -408,11 +411,10 @@ export function OrderDetailPage({ id }: { id: string }) {
           </Table>
         </CardContent>
       </Card>
-      {o.status === "paid" && (
-        <>
-          <SegmentsCard segments={d.segments} />
-          <QuotaCard allowances={d.allowances} buckets={d.buckets} />
-        </>
+      {d.term ? (
+        <TermCard term={d.term} segments={d.segments} />
+      ) : (
+        d.segments.length > 0 && <SegmentsCard segments={d.segments} title="订阅时段" />
       )}
       <Card>
         <CardHeader>
@@ -422,7 +424,7 @@ export function OrderDetailPage({ id }: { id: string }) {
           <RelatedIssues issues={d.issues} notifications={d.notifications} />
         </CardContent>
       </Card>
-      {d.reclaim_logs.length > 0 && <ReclaimLogs logs={d.reclaim_logs} />}
+      {d.changes.length > 0 && <ChangesCard changes={d.changes} />}
     </div>
   );
 }

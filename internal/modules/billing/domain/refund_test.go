@@ -64,7 +64,7 @@ func TestRefundOrder_FullRefund(t *testing.T) {
 	if err != nil || r.Status != domain.RefundPending || r.AmountCents != 5800 || !slices.Contains(e.pub.Refunds, r.ID) {
 		t.Fatalf("金额为 0 时退全部可退余额，入队：%+v %v", r, err)
 	}
-	if lvl := e.tier(user, "plan"); lvl != 2 {
+	if lvl := e.level(user); lvl != 2 {
 		t.Fatalf("渠道确认之前不收回：%d", lvl)
 	}
 	if err := e.processRefunds(); err != nil {
@@ -77,8 +77,8 @@ func TestRefundOrder_FullRefund(t *testing.T) {
 		t.Fatalf("已退金额：%d", got.RefundedCents)
 	}
 	last := e.pub.Events[len(e.pub.Events)-1]
-	if e.tier(user, "plan") != 0 || last.Reason != events.ReasonRefund {
-		t.Fatalf("档位收回：%+v", last)
+	if e.level(user) != 0 || last.Reason != events.ReasonRefund {
+		t.Fatalf("级别收回：%+v", last)
 	}
 	if err := e.processRefunds(); err != nil || len(e.pay.RefundRequests) != 1 {
 		t.Fatalf("已有结果的退款不再向渠道发起：%d %v", len(e.pay.RefundRequests), err)
@@ -88,7 +88,7 @@ func TestRefundOrder_FullRefund(t *testing.T) {
 // 防重复退款：同一个 Key 返回同一笔；不同金额用同一个 Key 报错；没有结果的退款预留金额，合计不能超过实付。
 func TestRefundOrder_NoDuplicateRefund(t *testing.T) {
 	e := newEnv(t)
-	o := e.buy(newUser(), e.listing(e.product(openAddon()), 2500), 1)
+	o := e.buy(newUser(), e.listing(e.product(refundCard()), 2500), 1)
 	first, err := e.refundOrder(o, 1000, "k1")
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestRefundOrder_NoDuplicateRefund(t *testing.T) {
 	if _, err := e.refundOrder(o, 0, "k3"); !errors.Is(err, domain.ErrRefundExceedsRefundable) {
 		t.Fatalf("已经没有可退余额：%v", err)
 	}
-	pending := e.order(newUser(), e.listing(e.product(templatesPack()), 1200), 1)
+	pending := e.order(newUser(), e.listing(e.product(proMonthCard()), 1200), 1)
 	if _, err := e.refundOrder(pending, 0, "k1"); !errors.Is(err, domain.ErrOrderNotRefundable) {
 		t.Fatalf("没支付的订单不能退：%v", err)
 	}
@@ -150,7 +150,7 @@ func TestRefund_ChannelOutcomes(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
 	user := newUser()
-	o := e.buy(user, e.listing(e.product(openAddon()), 2500), 1)
+	o := e.buy(user, e.listing(e.product(refundCard()), 2500), 1)
 
 	e.pay.RefundState = domain.ChannelRefundProcessing
 	processing, _ := e.refundOrder(o, 500, "processing")
@@ -205,12 +205,12 @@ func TestRefund_ChannelOutcomes(t *testing.T) {
 	if got := e.refundStatus(abnormal.ID); got.Status != domain.RefundSucceeded || e.paidOrder(o).RefundedCents != 2500 {
 		t.Fatalf("异常在渠道处理成功后对齐：%+v", got)
 	}
-	if b := e.balance(user, "credits"); b.Total != 0 {
-		t.Fatalf("累计全额，加油包剩余作废：%+v", b)
+	if e.delivered(o) {
+		t.Fatal("累计全额，收回这笔订单的时长")
 	}
 }
 
-// 入账前重新校验：先下一笔 Pro 不付，买了 Max 再回来付 Pro，Pro 会被盖住：不发放，记待处理，系统发起全额退款。
+// 入账前重新校验：先下一笔旗舰版不付，买了至尊版再回来付旗舰版，级别低于现在的级别：不发放，记待处理，系统发起全额退款。
 func TestConfirmPayment_IneligibleIsRefunded(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
@@ -222,8 +222,8 @@ func TestConfirmPayment_IneligibleIsRefunded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := e.paidOrder(later); got.Status != domain.OrderPaid || got.Fulfillment != domain.FulfillmentUndeliverable ||
-		e.balance(user, "credits").Total != 20000 {
-		t.Fatalf("钱收了，入账，记为不发放，不发放 Pro：%q %+v", got.Fulfillment, e.balance(user, "credits"))
+		e.delivered(later) {
+		t.Fatalf("钱收了，入账，记为不发放：%q", got.Fulfillment)
 	}
 	if kinds := e.issueKinds(); !slices.Equal(kinds, []domain.IssueKind{domain.IssueIneligiblePayment}) {
 		t.Fatalf("待处理：%v", kinds)
@@ -235,46 +235,9 @@ func TestConfirmPayment_IneligibleIsRefunded(t *testing.T) {
 	if len(rs) != 1 || rs[0].Initiator != domain.RefundBySystem || rs[0].AmountCents != 5800 || rs[0].Status != domain.RefundSucceeded {
 		t.Fatalf("系统全额退款：%+v", rs)
 	}
-	if lvl := e.tier(user, "plan"); lvl != 3 {
+	if lvl := e.level(user); lvl != 3 {
 		t.Fatalf("Max 不受影响：%d", lvl)
 	}
-}
-
-// 买断商品按权益判断是否已拥有：两笔都付了，第二笔退款；全额退款后不再拥有，可以重新买。
-func TestNonConsumable_OwnedByEntitlement(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	user := newUser()
-	l := e.listing(e.product(templatesPack()), 1200)
-	a, b := e.order(user, l, 1), e.order(user, l, 1)
-	for _, o := range []*domain.Order{a, b} {
-		if err := e.svc.ConfirmPayment(ctx, "wechatpay", o.ID, e.paidBy(o, "txn-"+o.ID)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := e.processRefunds(); err != nil {
-		t.Fatal(err)
-	}
-	if rs := e.store.Refunds(); len(rs) != 1 || rs[0].OrderID != b.ID {
-		t.Fatalf("第二笔已拥有，系统退款：%+v", rs)
-	}
-	if _, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: newUser(), Client: webClient}); !errors.Is(err, domain.ErrAlreadyOwned) {
-		t.Fatalf("已拥有：%v", err)
-	}
-	if _, err := e.refundOrder(a, 0, "k"); err != nil {
-		t.Fatal(err)
-	}
-	if err := e.processRefunds(); err != nil {
-		t.Fatal(err)
-	}
-	e.buy(user, l, 1)
-}
-
-// openAddon 是不要求档位的加油包。
-func openAddon() domain.Product {
-	p := addon2000()
-	p.Code, p.PurchaseRequires = "addon_open", domain.Conditions{}
-	return p
 }
 
 // 商户余额不足：退款单保持 pending、占用金额，记待处理；补足余额后定时对齐用原单号重试成功，不建第二笔退款。
@@ -298,7 +261,7 @@ func TestRefund_BlockedRetriesWithSameNumber(t *testing.T) {
 	if _, err := e.refundOrder(o, 1, "k2"); !errors.Is(err, domain.ErrRefundExceedsRefundable) {
 		t.Fatalf("仍然占用可退余额：%v", err)
 	}
-	if lvl := e.tier(user, "plan"); lvl != 2 {
+	if lvl := e.level(user); lvl != 2 {
 		t.Fatalf("没退成，不收回：%d", lvl)
 	}
 	e.pay.RefundState = ""
@@ -314,7 +277,14 @@ func TestRefund_BlockedRetriesWithSameNumber(t *testing.T) {
 		reqs[len(reqs)-1].RefundNumber != reqs[0].RefundNumber {
 		t.Fatalf("补足后用原单号退成：%+v %+v", got, reqs)
 	}
-	if lvl := e.tier(user, "plan"); lvl != 0 {
+	if lvl := e.level(user); lvl != 0 {
 		t.Fatalf("退成后收回：%d", lvl)
 	}
+}
+
+// refundCard 是一张 25 元的专业版会员卡（编码与其它测试商品不同）。
+func refundCard() domain.Product {
+	p := basicMonthCard()
+	p.Code = "open_card"
+	return p
 }

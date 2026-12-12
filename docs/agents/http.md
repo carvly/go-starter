@@ -26,7 +26,7 @@
 - 路径不带 `/v1`（spec 的 `servers.url` 是 `/v1`，`httpserver.APIPrefix` 统一加）；
 - 路径的第一段是模块的命名空间，归一个模块所有：`/auth`、`/me` 归 user，billing 用 `/billing`，file 用 `/files`。
   业务模块的前台接口都放在自己的命名空间下，“当前用户的 X”写成 `/<模块>/x`，由登录身份确定是谁（如
-  `/billing/entitlements`），不放进 `/me/` 下：`/me` 归 user，业务路径放进去会和 starter 以后新增的操作冲突，
+  `/billing/membership`），不放进 `/me/` 下：`/me` 归 user，业务路径放进去会和 starter 以后新增的操作冲突，
   接口文档里也会和 user 的操作混在一起；
 - 全局 `security` 默认要求 bearer token，公开接口显式写 `security: []`；
 - **请求体**字段的约束（必填、长度、格式）**必须同时**写进 `x-oapi-codegen-extra-tags:

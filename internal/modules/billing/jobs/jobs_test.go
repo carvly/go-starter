@@ -21,22 +21,15 @@ func TestGrantRequestedKind_IsFrozen(t *testing.T) {
 	}
 }
 
-func TestUsageRecordedKind_IsFrozen(t *testing.T) {
-	if got := (events.UsageRecorded{}).Kind(); got != "billing_usage_recorded" {
-		t.Fatalf("Kind() = %q, 不能修改，必须保持 billing_usage_recorded", got)
-	}
-}
-
-func TestEntitlementChangedKind_IsFrozen(t *testing.T) {
-	if got := (events.EntitlementChanged{}).Kind(); got != "billing_entitlement_changed" {
-		t.Fatalf("Kind() = %q, 不能修改，必须保持 billing_entitlement_changed", got)
+func TestMembershipChangedKind_IsFrozen(t *testing.T) {
+	if got := (events.MembershipChanged{}).Kind(); got != "billing_membership_changed" {
+		t.Fatalf("Kind() = %q, 不能修改，必须保持 billing_membership_changed", got)
 	}
 }
 
 func TestJobKinds_AreFrozen(t *testing.T) {
 	for got, want := range map[string]string{
-		jobs.AllowanceArgs{}.Kind():           "billing_quota_allowance",
-		jobs.EntitlementSweepArgs{}.Kind():    "billing_entitlement_sweep",
+		jobs.MembershipSweepArgs{}.Kind():     "billing_membership_sweep",
 		jobs.CleanupArgs{}.Kind():             "billing_cleanup",
 		jobs.OrderSweepArgs{}.Kind():          "billing_order_sweep",
 		jobs.ChannelNotificationArgs{}.Kind(): "billing_channel_notification",
@@ -55,24 +48,24 @@ func TestJobKinds_AreFrozen(t *testing.T) {
 }
 
 type listener struct {
-	got []events.EntitlementChanged
+	got []events.MembershipChanged
 	err error
 }
 
-func (l *listener) HandleEntitlementChanged(_ context.Context, e events.EntitlementChanged) error {
+func (l *listener) HandleMembershipChanged(_ context.Context, e events.MembershipChanged) error {
 	l.got = append(l.got, e)
 	return l.err
 }
 
-// 权益变化由 billing 编排：逐个调用登记的监听方，任一失败整体重试，后面的监听方在重试时再调。
-func TestEntitlementChangedWorker(t *testing.T) {
-	job := &river.Job[events.EntitlementChanged]{Args: events.EntitlementChanged{UserID: "u1", Type: "tier", Name: "plan", Level: 2, Version: 1}}
-	if err := jobs.NewEntitlementChangedWorker(nil).Work(t.Context(), job); err != nil {
+// 会员级别变化由 billing 编排：逐个调用登记的监听方，任一失败整体重试，后面的监听方在重试时再调。
+func TestMembershipChangedWorker(t *testing.T) {
+	job := &river.Job[events.MembershipChanged]{Args: events.MembershipChanged{UserID: "u1", Level: 2, Version: 1}}
+	if err := jobs.NewMembershipChangedWorker(nil).Work(t.Context(), job); err != nil {
 		t.Fatalf("没有监听方时也成功：%v", err)
 	}
 	boom := errors.New("boom")
 	a, b := &listener{err: boom}, &listener{}
-	w := jobs.NewEntitlementChangedWorker([]jobs.EntitlementListener{a, b})
+	w := jobs.NewMembershipChangedWorker([]jobs.MembershipListener{a, b})
 	if err := w.Work(t.Context(), job); !errors.Is(err, boom) {
 		t.Fatalf("Work() = %v, want boom", err)
 	}

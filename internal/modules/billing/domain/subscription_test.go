@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"testing"
 	"time"
 
@@ -64,7 +63,7 @@ func newSubscriptionEnv(t *testing.T) *subscriptionEnv {
 	e.users.DefaultLive = true
 	e.withChannels(domain.NewChannels([]domain.Channel{e.store}, []string{"apple"}))
 	p := proMonthCard()
-	p.Code, p.Kind = "plan_pro_subscription", domain.ProductSubscription
+	p.Code, p.Kind, p.Duration = "plan_pro_subscription", domain.ProductSubscription, ""
 	e.subProduct = e.product(p)
 	e.listing = &domain.Listing{ProductID: e.subProduct.ID, Channel: "apple", ChannelApp: "com.example.app",
 		ExternalRef: map[string]string{"productId": "pro.monthly"}, PriceSource: domain.PriceChannel, Status: domain.ListingActive}
@@ -120,49 +119,16 @@ func TestSubscription_FirstPurchaseIsIdempotent(t *testing.T) {
 	e.apply(user, current, nil, nil)
 	e.apply(user, current, nil, nil)
 	sub := e.subscription(user)
-	if sub.Status != domain.SubscriptionActive || !sub.AutoRenew || sub.ChannelRef != "original-1" || e.tier(user, "plan") != 2 {
+	if sub.Status != domain.SubscriptionActive || !sub.AutoRenew || sub.ChannelRef != "original-1" || e.level(user) != 2 {
 		t.Fatalf("首购：%+v", sub)
 	}
 	if got := e.planUntil(user); !got.Equal(tx.PurchaseDate.AddDate(0, 1, 0)) {
 		t.Fatalf("权益截止：%s", got)
 	}
-	if got := e.balance(user, "credits").Total; got != 5000 {
-		t.Fatalf("首月额度：%d", got)
-	}
 	orders := e.orders(user)
 	if len(orders) != 1 || orders[0].Status != domain.OrderPaid || orders[0].Kind != domain.OrderKindPurchase || orders[0].ChannelTxnID != "txn-1" || orders[0].SubscriptionID != sub.ID ||
 		!orders[0].ExpiresAt.Equal(tx.PurchaseDate) {
 		t.Fatalf("订单幂等与支付截止：%+v", orders)
-	}
-}
-
-func TestSubscription_AnnualPlanIssuesMonthly(t *testing.T) {
-	e := newSubscriptionEnv(t)
-	p := proMonthCard()
-	p.Code, p.Kind, p.Period = "plan_pro_annual", domain.ProductSubscription, "P1Y"
-	product := e.product(p)
-	listing := &domain.Listing{ProductID: product.ID, Channel: "apple", ChannelApp: "com.example.app",
-		ExternalRef: map[string]string{"productId": "pro.yearly"}, PriceSource: domain.PriceChannel, Status: domain.ListingActive}
-	if err := e.svc.CreateListing(t.Context(), listing); err != nil {
-		t.Fatal(err)
-	}
-	user := newUser()
-	tx := e.transaction("annual-1", e.clock, e.clock.AddDate(1, 0, 0))
-	tx.ProductRef = "pro.yearly"
-	e.apply(user, e.snapshot(tx, domain.SubscriptionActive), nil, nil)
-	if got := e.balance(user, "credits").Total; got != 5000 {
-		t.Fatalf("年付首购只发首月：%d", got)
-	}
-	e.at(e.clock.AddDate(0, 1, 0))
-	if _, err := e.svc.IssueDueAllowances(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.balance(user, "credits").Total; got != 5000 {
-		t.Fatalf("第二个月只发一个桶，旧桶已到期：%d", got)
-	}
-	quota, err := e.svc.UserQuota(t.Context(), user)
-	if err != nil || len(quota.Allowances) != 1 || quota.Allowances[0].Issued != 2 {
-		t.Fatalf("年付计划：%+v, %v", quota, err)
 	}
 }
 
@@ -185,12 +151,11 @@ func TestSubscription_ContinuousRenewalKeepsAnchor(t *testing.T) {
 			t.Fatalf("同商品后续交易是 renewal：%+v", o)
 		}
 	}
-	quota, err := e.svc.UserQuota(t.Context(), user)
-	if err != nil || len(quota.Allowances) != 1 || !quota.Allowances[0].AnchorAt.Equal(start) || quota.Allowances[0].Issued != 2 {
-		t.Fatalf("连续续费保留锚点：%+v, %v", quota, err)
+	if got := e.planUntil(user); !got.Equal(second.PurchaseDate.AddDate(0, 1, 0)) || e.subscription(user).HistoryRevision != "revision-1" {
+		t.Fatalf("续费延长访问截止、推进游标：%s %+v", got, e.subscription(user))
 	}
-	if got := e.balance(user, "credits").Total; got != 5000 || e.subscription(user).HistoryRevision != "revision-1" {
-		t.Fatalf("续费额度或游标：%d %+v", got, e.subscription(user))
+	if segs := e.subscriptionSegments(user); len(segs) != 1 || !segs[0].StartsAt.Equal(start) {
+		t.Fatalf("同商品首尾相接的续费只延长原来的时段：%+v", segs)
 	}
 }
 
@@ -205,7 +170,7 @@ func TestSubscription_OldRefundDoesNotRevokeCurrentPeriod(t *testing.T) {
 	e.apply(user, e.snapshot(second, domain.SubscriptionActive), nil, nil)
 	event := &domain.StoreEvent{Kind: "REFUND", Transaction: first, ObservedAt: e.clock.Add(time.Hour)}
 	e.apply(user, e.snapshot(second, domain.SubscriptionActive), nil, event)
-	if e.tier(user, "plan") != 2 || e.subscription(user).Status != domain.SubscriptionActive || e.balance(user, "credits").Total != 5000 {
+	if e.level(user) != 2 || e.subscription(user).Status != domain.SubscriptionActive {
 		t.Fatal("旧交易退款不能收回新周期")
 	}
 	orders, _, err := e.svc.Orders(t.Context(), user, "", 100)
@@ -231,21 +196,21 @@ func TestSubscription_RefundAndReverseRestoreOnlyRemaining(t *testing.T) {
 	refundTx.RevocationDate = &at
 	refund := &domain.StoreEvent{Kind: "REFUND", Transaction: refundTx, ObservedAt: at}
 	e.apply(user, current, nil, refund)
-	if e.tier(user, "plan") != 0 || e.balance(user, "credits").Total != 0 || e.subscription(user).Status != domain.SubscriptionRevoked {
+	if e.level(user) != 0 || e.subscription(user).Status != domain.SubscriptionRevoked {
 		t.Fatal("当前交易退款收回当前权益")
 	}
 	e.advance(2 * day)
 	reverse := &domain.StoreEvent{Kind: "REFUND_REVERSED", Transaction: tx, ObservedAt: e.clock}
 	e.apply(user, current, nil, reverse)
-	if e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 || e.subscription(user).Status != domain.SubscriptionActive {
-		t.Fatalf("反转恢复未过期剩余量：tier=%d quota=%d sub=%+v", e.tier(user, "plan"), e.balance(user, "credits").Total, e.subscription(user))
+	if e.level(user) != 2 || e.subscription(user).Status != domain.SubscriptionActive {
+		t.Fatalf("反转恢复未过期剩余量：level=%d sub=%+v", e.level(user), e.subscription(user))
 	}
 	if got := e.planUntil(user); !got.Equal(*tx.ExpiresDate) {
 		t.Fatalf("恢复到原访问截止，不补空档：%s", got)
 	}
 }
 
-func TestSubscription_GraceDoesNotIssueAnotherPeriod(t *testing.T) {
+func TestSubscription_GraceExtendsAccess(t *testing.T) {
 	e := newSubscriptionEnv(t)
 	user := newUser()
 	start := e.clock
@@ -258,16 +223,77 @@ func TestSubscription_GraceDoesNotIssueAnotherPeriod(t *testing.T) {
 	current.Renewal.SignedDate = e.clock
 	current.Renewal.GraceUntil = &graceUntil
 	e.apply(user, current, nil, nil)
-	if got := e.planUntil(user); !got.Equal(graceUntil) || e.balance(user, "credits").Total != 5000 {
-		t.Fatalf("宽限期只延当前权益和桶：%s %d", got, e.balance(user, "credits").Total)
+	if got := e.planUntil(user); !got.Equal(graceUntil) {
+		t.Fatalf("宽限期延长访问截止：%s", got)
 	}
-	e.at(start.AddDate(0, 1, 0).Add(day))
-	if _, err := e.svc.IssueDueAllowances(t.Context()); err != nil {
-		t.Fatal(err)
+}
+
+// 宽限期过了一部分后进入 on_hold、过期：订阅时段只截到现在，已经过去的宽限部分不改（不变量 1“过去的部分不改”）。
+func TestSubscription_LeavingGraceKeepsPastGrace(t *testing.T) {
+	for _, status := range []domain.SubscriptionStatus{domain.SubscriptionOnHold, domain.SubscriptionExpired} {
+		t.Run(string(status), func(t *testing.T) {
+			e := newSubscriptionEnv(t)
+			user := newUser()
+			start := e.clock
+			end := start.AddDate(0, 1, 0)
+			tx := e.transaction("txn-1", start, end)
+			e.apply(user, e.snapshot(tx, domain.SubscriptionActive), nil, nil)
+			e.at(end.Add(time.Hour))
+			graceUntil := end.Add(16 * day)
+			grace := e.snapshot(tx, domain.SubscriptionGrace)
+			grace.ObservedAt, grace.Renewal.SignedDate, grace.Renewal.GraceUntil = e.clock, e.clock, &graceUntil
+			e.apply(user, grace, nil, nil)
+
+			e.at(end.Add(3 * day))
+			next := e.snapshot(tx, status)
+			next.ObservedAt, next.Renewal.SignedDate = e.clock, e.clock
+			e.apply(user, next, nil, nil)
+			segs := e.subscriptionSegments(user)
+			if len(segs) != 1 || !segs[0].StartsAt.Equal(start) || !segs[0].EndsAt.Equal(e.clock) {
+				t.Fatalf("只截到现在，过去的宽限 3 天保留：%+v", segs)
+			}
+			if lvl := e.level(user); lvl != 0 {
+				t.Fatalf("访问已结束：%d", lvl)
+			}
+		})
 	}
-	if got := e.balance(user, "credits").Total; got != 5000 {
-		t.Fatalf("宽限期没有新桶：%d", got)
+}
+
+// 宽限期过了一部分后 on_hold，之后恢复（中间有空档的新交易）：换交易时前一段只截到它已经有的访问，过去的宽限部分不改。
+func TestSubscription_RecoveryAfterGraceKeepsPastGrace(t *testing.T) {
+	e := newSubscriptionEnv(t)
+	user := newUser()
+	start := e.clock
+	end := start.AddDate(0, 1, 0)
+	tx := e.transaction("txn-1", start, end)
+	e.apply(user, e.snapshot(tx, domain.SubscriptionActive), nil, nil)
+	e.at(end.Add(time.Hour))
+	graceUntil := end.Add(16 * day)
+	grace := e.snapshot(tx, domain.SubscriptionGrace)
+	grace.ObservedAt, grace.Renewal.SignedDate, grace.Renewal.GraceUntil = e.clock, e.clock, &graceUntil
+	e.apply(user, grace, nil, nil)
+	e.at(end.Add(3 * day))
+	onHold := e.snapshot(tx, domain.SubscriptionOnHold)
+	onHold.ObservedAt, onHold.Renewal.SignedDate = e.clock, e.clock
+	e.apply(user, onHold, nil, nil)
+
+	e.at(end.Add(5 * day))
+	renewed := e.transaction("txn-2", e.clock, e.clock.AddDate(0, 1, 0))
+	recovered := e.snapshot(renewed, domain.SubscriptionActive)
+	recovered.ObservedAt, recovered.Renewal.SignedDate = e.clock, e.clock
+	e.apply(user, recovered, &domain.StoreHistoryPage{Transactions: []domain.StoreTransaction{tx, renewed}}, nil)
+	segs := e.subscriptionSegments(user)
+	if len(segs) != 2 || !segs[0].EndsAt.Equal(end.Add(3*day)) || !segs[1].StartsAt.Equal(e.clock) || !segs[1].EndsAt.Equal(*renewed.ExpiresDate) {
+		t.Fatalf("过去的宽限 3 天保留，恢复从现在开始：%v", subscriptionWindowsOf(segs))
 	}
+}
+
+func subscriptionWindowsOf(segs []*domain.Segment) []window {
+	var out []window
+	for _, s := range segs {
+		out = append(out, window{s.Level, s.StartsAt, s.EndsAt})
+	}
+	return out
 }
 
 func TestSubscription_StaleHistoryPageDoesNotApplyOrRewind(t *testing.T) {
@@ -290,15 +316,8 @@ func TestSubscription_ProductChangeStartsNewPlan(t *testing.T) {
 	first := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
 	e.apply(user, e.snapshot(first, domain.SubscriptionActive), nil, nil)
 	max := proMonthCard()
-	max.Code, max.Kind, max.Title = "plan_max_subscription", domain.ProductSubscription, "Max 订阅"
-	for i := range max.Grants {
-		if max.Grants[i].Type == domain.GrantTier {
-			max.Grants[i].Level = 3
-		}
-		if max.Grants[i].Type == domain.GrantQuota {
-			max.Grants[i].Amount = 10000
-		}
-	}
+	max.Code, max.Kind, max.Title = "plan_max_subscription", domain.ProductSubscription, "至尊版订阅"
+	max.Level, max.Duration = 3, ""
 	maxProduct := e.product(max)
 	maxListing := &domain.Listing{ProductID: maxProduct.ID, Channel: "apple", ChannelApp: "com.example.app",
 		ExternalRef: map[string]string{"productId": "max.monthly"}, PriceSource: domain.PriceChannel, Status: domain.ListingActive}
@@ -309,17 +328,12 @@ func TestSubscription_ProductChangeStartsNewPlan(t *testing.T) {
 	second := e.transaction("txn-2", e.clock, e.clock.AddDate(0, 1, 0))
 	second.ProductRef = "max.monthly"
 	e.apply(user, e.snapshot(second, domain.SubscriptionActive), nil, nil)
-	if e.tier(user, "plan") != 3 || e.balance(user, "credits").Total != 10000 {
-		t.Fatalf("立即换档位截旧周期并发新周期：tier=%d quota=%d", e.tier(user, "plan"), e.balance(user, "credits").Total)
+	if e.level(user) != 3 {
+		t.Fatalf("立即换级别：旧时段截断、新时段开始：%d", e.level(user))
 	}
-	quota, err := e.svc.UserQuota(t.Context(), user)
-	if err != nil || len(quota.Allowances) != 2 {
-		t.Fatalf("旧计划结束、新计划开始：%+v, %v", quota, err)
-	}
-	for _, allowance := range quota.Allowances {
-		if allowance.Amount == 5000 && !allowance.Suspended || allowance.Amount == 10000 && allowance.Issued != 1 {
-			t.Fatalf("档位变化计划：%+v", allowance)
-		}
+	segs := e.subscriptionSegments(user)
+	if len(segs) != 2 || segs[0].Level != 2 || !segs[0].EndsAt.Equal(second.PurchaseDate) || segs[1].Level != 3 || !segs[1].StartsAt.Equal(second.PurchaseDate) {
+		t.Fatalf("换级别的时段：%+v", segs)
 	}
 }
 
@@ -340,12 +354,11 @@ func TestSubscription_MultipleHistoryPagesProjectOnlyAtEnd(t *testing.T) {
 	}
 	page2 := &domain.StoreHistoryPage{ExpectedRevision: "revision-2", Revision: "revision-3", Transactions: []domain.StoreTransaction{third}}
 	e.apply(user, e.snapshot(third, domain.SubscriptionActive), page2, nil)
-	if len(e.orders(user)) != 3 || e.balance(user, "credits").Total != 5000 {
-		t.Fatalf("最后一页补齐订单和已到期额度：orders=%d quota=%d", len(e.orders(user)), e.balance(user, "credits").Total)
+	if len(e.orders(user)) != 3 {
+		t.Fatalf("最后一页补齐订单：orders=%d", len(e.orders(user)))
 	}
-	quota, err := e.svc.UserQuota(t.Context(), user)
-	if err != nil || len(quota.Allowances) != 1 || quota.Allowances[0].Issued != 3 || !quota.Allowances[0].AnchorAt.Equal(start) {
-		t.Fatalf("连续多页保留锚点并逐周期补齐：%+v, %v", quota, err)
+	if segs := e.subscriptionSegments(user); len(segs) != 1 || !segs[0].StartsAt.Equal(start) || !segs[0].EndsAt.Equal(start.AddDate(0, 3, 0)) {
+		t.Fatalf("连续多页按首尾相接延长同一段：%+v", segs)
 	}
 }
 
@@ -360,7 +373,7 @@ func TestSubscription_ReverseFirstConvergesWithLateRefund(t *testing.T) {
 	e.apply(user, current, nil, reverse)
 	late := &domain.StoreEvent{Kind: "REFUND", Transaction: tx, ObservedAt: e.clock.Add(-time.Hour)}
 	e.apply(user, current, nil, late)
-	if e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 || e.subscription(user).Status != domain.SubscriptionActive {
+	if e.level(user) != 2 || e.subscription(user).Status != domain.SubscriptionActive {
 		t.Fatal("reverse-first 与 refund-first 必须收敛到相同权益")
 	}
 }
@@ -373,7 +386,7 @@ func TestSubscription_OwnershipCannotMove(t *testing.T) {
 	e.apply(firstUser, current, nil, nil)
 	err := e.svc.ApplyStoreState(t.Context(), domain.ApplyStoreStateInput{OwnerID: secondUser, Current: &current})
 	wantIs(t, err, domain.ErrPurchaseOwnedByOther)
-	if e.tier(firstUser, "plan") != 2 || e.tier(secondUser, "plan") != 0 {
+	if e.level(firstUser) != 2 || e.level(secondUser) != 0 {
 		t.Fatal("交易归属不能转移")
 	}
 }
@@ -419,7 +432,7 @@ func TestSubscription_ClientPurchaseBindsPreparedOrder(t *testing.T) {
 	if gotOrder.ID != o.ID || gotOrder.Status != domain.OrderPaid || gotOrder.ChannelTxnID != tx.TransactionID || sub.UserID != user {
 		t.Fatalf("提交购买回填预建订单：order=%+v sub=%+v", gotOrder, sub)
 	}
-	if e.tier(user, "plan") != 2 || len(e.orders(user)) != 1 {
+	if e.level(user) != 2 || len(e.orders(user)) != 1 {
 		t.Fatal("客户端提交必须完成验签、权威查询和入账后才返回")
 	}
 }
@@ -460,13 +473,13 @@ func TestSubscription_DeleteLeavesTombstoneAndNeverRestoresEntitlements(t *testi
 		t.Fatal(err)
 	}
 	sub := e.subscription(user)
-	if sub.DeletedAt == nil || sub.Status != domain.SubscriptionExpired || sub.AutoRenew || sub.NextSyncAt != nil || e.tier(user, "plan") != 0 {
+	if sub.DeletedAt == nil || sub.Status != domain.SubscriptionExpired || sub.AutoRenew || sub.NextSyncAt != nil || e.level(user) != 0 {
 		t.Fatalf("注销 tombstone：%+v", sub)
 	}
 	e.advance(10 * day)
 	second := e.transaction("txn-2", e.clock, e.clock.AddDate(0, 1, 0))
 	e.apply(user, e.snapshot(second, domain.SubscriptionActive), nil, nil)
-	if len(e.orders(user)) != 2 || e.tier(user, "plan") != 0 || e.balance(user, "credits").Total != 0 {
+	if len(e.orders(user)) != 2 || e.level(user) != 0 {
 		t.Fatal("注销后的迟到交易只补财务事实，不能重建权益")
 	}
 	sub = e.subscription(user)
@@ -543,15 +556,15 @@ func TestSubscription_CatalogIncludesCurrentSubscription(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(catalog.Groups) != 1 || len(catalog.Groups[0].Tiers) != 1 {
-		t.Fatalf("订阅商品目录：%+v", catalog.Groups)
+	if len(catalog) != 1 {
+		t.Fatalf("订阅商品目录：%+v", catalog)
 	}
-	item := catalog.Groups[0].Tiers[0]
+	item := catalog[0]
 	if item.Subscription == nil || item.Subscription.ChannelRef != tx.OriginalTransactionID || item.Subscription.ProductCode != e.subProduct.Code {
 		t.Fatalf("商品应带当前订阅摘要：%+v", item.Subscription)
 	}
 	for _, listing := range item.Listings {
-		if item.Promotions[listing.ID] != nil {
+		if _, ok := item.Promotions[listing.ID]; ok {
 			t.Fatal("Apple 选项不应返回优惠价")
 		}
 	}
@@ -588,8 +601,8 @@ func TestSubscription_UnclaimedRefundAndReverseBothApply(t *testing.T) {
 	if _, _, err := e.svc.SubmitPurchase(t.Context(), user, "apple", "signed-jws"); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.subscription(user); got.Status != domain.SubscriptionActive || e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 {
-		t.Fatalf("批量认领退款和反转后应恢复：subscription=%+v tier=%d balance=%+v", got, e.tier(user, "plan"), e.balance(user, "credits"))
+	if got := e.subscription(user); got.Status != domain.SubscriptionActive || e.level(user) != 2 {
+		t.Fatalf("批量认领退款和反转后应恢复：subscription=%+v level=%d", got, e.level(user))
 	}
 	for _, notification := range e.env.store.ChannelNotifications() {
 		if notification.Status != domain.NotificationDone {
@@ -598,7 +611,7 @@ func TestSubscription_UnclaimedRefundAndReverseBothApply(t *testing.T) {
 	}
 }
 
-func TestSubscription_HistoryReverseRestoresBuckets(t *testing.T) {
+func TestSubscription_HistoryReverseRestoresAccess(t *testing.T) {
 	e := newSubscriptionEnv(t)
 	user := newUser()
 	tx := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
@@ -607,15 +620,15 @@ func TestSubscription_HistoryReverseRestoresBuckets(t *testing.T) {
 	refundTx := tx
 	refundTx.RevocationDate = &refundAt
 	e.apply(user, e.snapshot(refundTx, domain.SubscriptionRevoked), nil, &domain.StoreEvent{Kind: "REFUND", Transaction: refundTx, ObservedAt: refundAt})
-	if e.balance(user, "credits").Total != 0 {
-		t.Fatal("退款应先收回额度")
+	if e.level(user) != 0 {
+		t.Fatal("退款应先收回")
 	}
 	reversedTx := tx
 	reversedTx.SignedDate = refundAt.Add(time.Hour)
 	current := e.snapshot(reversedTx, domain.SubscriptionActive)
 	e.apply(user, current, &domain.StoreHistoryPage{Transactions: []domain.StoreTransaction{reversedTx}}, nil)
-	if got := e.subscription(user); got.Status != domain.SubscriptionActive || e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 {
-		t.Fatalf("History 推导反转应恢复时段和桶：%+v", got)
+	if got := e.subscription(user); got.Status != domain.SubscriptionActive || e.level(user) != 2 {
+		t.Fatalf("History 推导反转应恢复时段：%+v", got)
 	}
 }
 
@@ -640,7 +653,7 @@ func TestSubscription_NewRefundAfterReverseApplies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if refund.Status != domain.RefundSucceeded || refund.ReversedAt != nil || e.subscription(user).Status != domain.SubscriptionRevoked || e.tier(user, "plan") != 0 {
+	if refund.Status != domain.RefundSucceeded || refund.ReversedAt != nil || e.subscription(user).Status != domain.SubscriptionRevoked || e.level(user) != 0 {
 		t.Fatalf("反转后的新退款必须重新生效：refund=%+v subscription=%+v", refund, e.subscription(user))
 	}
 }
@@ -659,7 +672,7 @@ func TestSubscription_RevokedSnapshotOlderThanReverseIsIgnored(t *testing.T) {
 	stale := e.snapshot(refundTx, domain.SubscriptionRevoked)
 	stale.ObservedAt = refundAt
 	e.apply(user, stale, nil, nil)
-	if got := e.subscription(user); got.Status != domain.SubscriptionActive || e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 {
+	if got := e.subscription(user); got.Status != domain.SubscriptionActive || e.level(user) != 2 {
 		t.Fatalf("较新的反转不能被旧撤销快照覆盖：%+v", got)
 	}
 }
@@ -673,19 +686,9 @@ func TestSubscription_ContinuityChecksWholeOrderChain(t *testing.T) {
 	third := e.transaction("txn-3", e.clock.AddDate(0, 3, 0), e.clock.AddDate(0, 4, 0))
 	second.SignedDate, third.SignedDate = second.PurchaseDate, third.PurchaseDate
 	e.apply(user, e.snapshot(third, domain.SubscriptionActive), &domain.StoreHistoryPage{Transactions: []domain.StoreTransaction{second, third}}, nil)
-	allowances, err := e.env.store.ReadAllowancesBySource(t.Context(), domain.SourceSubscription, e.subscription(user).ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(allowances) != 2 {
-		t.Fatalf("断档应结束旧计划并创建新计划：%+v", allowances)
-	}
-	latest := allowances[0]
-	if allowances[1].AnchorAt.After(latest.AnchorAt) {
-		latest = allowances[1]
-	}
-	if !latest.AnchorAt.Equal(second.PurchaseDate) || latest.Issued != 0 {
-		t.Fatalf("断档后应从新周期重置且不发空档额度：%+v", latest)
+	segs := e.subscriptionSegments(user)
+	if len(segs) != 2 || !segs[0].EndsAt.Equal(first.PurchaseDate.AddDate(0, 1, 0)) || !segs[1].StartsAt.Equal(second.PurchaseDate) {
+		t.Fatalf("断档应结束旧时段、从新周期重新开始，不补空档：%+v", segs)
 	}
 }
 
@@ -706,7 +709,7 @@ func TestSubscription_DeletedUserFirstTransactionOnlyRecordsFinance(t *testing.T
 	e.apply(user, e.snapshot(tx, domain.SubscriptionActive), nil, nil)
 	sub := e.subscription(user)
 	paid := e.orders(user)[0]
-	if sub.DeletedAt == nil || sub.Status != domain.SubscriptionExpired || e.tier(user, "plan") != 0 || e.balance(user, "credits").Total != 0 {
+	if sub.DeletedAt == nil || sub.Status != domain.SubscriptionExpired || e.level(user) != 0 {
 		t.Fatalf("注销后的首条交易只能留下 tombstone：%+v", sub)
 	}
 	if paid.Status != domain.OrderPaid {
@@ -777,7 +780,7 @@ func TestSubscription_FamilyRevokeIsNotARefund(t *testing.T) {
 	if len(detail.Revocations) != 1 || detail.Revocations[0].TransactionID != tx.TransactionID || !detail.Revocations[0].RevokedAt.Equal(revokedAt) {
 		t.Fatalf("家庭共享撤销事实：%+v", detail.Revocations)
 	}
-	if e.tier(user, "plan") != 0 || e.balance(user, "credits").Total != 0 {
+	if e.level(user) != 0 {
 		t.Fatal("家庭共享撤销仍应收回权益")
 	}
 }
@@ -813,8 +816,8 @@ func TestSubscription_CurrentAndOldTransactionReversesStaySeparate(t *testing.T)
 		History: &domain.StoreHistoryPage{Transactions: []domain.StoreTransaction{first, second}}, ClaimUnclaimed: true}); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.subscription(user); got.Status != domain.SubscriptionActive || e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 {
-		t.Fatalf("旧交易反转不能覆盖当前交易的恢复：%+v tier=%d balance=%+v", got, e.tier(user, "plan"), e.balance(user, "credits"))
+	if got := e.subscription(user); got.Status != domain.SubscriptionActive || e.level(user) != 2 {
+		t.Fatalf("旧交易反转不能覆盖当前交易的恢复：%+v level=%d", got, e.level(user))
 	}
 }
 
@@ -829,23 +832,16 @@ func TestSubscription_MultipleGapsProjectEachPaidInterval(t *testing.T) {
 	fifth := e.transaction("txn-5", (*fourth.ExpiresDate).AddDate(0, 1, 0), (*fourth.ExpiresDate).AddDate(0, 2, 0))
 	e.at(fifth.PurchaseDate.Add(time.Hour))
 	e.apply(user, e.snapshot(fifth, domain.SubscriptionActive), &domain.StoreHistoryPage{Transactions: []domain.StoreTransaction{second, third, fourth, fifth}}, nil)
-	allowances, err := e.env.store.ReadAllowancesBySource(t.Context(), domain.SourceSubscription, e.subscription(user).ID)
-	if err != nil {
-		t.Fatal(err)
+	segs := e.subscriptionSegments(user)
+	starts := []time.Time{first.PurchaseDate, third.PurchaseDate, fifth.PurchaseDate}
+	ends := []time.Time{*second.ExpiresDate, *fourth.ExpiresDate, *fifth.ExpiresDate}
+	if len(segs) != 3 {
+		t.Fatalf("两个断档应产生三段付费区间：%+v", segs)
 	}
-	if len(allowances) != 3 {
-		t.Fatalf("两个断档应产生三个发放计划：%+v", allowances)
-	}
-	slices.SortFunc(allowances, func(a, b *domain.Allowance) int { return a.AnchorAt.Compare(b.AnchorAt) })
-	anchors := []time.Time{first.PurchaseDate, third.PurchaseDate, fifth.PurchaseDate}
-	issued := []int{2, 2, 1}
-	for i, allowance := range allowances {
-		if !allowance.AnchorAt.Equal(anchors[i]) || allowance.Issued != issued[i] {
-			t.Errorf("计划 %d 的付费区间：%+v", i, allowance)
+	for i, s := range segs {
+		if !s.StartsAt.Equal(starts[i]) || !s.EndsAt.Equal(ends[i]) {
+			t.Errorf("第 %d 段付费区间：%+v", i, s)
 		}
-	}
-	if got := e.balance(user, "credits").Total; got != 5000 {
-		t.Fatalf("空档不能补额度：%d", got)
 	}
 }
 
@@ -856,14 +852,7 @@ func TestSubscription_ProductChangesUseEachIntervalsProduct(t *testing.T) {
 	e.apply(user, e.snapshot(first, domain.SubscriptionActive), nil, nil)
 	max := proMonthCard()
 	max.Code, max.Kind = "plan_max_subscription", domain.ProductSubscription
-	for i := range max.Grants {
-		if max.Grants[i].Type == domain.GrantTier {
-			max.Grants[i].Level = 3
-		}
-		if max.Grants[i].Type == domain.GrantQuota {
-			max.Grants[i].Amount = 10000
-		}
-	}
+	max.Level, max.Duration = 3, ""
 	maxProduct := e.product(max)
 	maxListing := &domain.Listing{ProductID: maxProduct.ID, Channel: "apple", ChannelApp: "com.example.app",
 		ExternalRef: map[string]string{"productId": "max.monthly"}, PriceSource: domain.PriceChannel, Status: domain.ListingActive}
@@ -875,118 +864,12 @@ func TestSubscription_ProductChangesUseEachIntervalsProduct(t *testing.T) {
 	third := e.transaction("txn-3", second.PurchaseDate.AddDate(0, 1, 0), second.PurchaseDate.AddDate(0, 2, 0))
 	e.at(third.PurchaseDate.Add(time.Hour))
 	e.apply(user, e.snapshot(third, domain.SubscriptionActive), &domain.StoreHistoryPage{Transactions: []domain.StoreTransaction{second, third}}, nil)
-	allowances, err := e.env.store.ReadAllowancesBySource(t.Context(), domain.SourceSubscription, e.subscription(user).ID)
-	if err != nil {
-		t.Fatal(err)
+	segs := e.subscriptionSegments(user)
+	if len(segs) != 3 || segs[0].Level != 2 || segs[1].Level != 3 || segs[2].Level != 2 {
+		t.Fatalf("每个区间按当时商品的级别：%+v", segs)
 	}
-	slices.SortFunc(allowances, func(a, b *domain.Allowance) int { return a.AnchorAt.Compare(b.AnchorAt) })
-	if len(allowances) != 3 || allowances[0].Amount != 5000 || allowances[1].Amount != 10000 || allowances[2].Amount != 5000 {
-		t.Fatalf("每个区间应使用当时商品的额度：%+v", allowances)
-	}
-	if e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 {
-		t.Fatalf("回到原商品后应按原商品恢复：tier=%d balance=%+v", e.tier(user, "plan"), e.balance(user, "credits"))
-	}
-}
-
-func TestSubscription_ResetDoesNotReviveQuotaMissingFromPreviousProduct(t *testing.T) {
-	e := newSubscriptionEnv(t)
-	user := newUser()
-	first := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
-	e.apply(user, e.snapshot(first, domain.SubscriptionActive), nil, nil)
-	withoutQuota := proMonthCard()
-	withoutQuota.Code, withoutQuota.Kind = "plan_without_quota", domain.ProductSubscription
-	withoutQuota.Grants = []domain.Grant{withoutQuota.Grants[0]}
-	product := e.product(withoutQuota)
-	listing := &domain.Listing{ProductID: product.ID, Channel: "apple", ChannelApp: "com.example.app",
-		ExternalRef: map[string]string{"productId": "without-quota.monthly"}, PriceSource: domain.PriceChannel, Status: domain.ListingActive}
-	if err := e.svc.CreateListing(t.Context(), listing); err != nil {
-		t.Fatal(err)
-	}
-	second := e.transaction("txn-2", first.PurchaseDate.AddDate(0, 1, 0), first.PurchaseDate.AddDate(0, 2, 0))
-	second.ProductRef = "without-quota.monthly"
-	third := e.transaction("txn-3", second.PurchaseDate.AddDate(0, 1, 0), second.PurchaseDate.AddDate(0, 2, 0))
-	e.at(third.PurchaseDate.Add(time.Hour))
-	e.apply(user, e.snapshot(third, domain.SubscriptionActive), &domain.StoreHistoryPage{Transactions: []domain.StoreTransaction{second, third}}, nil)
-	allowances, err := e.env.store.ReadAllowancesBySource(t.Context(), domain.SourceSubscription, e.subscription(user).ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.SortFunc(allowances, func(a, b *domain.Allowance) int { return a.AnchorAt.Compare(b.AnchorAt) })
-	if len(allowances) != 2 || allowances[0].Issued != 1 || !allowances[0].EndsAt.Equal(second.PurchaseDate) || allowances[1].Issued != 1 {
-		t.Fatalf("不含额度的区间不能复活旧计划：%+v", allowances)
-	}
-}
-
-func TestSubscription_ResetLeavesLongIntervalDueForLaterCatchUp(t *testing.T) {
-	e := newSubscriptionEnv(t)
-	user := newUser()
-	first := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
-	e.apply(user, e.snapshot(first, domain.SubscriptionActive), nil, nil)
-	history := []domain.StoreTransaction{}
-	previousEnd := *first.ExpiresDate
-	for i := 1; i <= 25; i++ {
-		end := previousEnd.AddDate(0, 1, 0)
-		history = append(history, e.transaction("txn-"+strconv.Itoa(i+1), previousEnd, end))
-		previousEnd = end
-	}
-	final := e.transaction("txn-final", previousEnd.AddDate(0, 1, 0), previousEnd.AddDate(0, 2, 0))
-	history = append(history, final)
-	e.at(final.PurchaseDate.Add(time.Hour))
-	e.apply(user, e.snapshot(final, domain.SubscriptionActive), &domain.StoreHistoryPage{Transactions: history}, nil)
-	allowances, err := e.env.store.ReadAllowancesBySource(t.Context(), domain.SourceSubscription, e.subscription(user).ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.SortFunc(allowances, func(a, b *domain.Allowance) int { return a.AnchorAt.Compare(b.AnchorAt) })
-	if allowances[0].Issued != 25 || allowances[0].Suspended {
-		t.Fatalf("超过单批上限的旧区间必须继续可调度：%+v", allowances[0])
-	}
-	if _, err := e.svc.IssueDueAllowances(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	allowances, err = e.env.store.ReadAllowancesBySource(t.Context(), domain.SourceSubscription, e.subscription(user).ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.SortFunc(allowances, func(a, b *domain.Allowance) int { return a.AnchorAt.Compare(b.AnchorAt) })
-	if allowances[0].Issued != 26 {
-		t.Fatalf("后续任务应补齐剩余周期：%+v", allowances[0])
-	}
-}
-
-func TestSubscription_FinalResetPlanIsSuspendedWithoutAccess(t *testing.T) {
-	for _, status := range []domain.SubscriptionStatus{domain.SubscriptionOnHold, domain.SubscriptionRevoked} {
-		t.Run(string(status), func(t *testing.T) {
-			e := newSubscriptionEnv(t)
-			user := newUser()
-			first := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
-			e.apply(user, e.snapshot(first, domain.SubscriptionActive), nil, nil)
-			second := e.transaction("txn-2", e.clock.AddDate(0, 2, 0), e.clock.AddDate(0, 3, 0))
-			if status == domain.SubscriptionRevoked {
-				second.RevocationDate = &second.PurchaseDate
-			}
-			e.apply(user, e.snapshot(second, status), nil, nil)
-			allowances, err := e.env.store.ReadAllowancesBySource(t.Context(), domain.SourceSubscription, e.subscription(user).ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			latest := allowances[0]
-			for _, allowance := range allowances {
-				if allowance.AnchorAt.After(latest.AnchorAt) {
-					latest = allowance
-				}
-			}
-			if !latest.Suspended {
-				t.Fatalf("最终 %s 区间必须暂停发放：%+v", status, latest)
-			}
-			due, err := e.env.store.DueAllowances(t.Context(), e.clock, 100)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if slices.Contains(due, latest.ID) {
-				t.Fatalf("暂停计划不能被到期扫描选中：%v", due)
-			}
-		})
+	if e.level(user) != 2 {
+		t.Fatalf("回到原商品后应按原商品恢复：%d", e.level(user))
 	}
 }
 
@@ -1051,8 +934,8 @@ func TestSubscription_RenewalCarryingPurchaseTokenCreatesRenewalOrder(t *testing
 			t.Fatalf("多余的订单：%+v", got)
 		}
 	}
-	if e.tier(user, "plan") != 2 || e.balance(user, "credits").Total != 5000 {
-		t.Fatalf("续费周期照常发放：tier=%d quota=%d", e.tier(user, "plan"), e.balance(user, "credits").Total)
+	if e.level(user) != 2 {
+		t.Fatalf("续费周期照常有效：%d", e.level(user))
 	}
 }
 
@@ -1062,15 +945,8 @@ func TestSubscription_ProductChangeDuringPagedHistoryProjectsAtEnd(t *testing.T)
 	first := e.transaction("txn-1", e.clock, e.clock.AddDate(0, 1, 0))
 	e.apply(user, e.snapshot(first, domain.SubscriptionActive), &domain.StoreHistoryPage{Revision: "revision-1", Transactions: []domain.StoreTransaction{first}}, nil)
 	max := proMonthCard()
-	max.Code, max.Kind, max.Title = "plan_max_subscription", domain.ProductSubscription, "Max 订阅"
-	for i := range max.Grants {
-		if max.Grants[i].Type == domain.GrantTier {
-			max.Grants[i].Level = 3
-		}
-		if max.Grants[i].Type == domain.GrantQuota {
-			max.Grants[i].Amount = 10000
-		}
-	}
+	max.Code, max.Kind, max.Title = "plan_max_subscription", domain.ProductSubscription, "至尊版订阅"
+	max.Level, max.Duration = 3, ""
 	maxProduct := e.product(max)
 	if err := e.svc.CreateListing(t.Context(), &domain.Listing{ProductID: maxProduct.ID, Channel: "apple", ChannelApp: "com.example.app",
 		ExternalRef: map[string]string{"productId": "max.monthly"}, PriceSource: domain.PriceChannel, Status: domain.ListingActive}); err != nil {
@@ -1082,8 +958,8 @@ func TestSubscription_ProductChangeDuringPagedHistoryProjectsAtEnd(t *testing.T)
 	current := e.snapshot(second, domain.SubscriptionActive)
 	e.apply(user, current, &domain.StoreHistoryPage{ExpectedRevision: "revision-1", Revision: "revision-2", HasMore: true}, nil)
 	e.apply(user, current, &domain.StoreHistoryPage{ExpectedRevision: "revision-2", Revision: "revision-3", Transactions: []domain.StoreTransaction{second}}, nil)
-	if e.tier(user, "plan") != 3 || e.balance(user, "credits").Total != 10000 {
-		t.Fatalf("分页同步途中换档，最后一页按换档投影：tier=%d quota=%d", e.tier(user, "plan"), e.balance(user, "credits").Total)
+	if e.level(user) != 3 {
+		t.Fatalf("分页同步途中换级别，最后一页按新级别投影：%d", e.level(user))
 	}
 }
 
@@ -1096,13 +972,23 @@ func TestChannelOptions_FollowListingRules(t *testing.T) {
 	}
 	w, a := got[0], got[1]
 	if !w.Enabled || w.PriceSource != domain.PriceMerchant || w.RequiresApp || len(w.RefKeys) != 0 || !w.MerchantRefund ||
-		!slices.Equal(w.Currencies, pay.Currencies()) ||
-		!slices.Equal(w.ProductKinds, []domain.ProductKind{domain.ProductNonRenewing, domain.ProductConsumable, domain.ProductNonConsumable}) {
+		!slices.Equal(w.ProductKinds, []domain.ProductKind{domain.ProductMembershipCard}) {
 		t.Errorf("我方发起支付的渠道 = %+v", w)
 	}
-	if a.Enabled || a.PriceSource != domain.PriceChannel || !a.RequiresApp || len(a.Currencies) != 0 ||
+	if a.Enabled || a.PriceSource != domain.PriceChannel || !a.RequiresApp ||
 		!slices.Equal(a.RefKeys, []domain.RefKey{{Key: domain.StoreProductRefKey}}) ||
 		!slices.Equal(a.ProductKinds, []domain.ProductKind{domain.ProductSubscription}) {
 		t.Errorf("商店渠道 = %+v", a)
 	}
+}
+
+// subscriptionSegments 是用户的订阅时段（含已结束的），按开始时间排序。
+func (e *subscriptionEnv) subscriptionSegments(user string) []*domain.Segment {
+	var out []*domain.Segment
+	for _, s := range e.env.store.UserSegments(user) {
+		if s.SourceType == domain.SourceSubscription {
+			out = append(out, s)
+		}
+	}
+	return out
 }

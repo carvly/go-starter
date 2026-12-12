@@ -38,7 +38,7 @@ func TestOrderNumber_RoundTrip(t *testing.T) {
 func TestCreateOrder_Idempotent(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	in := domain.CreateOrderInput{ListingID: l.ID, Quantity: 50, IdempotencyKey: "key-1", Client: webClient}
 	first, err := e.svc.CreateOrder(ctx, user, in)
@@ -72,7 +72,7 @@ func TestCreateOrder_Idempotent(t *testing.T) {
 func TestCreateOrder_PaymentFailureRetriesWithSameKey(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	in := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "key-1", Client: webClient}
 	e.pay.Err = errors.New("timeout")
@@ -88,38 +88,11 @@ func TestCreateOrder_PaymentFailureRetriesWithSameKey(t *testing.T) {
 	}
 }
 
-func TestCreateOrder_Rejections(t *testing.T) {
-	e := newEnv(t)
-	ctx := t.Context()
-	user := newUser()
-	addon := e.listing(e.product(addon2000()), 2500)
-	pack := e.listing(e.product(templatesPack()), 1200)
-	topup := e.listing(e.product(topup100()), 100)
-	key := func() string { return uuid.NewV7().String() }
-
-	_, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: addon.ID, IdempotencyKey: key(), Client: webClient})
-	wantIs(t, err, domain.ErrNotEligible)
-	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: uuid.NewV7().String(), IdempotencyKey: key(), Client: webClient})
-	wantIs(t, err, domain.ErrListingUnavailable)
-	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: pack.ID, Quantity: 2, IdempotencyKey: key(), Client: webClient})
-	wantIs(t, err, domain.ErrQuantityInvalid)
-	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: topup.ID, Quantity: 101, IdempotencyKey: key(), Client: webClient})
-	wantIs(t, err, domain.ErrQuantityInvalid)
-	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: topup.ID, Currency: "USD", IdempotencyKey: key(), Client: webClient})
-	wantIs(t, err, domain.ErrCurrencyUnavailable)
-	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: topup.ID, IdempotencyKey: key(), Client: domain.ClientContext{Platform: "web", Channels: []string{"alipay"}}})
-	wantIs(t, err, domain.ErrListingUnavailable)
-
-	e.buy(user, pack, 1)
-	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: pack.ID, IdempotencyKey: key(), Client: webClient})
-	wantIs(t, err, domain.ErrAlreadyOwned)
-}
-
 func TestCreateOrder_DisabledChannel(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	p := e.product(topup100())
-	l := &domain.Listing{ProductID: p.ID, Channel: "alipay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive, Prices: []domain.Price{{Currency: "CNY", AmountCents: 100}}}
+	p := e.product(payCard())
+	l := &domain.Listing{ProductID: p.ID, Channel: "alipay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive, AmountCents: 100}
 	if err := e.svc.CreateListing(ctx, l); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +103,7 @@ func TestCreateOrder_DisabledChannel(t *testing.T) {
 func TestConfirmPayment(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	o, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, Quantity: 3, IdempotencyKey: "k", Client: webClient})
 	if err != nil {
@@ -139,8 +112,8 @@ func TestConfirmPayment(t *testing.T) {
 	wrong := domain.PaymentResult{ChannelTxnID: "t1", AmountCents: 299, Currency: "CNY", PaidAt: e.clock}
 	wantIs(t, e.svc.ConfirmPayment(ctx, "wechatpay", o.ID, wrong), domain.ErrPaymentMismatch)
 	wantIs(t, e.svc.ConfirmPayment(ctx, "alipay", o.ID, domain.PaymentResult{ChannelTxnID: "t1", AmountCents: 300, Currency: "CNY", PaidAt: e.clock}), domain.ErrPaymentMismatch)
-	if b := e.balance(user, "credits"); b.Total != 0 {
-		t.Fatalf("金额不符时不入账：%+v", b)
+	if e.cards(user) != 0 {
+		t.Fatal("金额不符时不入账")
 	}
 	ok := domain.PaymentResult{ChannelTxnID: "t1", AmountCents: 300, Currency: "CNY", PaidAt: e.clock}
 	for range 2 {
@@ -148,8 +121,8 @@ func TestConfirmPayment(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if b := e.balance(user, "credits"); b.Total != 300 || b.ByKind[domain.BucketTopup] != 300 || b.NextExpiry != nil {
-		t.Fatalf("重复确认只入账一次，充值永不过期：%+v", b)
+	if e.cards(user) != 3 {
+		t.Fatalf("重复确认只入账一次：%d", e.cards(user))
 	}
 	got, err := e.svc.Order(ctx, user, o.ID)
 	if err != nil || got.Status != domain.OrderPaid || got.ChannelTxnID != "t1" {
@@ -166,7 +139,7 @@ func TestConfirmPayment(t *testing.T) {
 func TestOrders_Pagination(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	for range 5 {
 		e.buy(user, l, 1)
@@ -193,7 +166,7 @@ func TestOrders_Pagination(t *testing.T) {
 func TestCreateOrder_ChannelRejectsRequest(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	_, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k0", Client: webClient, PaymentScene: "unsupported"})
 	wantIs(t, err, domain.ErrPaymentSceneUnavailable)
@@ -212,7 +185,7 @@ func TestCreateOrder_ChannelRejectsRequest(t *testing.T) {
 func TestCreateOrder_SceneIsPartOfIdempotency(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	in := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient, PaymentScene: "native"}
 	first, err := e.svc.CreateOrder(ctx, user, in)
@@ -236,7 +209,7 @@ func TestCreateOrder_SceneIsPartOfIdempotency(t *testing.T) {
 func TestCreateOrder_ReplayWhenSceneRemoved(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	pending := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient, PaymentScene: "h5"}
 	paid := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k2", Client: webClient, PaymentScene: "h5"}
@@ -267,7 +240,7 @@ func TestCreateOrder_RefreshesExpiredInvocation(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
 	e.pay.InvocationTTL, e.pay.Now = 5*time.Minute, e.now
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	in := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient, PaymentScene: "h5", ClientIP: "203.0.113.7"}
 	first, err := e.svc.CreateOrder(ctx, user, in)
@@ -293,7 +266,7 @@ func TestCreateOrder_RefreshesExpiredInvocation(t *testing.T) {
 func TestCreateOrder_ExpiredOrder(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
 	in := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient}
 	if _, err := e.svc.CreateOrder(ctx, user, in); err != nil {
@@ -312,7 +285,7 @@ func TestCreateOrder_ExpiredOrder(t *testing.T) {
 func TestConfirmPayment_ChecksChannelApp(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	l := e.listing(e.product(topup100()), 100)
+	l := e.listing(e.product(payCard()), 100)
 	o, err := e.svc.CreateOrder(ctx, newUser(), domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k", Client: webClient, PaymentScene: "h5"})
 	if err != nil || o.ChannelApp != "app-h5" || e.pay.Requests[0].ChannelApp != "app-h5" {
 		t.Fatalf("订单记下应用：%+v %v", o, err)
@@ -322,5 +295,29 @@ func TestConfirmPayment_ChecksChannelApp(t *testing.T) {
 	r.ChannelApp = "app-h5"
 	if err := e.svc.ConfirmPayment(ctx, "wechatpay", o.ID, r); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCreateOrder_Rejections(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	user := newUser()
+	pro := e.listing(e.product(proMonthCard()), 5800)
+	card := e.listing(e.product(payCard()), 100)
+	key := func() string { return uuid.NewV7().String() }
+
+	_, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: uuid.NewV7().String(), IdempotencyKey: key(), Client: webClient})
+	wantIs(t, err, domain.ErrListingUnavailable)
+	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: card.ID, Quantity: 101, IdempotencyKey: key(), Client: webClient})
+	wantIs(t, err, domain.ErrQuantityInvalid)
+	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: card.ID, IdempotencyKey: key(), Client: domain.ClientContext{Platform: "web", Channels: []string{"alipay"}}})
+	wantIs(t, err, domain.ErrListingUnavailable)
+
+	e.buy(user, pro, 1)
+	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: card.ID, IdempotencyKey: key(), Client: webClient})
+	wantIs(t, err, domain.ErrPlanChangeUnsupported)
+	o, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: pro.ID, Quantity: 3, IdempotencyKey: key(), Client: webClient})
+	if err != nil || o.Currency != "CNY" || o.AmountCents != 17400 {
+		t.Fatalf("同级的卡可以多件；订单记下项目币种：%+v %v", o, err)
 	}
 }

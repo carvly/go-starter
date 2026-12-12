@@ -15,7 +15,6 @@ import (
 	"app.local/internal/config"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/modules/billing/domain/domaintest"
-	"app.local/internal/modules/billing/events"
 	"app.local/internal/modules/billing/httpapi"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/tracing"
@@ -41,7 +40,7 @@ func newServer(t *testing.T) *harness {
 	xpay := &domaintest.ConfirmingCheckout{Inner: &domaintest.Checkout{ChannelName: "xpay"}}
 	d := store.Deps()
 	d.Publisher, d.Channels = pub, domain.NewChannels([]domain.Channel{pay, xpay}, []string{"wechatpay", "xpay"})
-	d.Config = domain.Config{Location: time.UTC, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}}
+	d.Config = domain.Config{Location: time.UTC, OrderTTL: 30 * time.Minute, RedeemPlatforms: []string{"web"}, Currency: "CNY"}
 	svc := domain.NewService(d)
 	domaintest.Define(svc)
 	auth := func(next echo.HandlerFunc) echo.HandlerFunc {
@@ -69,23 +68,42 @@ func newServer(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	h := &harness{e: e, svc: svc, pay: pay, xpay: xpay, pub: pub}
+	h.listing = h.card(t, "pro_card", 2, "wechatpay", 5800)
+	return h
+}
+
+// card 建一张已发布的会员卡（P1M）和它在 channel 上的我方定价上架项。
+func (h *harness) card(t *testing.T, code string, level int, channel string, cents int64) *domain.Listing {
+	t.Helper()
 	ctx := t.Context()
-	p := &domain.Product{
-		Code: "plan_pro_card", Kind: domain.ProductNonRenewing, Title: "Pro 月卡", Period: "P1M", Status: domain.ProductActive,
-		Grants: []domain.Grant{
-			{Type: domain.GrantTier, Group: "plan", Level: 2},
-			{Type: domain.GrantQuota, Key: "credits", Amount: 5000, Per: "P1M"},
-		},
-	}
-	if err := svc.CreateProduct(ctx, p); err != nil {
+	p := &domain.Product{Code: code, Kind: domain.ProductMembershipCard, Title: code, Level: level, Duration: "P1M", Status: domain.ProductActive}
+	if err := h.svc.CreateProduct(ctx, p); err != nil {
 		t.Fatal(err)
 	}
-	l := &domain.Listing{ProductID: p.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-		Prices: []domain.Price{{Currency: "CNY", AmountCents: 5800}}}
-	if err := svc.CreateListing(ctx, l); err != nil {
+	l := &domain.Listing{ProductID: p.ID, Channel: channel, PriceSource: domain.PriceMerchant, Status: domain.ListingActive, AmountCents: cents}
+	if channel == "xpay" {
+		l.ExternalRef = map[string]string{"productId": "item-" + code}
+	}
+	if err := h.svc.CreateListing(ctx, l); err != nil {
 		t.Fatal(err)
 	}
-	return &harness{e: e, svc: svc, listing: l, pay: pay, xpay: xpay, pub: pub}
+	return l
+}
+
+// buy 下单并入账一笔上架项。
+func (h *harness) buy(t *testing.T, l *domain.Listing, key string) map[string]any {
+	t.Helper()
+	code, order := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+l.ID+`"}`, "Idempotency-Key", key)
+	if code != http.StatusCreated {
+		t.Fatalf("下单 = %d %v", code, order)
+	}
+	if err := h.svc.ConfirmPayment(t.Context(), l.Channel, str(t, order, "id"), domain.PaymentResult{
+		ChannelTxnID: "t-" + key, AmountCents: l.AmountCents, Currency: "CNY", PaidAt: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return order
 }
 
 func (h *harness) do(t *testing.T, method, path, body string, headers ...string) (int, map[string]any) {
@@ -107,19 +125,18 @@ func (h *harness) do(t *testing.T, method, path, body string, headers ...string)
 func TestCatalog(t *testing.T) {
 	h := newServer(t)
 	code, body := h.do(t, http.MethodGet, "/v1/billing/catalog?channels=wechatpay", "", "X-Client-Platform", "web")
-	if code != http.StatusOK {
+	if code != http.StatusOK || body["currency"] != "CNY" {
 		t.Fatalf("catalog = %d %v", code, body)
 	}
-	groups := body["groups"].([]any)
-	g := groups[0].(map[string]any)
-	tier := g["tiers"].([]any)[0].(map[string]any)
-	opt := tier["options"].([]any)[0].(map[string]any)
-	if g["group"] != "plan" || g["current_level"] != float64(0) || tier["relation"] != "new" || tier["level"] != float64(2) ||
-		opt["listing_id"] != h.listing.ID || opt["price_source"] != "merchant" || opt["external_ref"] != nil ||
-		len(tier["grants"].([]any)) != 2 || len(body["addons"].([]any)) != 0 || len(body["quota"].([]any)) != 0 {
+	item := items(t, body, "items")[0]
+	opt := items(t, item, "options")[0]
+	if item["kind"] != "membership_card" || item["level"] != float64(2) || item["level_title"] == "" || item["duration"] != "P1M" ||
+		item["purchasable"] != true || item["unavailable_reason"] != nil ||
+		opt["listing_id"] != h.listing.ID || opt["price_source"] != "merchant" || opt["amount_cents"] != float64(5800) ||
+		opt["external_ref"] != nil || opt["promotion_price"] != nil {
 		t.Fatalf("catalog = %v", body)
 	}
-	if _, body := h.do(t, http.MethodGet, "/v1/billing/catalog?channels=alipay", ""); len(body["groups"].([]any)) != 0 {
+	if _, body := h.do(t, http.MethodGet, "/v1/billing/catalog?channels=alipay", ""); len(items(t, body, "items")) != 0 {
 		t.Errorf("客户端只声明了没有启用的渠道：%v", body)
 	}
 }
@@ -193,7 +210,7 @@ func TestCreateOrder_Idempotency(t *testing.T) {
 	}
 }
 
-// 下单、入账之后的查询接口：订单详情和列表、权益、余额。
+// 下单、入账之后的查询接口：订单详情和列表、当前会员。
 func TestOrderLifecycle(t *testing.T) {
 	h := newServer(t)
 	code, order := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+h.listing.ID+`"}`, "Idempotency-Key", "k1")
@@ -219,43 +236,11 @@ func TestOrderLifecycle(t *testing.T) {
 	if code, resp := h.do(t, http.MethodGet, "/v1/billing/orders?cursor=bad!", ""); code != http.StatusBadRequest || resp["code"] != "invalid_cursor" {
 		t.Errorf("非法 cursor = %d %v", code, resp)
 	}
-	code, es := h.do(t, http.MethodGet, "/v1/billing/entitlements", "")
-	if ents := items(t, es, "items"); code != http.StatusOK || len(ents) != 1 || ents[0]["level"] != float64(2) {
-		t.Errorf("权益 = %d %v", code, es)
-	}
-	code, q := h.do(t, http.MethodGet, "/v1/billing/quota", "")
-	bals := items(t, q, "items")
-	if code != http.StatusOK || len(bals) != 1 || bals[0]["key"] != "credits" || bals[0]["total"] != float64(5000) ||
-		bals[0]["by_kind"].(map[string]any)["period"] != float64(5000) || bals[0]["next_expiry"] == nil {
-		t.Errorf("余额 = %d %v", code, q)
-	}
-}
-
-func TestUsages(t *testing.T) {
-	h := newServer(t)
-	ctx := t.Context()
-	if err := h.svc.CreateRate(ctx, &domain.Rate{MeterCode: "chat_tokens", Credits: 1, PerUnits: 1, EffectiveFrom: time.Now().Add(-time.Hour)}); err != nil {
-		t.Fatal(err)
-	}
-	for range 3 {
-		if err := h.svc.RecordUsage(ctx, events.UsageRecorded{UsageID: uuid.NewV7().String(), UserID: alice, Meter: "chat_tokens", Quantity: 7, OccurredAt: time.Now()}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	code, page := h.do(t, http.MethodGet, "/v1/billing/quota/usages?limit=2", "")
-	if code != http.StatusOK || len(page["items"].([]any)) != 2 || page["next_cursor"] == nil {
-		t.Fatalf("扣减记录 = %d %v", code, page)
-	}
-	first := page["items"].([]any)[0].(map[string]any)
-	if first["amount"] != float64(7) || first["overdraft"] != float64(7) || first["meter"] != "chat_tokens" {
-		t.Errorf("没有余额时整笔记为欠额：%v", first)
-	}
-	_, rest := h.do(t, http.MethodGet, "/v1/billing/quota/usages?limit=2&cursor="+page["next_cursor"].(string), "")
-	if len(rest["items"].([]any)) != 1 || rest["next_cursor"] != nil {
-		t.Errorf("第二页 = %v", rest)
-	}
-	if _, q := h.do(t, http.MethodGet, "/v1/billing/quota", ""); q["items"].([]any)[0].(map[string]any)["debt"] != float64(21) {
-		t.Errorf("欠额出现在余额里：%v", q)
+	code, m := h.do(t, http.MethodGet, "/v1/billing/membership", "")
+	current := items(t, m, "current")
+	if code != http.StatusOK || m["level"] != float64(2) || m["level_title"] == "" || m["valid_until"] == nil ||
+		len(current) != 1 || current[0]["source"] != "order" || len(items(t, m, "queued")) != 0 || len(items(t, m, "subscriptions")) != 0 {
+		t.Errorf("当前会员 = %d %v", code, m)
 	}
 }
 
@@ -322,24 +307,14 @@ func TestNotify_SignalReplyPassesThrough(t *testing.T) {
 // wechat_login_code 作为付款人凭据交给渠道：没有或不是本人的时返回 409 payer_identity_required。
 func TestCreateOrder_WeChatLoginCode(t *testing.T) {
 	h := newServer(t)
-	ctx := t.Context()
-	p := &domain.Product{Code: "topup", Kind: domain.ProductConsumable, Title: "充值", Status: domain.ProductActive,
-		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 100, Kind: domain.BucketTopup}}}
-	if err := h.svc.CreateProduct(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	l := &domain.Listing{ProductID: p.ID, Channel: "xpay", ExternalRef: map[string]string{"productId": "item-1"},
-		PriceSource: domain.PriceMerchant, Status: domain.ListingActive, Prices: []domain.Price{{Currency: "CNY", AmountCents: 600}}}
-	if err := h.svc.CreateListing(ctx, l); err != nil {
-		t.Fatal(err)
-	}
+	l := h.card(t, "pro_mini", 2, "xpay", 600)
 	// 我方定价时渠道标识（道具 ID）只给服务端签名用，商品列表不返回。
 	_, cat := h.do(t, http.MethodGet, "/v1/billing/catalog?channels=xpay", "")
-	addons := cat["addons"].([]any)
-	if len(addons) != 1 {
+	cards := items(t, cat, "items")
+	if len(cards) != 1 {
 		t.Fatalf("catalog = %v", cat)
 	}
-	if opt := addons[0].(map[string]any)["options"].([]any)[0].(map[string]any); opt["external_ref"] != nil {
+	if opt := items(t, cards[0], "options")[0]; opt["external_ref"] != nil {
 		t.Fatalf("我方定价的上架项返回了 external_ref：%v", opt)
 	}
 	code, body := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+l.ID+`"}`, "Idempotency-Key", "k1")
@@ -353,79 +328,63 @@ func TestCreateOrder_WeChatLoginCode(t *testing.T) {
 	}
 }
 
-// 持有 Pro 时 Max 的关系是 upgrade，按原价下单买一张新卡（kind=purchase），与当前档位并行。
-func TestCatalog_HigherTierIsPurchase(t *testing.T) {
+// 商品列表带判断函数的结果：持有 2 级的卡时，3 级的卡能买（立即生效），1 级的卡不能买（等当前级别用完），下单返回同样的
+// 错误码；同级的卡买了排在后面，出现在当前会员的排队里。
+func TestCatalog_Judgement(t *testing.T) {
 	h := newServer(t)
-	ctx := t.Context()
-	code, order := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+h.listing.ID+`"}`, "Idempotency-Key", "k1")
-	if code != http.StatusCreated {
-		t.Fatalf("下单 = %d %v", code, order)
-	}
-	if order["kind"] != "purchase" || order["refunded_cents"] != float64(0) {
-		t.Fatalf("普通购买：%v", order)
-	}
-	if err := h.svc.ConfirmPayment(ctx, "wechatpay", str(t, order, "id"), domain.PaymentResult{ChannelTxnID: "t1", AmountCents: 5800, Currency: "CNY", PaidAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	maxCard := domain.Product{Code: "plan_max_card", Kind: domain.ProductNonRenewing, Title: "Max 月卡", Period: "P1M", Status: domain.ProductActive,
-		Grants: []domain.Grant{{Type: domain.GrantTier, Group: "plan", Level: 3}}}
-	if err := h.svc.CreateProduct(ctx, &maxCard); err != nil {
-		t.Fatal(err)
-	}
-	l := &domain.Listing{ProductID: maxCard.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-		Prices: []domain.Price{{Currency: "CNY", AmountCents: 9800}}}
-	if err := h.svc.CreateListing(ctx, l); err != nil {
-		t.Fatal(err)
-	}
+	h.buy(t, h.listing, "k1")
+	higher := h.card(t, "max_card", 3, "wechatpay", 9800)
+	lower := h.card(t, "basic_card", 1, "wechatpay", 1800)
 	_, body := h.do(t, http.MethodGet, "/v1/billing/catalog?channels=wechatpay", "", "X-Client-Platform", "web")
-	var upgrade map[string]any
-	for _, tier := range items(t, items(t, body, "groups")[0], "tiers") {
-		if tier["level"] == float64(3) {
-			upgrade = tier
-		}
+	byLevel := map[float64]map[string]any{}
+	for _, it := range items(t, body, "items") {
+		byLevel[it["level"].(float64)] = it
 	}
-	if upgrade["relation"] != "upgrade" || upgrade["eligible"] != true {
-		t.Fatalf("Max 是升级、能买：%v", upgrade)
+	if byLevel[3]["purchasable"] != true || byLevel[1]["purchasable"] != false ||
+		byLevel[1]["unavailable_reason"] != "plan_change_unsupported" || byLevel[1]["unavailable_message"] == nil {
+		t.Fatalf("判断结果：%v", body)
 	}
-	code, up := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+l.ID+`"}`, "Idempotency-Key", "k2")
-	if code != http.StatusCreated || up["kind"] != "purchase" || up["amount_cents"] != float64(9800) {
-		t.Fatalf("按原价购买 = %d %v", code, up)
+	if code, resp := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+lower.ID+`"}`, "Idempotency-Key", "k2"); code != http.StatusConflict || resp["code"] != "plan_change_unsupported" {
+		t.Fatalf("买更低的级别 = %d %v", code, resp)
+	}
+	if code, up := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+higher.ID+`"}`, "Idempotency-Key", "k3"); code != http.StatusCreated || up["kind"] != "purchase" || up["amount_cents"] != float64(9800) {
+		t.Fatalf("买更高的级别 = %d %v", code, up)
+	}
+	h.buy(t, h.listing, "k4")
+	_, m := h.do(t, http.MethodGet, "/v1/billing/membership", "")
+	queued := items(t, m, "queued")
+	if m["level"] != float64(2) || len(queued) != 1 || queued[0]["level"] != float64(2) || queued[0]["waiting_for"] != "membership" {
+		t.Fatalf("同级的卡排在后面：%v", m)
 	}
 }
 
-// 免费试用：独立于商品列表列出能领的试用（档位组、时长、内容），按档位组领取，领过后不再列出、再领返回 trial_used；商品列表
-// 不再带试用。
+// 免费试用：全项目一份设置。没开放时不能领；开放后能领（立即生效），领过后再看是 trial_used，再领返回 409 trial_used。
 func TestTrial(t *testing.T) {
 	h := newServer(t)
-	ctx := t.Context()
-	if err := h.svc.CreateTrial(ctx, &domain.Trial{ProductID: h.listing.ProductID, Duration: "P3D", Status: domain.TrialActive}); err != nil {
+	code, trial := h.do(t, http.MethodGet, "/v1/billing/trial", "", "X-Client-Platform", "web")
+	if code != http.StatusOK || trial["enabled"] != false || trial["available"] != false || trial["unavailable_reason"] != "trial_unavailable" {
+		t.Fatalf("没开放的试用 = %d %v", code, trial)
+	}
+	if err := h.svc.SaveTrial(t.Context(), &domain.Trial{Enabled: true, Level: 2, Duration: "P3D"}); err != nil {
 		t.Fatal(err)
 	}
-	_, cat := h.do(t, http.MethodGet, "/v1/billing/catalog", "", "X-Client-Platform", "web")
-	if tier := items(t, items(t, cat, "groups")[0], "tiers")[0]; tier["trial_duration"] != nil || tier["trial_available"] != nil {
-		t.Fatalf("商品列表不带试用：%v", tier)
+	code, trial = h.do(t, http.MethodGet, "/v1/billing/trial", "", "X-Client-Platform", "web")
+	if code != http.StatusOK || trial["available"] != true || trial["level"] != float64(2) || trial["level_title"] == nil ||
+		trial["duration"] != "P3D" || trial["unavailable_reason"] != nil {
+		t.Fatalf("能领的试用 = %d %v", code, trial)
 	}
-	code, list := h.do(t, http.MethodGet, "/v1/billing/trials", "", "X-Client-Platform", "web")
-	trials := items(t, list, "items")
-	if code != http.StatusOK || len(trials) != 1 || trials[0]["tier_group"] != "plan" || trials[0]["level"] != float64(2) ||
-		trials[0]["duration"] != "P3D" || trials[0]["product_code"] != "plan_pro_card" || len(trials[0]["grants"].([]any)) == 0 {
-		t.Fatalf("能领的试用 = %d %v", code, list)
-	}
-	code, award := h.do(t, http.MethodPost, "/v1/billing/trials", `{"tier_group":"plan"}`)
-	if code != http.StatusCreated || award["source"] != "trial" || award["product_code"] != "plan_pro_card" {
+	code, award := h.do(t, http.MethodPost, "/v1/billing/trial", "")
+	if code != http.StatusCreated || award["source"] != "trial" || award["level"] != float64(2) || award["duration"] != "P3D" {
 		t.Fatalf("领取 = %d %v", code, award)
 	}
-	if _, list := h.do(t, http.MethodGet, "/v1/billing/trials", ""); len(items(t, list, "items")) != 0 {
-		t.Errorf("领过不再列出：%v", list)
+	if _, trial := h.do(t, http.MethodGet, "/v1/billing/trial", ""); trial["available"] != false || trial["unavailable_reason"] != "trial_used" {
+		t.Errorf("领过之后：%v", trial)
 	}
-	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trials", `{"tier_group":"plan"}`); code != http.StatusConflict || resp["code"] != "trial_used" {
+	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trial", ""); code != http.StatusConflict || resp["code"] != "trial_used" {
 		t.Errorf("再次领取 = %d %v", code, resp)
 	}
-	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trials", `{"tier_group":"team"}`); code != http.StatusConflict || resp["code"] != "trial_unavailable" {
-		t.Errorf("没有试用的档位组 = %d %v", code, resp)
-	}
-	if code, resp := h.do(t, http.MethodPost, "/v1/billing/trials", `{}`); code != http.StatusBadRequest {
-		t.Errorf("缺少 tier_group = %d %v", code, resp)
+	if _, m := h.do(t, http.MethodGet, "/v1/billing/membership", ""); m["level"] != float64(2) || items(t, m, "current")[0]["source"] != "award" {
+		t.Errorf("试用立即生效：%v", m)
 	}
 }
 
@@ -455,7 +414,7 @@ func TestCancelOrder(t *testing.T) {
 func TestRedeem(t *testing.T) {
 	h := newServer(t)
 	_, codes, err := h.svc.CreateRedeemBatch(t.Context(), domain.RedeemBatchInput{
-		Name: "卡密", Purpose: domain.RedeemDistribution, ProductID: h.listing.ProductID, CodeCount: 1,
+		Name: "卡密", Purpose: domain.RedeemDistribution, Level: 2, Duration: "P1M", CodeCount: 1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -465,7 +424,7 @@ func TestRedeem(t *testing.T) {
 		t.Errorf("App 端 = %d %v", code, resp)
 	}
 	code, award := h.do(t, http.MethodPost, "/v1/billing/redeem", body, "X-Client-Platform", "web")
-	if code != http.StatusCreated || award["source"] != "redeem" || award["product_code"] != "plan_pro_card" || award["quantity"] != float64(1) {
+	if code != http.StatusCreated || award["source"] != "redeem" || award["level"] != float64(2) || award["duration"] != "P1M" || award["level_title"] == "" {
 		t.Fatalf("兑换 = %d %v", code, award)
 	}
 	if code, resp := h.do(t, http.MethodPost, "/v1/billing/redeem", `{"code":"AAAA-BBBB-CCCC-DDDD"}`, "X-Client-Platform", "web"); code != http.StatusBadRequest || resp["code"] != "redeem_code_invalid" {
@@ -479,15 +438,15 @@ func TestPromotion(t *testing.T) {
 	ctx := t.Context()
 	for _, p := range []*domain.Promotion{
 		{Name: "首单八折", ProductIDs: []string{h.listing.ProductID}, Status: domain.PromotionActive, Discount: domain.Discount{Type: domain.DiscountPercent, Percent: 20}},
-		{Name: "直播间", Code: "LIVE", ProductIDs: []string{h.listing.ProductID}, Status: domain.PromotionActive, Discount: domain.Discount{Type: domain.DiscountAmount, Amounts: map[string]int64{"CNY": 800}}},
+		{Name: "直播间", Code: "LIVE", ProductIDs: []string{h.listing.ProductID}, Status: domain.PromotionActive, Discount: domain.Discount{Type: domain.DiscountAmount, AmountCents: 800}},
 	} {
 		if err := h.svc.CreatePromotion(ctx, p); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_, cat := h.do(t, http.MethodGet, "/v1/billing/catalog", "", "X-Client-Platform", "web")
-	opt := items(t, items(t, items(t, cat, "groups")[0], "tiers")[0], "options")[0]
-	promo := items(t, opt, "promotion_prices")[0]
+	opt := items(t, items(t, cat, "items")[0], "options")[0]
+	promo, _ := opt["promotion_price"].(map[string]any)
 	if promo["amount_cents"] != float64(4640) || promo["promotion_name"] != "首单八折" {
 		t.Fatalf("优惠价：%v", opt)
 	}
@@ -498,30 +457,6 @@ func TestPromotion(t *testing.T) {
 	}
 	if code, resp := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+h.listing.ID+`","promotion_code":"NOPE"}`, "Idempotency-Key", "k2"); code != http.StatusConflict || resp["code"] != "promotion_invalid" {
 		t.Errorf("无效的优惠码 = %d %v", code, resp)
-	}
-}
-
-// 余额按种类分开返回，包括授予（award）这类不在商品 grants 里的种类，各项之和等于 total。
-func TestQuota_ByKind(t *testing.T) {
-	h := newServer(t)
-	ctx := t.Context()
-	addon := &domain.Product{Code: "addon_credits", Kind: domain.ProductConsumable, Title: "加油包", Status: domain.ProductActive,
-		Grants: []domain.Grant{{Type: domain.GrantQuota, Key: "credits", Amount: 300}}}
-	if err := h.svc.CreateProduct(ctx, addon); err != nil {
-		t.Fatal(err)
-	}
-	_, codes, err := h.svc.CreateRedeemBatch(ctx, domain.RedeemBatchInput{Name: "送", Purpose: domain.RedeemCampaign, ProductID: addon.ID, CodeCount: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, resp := h.do(t, http.MethodPost, "/v1/billing/redeem", `{"code":"`+codes[0]+`"}`, "X-Client-Platform", "web"); code != http.StatusCreated {
-		t.Fatalf("兑换 = %d %v", code, resp)
-	}
-	code, q := h.do(t, http.MethodGet, "/v1/billing/quota", "")
-	bal := items(t, q, "items")[0]
-	byKind, _ := bal["by_kind"].(map[string]any)
-	if code != http.StatusOK || byKind["award"] != float64(300) || bal["total"] != float64(300) || len(byKind) != 1 {
-		t.Fatalf("余额 = %d %v", code, q)
 	}
 }
 

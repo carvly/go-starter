@@ -19,7 +19,7 @@
   后台不能新建或编辑。列表的搜索词 `q` 在 `Service.List` 里解释：去掉首尾空白后是合法 UUID 时按用户 ID 精确查找
   （`UserFilter.ID`，规范成小写），否则按昵称不区分大小写包含（`UserFilter.Keyword`），管理员可以直接贴工单里的用户 ID。
   后台用户详情是带页签的布局（`routes/_authed/users/$id.tsx`）："基本信息"（资料、登录方式、会话）是 user 自己的 index
-  子路由，其它模块按 `docs/agents/admin.md` 的"详情页的子页签"挂自己的页签（如 billing 的「权益与额度」），user 不认识它们。
+  子路由，其它模块按 `docs/agents/admin.md` 的"详情页的子页签"挂自己的页签（如 billing 的「会员」），user 不认识它们。
   页签的 `order`：基本信息 10，starter 模块 20–49，业务项目 50 起。停用
   （`Service.Disable`）在同一个事务里先改状态、再用另一条语句吊销该用户全部未吊销的会话
   （`user_sessions`），会话校验每次都查库，停用立即生效。吊销不能和改状态写进同一条语句（数据修改的 CTE），
@@ -105,11 +105,12 @@
   吊销全部会话、删除全部登录方式和 openid，并发布 `user_deleted` 事件
   （worker 在 user 的 `jobs/` 里，清理器在组合根通过 `userM.AddDataCleaner(...)` 登记，
   见 `docs/agents/queue.md`）。注销前先跑其它模块登记的前置检查（`domain.DeletionGuard`，组合根用
-  `userM.AddDeletionGuard(...)` 登记，如 billing 的未用完的充值余额）：`GET /v1/me/deletion-blockers` 列出事项，
+  `userM.AddDeletionGuard(...)` 登记，如 billing 的未用完的付费会员时长，可确认事项 `billing_membership_remaining`）：
+  `GET /v1/me/deletion-blockers` 列出事项，
   `acknowledgeable` 的由用户确认后放进 `DELETE /v1/me?acknowledged=<code>`，否则要先处理掉；有没确认或不能确认的事项时
   返回 409 `deletion_blocked`，什么也不改。检查在注销事务之外，只是提醒。billing 还会向 Apple 复核本人付费订阅：自动续费中
   返回 `billing_active_subscription`，状态不可确认返回 `billing_subscription_status_unknown`，家庭共享不阻塞；清理时保留
-  订阅 tombstone 和财务事实，迟到交易不重建权益。`users.last_login_at` 在每次登录时更新，`users.signup_client`
+  订阅 tombstone 和财务事实，迟到交易不重建会员。`users.last_login_at` 在每次登录时更新，`users.signup_client`
   记录建号时的客户端；后台列表可以按最近登录时间排序和筛选。
 - **过期行清理**：`user_cleanup` 定时任务（user 的 `PeriodicJobs()`，每小时 +
   启动时一次）删除 `oauth_states`、`verification_codes`、`verification_counters` 的过期行，`user_sessions` 过期行和

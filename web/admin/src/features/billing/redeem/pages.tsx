@@ -17,6 +17,7 @@ import { DescriptionItem, DescriptionList } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { enumOptions } from "@/lib/enum-options";
+import { formatPeriod } from "@/lib/period";
 import { useCan } from "@/lib/session";
 
 import { BillingPageHeader } from "../shared/guides";
@@ -29,9 +30,10 @@ import {
   type RedeemCode,
   useLookupRedeemCode,
 } from "../queries";
-import { ProductName, useProductTitles } from "../shared/products";
+import { type DefinitionsView, useDefinitions } from "../shared/definitions";
+import { useCurrency } from "../shared/display";
 
-const columns = (productTitle: (id: string) => string): DataTableColumn<RedeemBatchDetail>[] => [
+const columns = (defs: DefinitionsView): DataTableColumn<RedeemBatchDetail>[] => [
   {
     header: "批次",
     cell: ({ row }) => (
@@ -40,7 +42,12 @@ const columns = (productTitle: (id: string) => string): DataTableColumn<RedeemBa
       </GuardedLink>
     ),
   },
-  { header: "商品", cell: ({ row }) => productTitle(row.original.batch.product_id) },
+  {
+    header: "兑换得到",
+    cell: ({ row }) => (
+      <span className="whitespace-nowrap">{`${defs.levelTitle(row.original.batch.level)} · ${formatPeriod(row.original.batch.duration)}`}</span>
+    ),
+  },
   { header: "码数量", cell: ({ row }) => row.original.batch.code_count },
   {
     header: "兑换 / 作废 / 未用",
@@ -120,10 +127,7 @@ export function RedeemBatchListPage({
   onChange: (filters: RedeemBatchFilters) => void;
 }) {
   const { data, isLoading } = useQuery(billingRedeemBatchesQuery(filters));
-  const productTitle = useProductTitles([
-    ...(data?.items.map((v) => v.batch.product_id) ?? []),
-    ...(filters.product_id ? [filters.product_id] : []),
-  ]);
+  const defs = useDefinitions();
   return (
     <div className="flex flex-col gap-4">
       <BillingPageHeader page="redeem">{useCan("billing_redeem:write") && <CreateRedeemBatchDrawer />}</BillingPageHeader>
@@ -135,21 +139,7 @@ export function RedeemBatchListPage({
           onChange={(status) => onChange({ ...filters, status, page: undefined })}
         />
       </FilterBar>
-      {filters.product_id && (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          只看兑换 {productTitle(filters.product_id)} 的批次
-          <Button variant="link" size="sm" onClick={() => onChange({ ...filters, product_id: undefined, page: undefined })}>
-            看全部
-          </Button>
-        </p>
-      )}
-      <DataTable
-        columns={columns(productTitle)}
-        data={data?.items}
-        loading={isLoading}
-        getRowId={(v) => v.batch.id}
-        empty="还没有兑换码批次"
-      />
+      <DataTable columns={columns(defs)} data={data?.items} loading={isLoading} getRowId={(v) => v.batch.id} empty="还没有兑换码批次" />
       <PagePager
         page={filters.page ?? 1}
         size={listBillingRedeemBatchesMeta.pageSize}
@@ -166,7 +156,8 @@ export function RedeemBatchDetailPage({ id }: { id: string }) {
   const { data: d } = useSuspenseQuery(billingRedeemBatchQuery(id));
   const canWrite = useCan("billing_redeem:write");
   const b = d.batch;
-  const productTitle = useProductTitles([b.product_id]);
+  const defs = useDefinitions();
+  const currency = useCurrency();
   return (
     <div className="flex flex-col gap-4">
       <GuardedLink to="/billing/redeem" className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -188,16 +179,14 @@ export function RedeemBatchDetailPage({ id }: { id: string }) {
             <DescriptionItem label="状态">
               <EnumCell value={b.status} labels={billingRedeemBatchStatusMeta.labels} />
             </DescriptionItem>
-            <DescriptionItem label="商品">
-              <ProductName id={b.product_id} title={productTitle} />
-            </DescriptionItem>
-            <DescriptionItem label="每码件数">{b.quantity}</DescriptionItem>
+            <DescriptionItem label="会员级别">{defs.levelTitle(b.level)}</DescriptionItem>
+            <DescriptionItem label="每码时长">{formatPeriod(b.duration)}</DescriptionItem>
             <DescriptionItem label="每人限一个">{b.once_per_user ? "是" : "否"}</DescriptionItem>
             <DescriptionItem label="有效期">
               <DateTimeCell value={b.starts_at} /> — <DateTimeCell value={b.expires_at} />
             </DescriptionItem>
             <DescriptionItem label="结算价">
-              <MoneyCell cents={b.settle_price_cents} currency={b.settle_currency} />
+              {b.settle_price_cents > 0 ? <MoneyCell cents={b.settle_price_cents} currency={currency} /> : "没有"}
             </DescriptionItem>
             <DescriptionItem label="创建时间">
               <DateTimeCell value={b.created_at} />

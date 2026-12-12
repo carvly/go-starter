@@ -127,26 +127,26 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 4. 持有用户数据的模块每天分批清扫：经组合根适配器调用 `GetPublicProfiles`，删除已注销
    或已不存在用户的数据。清扫与即时清理共用同一个幂等实现。细节见 [queue.md](queue.md)。
 
-**注销前要提醒用户的事**（如未用完的充值余额）：user 定义 `domain.DeletionGuard`（只读，返回可确认或不可确认的事项），
+**注销前要提醒用户的事**（如未用完的付费会员时长）：user 定义 `domain.DeletionGuard`（只读，返回可确认或不可确认的事项），
 组合根在 `internal/app/adapters_user_<模块>.go` 里用该模块的 Service 实现它，并在 `modules.go` 用独立一行
 `userM.AddDeletionGuard(userBilling{billingM.Service})` 登记。删除该模块时登记行和适配器随之删除。
 
-**入站事件**（多个发布方、唯一的消费方，如业务模块上报用量、请求发放奖励，billing 扣减额度、发放）：
+**入站事件**（多个发布方、唯一的消费方，如业务模块请求发放会员奖励，billing 发放）：
 
-1. 消费方在自己的 `events/` 里定义事件契约（`internal/modules/billing/events/events.go` 的 `UsageRecorded`、`GrantRequested`），
+1. 消费方在自己的 `events/` 里定义事件契约（`internal/modules/billing/events/events.go` 的 `GrantRequested`），
    并在自己的 `jobs/` 里注册 worker；
-2. 发布方只在自己的 domain 里定义端口（如 `UsageRecorder`），在业务事务里调用它；**不 import 消费方**，连它的
+2. 发布方只在自己的 domain 里定义端口（如 `RewardGranter`），在业务事务里调用它；**不 import 消费方**，连它的
    `events` 包也不 import；
 3. 组合根在 `internal/app/adapters_<消费方>_<发布方>.go` 里实现这个端口：把参数翻译成消费方的事件，用
    `queue.Inserter.InsertTx` 在发布方的事务里入队。适配器只入队、不调用消费方的 Service，所以不是"事务里的跨模块同步调用"。
 
-这样删除消费方时只删适配器，发布方换一个端口实现（如不计费的空实现）照样编译。契约由消费方定义，因为同一个事件有
+这样删除消费方时只删适配器，发布方换一个端口实现（如不发放的空实现）照样编译。契约由消费方定义，因为同一个事件有
 多个发布方，契约放在任何一个发布方都不对。
 
-**一个事件有多个模块关心**（如 billing 的 `billing_entitlement_changed`）：river 一个任务类型只有一个 worker，所以不让
+**一个事件有多个模块关心**（如 billing 的 `billing_membership_changed`）：river 一个任务类型只有一个 worker，所以不让
 各模块各自注册 worker，而是发布方在自己的 `jobs/` 里注册 worker，逐个调用组合根登记的监听方，与 `user.DataCleaner`
 同一种做法。监听方实现发布方定义的接口（参数用发布方 `events` 包里的类型），在全部模块构造完成后用独立一行登记：
-`billingM.AddEntitlementListener(chatM.EntitlementListener())`。任一监听方失败整体重试，每个实现都必须幂等。
+`billingM.AddMembershipListener(chatM.MembershipListener())`。任一监听方失败整体重试，每个实现都必须幂等。
 
 判断用哪条：
 
@@ -155,7 +155,7 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
   编排模块；
 - 发布方天然就是编排者，其它模块只提供互不相关的幂等能力（各删各的数据，没有跨模块的
   业务规则）→ 发布方编排 + 注入窄接口；
-- 多个模块向同一个模块报告发生了什么，由它记账（用量）→ 入站事件。
+- 多个模块请求同一个模块做同一件事（发放奖励），由它定义契约 → 入站事件。
 
 **新增持有前台用户数据的模块**时，要登记 `user.DataCleaner` 并提供每日清扫，
 否则滚动部署或重试耗尽时可能留下已注销用户的数据。

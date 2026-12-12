@@ -1,7 +1,6 @@
 package adminapi
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -13,14 +12,11 @@ func fromPromotionInput(in oapi.BillingPromotionInput) *domain.Promotion {
 	p := &domain.Promotion{
 		Name: in.Name, Code: value(in.Code), ProductIDs: slices.Clone(in.ProductIds), TotalLimit: in.TotalLimit,
 		OncePerUser: in.OncePerUser, StartsAt: in.StartsAt, EndsAt: in.EndsAt, Status: domain.PromotionStatus(in.Status),
-		Discount:   domain.Discount{Type: domain.DiscountType(in.Discount.Type), Percent: value(in.Discount.Percent), Amounts: map[string]int64{}},
+		Discount:   domain.Discount{Type: domain.DiscountType(in.Discount.Type), Percent: value(in.Discount.Percent), AmountCents: value(in.Discount.AmountCents)},
 		Conditions: fromConditions(&in.Conditions),
 	}
 	for i := range p.ProductIDs {
 		p.ProductIDs[i] = strings.ToLower(p.ProductIDs[i])
-	}
-	for _, amount := range value(in.Discount.Amounts) {
-		p.Discount.Amounts[amount.Currency] = amount.AmountCents
 	}
 	return p
 }
@@ -30,19 +26,15 @@ func toPromotion(v *domain.Promotion) oapi.BillingPromotion {
 		Id: v.ID, Name: v.Name, Code: nonEmpty(v.Code), ProductIds: slices.Clone(v.ProductIDs), TotalLimit: v.TotalLimit, Used: v.Used,
 		OncePerUser: v.OncePerUser, StartsAt: v.StartsAt, EndsAt: v.EndsAt, Status: oapi.BillingPromotionStatus(v.Status),
 		Version: v.Version, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
-		Discount:   oapi.BillingDiscount{Type: oapi.BillingDiscountType(v.Discount.Type), Percent: nonZero(v.Discount.Percent)},
+		Discount:   oapi.BillingDiscount{Type: oapi.BillingDiscountType(v.Discount.Type), Percent: nonZero(v.Discount.Percent), AmountCents: nonZero(v.Discount.AmountCents)},
 		Conditions: toConditions(v.Conditions),
-	}
-	for _, currency := range slices.Sorted(maps.Keys(v.Discount.Amounts)) {
-		amounts := value(out.Discount.Amounts)
-		amounts = append(amounts, oapi.BillingPrice{Currency: currency, AmountCents: v.Discount.Amounts[currency]})
-		out.Discount.Amounts = &amounts
 	}
 	return out
 }
 
-func nonZero[T ~int64](v T) *T {
-	if v == 0 {
+func nonZero[T comparable](v T) *T {
+	var zero T
+	if v == zero {
 		return nil
 	}
 	return &v
@@ -58,9 +50,9 @@ func slicePtr[T any](v []T) *[]T {
 
 func toRedeemBatch(v *domain.RedeemBatch) oapi.BillingRedeemBatch {
 	return oapi.BillingRedeemBatch{
-		Id: v.ID, Name: v.Name, Purpose: oapi.BillingRedeemPurpose(v.Purpose), ProductId: v.ProductID, Quantity: v.Quantity,
+		Id: v.ID, Name: v.Name, Purpose: oapi.BillingRedeemPurpose(v.Purpose), Level: v.Level, Duration: v.Duration,
 		CodeCount: v.CodeCount, OncePerUser: v.OncePerUser, StartsAt: v.StartsAt, ExpiresAt: v.ExpiresAt,
-		SettlePriceCents: v.SettlePriceCents, SettleCurrency: v.SettleCurrency, Status: oapi.BillingRedeemBatchStatus(v.Status),
+		SettlePriceCents: v.SettlePriceCents, Status: oapi.BillingRedeemBatchStatus(v.Status),
 		CreatedBy: nonEmpty(v.CreatedBy), VoidedBy: nonEmpty(v.VoidedBy), VoidReason: nonEmpty(v.VoidReason), CreatedAt: v.CreatedAt,
 	}
 }
