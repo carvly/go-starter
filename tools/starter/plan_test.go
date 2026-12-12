@@ -71,7 +71,7 @@ func routeRepository(t *testing.T, tree string, register bool) string {
 	t.Helper()
 	root := t.TempDir()
 	const routes = "web/admin/src/routes/"
-	dir := filepath.Join("..", "internal", "modinfo", "testdata", "routes", tree)
+	dir := filepath.Join("..", "modinfo", "testdata", "routes", tree)
 	content, err := os.ReadFile(filepath.Join(dir, "routeTree.gen.ts"))
 	if err != nil {
 		t.Fatal(err)

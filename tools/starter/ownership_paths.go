@@ -5,7 +5,7 @@ import (
 	"slices"
 	"strings"
 
-	"app.local/tools/internal/modinfo"
+	"app.local/tools/modinfo"
 )
 
 // starterOwnedPaths 是 target 版本里 starter 所有的文件：starter-owned.txt 的每一行按 modinfo.Owns 匹配，模块目录行

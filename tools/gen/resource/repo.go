@@ -14,7 +14,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"app.local/tools/internal/modinfo"
+	"app.local/tools/modinfo"
 )
 
 // Repo 是仓库现状：生成之前要检查的冲突，以及推出 migration 序号、go module 路径。

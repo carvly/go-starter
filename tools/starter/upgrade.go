@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"app.local/tools/internal/modinfo"
+	"app.local/tools/modinfo"
 )
 
 // upgradeState 保存在项目的 git 目录里（starter-upgrade/state.json），中断后用同一版本续跑。

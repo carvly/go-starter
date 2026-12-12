@@ -213,7 +213,7 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 
 `tools/starter` 的 `TestRepositoryWebOwnership` 对真实仓库跑这些校验，`go test ./...` 就能发现，生成器换了输出格式也会在这里失败。
 
-删掉提供后台鉴权的模块（`modules.go` 的 `adminAuth()` 里引用的模块，即 staff；`tools/internal/modinfo` 从代码解析）时，后台接入面整体
+删掉提供后台鉴权的模块（`modules.go` 的 `adminAuth()` 里引用的模块，即 staff；`tools/modinfo` 从代码解析）时，后台接入面整体
 去掉：其它模块在 `adminRegistrars` 里的行和 `api/admin.yaml` 里的操作一并删除，它们的
 `adminapi/` 代码保留但不再注册。没有鉴权的后台路由不能注册（`httpserver.NewAdmin` 会拒绝启动）。
 

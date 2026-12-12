@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"app.local/tools/internal/modinfo"
+	"app.local/tools/modinfo"
 )
 
 type DeletionSet struct {

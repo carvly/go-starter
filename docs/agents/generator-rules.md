@@ -218,5 +218,5 @@ operationId、前端的 hook 重名。参数名不能是系统字段（`id`、`v
 ### REPO-AUTH-MISSING
 
 `web.auth` 需要唯一一个提供前台登录检查的模块。提供者从代码推导：`module.go` 里有
-`func (m *Module) Middleware() echo.MiddlewareFunc` 的模块（`tools/internal/modinfo` 的
+`func (m *Module) Middleware() echo.MiddlewareFunc` 的模块（`tools/modinfo` 的
 `UserAuthProvider`），生成的代码调用 `<m>M.Middleware()`。没有提供者或多于一个都报这条。
