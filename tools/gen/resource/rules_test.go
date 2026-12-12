@@ -79,8 +79,9 @@ var ruleCases = map[string]string{
 	"RULE-CUSTOM": base + "rules:\n  - on: [create]\n",
 	"RULE-ERROR":  base + "rules:\n  - on: [create]\n    custom: 规则\n    errors: { bad: { kind: oops, message: 不行 } }\n",
 
-	"WEB-OPERATION": strings.Replace(webBase, "[list, create]", "[list, update]", 1),
-	"WEB-AUTH":      webBase + "  auth: [get]\n",
+	"WEB-OPERATION":     strings.Replace(webBase, "[list, create]", "[list, update]", 1),
+	"WEB-AUTH":          webBase + "  auth: [get]\n",
+	"WEB-OPTIONAL-AUTH": webBase + "  optional_auth: [create]\n",
 
 	"INDEX-COLUMN":    strings.Replace(base, "columns: [name]\n    for", "columns: [nope]\n    for", 1),
 	"INDEX-FOR":       strings.Replace(base, "    for: 按名称排序\n", "", 1),
@@ -121,7 +122,7 @@ func fakeRepo(t *testing.T, withAuth bool) string {
 	modules := "package app\n"
 	files := map[string]string{}
 	if withAuth {
-		files["internal/modules/user/module.go"] = "package user\n\nfunc (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n"
+		files["internal/modules/user/module.go"] = "package user\n\nfunc (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n\nfunc (m *Module) Identifier() httpserver.UserIdentifier { return nil }\n"
 	}
 	spec := "openapi: 3.2.0\ntags: []\npaths:\n  /accounts:\n    get: {}\ncomponents:\n  schemas:\n    Account: {}\n"
 	for f, content := range map[string]string{
@@ -194,24 +195,45 @@ func TestRules_DocumentedInGeneratorMD(t *testing.T) {
 	}
 }
 
+// optional_auth：只能列读操作、只能列 operations 里有的、不能和 auth 重叠；没有前台登录的提供方时不报 REPO-AUTH-MISSING
+// （登录可选的操作全部按匿名返回，是设计内的行为）。
+func TestWebOptionalAuth(t *testing.T) {
+	has := func(probs []Problem, rule string) bool {
+		return slices.ContainsFunc(probs, func(p Problem) bool { return p.Rule == rule })
+	}
+	for name, extra := range map[string]string{
+		"写操作":           "  optional_auth: [create]\n",
+		"不在 operations": "  optional_auth: [get]\n",
+		"和 auth 重叠":     "  auth: [list]\n  optional_auth: [list]\n",
+	} {
+		if probs := checkAll(t, fakeRepo(t, true), webBase+extra); !has(probs, "WEB-OPTIONAL-AUTH") {
+			t.Errorf("%s 没有报出 WEB-OPTIONAL-AUTH：%v", name, probs)
+		}
+	}
+	if probs := checkAll(t, fakeRepo(t, false), webBase+"  optional_auth: [list]\n"); has(probs, "WEB-OPTIONAL-AUTH") || has(probs, "REPO-AUTH-MISSING") {
+		t.Errorf("合法的 optional_auth 不应报错：%v", probs)
+	}
+}
+
 func TestRepoAuthMissing(t *testing.T) {
 	probs := checkAll(t, fakeRepo(t, false), webBase+"  auth: [create]\n")
 	if !slices.ContainsFunc(probs, func(p Problem) bool { return p.Rule == "REPO-AUTH-MISSING" }) {
 		t.Errorf("没有报出 REPO-AUTH-MISSING：%v", probs)
 	}
-	// 提供者从代码推导：换了名字的模块只要有 Middleware() 就能用。
+	// 提供者从代码推导：换了名字的模块只要有 Middleware() 和 Identifier() 就能用。
+	const provider = "\n\nfunc (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n\nfunc (m *Module) Identifier() httpserver.UserIdentifier { return nil }\n"
 	root := fakeRepo(t, false)
 	if err := os.MkdirAll(filepath.Join(root, "internal/modules/member"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "internal/modules/member/module.go"), []byte("package member\n\nfunc (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "internal/modules/member/module.go"), []byte("package member"+provider), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if probs = checkAll(t, root, webBase+"  auth: [create]\n"); slices.ContainsFunc(probs, func(p Problem) bool { return p.Rule == "REPO-AUTH-MISSING" }) {
 		t.Errorf("换名的提供者没有被识别：%v", probs)
 	}
 	// 两个提供者：生成的代码不知道用哪个。
-	if err := os.WriteFile(filepath.Join(root, "internal/modules/existing/module.go"), []byte("package existing\n\nfunc (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "internal/modules/existing/module.go"), []byte("package existing"+provider), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	probs = checkAll(t, root, webBase+"  auth: [create]\n")

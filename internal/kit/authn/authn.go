@@ -1,4 +1,4 @@
-// Package authn 是前台鉴权的错误契约：会话中间件（user 模块）和网关身份中间件（platform）返回同一组错误值，
+// Package authn 是前台鉴权的错误契约：会话识别器（user 模块）和网关识别器（platform）返回同一组错误值，
 // 放在两边都能依赖的 kit 里，只有一份定义。Code/Message 原样返回给客户端，客户端按 Code 处理令牌
 // （见 docs/agents/http.md 的"客户端约定"）。
 package authn
@@ -6,7 +6,10 @@ package authn
 import "app.local/internal/kit/errs"
 
 var (
-	// ErrInvalidToken：没带令牌、令牌无效或会话已失效。业务接口返回时客户端先刷新令牌再重试。
+	// ErrAuthenticationRequired：必须登录的操作没带令牌。客户端引导用户登录，不刷新（没有可刷新的令牌）。
+	ErrAuthenticationRequired = errs.New(errs.KindUnauthorized, "authentication_required", "请先登录")
+	// ErrInvalidToken：带了令牌，但令牌无效、过期或会话已失效（没带令牌是 ErrAuthenticationRequired）。业务接口返回时
+	// 客户端先刷新令牌再重试。
 	ErrInvalidToken = errs.New(errs.KindUnauthorized, "invalid_token", "登录状态已失效，请重新登录")
 	// ErrSessionReplaced：会话被新登录按登录策略顶掉。客户端提示后由用户确认再登录，不能自动重新登录，
 	// 否则两台设备会互相顶下线。

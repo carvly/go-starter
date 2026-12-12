@@ -87,6 +87,14 @@ func (m *Modules) adminAuth() []echo.MiddlewareFunc {
 	}
 }
 
+// userIdentity 是前台用户的身份识别，由提供前台登录的模块实现。为空时所有前台请求都是匿名（必须登录的操作随提供方
+// 一起被删除演练去掉）；多于一个时前台 server 拒绝启动。
+func (m *Modules) userIdentity() []httpserver.UserIdentifier {
+	return []httpserver.UserIdentifier{
+		m.User.Identifier(),
+	}
+}
+
 func (m *Modules) jobRegistrars() []func(*queue.Workers) {
 	return []func(*queue.Workers){
 		m.Billing.RegisterJobs,

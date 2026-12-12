@@ -1,0 +1,14 @@
+# 前台资源：列表和详情登录可选（optional_auth），新建必须登录（auth）。
+module: fixturefeed
+resource: post
+title: 动态
+fields:
+  author:  { type: string, title: 作者, required: true, max: 30 }
+  content: { type: text, title: 内容, required: true, max: 1000 }
+indexes:
+  - columns: [-created_at, -id]
+    for: 前台列表的 cursor 分页：WHERE (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC
+web:
+  operations: [list, get, create]
+  auth: [create]
+  optional_auth: [list, get]

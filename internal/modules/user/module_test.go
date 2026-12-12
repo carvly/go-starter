@@ -2,6 +2,7 @@ package user
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"app.local/internal/kit/authn"
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/httpserver"
@@ -55,8 +57,8 @@ func TestModule_AddDataCleaner(t *testing.T) {
 	}
 }
 
-// USER_AUTH_MODE 决定前台鉴权：session 只认 bearer token；gateway 只认网关转来的签名断言。
-func TestModule_MiddlewareFollowsAuthMode(t *testing.T) {
+// USER_AUTH_MODE 决定前台用户识别器：session 只认 bearer token；gateway 只认网关转来的签名断言。
+func TestModule_IdentifierFollowsAuthMode(t *testing.T) {
 	priv, pub, err := crypto.NewAssertionKeyPair()
 	if err != nil {
 		t.Fatal(err)
@@ -65,28 +67,19 @@ func TestModule_MiddlewareFollowsAuthMode(t *testing.T) {
 	verifier, _ := crypto.NewAssertionVerifier(map[string]string{"k1": pub})
 	assertion, _ := signer.Sign(crypto.Assertion{UserID: "u-1", SessionID: "s-1"})
 
-	call := func(mw echo.MiddlewareFunc, assertion string) int {
+	identify := func(id httpserver.UserIdentifier) (httpserver.UserSession, bool, error) {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
-		if assertion != "" {
-			req.Header.Set(httpserver.HeaderAuthAssertion, assertion)
-		}
-		rec := httptest.NewRecorder()
-		err := mw(func(c *echo.Context) error { return c.NoContent(http.StatusNoContent) })(echo.New().NewContext(req, rec))
-		if err != nil {
-			return httpserver.StatusOf(err)
-		}
-		return rec.Code
+		req.Header.Set(echo.HeaderAuthorization, "Bearer not-a-jwt")
+		req.Header.Set(httpserver.HeaderAuthAssertion, assertion)
+		return id(echo.New().NewContext(req, httptest.NewRecorder()))
 	}
 	gateway := New(Deps{Config: Config{JWTKeyID: "kid", JWTSigningKey: "secret", AuthMode: AuthModeGateway}, AssertionVerifier: verifier})
-	if got := call(gateway.Middleware(), assertion); got != http.StatusNoContent {
-		t.Errorf("gateway 模式带断言 = %d, want 204", got)
-	}
-	if got := call(gateway.Middleware(), ""); got != http.StatusUnauthorized {
-		t.Errorf("gateway 模式不带断言 = %d, want 401", got)
+	if s, ok, err := identify(gateway.Identifier()); err != nil || !ok || s.UserID != "u-1" {
+		t.Errorf("gateway 模式带断言 = %+v %v %v, want u-1", s, ok, err)
 	}
 	session := New(Deps{Config: Config{JWTKeyID: "kid", JWTSigningKey: "secret", AuthMode: AuthModeSession}, AssertionVerifier: verifier})
-	if got := call(session.Middleware(), assertion); got != http.StatusUnauthorized {
-		t.Errorf("session 模式只认 bearer token，带断言 = %d, want 401", got)
+	if _, ok, err := identify(session.Identifier()); ok || !errors.Is(err, authn.ErrInvalidToken) {
+		t.Errorf("session 模式只认 bearer token，带断言 = %v %v, want invalid_token", ok, err)
 	}
 }
 

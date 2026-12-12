@@ -24,7 +24,7 @@ import (
 	"app.local/internal/platform/tracing"
 )
 
-// gatewayEnv 是网关鉴权模式的测试环境：前台用网关身份中间件，内部端口挂校验端点；gateway 模拟 OpenResty 的
+// gatewayEnv 是网关鉴权模式的测试环境：前台用网关识别器，内部端口挂校验端点；gateway 模拟 OpenResty 的
 // gateway_auth.lua（清头 → 有令牌时调校验端点 → 转发断言或失效原因 → 校验不可用时 503）。
 type gatewayEnv struct {
 	front, internal *echo.Echo
@@ -37,8 +37,8 @@ type gatewayEnv struct {
 func newGatewayEnv(t *testing.T, signer *crypto.AssertionSigner, verifier *crypto.AssertionVerifier) gatewayEnv {
 	t.Helper()
 	registry := oauth.Registry{"mini-app": {Native: &stubNative{}}, "plain": {Provider: &stubProvider{}}}
-	front, svc, fakes, issuer := newFlowServerAuth(t, registry, func(*domain.Service) echo.MiddlewareFunc {
-		return httpserver.NewGatewayIdentityMiddleware(verifier)
+	front, svc, fakes, issuer := newFlowServerAuth(t, registry, func(*domain.Service) httpserver.UserIdentifier {
+		return httpserver.NewGatewayIdentifier(verifier)
 	})
 	reg := prometheus.NewRegistry()
 	verify, err := httpapi.NewVerifyHandler(flowSessionAuth(svc), signer, reg)
@@ -140,8 +140,8 @@ func TestGatewayMode_EndToEnd(t *testing.T) {
 	if rec := g.do(t, authed(http.MethodPost, "/v1/me/identities/oauth/plain", access)); rec.Code != http.StatusOK {
 		t.Errorf("† 操作 = %d %s, want 200（ReauthUntil 经断言传给 RequireRecentAuth）", rec.Code, rec.Body.String())
 	}
-	// 不带令牌访问需要登录的操作：401 invalid_token；公开接口不受影响（上面的登录就是）。
-	if rec := g.do(t, httptest.NewRequest(http.MethodGet, "/v1/me/sessions", nil)); !hasCode(rec, http.StatusUnauthorized, "invalid_token") {
+	// 不带令牌访问需要登录的操作：401 authentication_required；公开接口不受影响（上面的登录就是）。
+	if rec := g.do(t, httptest.NewRequest(http.MethodGet, "/v1/me/sessions", nil)); !hasCode(rec, http.StatusUnauthorized, "authentication_required") {
 		t.Errorf("没带令牌 = %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -174,16 +174,23 @@ func onlyActiveFamily(t *testing.T, g gatewayEnv, userID string) string {
 	return ""
 }
 
-// 绕过网关直连前台：自带的断言验不过签名，被拒绝（503：经网关到达的断言验不过只能是服务端的问题，见网关身份中间件）。
+// 绕过网关直连前台：自带的断言验不过签名，被拒绝（503：经网关到达的断言验不过只能是服务端的问题，见网关识别器）；
+// 不带 Authorization 时断言根本不看，按匿名处理。
 func TestGatewayMode_DirectRequestsCannotForgeIdentity(t *testing.T) {
 	signer, verifier := newAssertionKeys(t)
 	g := newGatewayEnv(t, signer, verifier)
 	forger, _ := newAssertionKeys(t)
 	forged, _ := forger.Sign(crypto.Assertion{UserID: "victim", SessionID: "s"})
 	req := httptest.NewRequest(http.MethodGet, "/v1/me/sessions", nil)
+	req.Header.Set(echo.HeaderAuthorization, "Bearer anything")
 	req.Header.Set(httpserver.HeaderAuthAssertion, forged)
 	if rec := doRequest(t, g.front, req); !hasCode(rec, http.StatusServiceUnavailable, "auth_unavailable") {
 		t.Errorf("伪造的断言 = %d %s, want 503 被拒绝", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/v1/me/sessions", nil)
+	req.Header.Set(httpserver.HeaderAuthAssertion, forged)
+	if rec := doRequest(t, g.front, req); !hasCode(rec, http.StatusUnauthorized, "authentication_required") {
+		t.Errorf("没带 Authorization 的伪造断言 = %d %s, want 401 authentication_required（匿名）", rec.Code, rec.Body.String())
 	}
 }
 

@@ -85,46 +85,22 @@ func (r *Repo) Check(p *Parsed) []Problem {
 		provider, err := r.userAuthModule()
 		switch {
 		case err != nil:
-			c.add("REPO-AUTH-MISSING", "web.auth", "web.auth 需要唯一一个提供前台登录检查的模块："+err.Error(), "只保留一个模块的 func (m *Module) Middleware() echo.MiddlewareFunc")
+			c.add("REPO-AUTH-MISSING", "web.auth", "web.auth 需要唯一一个提供前台登录的模块："+err.Error(), "只保留一个模块提供 func (m *Module) Middleware() echo.MiddlewareFunc 和 func (m *Module) Identifier() httpserver.UserIdentifier")
 		case provider == "":
-			c.add("REPO-AUTH-MISSING", "web.auth", "web.auth 需要提供前台登录检查的模块（module.go 里有 func (m *Module) Middleware() echo.MiddlewareFunc），但没有找到", "去掉 web.auth，或者先恢复提供前台登录的模块")
+			c.add("REPO-AUTH-MISSING", "web.auth", "web.auth 需要提供前台登录的模块（module.go 里有 func (m *Module) Middleware() echo.MiddlewareFunc 和 Identifier() httpserver.UserIdentifier），但没有找到", "去掉 web.auth（或改用 web.optional_auth），或者先恢复提供前台登录的模块")
 		}
 	}
 	return c.problems
 }
 
-// userAuthModule 是提供前台登录检查的模块，从代码推导（见 modinfo.UserAuthProvider）。
+// userAuthModule 是提供前台登录的模块，从代码推导（见 modinfo.UserAuthProvider）。
 func (r *Repo) userAuthModule() (string, error) {
-	src := fsSource{root: r.Root}
+	src := modinfo.Dir(r.Root)
 	files, err := src.Files()
 	if err != nil {
 		return "", err
 	}
 	return modinfo.UserAuthProvider(src, modinfo.List(files))
-}
-
-// fsSource 读工作区文件，实现 modinfo.Source。
-type fsSource struct{ root string }
-
-func (s fsSource) Read(name string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(s.root, filepath.FromSlash(name)))
-	return string(data), err
-}
-
-func (s fsSource) Files() ([]string, error) {
-	matches, err := filepath.Glob(filepath.Join(s.root, "internal/modules/*/module.go"))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		rel, err := filepath.Rel(s.root, m)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, filepath.ToSlash(rel))
-	}
-	return out, nil
 }
 
 func (r *Repo) tableOwner(table string) string {

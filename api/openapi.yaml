@@ -25,10 +25,25 @@ info:
 
     ## 登录与令牌
 
-    需要登录的接口带 `Authorization: Bearer <access_token>`。
+    接口分三类，每个接口的"Authorizations"标明它属于哪一类：
 
-    - 业务接口返回 401 `invalid_token`：刷新一次令牌后重试原请求；
-    - 任何接口返回 401 `session_replaced`：账号已在其它设备登录，清掉令牌，由用户确认后再登录；
+    - **需要登录**（`bearerAuth`）：没带令牌返回 401 `authentication_required`；
+    - **登录可选**（标注为"无"或 `bearerAuth`，都是查询接口）：没带令牌时按未登录返回，带了有效令牌按当前用户返回，接口说明
+      里写明两种情况各返回什么；
+    - **不需要登录**（没有 Authorizations）：不看令牌（登录、刷新、支付回调等）。
+
+    客户端不需要按接口区分，统一这样处理：
+
+    - **持有令牌时，所有请求都带 `Authorization: Bearer <access_token>`**。只给需要登录的接口带令牌，登录可选的接口会一直按
+      未登录返回；
+    - **没有令牌时不要为了调用登录可选的接口而先登录**：未登录是正常状态，只在用户主动登录或进入需要登录的功能时登录；
+    - 返回 401 `authentication_required`：这个接口需要登录，引导用户登录；
+    - 返回 401 `invalid_token`：刷新一次令牌，成功后重试原请求；同时收到多个 401 时只发一次刷新，其余请求等它的结果；
+    - 刷新失败（刷新接口返回 401）：清掉令牌。原请求是 GET 时不带令牌重试一次，页面按未登录显示（需要登录的接口会返回
+      `authentication_required`，按上一条处理）；**不是 GET 时不重试**，提示登录状态已失效、引导用户登录——用户想以自己的
+      身份做的操作不能改成匿名重做；
+    - 返回 401 `session_replaced`：账号已在其它设备登录。清掉令牌，提示用户，由用户确认后再登录；不刷新，也不自动登录。原请求
+      是 GET 时可以不带令牌重试一次，让页面照常显示；不是 GET 时不重试；
     - 503 `auth_unavailable`：网关鉴权部署下登录状态暂时无法校验，与具体操作无关，不逐个声明；保留令牌，稍后重试；
     - 其它 5xx 和网络错误：保留令牌，稍后重试。
 
@@ -227,8 +242,8 @@ tags:
       1. 调用 `wx.login()` 取一次性 code；
       2. 调用 [原生 SDK 登录](#/user/nativelogin)，provider 为 `wechat-miniprogram`，请求体只需 `{"code":"<code>"}`；
       3. 响应的 `refresh_delivery` 为 `body`：access token 放运行时变量，refresh token 用 `wx.setStorageSync` 存入本地缓存；
-      4. 之后的请求带 `Authorization: Bearer <access_token>`；access token 失效时按 [冷启动与刷新会话](#/user/冷启动与刷新会话)
-         刷新，不直接重新登录。
+      4. 之后持有令牌时所有请求都带 `Authorization: Bearer <access_token>`（顶部"登录与令牌"）；access token 失效时按
+         [冷启动与刷新会话](#/user/冷启动与刷新会话) 刷新，不直接重新登录。
 
       **客户端状态**
 
@@ -362,14 +377,20 @@ tags:
               C->>API: 重试原请求
           else 刷新返回 401 invalid_token
               API-->>C: 401 invalid_token
-              C->>C: 清除令牌，重新登录
+              C->>C: 清除令牌
+              alt 原请求是 GET
+                  C->>API: 不带令牌重试原请求（按未登录显示）
+              else 不是 GET
+                  C->>C: 提示登录状态已失效，引导用户登录
+              end
           end
       ```
 
       **调用步骤**
 
-      1. 冷启动或页面刷新时读取本地 refresh token，没有时走登录（[微信小程序登录](#/user/微信小程序登录)、
-         [微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)、[手机号验证码登录](#/user/手机号验证码登录)）；
+      1. 冷启动或页面刷新时读取本地 refresh token，有才刷新；没有时按未登录使用，只在用户主动登录或进入需要登录的功能时登录
+         （[微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)、
+         [手机号验证码登录](#/user/手机号验证码登录)）；
       2. 调用 [轮换 refresh token](#/user/refreshsession)：App、小程序的请求体为 `{"refresh_token":"<当前值>"}`；Web 的请求体为
          `{}`，带 `credentials: "include"`，refresh token 随 Cookie 发送；
       3. 成功后立即替换 access token；App、小程序同时持久化新的 refresh token，旧值作废；
@@ -381,7 +402,8 @@ tags:
 
       **异常与恢复**
 
-      - 刷新接口返回 401 `invalid_token`：清除本地令牌，重新登录（可以静默登录）；
+      - 刷新接口返回 401 `invalid_token`：清除本地令牌；原请求是 GET 时不带令牌重试一次，不是 GET 时引导用户登录（顶部
+        "登录与令牌"）。只有不支持未登录使用的产品才在这里静默登录；
       - 任何接口返回 401 `session_replaced`：会话被新登录按登录策略顶掉。清除令牌，提示"账号已在其它设备登录"，由用户确认后再登录；
         不刷新，也不自动静默登录，否则同一类设备会互相顶掉；
       - 503 `auth_unavailable`、其它 5xx 和网络错误：保留令牌，稍后重试，服务端故障不会把用户登出；
@@ -1901,10 +1923,10 @@ components:
             $ref: "#/components/schemas/Error"
     Unauthorized:
       description: |
-        未提供有效的 Authorization: Bearer token，或会话已失效。code 为 `invalid_token` 时：业务接口返回的，先用
-        refresh token 刷新一次再重试（access token 到期也是这个错误）；刷新接口返回的，清掉令牌重新登录。为
-        `session_replaced` 时会话已被新登录按登录策略顶掉：清掉令牌，提示"账号已在其它设备登录"，由用户确认后
-        再登录，不刷新、不要自动重新登录。
+        没带令牌，或令牌、会话已失效。按 code 处理，完整规则见顶部"登录与令牌"：`authentication_required` 是接口需要
+        登录而请求没带令牌，引导用户登录；`invalid_token` 是带了令牌但已失效（access token 到期也是这个错误），先用
+        refresh token 刷新一次再重试，刷新接口返回的则清掉令牌；`session_replaced` 是会话已被新登录按登录策略顶掉，清掉
+        令牌，提示"账号已在其它设备登录"，由用户确认后再登录，不刷新、不要自动重新登录。
         登录、绑定和重新验证接口的 401（`login_failed`、`reauth_wrong_account`）是提交的凭证没通过校验，与当前会话无关：
         不刷新、不清令牌，按接口说明处理。
       content:

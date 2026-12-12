@@ -1,7 +1,7 @@
 // Command stub 是网关鉴权集成测试（deploy/baremetal/gatewaytest）放进 OpenResty 容器里的后端：
 //
 //   - 内部端口（:8082）：会话校验端点的桩，按令牌返回约定里的每一种结果（Go 端真实的校验端点另有单元测试）；
-//   - 前台端口（:8080）：真实的 httpserver（网关后部署：信任 X-Trace-Id）和真实的 NewGatewayIdentityMiddleware。
+//   - 前台端口（:8080）：真实的 httpserver（网关后部署：信任 X-Trace-Id）、真实的 NewGatewayIdentifier 和 NewRequireUser。
 //
 // 它验证的是 OpenResty 配置和 gateway_auth.lua 与 Go 端之间的约定，不是会话逻辑本身。
 package main
@@ -81,14 +81,15 @@ func main() {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	auth := httpserver.NewGatewayIdentityMiddleware(verifier)
+	auth := httpserver.NewRequireUser()
 	front, err := httpserver.New(httpserver.Deps{
 		Logger: slog.New(slog.NewJSONHandler(os.Stderr, nil)),
 		HTTP: config.HTTPConfig{
 			BodyLimitBytes: 4 << 20, RequestTimeout: 60 * time.Second, GlobalRateLimitPerSecond: 1000, TrustedProxy: true,
 		},
-		CORS:   config.CORSConfig{AllowOrigins: []string{"https://app.test"}},
-		Tracer: tracing.Disabled(),
+		CORS:            config.CORSConfig{AllowOrigins: []string{"https://app.test"}},
+		Tracer:          tracing.Disabled(),
+		UserIdentifiers: []httpserver.UserIdentifier{httpserver.NewGatewayIdentifier(verifier)},
 		Routes: []func(*echo.Group){func(g *echo.Group) {
 			g.GET("/whoami", func(c *echo.Context) error {
 				s, _ := httpserver.UserSessionFrom(c)
@@ -101,6 +102,18 @@ func main() {
 				}
 				return c.JSON(http.StatusOK, map[string]any{"bytes": n})
 			}, auth)
+			// 登录可选：没带令牌匿名，带了令牌按网关的结果识别，识别失败原样返回。
+			g.GET("/optional", func(c *echo.Context) error {
+				s, ok, err := httpserver.OptionalUserSessionFrom(c)
+				if err != nil {
+					return err
+				}
+				return c.JSON(http.StatusOK, map[string]any{"anonymous": !ok, "user_id": s.UserID})
+			})
+			// 回显后端收到的 Authorization：网关必须原样转发它，后端以它判断有没有带令牌。
+			g.GET("/echo-authorization", func(c *echo.Context) error {
+				return c.JSON(http.StatusOK, map[string]any{"authorization": c.Request().Header.Get(echo.HeaderAuthorization)})
+			})
 			g.GET("/public", func(c *echo.Context) error {
 				return c.JSON(http.StatusOK, map[string]any{
 					"assertion": c.Request().Header.Get(httpserver.HeaderAuthAssertion),

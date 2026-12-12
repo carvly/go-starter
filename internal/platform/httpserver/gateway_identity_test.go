@@ -31,33 +31,25 @@ func assertionPair(t *testing.T, kid string) (*crypto.AssertionSigner, string) {
 	return s, pub
 }
 
-// runGateway 让请求经过网关身份中间件，返回中间件的错误和放行时写入的身份。
+// runGateway 用网关识别器识别一个带 header 的请求。
 func runGateway(t *testing.T, v *crypto.AssertionVerifier, header map[string]string) (httpserver.UserSession, bool, error) {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	for k, val := range header {
 		req.Header.Set(k, val)
 	}
-	c := echo.New().NewContext(req, httptest.NewRecorder())
-	var got httpserver.UserSession
-	called := false
-	err := httpserver.NewGatewayIdentityMiddleware(v)(func(c *echo.Context) error {
-		called = true
-		got, _ = httpserver.UserSessionFrom(c)
-		return nil
-	})(c)
-	return got, called, err
+	return httpserver.NewGatewayIdentifier(v)(echo.New().NewContext(req, httptest.NewRecorder()))
 }
 
-func TestGatewayIdentity_ValidAssertionCarriesFullIdentity(t *testing.T) {
+func TestGatewayIdentifier_ValidAssertionCarriesFullIdentity(t *testing.T) {
 	s, pub := assertionPair(t, "k1")
 	v, _ := crypto.NewAssertionVerifier(map[string]string{"k1": pub})
 	authTime := time.Now().Add(-time.Minute).Truncate(time.Second)
 	token, _ := s.Sign(crypto.Assertion{UserID: "u1", SessionID: "s1", AuthTime: authTime, AMR: []string{"wechat"},
 		ReauthUntil: authTime.Add(10 * time.Minute)})
-	got, called, err := runGateway(t, v, map[string]string{httpserver.HeaderAuthAssertion: token})
-	if err != nil || !called {
-		t.Fatalf("error = %v called = %v", err, called)
+	got, ok, err := runGateway(t, v, map[string]string{echo.HeaderAuthorization: "Bearer t", httpserver.HeaderAuthAssertion: token})
+	if err != nil || !ok {
+		t.Fatalf("error = %v ok = %v", err, ok)
 	}
 	if got.UserID != "u1" || got.SessionID != "s1" || !got.AuthTime.Equal(authTime) || len(got.AMR) != 1 ||
 		!got.ReauthUntil.Equal(authTime.Add(10*time.Minute)) {
@@ -65,9 +57,28 @@ func TestGatewayIdentity_ValidAssertionCarriesFullIdentity(t *testing.T) {
 	}
 }
 
-// 每一种拒绝的结果：没有断言时按 X-Auth-Status 返回 401；带了断言但验不过一律 503（经网关到达的断言验不过只能是
-// 服务端的问题，不能让客户端因此清令牌）。
-func TestGatewayIdentity_Rejections(t *testing.T) {
+// 有没有带令牌以后端收到的 Authorization 为准：没有 Authorization 时不看断言和状态头，一律匿名。
+func TestGatewayIdentifier_NoAuthorizationIsAnonymous(t *testing.T) {
+	s, pub := assertionPair(t, "k1")
+	v, _ := crypto.NewAssertionVerifier(map[string]string{"k1": pub})
+	token, _ := s.Sign(crypto.Assertion{UserID: "u1", SessionID: "s1"})
+	for name, header := range map[string]map[string]string{
+		"什么都没有":            nil,
+		"只有有效断言":           {httpserver.HeaderAuthAssertion: token},
+		"只有状态头":            {httpserver.HeaderAuthStatus: "session_replaced"},
+		"Authorization 为空": {echo.HeaderAuthorization: ""},
+	} {
+		got, ok, err := runGateway(t, v, header)
+		if err != nil || ok || got.UserID != "" {
+			t.Errorf("%s: = %+v %v %v, want 匿名", name, got, ok, err)
+		}
+	}
+}
+
+// 带了令牌时每一种拒绝的结果（docs/agents/auth.md 的"网关鉴权"）：没有断言时按 X-Auth-Status 返回 401；状态头也没有是
+// 网关没处理这个请求（漏挂 Lua），503；带了断言但验不过一律 503（经网关到达的断言验不过只能是服务端的问题，不能让客户端
+// 因此清令牌）。
+func TestGatewayIdentifier_Rejections(t *testing.T) {
 	_, pub := assertionPair(t, "k1")
 	forger, _ := assertionPair(t, "k1")
 	stranger, _ := assertionPair(t, "k-other")
@@ -81,7 +92,7 @@ func TestGatewayIdentity_Rejections(t *testing.T) {
 		header map[string]string
 		want   error
 	}{
-		"什么都没有":               {nil, authn.ErrInvalidToken},
+		"网关没处理（既没有断言也没有状态头）": {nil, authn.ErrAuthUnavailable},
 		"X-Auth-Status 失效":    {map[string]string{httpserver.HeaderAuthStatus: "invalid_token"}, authn.ErrInvalidToken},
 		"X-Auth-Status 被顶掉":   {map[string]string{httpserver.HeaderAuthStatus: "session_replaced"}, authn.ErrSessionReplaced},
 		"X-Auth-Status 不认识的值": {map[string]string{httpserver.HeaderAuthStatus: "ok"}, authn.ErrInvalidToken},
@@ -90,10 +101,21 @@ func TestGatewayIdentity_Rejections(t *testing.T) {
 		"kid 不认识（轮换漏配）":       {map[string]string{httpserver.HeaderAuthAssertion: sign(stranger)}, authn.ErrAuthUnavailable},
 		"断言优先于 X-Auth-Status": {map[string]string{httpserver.HeaderAuthAssertion: sign(forger), httpserver.HeaderAuthStatus: "session_replaced"}, authn.ErrAuthUnavailable},
 	} {
-		_, called, err := runGateway(t, v, tc.header)
-		if called || !errors.Is(err, tc.want) {
-			t.Errorf("%s: error = %v called = %v, want %v", name, err, called, tc.want)
+		header := map[string]string{echo.HeaderAuthorization: "Bearer t"}
+		for k, val := range tc.header {
+			header[k] = val
 		}
+		_, ok, err := runGateway(t, v, header)
+		if ok || !errors.Is(err, tc.want) {
+			t.Errorf("%s: error = %v ok = %v, want %v", name, err, ok, tc.want)
+		}
+	}
+	// 第一个 Authorization 为空、第二个有令牌：带了令牌，不是匿名（这里网关没处理，503）。
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Add(echo.HeaderAuthorization, "")
+	req.Header.Add(echo.HeaderAuthorization, "Bearer t")
+	if _, ok, err := httpserver.NewGatewayIdentifier(v)(echo.New().NewContext(req, httptest.NewRecorder())); ok || !errors.Is(err, authn.ErrAuthUnavailable) {
+		t.Errorf("两个 Authorization 头 = %v %v, want auth_unavailable（不是匿名）", ok, err)
 	}
 	if code := httpserver.StatusOf(errors.Join(authn.ErrAuthUnavailable, crypto.ErrAssertionUnavailable)); code != http.StatusServiceUnavailable {
 		t.Errorf("auth_unavailable 状态码 = %d, want 503", code)

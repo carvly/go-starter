@@ -9,9 +9,14 @@
       description: {{yq (printf "页码分页，默认按 %s%s排序。" .DefaultSort (ternary .DefaultDesc " 倒序" " "))}}
       x-permission: {{.N.Permission}}:read
 {{- else}}
+{{- if has .WebOptionalAuth .N.OpList}}
+      description: 按创建时间倒序，cursor 分页。登录可选：没带令牌按未登录返回，带了有效令牌按当前用户返回（在这里写明两种情况各返回什么）。
+      security: [{}, {bearerAuth: []}]
+{{- else}}
       description: 按创建时间倒序，cursor 分页。
 {{- if not (has .WebAuth .N.OpList)}}
       security: []
+{{- end}}
 {{- end}}
 {{- end}}
       parameters:
@@ -82,9 +87,11 @@
                 $ref: "#/components/schemas/{{.N.Type}}{{if .Admin}}Page{{else}}List{{end}}"
         "400":
           $ref: "#/components/responses/BadRequest"
-{{- if .Admin}}
+{{- if or .Admin (has .WebAuth .N.OpList) (has .WebOptionalAuth .N.OpList)}}
         "401":
           $ref: "#/components/responses/Unauthorized"
+{{- end}}
+{{- if .Admin}}
         "403":
           $ref: "#/components/responses/Forbidden"
 {{- end}}
@@ -136,6 +143,9 @@
       summary: {{yq (printf "%s详情" .D.Title)}}
 {{- if .Admin}}
       x-permission: {{.N.Permission}}:read
+{{- else if has .WebOptionalAuth .N.OpGet}}
+      description: 登录可选：没带令牌按未登录返回，带了有效令牌按当前用户返回（在这里写明两种情况各返回什么）。
+      security: [{}, {bearerAuth: []}]
 {{- else if not (has .WebAuth .N.OpGet)}}
       security: []
 {{- end}}
@@ -146,9 +156,11 @@
             application/json:
               schema:
                 $ref: "#/components/schemas/{{.N.Type}}"
-{{- if .Admin}}
+{{- if or .Admin (has .WebAuth .N.OpGet) (has .WebOptionalAuth .N.OpGet)}}
         "401":
           $ref: "#/components/responses/Unauthorized"
+{{- end}}
+{{- if .Admin}}
         "403":
           $ref: "#/components/responses/Forbidden"
 {{- end}}

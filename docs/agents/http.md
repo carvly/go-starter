@@ -28,7 +28,8 @@
   业务模块的前台接口都放在自己的命名空间下，“当前用户的 X”写成 `/<模块>/x`，由登录身份确定是谁（如
   `/billing/membership`），不放进 `/me/` 下：`/me` 归 user，业务路径放进去会和 starter 以后新增的操作冲突，
   接口文档里也会和 user 的操作混在一起；
-- 全局 `security` 默认要求 bearer token，公开接口显式写 `security: []`；
+- 全局 `security` 默认要求 bearer token（必须登录），不读身份的接口显式写 `security: []`，登录可选的接口（只用于 GET）写
+  `[{}, {bearerAuth: []}]`，三类的写法见 [auth.md](auth.md) 的"给操作加鉴权"；
 - **请求体**字段的约束（必填、长度、格式）**必须同时**写进 `x-oapi-codegen-extra-tags:
   {validate: "..."}`，生成到结构体的 `validate` 标签上，由 handler 里的
   `c.Validate()` 校验。请求体字段只写 `minLength`/`format` 不加 extra-tags 不会报错，
@@ -71,7 +72,9 @@
 
 `internal/modules/<m>/httpapi/handler.go`：Bind → Validate → 调 Service → 序列化，
 不含业务规则。`routes.go` 的 `Register` 按 operationId 声明操作级中间件（如鉴权），
-模块的 `RegisterHTTP` 调它。需要当前用户时用 `httpserver.UserSessionFrom(c)` 取出，把需要的字段作为显式参数传给 Service，不把 Echo/JWT 类型带进 domain。
+模块的 `RegisterHTTP` 调它。需要当前用户时用 `httpserver.UserSessionFrom(c)`（必须登录）或
+`httpserver.OptionalUserSessionFrom(c)`（登录可选，错误原样返回）取出，把需要的字段作为显式参数传给 Service，不把
+Echo/JWT 类型带进 domain；两者的选择见 [auth.md](auth.md) 的"前台鉴权：按需识别"。
 
 ## 错误
 
@@ -241,17 +244,12 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 
 ## 客户端约定
 
-客户端怎么处理令牌和错误（前台的四端都适用；各端注册/登录步骤和授权信息存储见
-[user.md](../../internal/modules/user/docs/user.md) 的"客户端接入：注册、登录与授权信息保存"）：
+客户端怎么带令牌、怎么处理 401 和 5xx，写在接口文档 `api/openapi.yaml` 开头 `info.description` 的"登录与令牌"，调用方
+看的是它（`/docs`），这里不保留第二份；改规则就改那里。各端注册/登录步骤和授权信息存储见
+[user.md](../../internal/modules/user/docs/user.md) 的"客户端接入：注册、登录与授权信息保存"。与令牌无关的：
 
 - 每个响应读 `X-Trace-Id`，出错时写进客户端日志，反馈问题时提供；429 读响应体的 `retry_after`（跨域读不到
-  `Retry-After` 头）；
-- 业务接口返回 401 `invalid_token`：用 refresh token 刷新一次，成功后重试原请求。access token 到期、服务端紧急
-  更换签名密钥都走这条，用户无感；同时收到多个 401 时只发一次刷新，其余请求等它的结果；
-- 刷新接口返回 401 `invalid_token`：清掉令牌，重新登录（可以静默登录）；
-- 任何接口返回 401 `session_replaced`：清掉令牌，提示后由用户确认再登录，不刷新、不自动登录（见
-  [user.md](../../internal/modules/user/docs/user.md) 的"会话策略"）；
-- 5xx（含网关鉴权下的 503 `auth_unavailable`）保留令牌，按网络错误处理：服务端故障不会把用户登出。
+  `Retry-After` 头）。
 
 ## 超时与耗时长的操作
 
@@ -363,7 +361,8 @@ hash 路由、标题锚点规则和根节点的明暗类）在升级 Redoc 时�
 - 通用请求校验、业务错误渲染、请求体过大：`internal/app/http_test.go`，用真实中间件链，
   只把 Repository 换成 `domaintest` 的 fake；
 - 客户端请求头的解析、日志字段和 CORS：`internal/platform/httpserver/client_test.go`；
-- 中间件的单测放在定义它的包里：会话中间件 `internal/modules/user/httpapi/middleware_test.go`，网关身份中间件、
-  `RequireRecentAuth` 和内部端口 `internal/platform/httpserver/gateway_identity_test.go`；
+- 识别器和中间件的单测放在定义它的包里：会话识别器 `internal/modules/user/httpapi/middleware_test.go`，网关识别器、
+  `RequireRecentAuth` 和内部端口 `internal/platform/httpserver/gateway_identity_test.go`，按需识别、缓存头和识别器只在
+  前台 `internal/platform/httpserver/identity_test.go`，两种模式结果一致 `internal/modules/user/httpapi/identifier_parity_test.go`；
 - user 的登录链路和网关模式的端到端：`internal/modules/user/httpapi/` 下的 `chain_test.go`、`flow_test.go`、
   `login_client_test.go`、`gateway_test.go`；真实 OpenResty 里的网关鉴权：`deploy/baremetal/gatewaytest`（集成测试）。

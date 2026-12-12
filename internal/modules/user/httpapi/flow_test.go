@@ -71,8 +71,8 @@ func newFlowServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Fakes
 
 func newFlowServerWith(t *testing.T, registry oauth.Registry) (*echo.Echo, *domain.Service, *domaintest.Fakes, *crypto.TokenIssuer) {
 	t.Helper()
-	return newFlowServerAuth(t, registry, func(svc *domain.Service) echo.MiddlewareFunc {
-		return httpapi.NewSessionMiddleware(flowSessionAuth(svc))
+	return newFlowServerAuth(t, registry, func(svc *domain.Service) httpserver.UserIdentifier {
+		return httpapi.NewSessionIdentifier(flowSessionAuth(svc))
 	})
 }
 
@@ -81,8 +81,8 @@ func flowSessionAuth(svc *domain.Service) httpapi.SessionAuthConfig {
 	return httpapi.SessionAuthConfig{Sessions: svc, KeyID: "flow-kid", Key: []byte("flow-secret"), ReauthWindow: 10 * time.Minute}
 }
 
-// newFlowServerAuth 的 auth 是前台鉴权中间件（会话中间件或网关身份中间件）。
-func newFlowServerAuth(t *testing.T, registry oauth.Registry, auth func(*domain.Service) echo.MiddlewareFunc) (*echo.Echo, *domain.Service, *domaintest.Fakes, *crypto.TokenIssuer) {
+// newFlowServerAuth 的 identifier 是前台用户识别器（会话识别器或网关识别器）。
+func newFlowServerAuth(t *testing.T, registry oauth.Registry, identifier func(*domain.Service) httpserver.UserIdentifier) (*echo.Echo, *domain.Service, *domaintest.Fakes, *crypto.TokenIssuer) {
 	t.Helper()
 	fakes := domaintest.NewFakes()
 	deps := fakes.Deps()
@@ -113,14 +113,15 @@ func newFlowServerAuth(t *testing.T, registry oauth.Registry, auth func(*domain.
 		CookieDeliveryOrigins: []string{"https://app.example.com"},
 	})
 	e, err := httpserver.New(httpserver.Deps{
-		Tracer: tracing.Disabled(),
-		Logger: slog.New(slog.DiscardHandler),
-		HTTP:   config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
-		CORS:   config.CORSConfig{AllowOrigins: []string{"https://app.example.com", "https://evil.example.com"}},
+		Tracer:          tracing.Disabled(),
+		Logger:          slog.New(slog.DiscardHandler),
+		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+		CORS:            config.CORSConfig{AllowOrigins: []string{"https://app.example.com", "https://evil.example.com"}},
+		UserIdentifiers: []httpserver.UserIdentifier{identifier(svc)},
 		Routes: []func(g *echo.Group){
 			func(g *echo.Group) {
 				httpapi.Register(g, h, httpapi.Middlewares{
-					Auth:              auth(svc),
+					Auth:              httpserver.NewRequireUser(),
 					RequireRecentAuth: httpserver.NewRequireRecentAuth(),
 					RateLimit:         pass,
 				})

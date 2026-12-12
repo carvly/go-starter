@@ -54,8 +54,9 @@ var Rules = map[string]string{
 	"RULE-CUSTOM": "rules 缺少 custom",
 	"RULE-ERROR":  "rules 声明的错误不合法",
 
-	"WEB-OPERATION": "web.operations 的取值不对",
-	"WEB-AUTH":      "web.auth 不是 operations 的子集",
+	"WEB-OPERATION":     "web.operations 的取值不对",
+	"WEB-AUTH":          "web.auth 不是 operations 的子集",
+	"WEB-OPTIONAL-AUTH": "web.optional_auth 只能列读操作，且不能和 web.auth 重叠",
 
 	"INDEX-COLUMN":    "索引引用了不存在的列",
 	"INDEX-FOR":       "索引缺少 for",
@@ -500,6 +501,17 @@ func (c *checker) web(d *Descriptor) {
 	for i, op := range w.Auth {
 		if !slices.Contains(w.Operations, op) {
 			c.add("WEB-AUTH", fmt.Sprintf("web.auth[%d]", i), fmt.Sprintf("%q 不在 web.operations 里", op), "auth 只能列 operations 里有的操作")
+		}
+	}
+	for i, op := range w.OptionalAuth {
+		path := fmt.Sprintf("web.optional_auth[%d]", i)
+		switch {
+		case !slices.Contains([]string{"list", "get"}, op):
+			c.add("WEB-OPTIONAL-AUTH", path, fmt.Sprintf("%q 不是读操作", op), "optional_auth 只能写 list、get：写操作是用户以自己的身份做的事，要么放进 auth，要么不读身份")
+		case !slices.Contains(w.Operations, op):
+			c.add("WEB-OPTIONAL-AUTH", path, fmt.Sprintf("%q 不在 web.operations 里", op), "optional_auth 只能列 operations 里有的操作")
+		case slices.Contains(w.Auth, op):
+			c.add("WEB-OPTIONAL-AUTH", path, fmt.Sprintf("%q 同时在 web.auth 里", op), "必须登录的操作只写在 auth，登录可选的只写在 optional_auth")
 		}
 	}
 }

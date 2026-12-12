@@ -153,14 +153,15 @@ func internalEnabled(in *Infra, routes []func(*echo.Group)) bool {
 
 func apiServerDeps(in *Infra, mods *Modules) httpserver.Deps {
 	return httpserver.Deps{
-		Logger:      in.Logger,
-		HTTP:        in.Config.HTTP,
-		CORS:        in.Config.CORS,
-		Pingers:     in.Pingers,
-		RateLimiter: ratelimit.New(in.Redis, "global", globalRate(in), in.Logger),
-		Routes:      mods.httpRegistrars(),
-		Metrics:     in.Metrics,
-		Tracer:      in.Tracer,
+		Logger:          in.Logger,
+		HTTP:            in.Config.HTTP,
+		CORS:            in.Config.CORS,
+		Pingers:         in.Pingers,
+		RateLimiter:     ratelimit.New(in.Redis, "global", globalRate(in), in.Logger),
+		Routes:          mods.httpRegistrars(),
+		UserIdentifiers: mods.userIdentity(),
+		Metrics:         in.Metrics,
+		Tracer:          in.Tracer,
 	}
 }
 

@@ -3,6 +3,64 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.12.0 — 未发布
+
+前台登录可选：用户可以不登录先使用，同一个接口没登录给通用内容、登录了给个性化内容。前台身份改为按需识别：前台 server 只
+登记识别器，令牌在第一次读身份时才校验。只有"请求根本没带令牌"才是匿名，带了令牌但识别失败一律返回错误，不降级成匿名。
+规则见 `docs/agents/auth.md` 的"前台鉴权：按需识别"，客户端约定见 `api/openapi.yaml` 开头的"登录与令牌"。
+
+### 破坏性变更
+
+- 必须登录的操作没带令牌时返回 401 `authentication_required`（原来是 `invalid_token`）；`invalid_token` 只表示带了令牌但
+  无效、过期或会话失效。`httpserver.UserSessionFrom` 缺身份时返回 `authn.ErrAuthenticationRequired`（原来是
+  `echo.HTTPError` 401 `missing authentication`）。
+- `httpapi.NewSessionMiddleware`（user）、`httpserver.NewGatewayIdentityMiddleware` 删除，换成识别器
+  `httpapi.NewSessionIdentifier`、`httpserver.NewGatewayIdentifier`；user 新增 `Module.Identifier()`，`Module.Middleware()`
+  改为返回 `httpserver.NewRequireUser()`。组合根新增 `userIdentity()`，交给 `httpserver.Deps.UserIdentifiers`（多于一个时
+  前台 server 拒绝启动）。
+- 网关鉴权模式下，请求带了 `Authorization` 却既没有断言也没有 `X-Auth-Status`（网关漏挂 Lua）时返回 503 `auth_unavailable`
+  （原来是 401 `invalid_token`，会让客户端清令牌、把用户登出）；有没有带令牌以后端收到的 `Authorization` 为准。网关必须把
+  `Authorization` 原样转给后端（现有配置已经如此）。
+- `tools/internal/modinfo` 挪到 `tools/modinfo`；`UserAuthProvider` 要求同一个模块同时提供 `Middleware()` 和
+  `Identifier()`。
+- archtest 新规则：除前台登录的提供方外，业务模块和组合根都不能直接用 `httpserver.NewRequireUser`、
+  `httpserver.NewRequireRecentAuth`（业务模块经 `Deps` 由组合根注入，组合根从 `userM` 拿）；`httpserver.OptionalUserSessionFrom`
+  的错误不能丢弃，也不能取函数值。
+- 多个 `Authorization` 头按格式不对的令牌处理（401 `invalid_token`），不再只看第一个值。
+
+### 新增
+
+- 登录可选的操作：spec 的 `security` 写 `[{}, {bearerAuth: []}]`（只用于 GET 并声明 401，`internal/app` 的 spec 测试强制），handler 用
+  `httpserver.OptionalUserSessionFrom`；读了身份的响应带 `Vary: Authorization` 和 `Cache-Control: private`。生成器的描述
+  文件新增 `web.optional_auth`（规则 `WEB-OPTIONAL-AUTH`），`web.auth` 的列表、详情操作在 spec 里补上 401。
+- 认证方案按 RFC 9110 不区分大小写（`bearer` 也接受）。
+- 识别器只登记在前台 server：后台和内部端口上调用 `UserSessionFrom` 一律 `authentication_required`。
+
+### 升级说明
+
+#### 合并后迁移前
+
+- 在 `internal/app/modules.go`（项目所有）的 `adminAuth()` 后面加 `userIdentity()`，每个提供前台登录的模块一行（删掉 user
+  模块的项目返回空切片，所有前台请求按匿名处理）：
+
+  ```go
+  func (m *Modules) userIdentity() []httpserver.UserIdentifier {
+  	return []httpserver.UserIdentifier{
+  		m.User.Identifier(),
+  	}
+  }
+  ```
+
+- 业务模块直接调用了 `httpserver.NewRequireRecentAuth()` 的，改为在 `Deps` 里收 `RequireRecentAuth echo.MiddlewareFunc`，由
+  组合根传入 `userM.RequireRecentAuth()`；测试里用 `NewSessionMiddleware`、`NewGatewayIdentityMiddleware` 的，改用识别器
+  （`httpserver.New` 的 `UserIdentifiers`）或 `httpserver.SetUserSession`。
+- 业务代码按 `invalid_token` 判断"没登录"的，改为 `authentication_required`。
+
+#### 部署后
+
+- 客户端按 `api/openapi.yaml` 的"登录与令牌"处理：持有令牌时所有请求都带它；401 `authentication_required` 引导登录；刷新
+  失败或 `session_replaced` 后只有 GET 不带令牌重试，写操作不重试。支持未登录浏览的小程序不在启动时静默 `wx.login`。
+
 ## v0.11.1 — 2026-12-12
 
 ### 修复

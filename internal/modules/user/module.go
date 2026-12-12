@@ -104,13 +104,20 @@ func New(d Deps) *Module {
 	return m
 }
 
-// Middleware 返回其它模块保护前台操作用的鉴权中间件。USER_AUTH_MODE=session（默认）时验签 → 按 sid 查会话，吊销
-// 立即生效；gateway 时验证网关转来的身份断言（会话由网关调本模块的校验端点实时查过，见 docs/agents/auth.md）。
-func (m *Module) Middleware() echo.MiddlewareFunc {
+// Identifier 返回前台用户识别器，由组合根交给前台 server（httpserver.Deps.UserIdentifiers）。USER_AUTH_MODE=session
+// （默认）时验签 → 按 sid 查会话，吊销立即生效；gateway 时验证网关转来的身份断言（会话由网关调本模块的校验端点实时
+// 查过，见 docs/agents/auth.md）。
+func (m *Module) Identifier() httpserver.UserIdentifier {
 	if m.cfg.AuthMode == AuthModeGateway {
-		return httpserver.NewGatewayIdentityMiddleware(m.verifier)
+		return httpserver.NewGatewayIdentifier(m.verifier)
 	}
-	return httpapi.NewSessionMiddleware(m.sessionAuthConfig())
+	return httpapi.NewSessionIdentifier(m.sessionAuthConfig())
+}
+
+// Middleware 返回其它模块保护必须登录的操作用的中间件。实现与 user 无关（httpserver.NewRequireUser），从这里拿是为了让
+// 业务模块在 modules.go 里显式依赖 user，删除演练会连带处理。
+func (m *Module) Middleware() echo.MiddlewareFunc {
+	return httpserver.NewRequireUser()
 }
 
 func (m *Module) sessionAuthConfig() httpapi.SessionAuthConfig {
@@ -124,7 +131,7 @@ func (m *Module) sessionAuthConfig() httpapi.SessionAuthConfig {
 }
 
 // RequireRecentAuth 返回保护 † 操作（改绑登录方式、注销等）的中间件：最近验证要在 USER_REAUTH_WINDOW 之内，
-// 挂在 Middleware() 之后。两种鉴权方式都把截止时间写进 UserSession.ReauthUntil。
+// 挂在 Middleware() 之后。两种识别器都把截止时间写进 UserSession.ReauthUntil。
 func (m *Module) RequireRecentAuth() echo.MiddlewareFunc {
 	return httpserver.NewRequireRecentAuth()
 }

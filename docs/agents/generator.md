@@ -272,7 +272,10 @@ rules:
 | 键 | 说明 |
 |---|---|
 | `operations` | `list`、`get`、`create` 的子集（修改、删除涉及归属规则，第一版不生成） |
-| `auth` | 需要登录的操作，在 `routes.go` 里按 operationId 挂组合根注入的鉴权中间件；其余在 spec 里写 `security: []` |
+| `auth` | 需要登录的操作，在 `routes.go` 里按 operationId 挂组合根注入的鉴权中间件 |
+| `optional_auth` | 登录可选的读操作（`list`、`get` 的子集，不能和 `auth` 重叠）：spec 写 `security: [{}, {bearerAuth: []}]` 和 401，handler 先调 `OptionalUserSessionFrom`，`http_test.go` 用假识别器测带失效令牌返回 401、不带令牌按未登录返回；按身份返回不同内容由你补上（见 [auth.md](auth.md) 的"给操作加鉴权"） |
+
+不在 `auth` 和 `optional_auth` 里的操作不读身份，spec 写 `security: []`。
 
 前台列表用 cursor 分页（`cursor` / `limit`），按创建时间倒序。没有索引服务它时，生成器自动加
 `(created_at DESC, id DESC)`。

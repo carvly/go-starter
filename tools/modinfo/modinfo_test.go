@@ -55,10 +55,11 @@ func (m *Modules) adminRegistrars() []func(*echo.Group) {
 }
 
 func TestUserAuthProvider(t *testing.T) {
-	withMW := "package member\nfunc (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n"
+	const provider = "func (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n" +
+		"func (m *Module) Identifier() httpserver.UserIdentifier { return nil }\n"
 	without := "package shop\nfunc (m *Module) RegisterHTTP(g *echo.Group) {}\n"
 	src := mapSource{
-		"internal/modules/member/module.go": withMW,
+		"internal/modules/member/module.go": "package member\n" + provider,
 		"internal/modules/shop/module.go":   without,
 	}
 	got, err := UserAuthProvider(src, []string{"member", "shop"})
@@ -69,9 +70,18 @@ func TestUserAuthProvider(t *testing.T) {
 	if err != nil || got != "" {
 		t.Fatalf("没有提供者时应返回空串，got %q, %v", got, err)
 	}
-	src["internal/modules/shop/module.go"] = "package shop\nfunc (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n"
+	src["internal/modules/shop/module.go"] = "package shop\n" + provider
 	if _, err := UserAuthProvider(src, []string{"member", "shop"}); err == nil {
 		t.Fatal("两个提供者应报错")
+	}
+	for name, only := range map[string]string{
+		"只有 Middleware": "func (m *Module) Middleware() echo.MiddlewareFunc { return nil }\n",
+		"只有 Identifier": "func (m *Module) Identifier() httpserver.UserIdentifier { return nil }\n",
+	} {
+		src["internal/modules/shop/module.go"] = "package shop\n" + only
+		if _, err := UserAuthProvider(src, []string{"shop"}); err == nil {
+			t.Errorf("%s 应报错：两者必须由同一个模块提供", name)
+		}
 	}
 }
 

@@ -96,6 +96,8 @@ type Index struct {
 type Web struct {
 	Operations []string `yaml:"operations" desc:"list、get、create 的子集"`
 	Auth       []string `yaml:"auth" desc:"需要登录的操作"`
+	// OptionalAuth 是登录可选的读操作：没带令牌按未登录返回，带了有效令牌按当前用户返回（docs/agents/auth.md）。
+	OptionalAuth []string `yaml:"optional_auth" desc:"登录可选的读操作（list、get 的子集）"`
 }
 
 // Entry 是 Ordered 的一项。

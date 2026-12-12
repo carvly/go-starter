@@ -154,8 +154,8 @@
 
 登录和刷新成功都返回 `TokenResponse`：
 
-- `access_token`：短期 JWT，默认 15 分钟有效。调用需要登录的接口时放在 `Authorization: Bearer <access_token>`，
-  不要拼进 URL；`expires_in` 是它的有效秒数；
+- `access_token`：短期 JWT，默认 15 分钟有效。持有令牌时所有请求都放在 `Authorization: Bearer <access_token>`（登录可选
+  的接口靠它返回个性化内容，规则见 `api/openapi.yaml` 开头的"登录与令牌"），不要拼进 URL；`expires_in` 是它的有效秒数；
 - `refresh_token`：长期凭据，只在 `refresh_delivery=body` 时出现在响应体；每次刷新都会轮换，必须用返回值替换旧值；
 - `refresh_delivery=cookie`：refresh token 只在 HttpOnly Cookie 中，响应体没有 `refresh_token`，页面 JS 不能也不应读取它。
 
@@ -202,7 +202,8 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 - `X-Client-Platform` 必填，取 `android`、`ios` 或 `harmonyos`；`device_class` 必填，取 `phone` 或 `tablet`；
   `device_name` 可省略。`X-Client-Version`、`X-Installation-Id` 按 `docs/agents/http.md` 的通用约定发送；
 - 预期 `refresh_delivery=body`。access token 只留内存，立即把 refresh token 写入上表所列的系统安全存储；
-- 冷启动不持久化恢复 access token：读取 refresh token，调用刷新接口获取新的 access token；没有本地 refresh token 时才发起登录。
+- 冷启动不持久化恢复 access token：读取 refresh token，调用刷新接口获取新的 access token。没有本地 refresh token 时，支持
+  未登录使用的产品按未登录使用，只在用户主动登录或进入需要登录的功能时登录；不支持的产品才在这时发起登录。
 
 当前微信入口只需要 `code`，不要调用 nonce 接口。以后接入要求 OIDC `id_token` 的 provider 时，先调用
 `POST /v1/auth/native/{provider}/nonce`，把取得的一次性 nonce 交给 SDK，并将 SDK 返回的 `id_token` 和这个 nonce
@@ -216,6 +217,9 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 请求头按通用约定发送 `X-Client-Platform: wechat-miniprogram`、`X-Client-OS`、`X-Client-Version` 和
 `X-Installation-Id`。预期响应为 `refresh_delivery=body`：access token 放运行时变量，refresh token 用
 `wx.setStorageSync` 等 API 存入当前小程序的本地缓存；冷启动读取 refresh token 并刷新，不依赖微信是否自动携带 Cookie。
+
+支持未登录浏览的小程序不在启动时 `wx.login`：冷启动只在本地有 refresh token 时刷新，没有时按未登录使用，用户主动登录或
+进入需要登录的功能时才登录。启动时静默登录会给每个打开的用户自动建号，未登录状态就不存在了。
 
 ### 手机号验证码
 
@@ -236,8 +240,9 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
   single-flight，Web 使用 Web Locks；宽限期不是允许并发刷新的理由；
 - 登出：`POST /v1/auth/session/logout`。App、小程序的请求体带当前 refresh token，Web 用 `{}` 并携带浏览器凭据；
   204 后清除本地 access token 和 refresh token。登出只认 refresh token，access token 已过期也能登出；
-- 刷新接口返回 401 `invalid_token` 时清除本地授权信息并重新登录；任何接口返回 401 `session_replaced` 时清除授权信息、
-  提示账号已在其它设备登录，等用户确认后再登录，不能自动刷新或静默登录；网络错误和 5xx 保留本地令牌，稍后重试。
+- 401 的处理以 `api/openapi.yaml` 开头的"登录与令牌"为准：刷新接口返回 401 `invalid_token` 时清除本地授权信息，原请求是
+  GET 时不带令牌重试一次、不是 GET 时引导用户登录；任何接口返回 401 `session_replaced` 时清除授权信息、提示账号已在其它
+  设备登录，等用户确认后再登录，不能自动刷新或静默登录；网络错误和 5xx 保留本地令牌，稍后重试。
 
 ## 微信平台要点
 
@@ -303,9 +308,10 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
   返回 `session_replaced`，只知道 family 的人拿到的是 `invalid_token`，探测不出"账号在别处登录了"。被吊销的行
   最多保留 7 天（快到绝对过期的会更早被清理），之后只返回 `invalid_token`。会话被顶掉后账号又被停用，鉴权仍返回
   `session_replaced`，客户端同样是重新登录，登录时才会看到账号已停用。
-- **被顶掉时的客户端处理**（令牌处理的完整约定见 `docs/agents/http.md` 的"客户端约定"）：收到 `session_replaced` 清掉令牌，提示"账号已在其它设备登录"，由用户确认后再登录，**不能自动
-  重新登录**：小程序常在启动时静默 `wx.login`，同一类别的两台设备会互相顶来顶去。只在本地没有令牌、且上次失效的
-  原因不是 `session_replaced` 时静默登录。
+- **被顶掉时的客户端处理**（令牌处理的完整约定见 `api/openapi.yaml` 开头的"登录与令牌"）：收到 `session_replaced` 清掉令牌，提示"账号已在其它设备登录"，由用户确认后再登录，**不能自动
+  重新登录**：小程序常在启动时静默 `wx.login`，同一类别的两台设备会互相顶来顶去。静默登录只适用于不支持未登录使用的
+  产品，且只在本地没有令牌、上次失效的原因不是 `session_replaced` 时；支持未登录浏览的产品不静默登录，否则会给每个打开
+  的用户自动建号，未登录状态就不存在了。
 - **为什么这样设计**：
   - 不建"设备类别"列：`web`、`wechat-miniprogram` 与 `client` 是同一个事实，按什么分组是策略自己的规则（业务策略可能
     用别的维度），由 `DeviceSlot` 现场计算；
@@ -383,7 +389,10 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 ## 业务怎么扩展用户
 
 业务自己的用户资料放在业务模块里，按 `user_id` 关联，不建外键，需要时惰性初始化；
-不要修改 user 的表或 Repository。user 提供三个组合根扩展点：
+不要修改 user 的表或 Repository。业务接口读当前用户用 `httpserver.UserSessionFrom`（必须登录）或
+`OptionalUserSessionFrom`（登录可选），必须登录的中间件由组合根从 `userM.Middleware()` 注入；前台用户识别器
+（`Module.Identifier()`）由组合根的 `userIdentity()` 交给前台 server，业务模块不直接用（见 `docs/agents/auth.md` 的
+"前台鉴权：按需识别"）。user 提供三个组合根扩展点：
 
 - `Service.GetPublicProfiles(ctx, ids) (map[string]PublicProfile, error)` 批量返回
   `id`、`display_name`、`avatar_url`、`status`，不存在的 ID 不在结果里；业务列表不要逐行查用户；

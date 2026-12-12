@@ -83,6 +83,13 @@ func (h *Handler) {{pascal .N.OpList}}(c *echo.Context, params oapi.{{pascal .N.
 }
 {{else if .WebList}}
 func (h *Handler) {{pascal .N.OpList}}(c *echo.Context, params oapi.{{pascal .N.OpList}}Params) error {
+{{- if has $.WebOptionalAuth .N.OpList}}
+	// 登录可选：令牌无效时原样返回错误，不降级成匿名。按身份返回不同内容时用这里的 session 和 ok（docs/agents/auth.md 的
+	// "给操作加鉴权"）；要用 c.Request().Context() 时先读身份。
+	if _, _, err := httpserver.OptionalUserSessionFrom(c); err != nil {
+		return err
+	}
+{{- end}}
 	var cursor string
 	if params.Cursor != nil {
 		cursor = *params.Cursor
@@ -107,6 +114,13 @@ func (h *Handler) {{pascal .N.OpList}}(c *echo.Context, params oapi.{{pascal .N.
 {{end}}
 {{- if or .Admin .WebGet}}
 func (h *Handler) {{pascal .N.OpGet}}(c *echo.Context, id oapi.ID) error {
+{{- if has $.WebOptionalAuth .N.OpGet}}
+	// 登录可选：令牌无效时原样返回错误，不降级成匿名。按身份返回不同内容时用这里的 session 和 ok（docs/agents/auth.md 的
+	// "给操作加鉴权"）；要用 c.Request().Context() 时先读身份。
+	if _, _, err := httpserver.OptionalUserSessionFrom(c); err != nil {
+		return err
+	}
+{{- end}}
 	v, err := h.service.Get(c.Request().Context(), id.String())
 	if err != nil {
 		return err

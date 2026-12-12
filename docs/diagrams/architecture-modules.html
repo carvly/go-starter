@@ -28,7 +28,7 @@
   <div class="diagram-container">
   <svg viewBox="0 0 1000 540" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="architecture-modules-title architecture-modules-desc">
   <title id="architecture-modules-title">go-starter 的模块协作</title>
-  <desc id="architecture-modules-desc">billing 和 file 经组合根使用 user 的鉴权中间件和用户目录（billing 另有微信 openid），并登记为 user 的注销清理器；user 经适配器使用 billing 的注销前置检查、file 的头像文件；staff 不引用其它模块，它的 AdminGuard 保护全部后台路由。</desc>
+  <desc id="architecture-modules-desc">billing 和 file 经组合根使用 user 的必须登录中间件和用户目录（billing 另有微信 openid；user 的前台用户识别器由组合根交给前台 server），并登记为 user 的注销清理器；user 经适配器使用 billing 的注销前置检查、file 的头像文件；staff 不引用其它模块，它的 AdminGuard 保护全部后台路由。</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
   </defs>
@@ -82,7 +82,7 @@
     <rect x="48" y="322" width="100" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
     <text x="98" y="331" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">HTTP · ADMIN · JOB</text>
     <text x="340" y="346" fill="#2d3142" font-size="13" font-weight="600" text-anchor="middle">user</text>
-    <text x="340" y="362" fill="#4f5d75" font-size="10" text-anchor="middle">前台用户：微信与手机验证码登录、会话、鉴权中间件、接口限流（Redis）；注销发布 user_deleted</text>
+    <text x="340" y="362" fill="#4f5d75" font-size="10" text-anchor="middle">前台用户：微信与手机验证码登录、会话、用户识别器、接口限流（Redis）；注销发布 user_deleted</text>
     <text x="340" y="378" fill="#5a6580" font-size="9" font-family="'Geist Mono', 'Noto Sans SC', monospace" text-anchor="middle">users · user_sessions · user_identities · verification_codes … 共 7 张</text>
 
     <!-- staff -->

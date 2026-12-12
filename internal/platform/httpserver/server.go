@@ -40,6 +40,9 @@ type Deps struct {
 
 	// Routes 由各模块的 RegisterHTTP 组成，挂在 APIPrefix 下。
 	Routes []func(g *echo.Group)
+	// UserIdentifiers 是前台用户的识别器，由提供前台登录的模块给出：为空时所有请求都是匿名，多于一个时 New 返回错误
+	// （同一个请求不能有两种身份来源）。
+	UserIdentifiers []UserIdentifier
 
 	// Metrics 是前台端口的 Registry，HTTP 指标注册进去，由本端口的 /metrics 输出；为 nil 时用一个空的。
 	Metrics *prometheus.Registry
@@ -60,8 +63,12 @@ func healthEndpointSkipper(c *echo.Context) bool {
 const corsPreflightMaxAge = 600
 
 // New 按固定顺序注册中间件：请求入口（span、trace_id、日志字段）→ 指标 → Recover → BodyLimit → CORS →
-// Secure → 全局限流 → Timeout；鉴权是操作级中间件，由各模块挂载。
+// Secure → 全局限流 → Timeout → 登记前台用户识别器；令牌在第一次读身份时才校验（UserSessionFrom、
+// OptionalUserSessionFrom），必须登录的操作由各模块挂 NewRequireUser。
 func New(deps Deps) (*echo.Echo, error) {
+	if len(deps.UserIdentifiers) > 1 {
+		return nil, fmt.Errorf("configure server: %d user identifiers, want at most one", len(deps.UserIdentifiers))
+	}
 	// CORS 必须排在鉴权/限流前面，否则预检请求会被拦掉。
 	corsMw, err := (middleware.CORSConfig{
 		Skipper:      healthEndpointSkipper,
@@ -94,6 +101,11 @@ func New(deps Deps) (*echo.Echo, error) {
 	})
 	if err != nil {
 		return nil, err
+	}
+	// 只挂在前台：后台和内部端口没有识别器，误调 UserSessionFrom 一律 authentication_required，不会按 Authorization
+	// 识别出一个前台用户。用 e.Use 而不是 /v1 分组的 Use：分组中间件只对之后添加的路由生效，还会注册兜底路由。
+	if len(deps.UserIdentifiers) == 1 {
+		e.Use(newUserIdentityMiddleware(deps.UserIdentifiers[0]))
 	}
 
 	v1 := e.Group(APIPrefix)

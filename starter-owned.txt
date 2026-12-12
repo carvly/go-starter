@@ -20,6 +20,7 @@ internal/app/api_test.go
 internal/app/http_test.go
 internal/app/cors_test.go
 internal/app/registry_test.go
+internal/app/spec_security_test.go
 internal/app/extensions_test.go
 internal/app/infra_test.go
 internal/app/listeners_test.go

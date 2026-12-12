@@ -48,7 +48,7 @@
 | `trace_id`、`span_id` | 全项目唯一的请求标识，不另设其它名字的 ID：网关 access log、应用日志、trace、响应头 `X-Trace-Id`、后台操作日志同一个值；`span_id` 定位到 trace 里的哪一步。ctx 里没有 span（启动、关停）时不输出 | 根 logger 的 Handler 从 ctx 里的 span 取（见下面"tracing"），不经 `logctx` |
 | `link_trace_id` | 任务入队时所在 trace 的 `trace_id`：任务执行是一条新的 trace，经 span link 关联；trace 会被采样丢掉，日志不会，只有它能把任务和入队方连起来。请求里入队的是请求的 `trace_id`；worker 里入队的是上一个任务这次执行的 `trace_id`（顺着它的 `link_trace_id` 追到请求）；定时任务和请求之外入队的指向只有入队 span 的 trace，查不到其它日志 | 队列执行中间件，从任务 metadata 的 `traceparent` 解析 |
 | `method`、`route` | 属于哪个接口；`route` 是路由模板，没匹配上路由时不输出；`method` 的非标准方法归成 `_OTHER`，与指标标签同值 | 请求入口中间件（`internal/platform/httpserver/trace.go`） |
-| `user_id` / `staff_id` | 前台用户 / 后台员工 | `httpserver.SetUserSession` / `SetStaffSession`：两种鉴权都只经它们写入身份。没有登录态、但处理的是某个用户的路径（刷新令牌、注销任务）用 `logctx.WithUserID` 写进 ctx |
+| `user_id` / `staff_id` | 前台用户 / 后台员工 | `httpserver.SetUserSession` / `SetStaffSession`：两种鉴权都只经它们写入身份。前台身份按需识别：只有读了身份的请求才写 `user_id`，带了令牌但没读身份的请求（如刷新、通用内容）没有；登录可选的 handler 先读身份再取 ctx（见 [auth.md](auth.md) 的"前台鉴权：按需识别"）。没有登录态、但处理的是某个用户的路径（刷新令牌、注销任务）用 `logctx.WithUserID` 写进 ctx |
 | `job_kind`、`job_id`、`attempt` | 哪个任务、第几次执行；`job_kind` 与 river 自己日志里的键相同 | 队列执行中间件；孤儿任务告警只带 `job_kind` |
 | `client_platform`、`client_os`、`client_version`、`installation_id` | 客户端自报的端、宿主系统、版本和安装 ID，按"某版本的 Android"筛选日志用；格式不合法或没带时不输出，后台请求一般没有。客户端自报、可伪造，只用于排查 | 请求入口中间件（`httpserver.ParseClientInfo`，约定见 [http.md](http.md) 的"客户端请求头"） |
 

@@ -14,6 +14,9 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"{{.GoMod}}/internal/config"
+{{- if .WebOptionalAuth}}
+	"{{.GoMod}}/internal/kit/authn"
+{{- end}}
 	"{{.GoMod}}/internal/modules/{{.N.Module}}/{{.N.APIPackage}}"
 	"{{.GoMod}}/internal/modules/{{.N.Module}}/domain"
 	"{{.GoMod}}/internal/modules/{{.N.Module}}/domain/domaintest"
@@ -46,6 +49,9 @@ func newServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Repositor
 		Routes: []func(*echo.Group){func(g *echo.Group) {
 			httpapi.Register(g, httpapi.NewHandler(svc){{if .WebAuth}}, httpapi.Middlewares{Auth: pass}{{end}})
 		}},
+{{- if .WebOptionalAuth}}
+		UserIdentifiers: []httpserver.UserIdentifier{fakeIdentifier},
+{{- end}}
 	})
 	_ = pass
 {{- end}}
@@ -69,7 +75,44 @@ func do(t *testing.T, e *echo.Echo, method, path, body string) (int, map[string]
 }
 
 const prefix = "{{if .Admin}}/admin/v1{{else}}/v1{{end}}{{.N.Path}}"
-{{if .HasCreate}}
+{{if .WebOptionalAuth}}
+// fakeIdentifier 代替真实的前台用户识别器：没带令牌是匿名，Bearer invalid 是失效的令牌，其余是用户 u-1。
+func fakeIdentifier(c *echo.Context) (httpserver.UserSession, bool, error) {
+	authorization, present := httpserver.Authorization(c.Request())
+	switch {
+	case !present:
+		return httpserver.UserSession{}, false, nil
+	case authorization == "Bearer invalid":
+		return httpserver.UserSession{}, false, authn.ErrInvalidToken
+	default:
+		return httpserver.UserSession{UserID: "u-1", SessionID: "s-1"}, true, nil
+	}
+}
+
+// 登录可选的操作：带了令牌但识别失败返回 401 invalid_token，不降级成匿名；没带令牌按未登录返回。
+func TestOptionalAuth_InvalidTokenIsNotAnonymous(t *testing.T) {
+	e, _, _ := newServer(t)
+	for _, path := range []string{
+{{- if has .WebOptionalAuth .N.OpList}}
+		prefix,
+{{- end}}
+{{- if has .WebOptionalAuth .N.OpGet}}
+		prefix + "/0199f1a2-3b4c-7d5e-8f60-718293a4b5c6",
+{{- end}}
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set(echo.HeaderAuthorization, "Bearer invalid")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"invalid_token"`) {
+			t.Errorf("%s 带失效令牌 = %d %s, want 401 invalid_token", path, rec.Code, rec.Body.String())
+		}
+		if code, body := do(t, e, http.MethodGet, path, ""); code == http.StatusUnauthorized {
+			t.Errorf("%s 没带令牌 = %d %v, want 按未登录返回", path, code, body)
+		}
+	}
+}
+{{end}}{{if .HasCreate}}
 // 用全部字段创建，再读出来逐个比较：handler 里请求体到 Service、实体到响应的映射漏了字段，这里失败。
 func Test{{pascal .N.OpCreate}}_AllFields(t *testing.T) {
 	e, svc, _ := newServer(t)

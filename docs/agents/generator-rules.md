@@ -185,6 +185,12 @@ operationId、前端的 hook 重名。参数名不能是系统字段（`id`、`v
 
 `web.auth` 只能列 `operations` 里有的操作。
 
+### WEB-OPTIONAL-AUTH
+
+`web.optional_auth` 只能列 `list`、`get`（登录可选只用于读操作：写操作是用户以自己的身份做的事，令牌失效时客户端不能
+把它改成匿名重做，要么必须登录、要么不读身份，见 [auth.md](auth.md) 的"给操作加鉴权"），只能列 `operations` 里有的操作，
+同一个操作不能同时在 `auth` 和 `optional_auth` 里。
+
 ### INDEX-COLUMN
 
 索引引用了不存在的列，或者没写 `columns`。
@@ -217,6 +223,7 @@ operationId、前端的 hook 重名。参数名不能是系统字段（`id`、`v
 
 ### REPO-AUTH-MISSING
 
-`web.auth` 需要唯一一个提供前台登录检查的模块。提供者从代码推导：`module.go` 里有
-`func (m *Module) Middleware() echo.MiddlewareFunc` 的模块（`tools/modinfo` 的
-`UserAuthProvider`），生成的代码调用 `<m>M.Middleware()`。没有提供者或多于一个都报这条。
+`web.auth` 需要唯一一个提供前台登录的模块。提供者从代码推导：`module.go` 里同时有
+`func (m *Module) Middleware() echo.MiddlewareFunc` 和 `func (m *Module) Identifier() httpserver.UserIdentifier` 的模块
+（`tools/modinfo` 的 `UserAuthProvider`），生成的代码调用 `<m>M.Middleware()`。没有提供者、多于一个、或一个模块只提供了
+其中一个都报这条。只针对 `auth`：`optional_auth` 的操作在没有提供者时全部按匿名返回，是设计内的行为，不报错。

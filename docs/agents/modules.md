@@ -175,8 +175,9 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
    `internal/app/migrate.go` 加迁移来源一行；模块有配置时在自己的包里定义 `Config` /
    `LoadConfig`，并在 `internal/app/module_configs.go` 加加载一行；
 4. 写建表 migration（见 [database.md](database.md)），表名登记在 `postgres/tables.go`；
-5. 决定每个操作要不要鉴权：在 `httpapi/routes.go` 的 `OperationMiddlewares` 里按
-   operationId 声明，spec 里对应操作去掉 `security: []`；
+5. 按三类决定每个操作的鉴权（见 [auth.md](auth.md) 的"给操作加鉴权"）：必须登录的在 `httpapi/routes.go` 的
+   `OperationMiddlewares` 里按 operationId 挂 `mw.Auth`，spec 里对应操作去掉 `security: []`；登录可选的（只限 GET）spec
+   写 `[{}, {bearerAuth: []}]`，handler 用 `OptionalUserSessionFrom`；不读身份的保留 `security: []`；
 6. `go test ./...`：`internal/app` 的测试会指出漏注册的模块、漏写 tag 的操作、没有
    worker 消费的事件、没登记的子命令和定时任务。
 
@@ -249,7 +250,7 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 子命令的参数由命令自己用 `flag.NewFlagSet` 解析；结果写 `Run` 收到的 `out`（stdout），
 日志写 stderr。命令不经过 HTTP 中间件，需要审计时自己记录。
 
-模块对外只暴露 `Service` 或显式的窄能力（如 `user.Module.Middleware()`），
+模块对外只暴露 `Service` 或显式的窄能力（如 `user.Module.Middleware()`、`user.Module.Identifier()`），
 Repository 不是任何公开字段。
 
 模块给组合根的登记方法（如 user 的 `AddDataCleaner`、`SetSessionPolicy`、`SetCaptchaVerifier`）在全部模块构造完成后，用独立一行调用，
@@ -281,7 +282,7 @@ Repository 不是任何公开字段。
 | river 只在同一个库里投递 | river 继续做本服务的 outbox，新增 relay worker 转发到外部 MQ | [queue.md](queue.md) 的“外部消息队列” |
 | JWT 用 HS256 共享密钥 | 拆出去的服务不验 access token：用网关鉴权（`USER_AUTH_MODE=gateway`），只验 ES256 的身份断言 | [auth.md](auth.md) 的"网关鉴权" |
 | 一个组合根装配全部模块 | 每个服务一个显式的组合根（`modules.go`），不在运行时自动判断对方在本进程还是远程 | `internal/app/modules.go` |
-| 前台会话校验每个请求查 `user_sessions` | 已实现网关鉴权：网关子请求 user 服务内部端口的校验端点，换成断言转给各服务，结果不缓存，user 服务不可用时带令牌的请求 503。拆分时把网关 `/_auth` 的 upstream 指向 user 服务的内部地址；拆出去的服务在自己的组合根里用 `httpserver.NewGatewayIdentityMiddleware`、`httpserver.NewRequireRecentAuth` 接线，生成器"恰好一个模块提供 `Middleware()`"的规则随之重新设计 | [auth.md](auth.md) 的"网关鉴权"、[deploy-ci.md](deploy-ci.md) 的"网关鉴权" |
+| 前台会话校验每个请求查 `user_sessions` | 已实现网关鉴权：网关子请求 user 服务内部端口的校验端点，换成断言转给各服务，结果不缓存，user 服务不可用时带令牌的请求 503。拆分时把网关 `/_auth` 的 upstream 指向 user 服务的内部地址；拆出去的服务在自己的组合根里把 `httpserver.NewGatewayIdentifier` 交给 `httpserver.Deps.UserIdentifiers`，用 `httpserver.NewRequireUser`、`httpserver.NewRequireRecentAuth` 接线，生成器和 archtest"恰好一个模块提供前台登录"的规则随之重新设计 | [auth.md](auth.md) 的"网关鉴权"、[deploy-ci.md](deploy-ci.md) 的"网关鉴权" |
 
 明确不做：运行时服务注册表 / 自动识别本地或远程调用、能在 river 和外部 MQ 之间切换的
 通用事件总线、为了“以后可能拆”让单体也走远程语义。本地调用和远程调用的事务、失败模式、

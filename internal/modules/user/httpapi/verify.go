@@ -51,7 +51,8 @@ func NewVerifyHandler(cfg SessionAuthConfig, signer *crypto.AssertionSigner, reg
 			results.WithLabelValues(verifyError).Inc()
 			return errors.New("user: gateway verify: USER_ASSERTION_SIGNING_KEY is not configured")
 		}
-		s, err := auth.authenticate(c.Request().Context(), c.Request().Header.Get(echo.HeaderAuthorization))
+		authorization, _ := httpserver.Authorization(c.Request())
+		s, err := auth.authenticate(c.Request().Context(), authorization)
 		switch {
 		case errors.Is(err, authn.ErrSessionReplaced):
 			results.WithLabelValues(verifyReplaced).Inc()

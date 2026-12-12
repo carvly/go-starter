@@ -1,6 +1,6 @@
 # 鉴权
 
-事实来源：`internal/platform/httpserver/identity.go`、`internal/platform/httpserver/gateway_identity.go`、`internal/platform/crypto/`、`internal/platform/oauth/`、`internal/kit/authn/`、`internal/modules/user/module.go`、`internal/modules/user/httpapi/`、`internal/modules/staff/adminapi/guard.go`、`deploy/baremetal/openresty/`
+事实来源：`internal/platform/httpserver/identity.go`、`internal/platform/httpserver/gateway_identity.go`、`internal/archtest/user_identity_test.go`、`internal/platform/crypto/`、`internal/platform/oauth/`、`internal/kit/authn/`、`internal/modules/user/module.go`、`internal/modules/user/httpapi/`、`internal/modules/staff/adminapi/guard.go`、`deploy/baremetal/openresty/`
 
 给接口加鉴权、改身份类型或密码与令牌的实现之前读这篇。各模块自己的规则跟模块放在一起，随模块一起删除：
 
@@ -24,24 +24,51 @@
 请求上下文里的身份按主体分类型（`internal/platform/httpserver/identity.go`：前台用户 `UserSession`，后台员工
 `StaffSession`），一个 handler 读错了类型只会得到 401，不会把另一类主体的 ID 当成用户 ID。
 
-## 前台鉴权：两种模式，二选一
+## 前台鉴权：按需识别
 
-由 `USER_AUTH_MODE` 切换，选择逻辑在 `internal/modules/user/module.go` 的 `Middleware()`。两种实现都把完整身份
-（`UserID`、`SessionID`、`AuthTime`、`AMR`、`ReauthUntil`）写进 `httpserver.SetUserSession`（它同时把 `user_id` 写进
-日志关联字段），handler 用 `httpserver.UserSessionFrom(c)` 读，不需要知道当前是哪一种。
+> **只有"请求根本没带令牌"才是匿名。** 带了令牌，handler 要用身份时，要么鉴权成功，要么返回错误（401 或 5xx），绝不
+> 降级成匿名。
 
-- **`session`（默认）：会话中间件**（`internal/modules/user/httpapi/middleware.go` 的 `NewSessionMiddleware`）：
+"没带令牌"的唯一定义：后端收到的 `Authorization` 头不存在或每个值都是空串，与网关 `gateway_auth.lua` 的匿名判断一致，
+两种识别器都经 `httpserver.Authorization` 判断。其余都算"带了令牌"，有多个 `Authorization` 头时按格式不对的令牌处理（不能只
+看第一个值：第一个为空、第二个有令牌的请求会被当成匿名）；认证方案按 RFC 9110 不区分大小写（`Bearer`、`bearer` 都接受）；方案不是 Bearer、`Bearer` 后面为空、格式
+不对都是"带了无效令牌"。
+
+**身份按需识别**：前台 server（`httpserver.New`）只把识别器（`httpserver.UserIdentifier`）登记进请求上下文，不读令牌、
+不查会话；令牌在第一次读身份时才校验，结果缓存在本次请求里。读身份只有两个入口（`internal/platform/httpserver/identity.go`）：
+
+| 入口 | 用于 | 没带令牌 | 带了令牌但识别失败 |
+|---|---|---|---|
+| `UserSessionFrom(c)` | 必须登录的操作 | 401 `authentication_required` | 原样返回错误 |
+| `OptionalUserSessionFrom(c)` | 登录可选的操作 | `ok=false`（匿名） | 原样返回错误，handler 必须原样返回 |
+
+于是：不读身份的操作（登录、刷新、回调、通用内容）不受令牌好坏影响（网关模式下有例外，见"网关鉴权"）；读身份的操作一定
+拿到"有身份 / 匿名 / 错误"三者之一，没有"忘了挂中间件"这种失败方式——必须登录的操作即使漏挂 `Middleware()`，handler
+里的 `UserSessionFrom` 照样拒绝匿名和无效令牌。识别器只登记在前台 server 上：后台和内部端口调用 `UserSessionFrom` 一律
+`authentication_required`，不会按 `Authorization` 识别出一个前台用户。没有提供前台登录的模块时所有请求都是匿名。
+
+识别成功时 `SetUserSession` 记下身份并把 `user_id` 写进日志关联字段（它换掉请求的 ctx）：登录可选的 handler **先读身份，
+再取 `c.Request().Context()`**。识别器执行过的响应（不论结果）带 `Vary: Authorization` 和 `Cache-Control: private`
+（多行 `Cache-Control` 先合并；handler 设的 `no-store` 保留，`public` 换成 `private`；`private="Set-Cookie"` 这种只限制个别
+字段的不算，照样追加 `private`）：同一个地址的响应因人而异，很多 CDN 不处理 `Vary`，真正的
+防线是 `private`。
+
+**两种识别器，由 `USER_AUTH_MODE` 二选一**，选择逻辑在 `internal/modules/user/module.go` 的 `Identifier()`，组合根
+`internal/app/modules.go` 的 `userIdentity()` 把它交给前台 server（多于一个时前台 server 拒绝启动）。两种都给出完整身份
+（`UserID`、`SessionID`、`AuthTime`、`AMR`、`ReauthUntil`），handler 不需要知道当前是哪一种：
+
+- **`session`（默认）：会话识别器**（`internal/modules/user/httpapi/middleware.go` 的 `NewSessionIdentifier`）：
   验签（HS256 + `kid` 轮换，旧密钥放 `JWT_ADDITIONAL_KEYS`，轮换步骤见 [deploy-ci.md](deploy-ci.md) 的"配置"）
-  → 校验 iss/aud/exp → 按 `sid` 查会话。吊销立即生效。没带令牌、验签失败、会话失效返回 401 `invalid_token`，会话被
+  → 校验 iss/aud/exp → 按 `sid` 查会话。吊销立即生效。验签失败、会话失效返回 401 `invalid_token`，会话被
   登录策略顶掉（内置策略按设备类别）返回 401 `session_replaced`（见 user.md 的"会话策略"）；查会话的数据库查询失败也拒绝，但返回
-  500：客户端只在 401 时清令牌（处理顺序见 [http.md](http.md) 的"客户端约定"），服务端故障不会把用户登出；
-- **`gateway`：网关鉴权**（见下一节）：OpenResty 调 user 服务的校验端点实时查会话，换成签名的身份断言转给后端；后端用
-  `internal/platform/httpserver/gateway_identity.go` 的 `NewGatewayIdentityMiddleware` 验证断言。按业务模块拆出独立部署
+  500：客户端只在 401 时清令牌（处理顺序见 `api/openapi.yaml` 开头的"登录与令牌"），服务端故障不会把用户登出；
+- **`gateway`：网关识别器**（见下一节）：OpenResty 调 user 服务的校验端点实时查会话，换成签名的身份断言转给后端；后端用
+  `internal/platform/httpserver/gateway_identity.go` 的 `NewGatewayIdentifier` 验证断言。按业务模块拆出独立部署
   的服务、或网关后面有其它语言的后端时才需要；单体部署用 `session`。
 
-前台鉴权的错误（`invalid_token`、`session_replaced`、`recent_auth_required`、`auth_unavailable`）定义在
-`internal/kit/authn`：会话中间件（user 模块）和网关身份中间件（platform）返回同一个值，user 的 `domain/errors.go`
-引用它们。
+前台鉴权的错误（`authentication_required`、`invalid_token`、`session_replaced`、`recent_auth_required`、`auth_unavailable`）
+定义在 `internal/kit/authn`：两种识别器返回同一个值，user 的 `domain/errors.go` 引用它们。两种 401 分开：没带令牌是
+`authentication_required`（客户端去登录），带了令牌但无效、过期、会话失效是 `invalid_token`（客户端刷新一次）。
 
 ## 网关鉴权
 
@@ -50,13 +77,13 @@
   清掉客户端带来的 X-Auth-*；没带令牌 → 匿名放行（不发子请求）
   读完请求体 → 子请求 /_auth ──> api 内部端口 GET /internal/auth/verify（只转发 Authorization、Host、X-Trace-Id、X-Forwarded-For）
     200 + X-Auth-Assertion → 转给后端
-    200 + X-Auth-Status    → 转给后端（公开接口照常处理，需要登录的操作返回对应的 401）
+    200 + X-Auth-Status    → 转给后端（不读身份的操作照常处理；读身份的操作——必须登录和登录可选——返回对应的 401）
     429（校验端点限流）    → 原样回给客户端
     其它（5xx、连不上）    → 网关直接 503 auth_unavailable
-后端：NewGatewayIdentityMiddleware 验证断言
+后端：读身份时 NewGatewayIdentifier 验证断言（有没有带令牌以后端收到的 Authorization 为准）
 ```
 
-**会话是否有效只由 `domain.Service.Authenticate` 判断**：会话中间件和校验端点共用 `httpapi/middleware.go` 的同一段代码，
+**会话是否有效只由 `domain.Service.Authenticate` 判断**：会话识别器和校验端点共用 `httpapi/middleware.go` 的同一段代码，
 网关不持有任何密钥（为什么不在网关里自己校验，见 [ARCHITECTURE.md](../ARCHITECTURE.md) 的"技术选型"）。
 
 **为什么用 Lua 而不是 nginx 的 `auth_request`**：网关不可用时要返回和应用一致的 JSON 错误体（`auth_unavailable`），
@@ -74,8 +101,8 @@
 - 不绑定具体请求（不签 method、path）：断言只在网关到后端的内网里出现，绑定要网关参与签名，收益不抵复杂度。代价是在内网
   截获的断言 30 秒内可以重放，只能冒充同一个人，靠内网隔离；
 - 验证允许签发方与验证方 5 秒的时钟偏差，超过时按服务端问题返回 503；
-- 开销：每个带令牌的请求多一次网关到 user 服务的内网 HTTP（keepalive 复用连接）和一次 ES256 签名；查库次数与会话中间件
-  相同（每个请求一次）。单体部署不开这个模式，没有额外开销。
+- 开销：每个带令牌的请求多一次网关到 user 服务的内网 HTTP（keepalive 复用连接）和一次 ES256 签名、一次查库（会话模式
+  只有读身份的请求才查库）。单体部署不开这个模式，没有额外开销。
 
 **校验端点的契约**（`internal/modules/user/httpapi/verify.go`，挂在 api 的内部端口上，不进 spec：它是网关和 user 服务
 之间的基础设施接口，不是客户端契约，和健康检查同类；Go 端单元测试逐行覆盖下表，Lua 与 Go 之间的约定由
@@ -89,14 +116,25 @@
 | 同一个客户端 IP 超过限流额度 | 429（网关原样回给客户端）。内部端口按客户端 IP 限流，额度同 `HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、与前台分开计数；IP 取自网关转来的 `X-Forwarded-For`，前提是 `HTTP_TRUSTED_PROXY=true`，否则所有客户端共用网关这一个 IP 的额度 |
 | 查会话失败、没有配置签名私钥 | 500（网关返回 503） |
 
-**后端中间件的结果**：
+**后端识别器的结果**：有没有带令牌以后端自己收到的 `Authorization` 判断，**不以"有没有断言"判断**。网关把
+`Authorization` 原样转给后端（`deploy/baremetal/openresty/project.conf` 没有清它）；某个 location 漏挂 Lua 时，带有效令牌的
+请求到达后端同样没有断言，以"没有断言"判匿名会把已登录用户悄悄当成匿名。
 
-| 请求 | 结果 |
-|---|---|
-| 断言有效 | 放行，写入完整身份 |
-| 没有断言，`X-Auth-Status: session_replaced` | 401 `session_replaced` |
-| 没有断言，其它 | 401 `invalid_token` |
-| 带了断言但验不过（`kid` 不认识、签名不对、过期、格式不符） | 503 `auth_unavailable` |
+| `Authorization` | 断言 / 状态头 | 结果 |
+|---|---|---|
+| 没有 | （不看） | 匿名 |
+| 有 | 断言有效 | 有身份 |
+| 有 | 断言验不过（`kid` 不认识、签名不对、过期、格式不符） | 503 `auth_unavailable` |
+| 有 | 没有断言，`X-Auth-Status: session_replaced` | 401 `session_replaced` |
+| 有 | 没有断言，`X-Auth-Status` 为其它值 | 401 `invalid_token` |
+| 有 | 既没有断言也没有 `X-Auth-Status` | 503 `auth_unavailable`：网关没处理这个请求（漏挂 Lua 或绕过网关直连），是部署配置错误，错误日志写明"gateway did not authenticate this request" |
+
+由此网关模式有一条契约：**网关必须把 `Authorization` 原样转给后端**（`deploy/baremetal/gatewaytest` 断言）。换用会在验证后
+剥掉 `Authorization` 的网关时，所有已登录用户都会被当成匿名。
+
+网关模式下"不读身份的操作不受令牌好坏影响"只对令牌本身成立：Lua 对 `/v1/` 下所有带令牌的请求都先调 `/_auth`，校验端点
+被限流（429）或不可用（503）时，带令牌的请求都受影响，包括登录和刷新；令牌无效则不受影响（网关只转发 `X-Auth-Status`，
+不读身份的操作忽略它）。客户端持有令牌时所有请求都带它，接受这个代价，不在客户端区分路径。
 
 网关先清掉客户端带来的断言，经网关到达的断言一定是 user 服务签的，验不过只能是服务端的问题（密钥轮换漏配、公钥贴错、
 时钟偏差）：返回 401 会让客户端刷新令牌、再失败就清令牌，把用户登出。错误日志里区分两类原因（`crypto.ErrAssertionInvalid`
@@ -119,18 +157,32 @@
 
 **排查**：校验结果、已加载的公钥和网关访问日志的 `auth` 字段见 [observability.md](observability.md) 的"指标"。
 
-**拆出去的服务**：没有 user 模块的代码，在自己的组合根里用 `httpserver.NewGatewayIdentityMiddleware(Infra 的验证器)`
-和 `httpserver.NewRequireRecentAuth()` 接线；生成器"恰好一个模块提供 `Middleware()`"的规则在拆分时随各服务的组合根
+**拆出去的服务**：没有 user 模块的代码，在自己的组合根里把 `httpserver.NewGatewayIdentifier(Infra 的验证器)` 交给
+`httpserver.Deps.UserIdentifiers`，必须登录的操作挂 `httpserver.NewRequireUser()`、† 操作再挂
+`httpserver.NewRequireRecentAuth()`；生成器和 archtest"恰好一个模块提供前台登录"的规则在拆分时随各服务的组合根
 一起重新设计（见 [modules.md](modules.md) 的"拆成独立部署的服务：前置条件"）。
 
 ## 给操作加鉴权
 
-前台接口：模块的 `Deps` 收一个 `Auth echo.MiddlewareFunc`，由组合根传入
-`userM.Middleware()`（这样模块在 `modules.go` 里依赖 user，删除演练会连带处理）；在
-`httpapi/routes.go` 的 `OperationMiddlewares` 里按 operationId 挂上，spec 里对应操作去掉
-`security: []`。敏感操作（改绑登录方式、注销等，接口文档标 †）在 Auth 之后再挂
+前台接口分三类，spec 的 `security` 分别写：
+
+| 类别 | spec `security` | 服务端 | 例子 |
+|---|---|---|---|
+| 必须登录 | 默认（`bearerAuth`） | 挂 `mw.Auth`，handler 用 `UserSessionFrom` | `getMe` |
+| 登录可选（只用于 GET） | `[{}, {bearerAuth: []}]`，并声明 401（`$ref: "#/components/responses/Unauthorized"`）；描述写明匿名和登录时各返回什么 | 什么都不挂，handler 用 `OptionalUserSessionFrom` | 首页推荐 |
+| 不读身份 | `[]` | 什么都不挂，不读身份 | 登录流程、支付回调 |
+
+第二、三类的区别只影响文档和客户端预期，不影响服务端行为：handler 读不读身份由代码决定，写错 spec 不会造成越权或悄悄
+降级。客户端怎么处理三类接口写在 `api/openapi.yaml` 开头的"登录与令牌"，以它为准。
+
+**必须登录**：模块的 `Deps` 收一个 `Auth echo.MiddlewareFunc`，由组合根传入 `userM.Middleware()`（实现是
+`httpserver.NewRequireUser()`，与 user 无关；从 `userM` 拿是为了让模块在 `modules.go` 里依赖 user，删除演练会连带处理）；在
+`httpapi/routes.go` 的 `OperationMiddlewares` 里按 operationId 挂上，在 handler 之前（早于请求体绑定）拒绝匿名和无效令牌，
+spec 里对应操作去掉 `security: []`。敏感操作（改绑登录方式、注销等，接口文档标 †）在 Auth 之后再挂
 `mw.RequireRecentAuth`，由组合根传入 `userM.RequireRecentAuth()`（`httpserver.NewRequireRecentAuth`：比较
-`UserSession.ReauthUntil`，窗口是 `USER_REAUTH_WINDOW`）：
+`UserSession.ReauthUntil`，窗口是 `USER_REAUTH_WINDOW`）。这两个中间件只能由前台登录的提供方给出：业务模块经 `Deps` 拿，
+组合根从 `userM` 拿；其它代码（包括组合根）直接用 `httpserver.NewRequireUser`、`NewRequireRecentAuth` 由 `internal/archtest`
+拦下。
 
 ```go
 // internal/modules/<m>/httpapi/routes.go
@@ -144,12 +196,34 @@ func Register(g *echo.Group, h *Handler, mw Middlewares) {
 }
 ```
 
-生成器的 `web.auth` 只生成 `{mw.Auth}` 这一种挂法，† 操作的 `RequireRecentAuth` 要手动加。生成时
-`REPO-AUTH-MISSING` 检查恰好有一个模块提供 `Middleware()`。
+**登录可选**：只用于 GET，并声明 401（`internal/app/spec_security_test.go` 强制，操作没写 `security` 时按继承的根级判断）。写操作（提交、生成、收藏等）是用户以自己的身份做的事，要么
+必须登录，要么不读身份：令牌失效时客户端不能把它改成匿名重做。handler 先读身份，错误原样返回：
 
-仓库里目前没有其它前台模块挂它：管理类操作（新建、修改、调整业务数据）放在后台接入面，由员工
-的会话和权限码保护（见 `internal/modules/staff/docs/staff.md`），不是"登录用户即管理员"。后台操作不需要上面这些，
-写 `x-permission` 即可。
+```go
+func (h *Handler) ListFeed(c *echo.Context, params oapi.ListFeedParams) error {
+	s, ok, err := httpserver.OptionalUserSessionFrom(c)
+	if err != nil {
+		return err // 带了令牌但识别失败：不降级成匿名
+	}
+	ctx := c.Request().Context() // 读完身份再取 ctx，日志才有 user_id
+	if !ok {
+		return h.generic(c, ctx, params)
+	}
+	return h.personalized(c, ctx, s.UserID, params)
+}
+```
+
+丢弃错误（`s, ok, _ := httpserver.OptionalUserSessionFrom(c)`、丢弃整个结果，或不直接调用而取函数值）由 `internal/archtest`
+拦下；包一层函数再丢弃错误、拿到错误后自己判断吞掉，规则查不出，评审时注意。按用户限流
+（如 billing 的 `perUser`）用 `UserSessionFrom` 取键，只适用于必须登录的操作；登录可选的操作需要限流时，键是"有身份按
+用户、匿名按 IP"（经 `OptionalUserSessionFrom`）。
+
+生成器的 `web.auth` 生成必须登录（`{mw.Auth}`），`web.optional_auth` 生成登录可选（spec 和 handler 里的
+`OptionalUserSessionFrom`）；† 操作的 `RequireRecentAuth` 要手动加。`REPO-AUTH-MISSING` 检查 `web.auth` 恰好有一个模块
+提供前台登录（`Middleware()` 和 `Identifier()`），见 [generator-rules.md](generator-rules.md)。
+
+管理类操作（新建、修改、调整业务数据）放在后台接入面，由员工的会话和权限码保护（见
+`internal/modules/staff/docs/staff.md`），不是"登录用户即管理员"。后台操作不需要上面这些，写 `x-permission` 即可。
 
 ## 必须保持的安全性质
 

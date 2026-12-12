@@ -1,5 +1,6 @@
 // Package modinfo 从代码和 module.yaml 推导模块信息，供 tools/starter 与 tools/gen 共用。
-// 能从代码推导的事实（谁提供后台鉴权、谁提供前台登录检查）直接解析 Go 源码，不另写声明。
+// 能从代码推导的事实（谁提供后台鉴权、谁提供前台登录）直接解析 Go 源码，不另写声明。internal/archtest 也导入它
+// （所以不放在 tools/internal 下）。
 package modinfo
 
 import (
@@ -7,7 +8,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	pathpkg "path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -126,8 +129,10 @@ func moduleFields(f *ast.File) map[string]string {
 	return out
 }
 
-// UserAuthProvider 是提供前台登录检查的模块：module.go 里有 func (m *Module) Middleware() echo.MiddlewareFunc。
-// 没有时返回空串；多于一个时报错（生成的代码不知道该用哪个）。
+// UserAuthProvider 是提供前台登录的模块：module.go 里有 func (m *Module) Middleware() echo.MiddlewareFunc（必须登录的
+// 操作挂的中间件），并且同一个模块也有 func (m *Module) Identifier() httpserver.UserIdentifier（前台 server 的用户
+// 识别器，见 docs/agents/auth.md）。没有时返回空串；多于一个、或只提供了其中一个时报错。生成器的 REPO-AUTH-MISSING 和
+// internal/archtest 都经它判断，"谁是前台登录提供方"只有这一份定义。
 func UserAuthProvider(src Source, modules []string) (string, error) {
 	var found []string
 	for _, module := range modules {
@@ -139,8 +144,14 @@ func UserAuthProvider(src Source, modules []string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if hasUserAuthMiddleware(f) {
+		mw, id := hasModuleMethod(f, "Middleware", "MiddlewareFunc"), hasModuleMethod(f, "Identifier", "UserIdentifier")
+		switch {
+		case mw && id:
 			found = append(found, module)
+		case mw:
+			return "", fmt.Errorf("模块 %s 提供了 Middleware()，却没有 Identifier() httpserver.UserIdentifier：前台 server 识别不了用户", module)
+		case id:
+			return "", fmt.Errorf("模块 %s 提供了 Identifier()，却没有 Middleware() echo.MiddlewareFunc：其它模块拿不到必须登录的中间件", module)
 		}
 	}
 	switch len(found) {
@@ -149,14 +160,15 @@ func UserAuthProvider(src Source, modules []string) (string, error) {
 	case 1:
 		return found[0], nil
 	default:
-		return "", fmt.Errorf("多个模块提供前台登录检查 Middleware()：%s", strings.Join(found, ", "))
+		return "", fmt.Errorf("多个模块提供前台登录（Middleware() 和 Identifier()）：%s", strings.Join(found, ", "))
 	}
 }
 
-func hasUserAuthMiddleware(f *ast.File) bool {
+// hasModuleMethod 报告 f 里有没有 func (m *Module) <name>() <pkg>.<result>。
+func hasModuleMethod(f *ast.File, name, result string) bool {
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Recv == nil || fn.Name.Name != "Middleware" || len(fn.Recv.List) != 1 {
+		if !ok || fn.Recv == nil || fn.Name.Name != name || len(fn.Recv.List) != 1 {
 			continue
 		}
 		star, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
@@ -169,9 +181,33 @@ func hasUserAuthMiddleware(f *ast.File) bool {
 		if fn.Type.Params.NumFields() != 0 || fn.Type.Results == nil || len(fn.Type.Results.List) != 1 {
 			continue
 		}
-		if sel, ok := fn.Type.Results.List[0].Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "MiddlewareFunc" {
+		if sel, ok := fn.Type.Results.List[0].Type.(*ast.SelectorExpr); ok && sel.Sel.Name == result {
 			return true
 		}
 	}
 	return false
+}
+
+// Dir 是工作区根目录，实现 Source：Files 只列出各模块的 module.go（List 和从代码推导提供方只需要它们）。
+type Dir string
+
+func (d Dir) Read(name string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(string(d), filepath.FromSlash(name)))
+	return string(data), err
+}
+
+func (d Dir) Files() ([]string, error) {
+	matches, err := filepath.Glob(filepath.Join(string(d), "internal", "modules", "*", "module.go"))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		rel, err := filepath.Rel(string(d), m)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, filepath.ToSlash(rel))
+	}
+	return out, nil
 }

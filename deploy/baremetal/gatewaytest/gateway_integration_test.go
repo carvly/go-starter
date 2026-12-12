@@ -2,7 +2,7 @@
 
 // Package gatewaytest 在真实的 OpenResty 里验证网关鉴权（docs/agents/auth.md 的"网关鉴权"）：配置由 render.sh 渲染，
 // 渲染出的 <项目>.conf、<项目>_auth.lua 和整机一份的 00-default.conf 原样装进容器；后端是同一个容器里的 stub（真实的
-// httpserver 和网关身份中间件，校验端点按令牌返回约定里的每一种结果）。
+// httpserver 和网关识别器，校验端点按令牌返回约定里的每一种结果）。
 package gatewaytest
 
 import (
@@ -48,12 +48,20 @@ const (
 )
 
 type gateway struct {
-	t        *testing.T
-	ctr      testcontainers.Container
-	base     string // 443
-	httpBase string // 80
-	client   *http.Client
+	t         *testing.T
+	ctr       testcontainers.Container
+	base      string // 443
+	httpBase  string // 80
+	noLuaBase string // 8081：转发到同一个后端、但没挂鉴权 Lua 的 location（模拟漏配）
+	client    *http.Client
 }
+
+// noLuaConf 是测试专用的配置：一个没挂 access_by_lua 的 /v1/ location，模拟"某个 location 漏挂 Lua"的部署错误。
+const noLuaConf = `server {
+    listen 8081;
+    location /v1/ { proxy_pass http://127.0.0.1:8080; }
+}
+`
 
 func startGateway(t *testing.T) *gateway {
 	t.Helper()
@@ -72,6 +80,9 @@ func startGateway(t *testing.T) *gateway {
 	renderConf(t, root, rendered, "--internal-port", "8082")
 	renderConf(t, root, plain, "--name", plainName, "--api-domain", plainDomain, "--api-port", "8090", "--worker-port", "9091", "--no-tls")
 	selfSigned(t, dir)
+	if err := os.WriteFile(filepath.Join(dir, "nolua.conf"), []byte(noLuaConf), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	priv, pub, err := crypto.NewAssertionKeyPair()
 	if err != nil {
 		t.Fatal(err)
@@ -94,6 +105,7 @@ func startGateway(t *testing.T) *gateway {
 		"cp /gw/00-default.conf " + gatewayDir + "/conf.d/00-default.conf",
 		"cp /gw/project.conf " + gatewayDir + "/conf.d/" + name + ".conf",
 		"cp /gw/auth.lua " + gatewayDir + "/lua/" + name + "_auth.lua",
+		"cp /gw/nolua.conf " + gatewayDir + "/conf.d/zz-nolua.conf",
 		"cp /gw/tls.crt " + gatewayDir + "/ssl/" + domain + "/" + domain + ".pem",
 		"cp /gw/tls.key " + gatewayDir + "/ssl/" + domain + "/" + domain + ".key",
 		"(/gw/stub &)",
@@ -102,13 +114,14 @@ func startGateway(t *testing.T) *gateway {
 	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:        image,
-			ExposedPorts: []string{"443/tcp", "80/tcp"},
+			ExposedPorts: []string{"443/tcp", "80/tcp", "8081/tcp"},
 			HostConfigModifier: func(hc *container.HostConfig) {
 				hc.Binds = append(hc.Binds, dir+":/gw:ro")
 			},
 			Env:        map[string]string{"STUB_SIGNING_KEY": priv, "STUB_PUBLIC_KEY": pub},
 			Entrypoint: []string{"sh", "-c", install},
-			WaitingFor: wait.ForAll(wait.ForLog("stub ready"), wait.ForListeningPort("443/tcp"), wait.ForListeningPort("80/tcp")).
+			WaitingFor: wait.ForAll(wait.ForLog("stub ready"), wait.ForListeningPort("443/tcp"), wait.ForListeningPort("80/tcp"),
+				wait.ForListeningPort("8081/tcp")).
 				WithDeadline(time.Minute),
 		},
 		Started: true,
@@ -137,11 +150,16 @@ func startGateway(t *testing.T) *gateway {
 	if err != nil {
 		t.Fatal(err)
 	}
+	noLuaPort, err := ctr.MappedPort(ctx, "8081/tcp")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &gateway{
-		t:        t,
-		ctr:      ctr,
-		base:     "https://" + net.JoinHostPort(host, port.Port()),
-		httpBase: "http://" + net.JoinHostPort(host, httpPort.Port()),
+		t:         t,
+		ctr:       ctr,
+		base:      "https://" + net.JoinHostPort(host, port.Port()),
+		httpBase:  "http://" + net.JoinHostPort(host, httpPort.Port()),
+		noLuaBase: "http://" + net.JoinHostPort(host, noLuaPort.Port()),
 		client: &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{ServerName: domain, InsecureSkipVerify: true},
 		}},
@@ -150,7 +168,12 @@ func startGateway(t *testing.T) *gateway {
 
 func (g *gateway) do(method, path string, header map[string]string, body io.Reader) (*http.Response, []byte) {
 	g.t.Helper()
-	req, err := http.NewRequestWithContext(g.t.Context(), method, g.base+path, body)
+	return g.doAt(g.base, method, path, header, body)
+}
+
+func (g *gateway) doAt(base, method, path string, header map[string]string, body io.Reader) (*http.Response, []byte) {
+	g.t.Helper()
+	req, err := http.NewRequestWithContext(g.t.Context(), method, base+path, body)
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -250,6 +273,45 @@ func TestGateway(t *testing.T) {
 		// 公开接口带失效令牌照常处理。
 		if resp, body := g.do(http.MethodGet, "/v1/public", map[string]string{"Authorization": "Bearer invalid"}, nil); resp.StatusCode != http.StatusOK {
 			t.Errorf("公开接口带失效令牌 = %d %s", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("登录可选：没带令牌匿名，有效令牌有身份，失效令牌 401（不降级成匿名）", func(t *testing.T) {
+		if resp, body := g.do(http.MethodGet, "/v1/optional", nil, nil); resp.StatusCode != http.StatusOK ||
+			!bytes.Contains(body, []byte(`"anonymous":true`)) {
+			t.Errorf("没带令牌 = %d %s, want 匿名", resp.StatusCode, body)
+		}
+		if resp, body := g.do(http.MethodGet, "/v1/optional", map[string]string{"Authorization": "Bearer valid"}, nil); resp.StatusCode != http.StatusOK ||
+			!bytes.Contains(body, []byte(`"user_id":"u-1"`)) {
+			t.Errorf("有效令牌 = %d %s, want u-1", resp.StatusCode, body)
+		}
+		for token, code := range map[string]string{"invalid": "invalid_token", "replaced": "session_replaced"} {
+			if resp, body := g.do(http.MethodGet, "/v1/optional", map[string]string{"Authorization": "Bearer " + token}, nil); !hasCode(resp, body, http.StatusUnauthorized, code) {
+				t.Errorf("%s = %d %s, want 401 %s", token, resp.StatusCode, body, code)
+			}
+		}
+		if resp, body := g.do(http.MethodGet, "/v1/whoami", nil, nil); !hasCode(resp, body, http.StatusUnauthorized, "authentication_required") {
+			t.Errorf("必须登录的操作没带令牌 = %d %s, want 401 authentication_required", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("网关把 Authorization 原样转给后端：后端以它判断有没有带令牌", func(t *testing.T) {
+		resp, body := g.do(http.MethodGet, "/v1/echo-authorization", map[string]string{"Authorization": "Bearer valid"}, nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"authorization":"Bearer valid"`)) {
+			t.Errorf("= %d %s, want 后端收到 Authorization: Bearer valid", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("漏挂 Lua 的 location：带令牌 503（不是 401，不把用户登出），不带令牌照常匿名", func(t *testing.T) {
+		for _, path := range []string{"/v1/whoami", "/v1/optional"} {
+			resp, body := g.doAt(g.noLuaBase, http.MethodGet, path, map[string]string{"Authorization": "Bearer valid"}, nil)
+			if !hasCode(resp, body, http.StatusServiceUnavailable, "auth_unavailable") {
+				t.Errorf("%s 带令牌 = %d %s, want 503 auth_unavailable", path, resp.StatusCode, body)
+			}
+		}
+		if resp, body := g.doAt(g.noLuaBase, http.MethodGet, "/v1/optional", nil, nil); resp.StatusCode != http.StatusOK ||
+			!bytes.Contains(body, []byte(`"anonymous":true`)) {
+			t.Errorf("不带令牌 = %d %s, want 匿名", resp.StatusCode, body)
 		}
 	})
 

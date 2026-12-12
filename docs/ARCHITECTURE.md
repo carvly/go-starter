@@ -128,7 +128,7 @@ internal/
   app/                     组合根：infra.go、modules.go、migrate.go、module_configs.go、api.go、worker.go（跨模块调用时另有 adapters_*.go）
   kit/                     只依赖标准库的通用件
     errs/                  带 Kind 的业务错误，Kind 决定 HTTP 状态码
-    authn/                 前台鉴权的错误契约（会话中间件和网关身份中间件共用）
+    authn/                 前台鉴权的错误契约（会话识别器和网关识别器共用）
     page/                  后台列表的页码分页
     secrand/               安全随机串和不可逆摘要
     logctx/                ctx 里的 logger 和日志关联字段（user_id、任务 kind、link_trace_id 等）
@@ -157,7 +157,7 @@ internal/
     objectstore/           对象存储的公共约定（Client 接口、哨兵错误）与各服务商的协议实现（出站经 httpclient），只做协议、不认识文件和
                            用途（aliyunoss：阿里云 OSS 的 V4 签名；s3：S3 兼容服务的 SigV4；都实现 PostObject 表单、HEAD、带条件的
                            Range GET 与 CopyObject、删除、查询版本控制；aliyunosstest 是假服务器，s3test 在集成测试里起 MinIO）
-    httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、错误渲染、网关身份中间件、HTTP 指标、健康检查、API 文档、排空与关停
+    httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、错误渲染、前台用户的按需识别与网关识别器、HTTP 指标、健康检查、API 文档、排空与关停
     systemd/               socket activation（继承 systemd 绑定的监听 socket）与就绪通知 sd_notify，只用标准库
     logger/                slog 构造：根 Handler 从 ctx 补关联字段和 trace_id、span_id
     tracing/               进程的 TracerProvider（始终有 trace_id，配置了地址才导出）、网关 trace_id 的接收
@@ -170,7 +170,7 @@ internal/
   modules/                 业务模块，每个目录自带 domain/postgres/httpapi[/adminapi/events/jobs]、
                            migrations + module.go
     user/                  前台用户：登录（微信四个入口、手机号验证码）、会话、重新验证、注销（发布
-                           user_deleted 事件），后台的用户管理，提供前台鉴权中间件
+                           user_deleted 事件），后台的用户管理，提供前台用户识别器和必须登录的中间件
     staff/                 后台员工：账号、会话、角色权限、操作日志，提供后台鉴权
     billing/               计费，只做会员：会员卡与订阅、订单与支付、会员时间线（放置与判断）、授予与免费试用、
                            兑换码、优惠，消费入站的发放事件、发布级别变化，完整的运营后台接口和页面
@@ -236,7 +236,7 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 | 能力 | 状态 |
 |---|---|
 | 模块化结构、架构测试、注册完整性测试、删除演练 | 已实现 |
-| 前台会话鉴权中间件（JWT 验签 + 按 sid 查会话）/ 网关鉴权（OpenResty 调校验端点换 ES256 身份断言）、Argon2id（后台员工密码） | 已实现 |
+| 前台身份按需识别（必须登录、登录可选、不读身份三类接口）：会话识别器（JWT 验签 + 按 sid 查会话）/ 网关鉴权（OpenResty 调校验端点换 ES256 身份断言）、Argon2id（后台员工密码） | 已实现 |
 | 前台登录与会话：微信四个入口、手机号验证码（登录、换绑、重新验证）、服务端会话、refresh 轮换、重新验证、绑定/解绑、注销 | 已实现；短信服务商内置阿里云、按配置启用，人机验证由业务项目经 `SetCaptchaVerifier` 接入；第三方登录的通用链路（PKCE、nonce、表单回调、原生 id_token）已就绪，邮箱、密码和 GitHub/Google/Apple 等 provider 未实现 |
 | 缓存工具（`RedisCache[T]` / `NoopCache[T]`，事务提交后删缓存） | 已提供，模块按需接入；singleflight 防击穿未实现，有热点时再加 |
 | 全局限流（Redis 共享 / 内存） | 已实现 |
