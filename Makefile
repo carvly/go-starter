@@ -1,4 +1,4 @@
-.PHONY: setup run-api run-worker run-local build test test-integration vet fmt lint lint-new tidy verify \
+.PHONY: setup release run-api run-worker run-local build test test-integration vet fmt lint lint-new tidy verify \
 	migrate-up migrate-down govulncheck generate check-docs check-versions check-modules remove-modules ci \
 	outdated upgrade doc-impact starter-upgrade actionlint gitleaks
 
@@ -82,6 +82,11 @@ upgrade:
 	scripts/upgrade.sh
 
 # 契约固定入口：只改 VERSION / CONTINUE 的传参，不改变获取目标版本并自举的行为。
+# 给 starter 打发版 tag：tag 说明从 starter-changelog.md 该版本的导语推出，只打 tag、不推送（docs/agents/upgrade.md）。
+release:
+	@test -n "$(VERSION)" || (echo "用法：make release VERSION=v0.1.0" && exit 1)
+	go run ./tools/starter release -version "$(VERSION)"
+
 starter-upgrade:
 	@test -n "$(VERSION)" || (echo "用法：make starter-upgrade VERSION=v0.1.0 [CONTINUE=1]" && exit 1)
 	scripts/starter-upgrade-entry.sh "$(VERSION)" "$(CONTINUE)"

@@ -3,6 +3,17 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.12.1 — 未发布
+
+starter 发版改用 make release 打 tag：tag 说明从 changelog 该版本的导语推出，格式统一为"vX.Y.Z：<主题>（见
+starter-changelog.md）"，不再出现只有版本号的 tag。
+
+### 新增
+
+- `make release VERSION=vX.Y.Z`（`tools/starter` 的 `release`）：检查在 `main` 上、工作区干净、tag 不存在、最新版本段是这个
+  版本且写了发版日期，然后打附注 tag，不推送。版本段在标题和第一个 `###` 之间要有导语，第一句以"<主题>："开头，
+  `go test ./tools/starter/` 检查最新的已定日期的版本段。步骤见 `docs/agents/upgrade.md` 的"starter 发版"。
+
 ## v0.12.0 — 2026-12-13
 
 前台登录可选：用户可以不登录先使用，同一个接口没登录给通用内容、登录了给个性化内容。前台身份改为按需识别：前台 server 只

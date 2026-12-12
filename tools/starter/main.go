@@ -10,7 +10,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fatal(fmt.Errorf("usage: starter remove|check|upgrade"))
+		fatal(fmt.Errorf("usage: starter remove|check|upgrade|release"))
 	}
 	var err error
 	switch os.Args[1] {
@@ -20,6 +20,8 @@ func main() {
 		err = runCheck(os.Args[2:])
 	case "upgrade":
 		err = runUpgrade(os.Args[2:])
+	case "release":
+		err = runRelease(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}

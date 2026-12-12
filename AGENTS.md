@@ -42,6 +42,7 @@ make test-integration                        # 真实 Postgres 上的测试，�
 make check-modules                           # 对每个模块演练删除，约 1 分钟
 make remove-modules M="user"                 # 真实删除模块并记录 starter-removed.yaml
 make starter-upgrade VERSION=<tag>           # 升级 starter；手动事项完成后加 CONTINUE=1
+make release VERSION=<tag>                   # starter 发版：从 changelog 推出 tag 说明并打 tag，不推送
 make generate                                # 改了 api/openapi.yaml 之后
 make doc-impact                              # 列出可能受改动影响的文档，逐篇核对
 make outdated                                # 列出能升级的版本（只读）

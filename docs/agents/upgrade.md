@@ -13,6 +13,18 @@ starter 的发版说明写在 `starter-changelog.md`（根目录 `CHANGELOG.md` 
 没有就直接走过。发版前 starter 和示例项目都要通过 CI。`make starter-upgrade` 的入口契约
 （fetch → 目标 tag 临时 worktree → 执行目标脚本）不能改变。
 
+发版步骤：
+
+1. 功能改动先写进 changelog 最上面的版本段，标题先写 `## vX.Y.Z — 未发布`；版本标题和第一个 `###` 之间写一段导语，
+   第一句以"<主题>："开头（如"前台登录可选：……"；patch 版本也要写，没有冒号时取到第一个句号），主题不超过 60 个字；
+2. 发版时把"未发布"改成发版日期，提交 `docs: starter vX.Y.Z 发版说明`，合并到 `main`；
+3. 在 `main` 上运行 `make release VERSION=vX.Y.Z`（`tools/starter/release.go`）：检查工作区干净、tag 不存在、最新版本段是
+   这个版本且写了日期、导语能推出主题，然后打附注 tag，说明是 `vX.Y.Z：<主题>（见 starter-changelog.md）`。不手写
+   `git tag`：tag 说明只从 changelog 推出，不会和发版说明不一致，也不会只剩版本号；
+4. starter 和示例项目的 CI 都通过后，`git push origin main vX.Y.Z`（`make release` 不推送）。
+
+`go test ./tools/starter/` 检查 changelog 里最新的已定日期的版本段能推出 tag 说明，导语缺了在提交时就会发现。
+
 ## 正常升级
 
 ```bash
