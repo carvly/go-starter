@@ -48,14 +48,16 @@ if grep -nE '^[^#]*(@latest|version:[[:space:]]*latest)' Makefile .github/workfl
 	err "上面这些地方用了 latest：必须固定版本，否则 CI 会因为上游发版而变色"
 fi
 
-# Go：以 go.mod 的 major.minor 为准
+# Go：以 go.mod 为准。CI 直接读 go.mod：只写 major.minor 时 setup-go 会用 runner 上缓存的旧补丁版本，
+# 低于 go.mod 要求的补丁版本就无法构建。Dockerfile 的镜像标签按 major.minor 校验。
 go_ver="$(extract go.mod 's/^go ([0-9]+\.[0-9]+).*/\1/p')"
 for wf in .github/workflows/*.yml; do
-	lines="$(grep -c 'go-version:' "$wf" || true)"
-	[ "$lines" = 0 ] && continue
-	read_vs < <(sed -nE "s/.*go-version:[[:space:]]*[\"']?([0-9]+\.[0-9]+)[\"']?[[:space:]]*$/\1/p" "$wf")
-	[ "${#vs[@]}" = "$lines" ] || err "$wf: 有 go-version 写法无法识别（应为 \"1.27\" 这种 major.minor）"
-	expect Go "$go_ver" "$wf" ${vs[@]+"${vs[@]}"}
+	if grep -nE '^[^#]*go-version:' "$wf"; then
+		err "$wf: 上面这些地方自己写了 Go 版本，应改为 go-version-file: go.mod"
+	fi
+	setups="$(grep -cE '^[^#]*actions/setup-go@' "$wf" || true)"
+	files="$(grep -cE '^[[:space:]]*go-version-file:[[:space:]]*go\.mod[[:space:]]*$' "$wf" || true)"
+	[ "$setups" = "$files" ] || err "$wf: 有 $setups 处 setup-go，只有 $files 处写了 go-version-file: go.mod"
 done
 expect Go "$go_ver" deploy/Dockerfile "$(extract deploy/Dockerfile 's/^FROM golang:([0-9]+\.[0-9]+)[-.].*/\1/p')"
 

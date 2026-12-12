@@ -41,6 +41,12 @@ billing 只做会员：一个项目一种会员、1 到 3 个级别、一种币�
 - 放置规则：卡按"级别从高到低、同级按发放先后"排队，订阅出现或续费时卡排到订阅后面，订阅不再覆盖现在时排队的卡接上；
   定时任务 `billing_entitlement_sweep` 改名 `billing_membership_sweep`，改为对到期快照调同一个重排。变动记录 `membership_changes` 记下每份时长的加入、截断、收回。
 
+### 修复
+
+- Go 升到 1.27.5，并升级有安全漏洞的依赖。
+- CI 的 `setup-go` 改为 `go-version-file: go.mod`：原来只写 major.minor，会用到 runner 缓存的旧补丁版本，`go.mod`
+  要求更高的补丁版本时 CI 无法构建。`scripts/check-versions.sh` 要求 workflow 不自己写 Go 版本。
+
 ### 升级说明
 
 #### 合并前

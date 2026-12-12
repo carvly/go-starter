@@ -387,7 +387,8 @@ Alloy 在 CentOS 7 上读 systemd 219 的 journald 未验证，部署前单独�
 ## 版本固定
 
 同一个版本出现在多处时，`scripts/check-versions.sh` 以一处为准校验其余各处：
-Go（以 `go.mod` 为准）、govulncheck / golangci-lint（以 `Makefile` 为准，golangci-lint
+Go（以 `go.mod` 为准：CI 的 `setup-go` 一律写 `go-version-file: go.mod`，不自己写版本，
+否则只写 major.minor 时会用到 runner 缓存的旧补丁版本；`deploy/Dockerfile` 的 golang 镜像按 major.minor 校验）、govulncheck / golangci-lint（以 `Makefile` 为准，golangci-lint
 还要和生成器夹具测试 `tools/gen/fixture_test.go` 里的一致）、
 Postgres 镜像（以 compose 为准）、Node 主版本（以 `web/admin/package.json` 的 `engines` 为准）、
 pnpm（以 `packageManager` 为准），并要求后台前端的客户端生成器写确切版本。找不到应有的版本号、或者写成 `latest`，同样会失败。

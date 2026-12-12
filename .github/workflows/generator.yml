@@ -90,7 +90,7 @@ jobs:
       - id: go
         uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
           cache: false
       - id: key
         run: echo "key=gen-fixture-${{ runner.os }}-${{ runner.arch }}-go${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum', 'Makefile') }}" >> "$GITHUB_OUTPUT"
@@ -128,7 +128,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
           cache: false
       - uses: actions/cache/restore@v6
         with:

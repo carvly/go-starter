@@ -44,7 +44,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
       # 删除演练还要检查删掉模块的后台页面之后，其余页面照样通过类型检查。
       - uses: pnpm/action-setup@v6
         with:

@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
 
       - name: go vet
         run: go vet -tags=integration,genfixture ./...
@@ -98,7 +98,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
       # 升级工具和删除执行器的集成测试会重新生成后台前端（pnpm gen:api / gen:routes / typecheck），
       # CI 里没装依赖时它们直接失败，不会悄悄跳过。
       - uses: pnpm/action-setup@v6
@@ -125,7 +125,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version: "1.27"
+          go-version-file: go.mod
       - run: make gitleaks
 
   # 只校验 YAML 本身是合法的 OpenAPI 3.2；与实现一致由生成代码一致性检查和
