@@ -5,6 +5,7 @@ import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
 import { TitleWithTip } from "@/components/info-tip";
 import { DescriptionItem, DescriptionList } from "@/components/overlay";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatPeriod } from "@/lib/period";
 
@@ -69,8 +70,29 @@ export const membershipTips = {
   term: "这笔购买或授予给了用户多久的会员。正在用的以时段的结束时间为准；被更高级别或订阅打断时，剩余部分排到后面接着用。",
 } satisfies Record<string, ReactNode>;
 
+// LoadingRow 是表格还在加载时的一行骨架，和 DataTable 的加载状态一致。
+function LoadingRow({ colSpan }: { colSpan: number }) {
+  return (
+    <TableRow>
+      <TableCell colSpan={colSpan}>
+        <Skeleton className="h-6 w-full" />
+      </TableCell>
+    </TableRow>
+  );
+}
+
 // SegmentsTable 列出会员时段。showSource 用于用户页这种来源混在一起的地方。
-export function SegmentsTable({ segments, showSource = false, empty }: { segments: Segment[]; showSource?: boolean; empty: string }) {
+export function SegmentsTable({
+  segments,
+  showSource = false,
+  empty,
+  loading = false,
+}: {
+  segments: Segment[];
+  showSource?: boolean;
+  empty: string;
+  loading?: boolean;
+}) {
   const defs = useDefinitions();
   return (
     <Table>
@@ -99,7 +121,8 @@ export function SegmentsTable({ segments, showSource = false, empty }: { segment
             )}
           </TableRow>
         ))}
-        {segments.length === 0 && (
+        {loading && <LoadingRow colSpan={showSource ? 4 : 3} />}
+        {!loading && segments.length === 0 && (
           <TableRow>
             <TableCell colSpan={showSource ? 4 : 3} className="text-muted-foreground">
               {empty}
@@ -117,12 +140,14 @@ export function SegmentsCard({
   title = "会员时段",
   showSource,
   empty = "没有会员时段",
+  loading,
   footer,
 }: {
   segments: Segment[];
   title?: string;
   showSource?: boolean;
   empty?: string;
+  loading?: boolean;
   footer?: ReactNode;
 }) {
   return (
@@ -133,7 +158,7 @@ export function SegmentsCard({
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <SegmentsTable segments={segments} showSource={showSource} empty={empty} />
+        <SegmentsTable segments={segments} showSource={showSource} empty={empty} loading={loading} />
         {footer}
       </CardContent>
     </Card>
@@ -181,12 +206,14 @@ export function ChangesCard({
   title = "变动记录",
   empty = "没有变动记录",
   showCause = true,
+  loading = false,
   footer,
 }: {
   changes: MembershipChange[];
   title?: string;
   empty?: string;
   showCause?: boolean;
+  loading?: boolean;
   footer?: ReactNode;
 }) {
   const defs = useDefinitions();
@@ -234,7 +261,8 @@ export function ChangesCard({
                 </TableCell>
               </TableRow>
             ))}
-            {changes.length === 0 && (
+            {loading && <LoadingRow colSpan={showCause ? 6 : 5} />}
+            {!loading && changes.length === 0 && (
               <TableRow>
                 <TableCell colSpan={showCause ? 6 : 5} className="text-muted-foreground">
                   {empty}

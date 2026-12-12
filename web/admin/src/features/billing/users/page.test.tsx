@@ -42,16 +42,28 @@ const membership = {
   subscriptions: [],
 };
 
-const { queryKeys, mutateMock, can } = vi.hoisted(() => ({ queryKeys: [] as unknown[][], mutateMock: vi.fn(), can: { grant: false } }));
+const { queryKeys, suspenseKeys, lists, mutateMock, can } = vi.hoisted(() => ({
+  queryKeys: [] as unknown[][],
+  suspenseKeys: [] as unknown[][],
+  lists: { loading: false },
+  mutateMock: vi.fn(),
+  can: { grant: false },
+}));
+const page = { items: [], total: 1000, total_capped: false };
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal()),
   useSuspenseQuery: (query: { queryKey: readonly unknown[] }) => {
     queryKeys.push([...query.queryKey]);
+    suspenseKeys.push([...query.queryKey]);
     if (query.queryKey[3] === "membership") return { data: membership };
-    return { data: { items: [], total: 1000, total_capped: false } };
+    return { data: page };
   },
-  useQuery: (query: { queryKey: readonly unknown[] }) =>
-    query.queryKey[1] === "definitions"
+  useQuery: (query: { queryKey: readonly unknown[] }) => {
+    if (query.queryKey[0] === "billing" && query.queryKey[1] === "users") {
+      queryKeys.push([...query.queryKey]);
+      return lists.loading ? { data: undefined, isLoading: true } : { data: page, isLoading: false };
+    }
+    return query.queryKey[1] === "definitions"
       ? {
           data: {
             levels: [
@@ -63,7 +75,8 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
             os: [],
           },
         }
-      : { data: undefined },
+      : { data: undefined };
+  },
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: () => ({ mutateAsync: mutateMock }),
 }));
@@ -79,6 +92,8 @@ afterEach(() => {
   root = undefined;
   document.body.innerHTML = "";
   queryKeys.length = 0;
+  suspenseKeys.length = 0;
+  lists.loading = false;
   mutateMock.mockReset();
   can.grant = false;
 });
@@ -111,6 +126,19 @@ describe("UserMembershipPage", () => {
     expect(queryKeys.find((key) => key[3] === "awards")?.[4]).toMatchObject({ page: 3 });
     await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!.click());
     expect(onChange).toHaveBeenLastCalledWith({ award_page: 4 });
+  });
+
+  it("翻页列表各自加载，不让整个页签挂起：只有现在的会员由路由预加载", () => {
+    lists.loading = true;
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root?.render(<UserMembershipPage id="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" filters={{}} onChange={vi.fn()} />));
+
+    expect(suspenseKeys.map((key) => key[3])).toEqual(["membership"]);
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("专业版");
+    expect(text).not.toContain("没有授予记录");
+    expect(text).not.toContain("还没有过会员");
+    expect(text).not.toContain("没有变动记录");
   });
 
   it("全部时段和变动记录各自按页码翻页，页码放在各自的参数里", async () => {

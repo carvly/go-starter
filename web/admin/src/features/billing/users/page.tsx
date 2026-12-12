@@ -1,4 +1,4 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useRef } from "react";
 
 import {
@@ -184,9 +184,10 @@ export function UserMembershipPage({
   onChange: (filters: UserMembershipFilters) => void;
 }) {
   const { data: m } = useSuspenseQuery(billingUserMembershipQuery(id));
-  const { data: awards } = useSuspenseQuery(billingUserAwardsQuery(id, { page: filters.award_page }));
-  const { data: segments } = useSuspenseQuery(billingUserSegmentsQuery(id, { page: filters.segment_page }));
-  const { data: changes } = useSuspenseQuery(billingUserChangesQuery(id, { page: filters.change_page }));
+  // 三个列表各自加载、翻页时保留上一页：挂起读取会让整个页签在首次进入和每次翻页时变空。
+  const awards = useQuery(billingUserAwardsQuery(id, { page: filters.award_page }));
+  const segments = useQuery(billingUserSegmentsQuery(id, { page: filters.segment_page }));
+  const changes = useQuery(billingUserChangesQuery(id, { page: filters.change_page }));
   const canGrant = useCan("billing_grant:write");
   const defs = useDefinitions();
   const awardColumns: DataTableColumn<Award>[] = [
@@ -314,17 +315,24 @@ export function UserMembershipPage({
         <h2 className="mb-3 font-medium">
           <TitleWithTip tip={userTips.awards}>授予记录</TitleWithTip>
         </h2>
-        <DataTable columns={awardColumns} data={awards.items} getRowId={(v) => v.id} empty="没有授予记录" />
+        <DataTable
+          columns={awardColumns}
+          data={awards.data?.items}
+          loading={awards.isLoading}
+          getRowId={(v) => v.id}
+          empty="没有授予记录"
+        />
         <PagePager
           page={filters.award_page ?? 1}
           size={listBillingUserAwardsMeta.pageSize}
-          total={awards.total}
-          totalCapped={awards.total_capped}
+          total={awards.data?.total ?? 0}
+          totalCapped={awards.data?.total_capped ?? false}
           onChange={(page) => onChange({ ...filters, award_page: page })}
         />
       </div>
       <SegmentsCard
-        segments={segments.items}
+        segments={segments.data?.items ?? []}
+        loading={segments.isLoading}
         title="全部时段"
         showSource
         empty="还没有过会员"
@@ -332,20 +340,21 @@ export function UserMembershipPage({
           <PagePager
             page={filters.segment_page ?? 1}
             size={listBillingUserSegmentsMeta.pageSize}
-            total={segments.total}
-            totalCapped={segments.total_capped}
+            total={segments.data?.total ?? 0}
+            totalCapped={segments.data?.total_capped ?? false}
             onChange={(page) => onChange({ ...filters, segment_page: page })}
           />
         }
       />
       <ChangesCard
-        changes={changes.items}
+        changes={changes.data?.items ?? []}
+        loading={changes.isLoading}
         footer={
           <PagePager
             page={filters.change_page ?? 1}
             size={listBillingUserMembershipChangesMeta.pageSize}
-            total={changes.total}
-            totalCapped={changes.total_capped}
+            total={changes.data?.total ?? 0}
+            totalCapped={changes.data?.total_capped ?? false}
             onChange={(page) => onChange({ ...filters, change_page: page })}
           />
         }

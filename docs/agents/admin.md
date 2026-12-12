@@ -171,6 +171,9 @@ web/admin/src/
   头部数据由布局的 loader 预加载，各页签共用。宿主自己的内容是 index 子路由（`$id/index.tsx`），详情页地址不变；
 - 每个页签是宿主路由下的一个子路由文件（`routes/_authed/users/$id/billing.tsx`），写法与普通页面相同：
   `page({ permission, tab: { title, order } })` 加自己的 `loader`、`validateSearch`、`component`；页签不重复宿主的头部。
+  组件里用 `useSuspenseQuery` 读的数据都要由 `loader` 预加载，否则首次切到页签时整块内容先挂起变空；页签里分页的列表
+  和列表页一样用 `useQuery`（查询带 `placeholderData: keepPreviousData`）加加载状态，各自的页码都写进 `validateSearch`
+  （例如 billing 的 `routes/_authed/users/$id/billing.tsx`）；
   `RouteTabs` 收集 `parent` 下带 `tab` 的子路由（`permissions.ts` 的 `visibleTabs`），按 `canVisit` 过滤，按 `order` 再按
   标题排序，只有一个页签时不显示页签栏。守卫逐层生效：进页签要同时满足布局和页签的权限；
 - `order` 由宿主约定，写在宿主模块的文档里（用户详情见 `internal/modules/user/docs/user.md`）；

@@ -273,6 +273,7 @@ export const billingUserSegmentsQuery = (id: string, filters: UserSegmentFilters
   const query = { ...filters, page: filters.page ?? 1, size: listBillingUserSegmentsMeta.pageSize };
   return queryOptions({
     queryKey: ["billing", "users", id, "segments", query],
+    placeholderData: keepPreviousData,
     queryFn: () => call(api.GET("/billing/users/{id}/membership-segments", { params: { path: { id }, query } })),
   });
 };
@@ -281,6 +282,7 @@ export const billingUserChangesQuery = (id: string, filters: UserChangeFilters) 
   const query = { ...filters, page: filters.page ?? 1, size: listBillingUserMembershipChangesMeta.pageSize };
   return queryOptions({
     queryKey: ["billing", "users", id, "changes", query],
+    placeholderData: keepPreviousData,
     queryFn: () => call(api.GET("/billing/users/{id}/membership-changes", { params: { path: { id }, query } })),
   });
 };
@@ -289,6 +291,7 @@ export const billingUserAwardsQuery = (id: string, filters: AwardFilters) => {
   const query = { ...filters, page: filters.page ?? 1, size: listBillingUserAwardsMeta.pageSize };
   return queryOptions({
     queryKey: ["billing", "users", id, "awards", query],
+    placeholderData: keepPreviousData,
     queryFn: () => call(api.GET("/billing/users/{id}/awards", { params: { path: { id }, query } })),
   });
 };
