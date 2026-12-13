@@ -93,14 +93,14 @@ func identityRoutes(g *echo.Group) {
 
 func newIdentityServer(t *testing.T, ids ...httpserver.UserIdentifier) *echo.Echo {
 	t.Helper()
-	e, err := httpserver.New(httpserver.Deps{
+	e, err := httpserver.New(declared(httpserver.Deps{
 		Tracer:          tracing.Disabled(),
 		Logger:          discardLogger(),
 		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
 		CORS:            config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Routes:          []func(*echo.Group){identityRoutes},
 		UserIdentifiers: ids,
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,13 +187,13 @@ func TestIdentity_NoIdentifierMeansAnonymous(t *testing.T) {
 
 func TestIdentity_RejectsMoreThanOneIdentifier(t *testing.T) {
 	f := &fakeIdentifier{}
-	_, err := httpserver.New(httpserver.Deps{
+	_, err := httpserver.New(declared(httpserver.Deps{
 		Tracer:          tracing.Disabled(),
 		Logger:          discardLogger(),
 		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
 		CORS:            config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		UserIdentifiers: []httpserver.UserIdentifier{f.identify, f.identify},
-	})
+	}))
 	if err == nil || !strings.Contains(err.Error(), "user identifiers") {
 		t.Fatalf("两个识别器时 New 应返回错误，got %v", err)
 	}
@@ -303,14 +303,14 @@ func TestIdentity_CacheControlMergesAllLines(t *testing.T) {
 		`private="Set-Cookie", max-age=5, private`: {`private="Set-Cookie", max-age=5`},
 		"max-age=5, private":                       {"public", "max-age=5"},
 	} {
-		e, err := httpserver.New(httpserver.Deps{
+		e, err := httpserver.New(declared(httpserver.Deps{
 			Tracer:          tracing.Disabled(),
 			Logger:          discardLogger(),
 			HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
 			CORS:            config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 			Routes:          []func(*echo.Group){route(values...)},
 			UserIdentifiers: []httpserver.UserIdentifier{(&fakeIdentifier{}).identify},
-		})
+		}))
 		if err != nil {
 			t.Fatal(err)
 		}

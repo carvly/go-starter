@@ -157,7 +157,8 @@ internal/
     objectstore/           对象存储的公共约定（Client 接口、哨兵错误）与各服务商的协议实现（出站经 httpclient），只做协议、不认识文件和
                            用途（aliyunoss：阿里云 OSS 的 V4 签名；s3：S3 兼容服务的 SigV4；都实现 PostObject 表单、HEAD、带条件的
                            Range GET 与 CopyObject、删除、查询版本控制；aliyunosstest 是假服务器，s3test 在集成测试里起 MinIO）
-    httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、错误渲染、前台用户的按需识别与网关识别器、HTTP 指标、健康检查、API 文档、排空与关停
+    httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、错误渲染、前台用户的按需识别与网关识别器、spec 声明的门槛检查、HTTP 指标、健康检查、API 文档、排空与关停
+    apispec/               解析 api/*.yaml 的接入声明（前台操作的门槛、后台操作的权限码），只依赖 yaml，server、组合根、删除工具共用
     systemd/               socket activation（继承 systemd 绑定的监听 socket）与就绪通知 sd_notify，只用标准库
     logger/                slog 构造：根 Handler 从 ctx 补关联字段和 trace_id、span_id
     tracing/               进程的 TracerProvider（始终有 trace_id，配置了地址才导出）、网关 trace_id 的接收
@@ -178,7 +179,7 @@ internal/
                            用途由业务模块声明，注销用户的文件即时清理加每日清扫
   archtest/                架构测试：依赖方向、表归属、接入包的写入口、出站 HTTP 只经 httpclient
   config/                  配置加载
-api/openapi.yaml           前台接口唯一真相源，operation 用 tag 归属到模块
+api/openapi.yaml           前台接口唯一真相源，operation 用 tag 归属到模块，security 声明登录与门槛
 api/admin.yaml             后台接口唯一真相源，每个操作带 x-permission
 web/admin/                 后台前端（独立的 pnpm 项目），构建产物经 go:embed 打进 api 二进制
 scripts/                   检查与升级脚本（check-docs.sh、check-versions.sh、check-module-removal.sh 等）
@@ -226,6 +227,12 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 - 拆服务时的前台鉴权用网关调 user 服务的校验端点、换 ES256 身份断言（见 [`docs/agents/auth.md`](agents/auth.md) 的
   "网关鉴权"），不在网关里自己校验：只验 JWT 签名做不到立即吊销，网关直接查会话表违反表归属、把会话判断写成第二份；
   断言用 ES256 而不是共享密钥：只有 user 服务能签，拆出去的服务被攻破也伪造不了别人的身份；
+- 前台接口的门槛（最近验证、会员）写在 spec 的 `security` 角色里（`recent_auth`、`member`），由前台 server 在注册
+  路由时统一装上检查（见 [`docs/agents/auth.md`](agents/auth.md) 的"给操作加鉴权"）；身份（必须登录、登录可选）仍由读身份
+  的入口强制。门槛不是 handler 的数据依赖，没有天然的强制点：按操作挂中间件会与 spec 成为两份事实、漏挂没有兜底。用角色名
+  而不是 `x-` 扩展：与"要不要登录"在同一个字段，Redoc 原生显示；检查包在 handler 外而不是挂在 `/v1` 分组上：分组中间件
+  会跑到按 IP 限流、只接受 JSON 之前，改变防护顺序。会员门槛只区分会员和非会员：按级别区分的需求少，写成
+  `member:<n>` 难读难维护，要区分级别时由业务经窄端口判断；
 - billing 只做会员（一种会员、最多三级、一种币种），不做通用的"数字商品"计费：功能开关、额度账本、计价、多币种、按商品声明
   权益这些维度彼此相乘，接口、后台、退款收回和时间线都要处理全部组合，而业务只需要会员。功能能不能用由业务按级别判断，
   授予直接给"级别 + 时长"，退款规则固定（见 [`billing.md`](../internal/modules/billing/docs/billing.md)）；积分不预留扩展点，
@@ -236,7 +243,7 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 | 能力 | 状态 |
 |---|---|
 | 模块化结构、架构测试、注册完整性测试、删除演练 | 已实现 |
-| 前台身份按需识别（必须登录、登录可选、不读身份三类接口）：会话识别器（JWT 验签 + 按 sid 查会话）/ 网关鉴权（OpenResty 调校验端点换 ES256 身份断言）、Argon2id（后台员工密码） | 已实现 |
+| 前台身份按需识别（必须登录、登录可选、不读身份三类接口）与 spec 声明的门槛（最近验证、会员）：会话识别器（JWT 验签 + 按 sid 查会话）/ 网关鉴权（OpenResty 调校验端点换 ES256 身份断言）、Argon2id（后台员工密码） | 已实现 |
 | 前台登录与会话：微信四个入口、手机号验证码（登录、换绑、重新验证）、服务端会话、refresh 轮换、重新验证、绑定/解绑、注销 | 已实现；短信服务商内置阿里云、按配置启用，人机验证由业务项目经 `SetCaptchaVerifier` 接入；第三方登录的通用链路（PKCE、nonce、表单回调、原生 id_token）已就绪，邮箱、密码和 GitHub/Google/Apple 等 provider 未实现 |
 | 缓存工具（`RedisCache[T]` / `NoopCache[T]`，事务提交后删缓存） | 已提供，模块按需接入；singleflight 防击穿未实现，有热点时再加 |
 | 全局限流（Redis 共享 / 内存） | 已实现 |

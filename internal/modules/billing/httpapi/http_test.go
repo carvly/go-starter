@@ -12,10 +12,12 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"app.local/api"
 	"app.local/internal/config"
 	"app.local/internal/modules/billing/domain"
 	"app.local/internal/modules/billing/domain/domaintest"
 	"app.local/internal/modules/billing/httpapi"
+	"app.local/internal/platform/apispec"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/tracing"
 )
@@ -55,11 +57,16 @@ func newServer(t *testing.T) *harness {
 			return next(c)
 		}
 	}
+	ops, err := apispec.ParseAPIOperations(api.OpenAPISpec)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e, err := httpserver.New(httpserver.Deps{
-		Tracer: tracing.Disabled(),
-		Logger: slog.New(slog.DiscardHandler),
-		HTTP:   config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
-		CORS:   config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
+		Operations: ops,
+		Tracer:     tracing.Disabled(),
+		Logger:     slog.New(slog.DiscardHandler),
+		HTTP:       config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+		CORS:       config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Routes: []func(*echo.Group){func(g *echo.Group) {
 			pass := func(next echo.HandlerFunc) echo.HandlerFunc { return next }
 			httpapi.Register(g, httpapi.NewHandler(svc), httpapi.Middlewares{Auth: auth, RedeemByIP: pass, RedeemByUser: pass, CancelByUser: pass})

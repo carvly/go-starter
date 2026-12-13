@@ -17,12 +17,14 @@ import (
 
 	"app.local/api"
 	"app.local/internal/config"
+	"app.local/internal/platform/apispec"
 	"app.local/internal/platform/metrics"
 	"app.local/internal/platform/ratelimit"
 )
 
-// AdminAPIPrefix 是全部后台路由的前缀，与 api/admin.yaml 的 servers.url 一致。
-const AdminAPIPrefix = "/admin/v1"
+// AdminAPIPrefix 是全部后台路由的前缀，与 api/admin.yaml 的 servers.url 一致；与 apispec.AdminAPIPrefix 是同一个值（原因
+// 同 APIPrefix）。
+const AdminAPIPrefix = apispec.AdminAPIPrefix
 
 // adminCSP 用于后台前端：脚本只来自同源构建产物；UI 库运行时注入样式，
 // style-src 需要 'unsafe-inline'；frame-ancestors 'none' 防点击劫持。connect-src、img-src 另外允许模块登记的外部来源

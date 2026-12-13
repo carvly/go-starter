@@ -24,12 +24,12 @@ func newMetricsServers(t *testing.T) (api, admin *echo.Echo) {
 	abort := func(g *echo.Group) {
 		g.GET("/widgets/abort", func(*echo.Context) error { panic(http.ErrAbortHandler) })
 	}
-	api, err := httpserver.New(httpserver.Deps{
+	api, err := httpserver.New(declared(httpserver.Deps{
 		Tracer: tracing.Disabled(),
 		Logger: discardLogger(), HTTP: httpCfg, Metrics: metrics.NewRuntimeRegistry(id),
 		CORS:   config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Routes: []func(*echo.Group){testRoutes, abort},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

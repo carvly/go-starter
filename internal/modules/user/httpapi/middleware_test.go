@@ -160,21 +160,16 @@ func TestSessionIdentifier_KeyRotation_OldKeyStillVerifiable(t *testing.T) {
 	}
 }
 
-func handlerFor(called *bool) echo.HandlerFunc {
-	return func(c *echo.Context) error {
-		*called = true
-		return c.NoContent(http.StatusOK)
-	}
-}
-
-func TestRequireRecentAuth_Window(t *testing.T) {
+// 前台 server 的 recent_auth 门槛只比较 ReauthUntil（httpserver 的 access.go）；这里验证会话识别器按 USER_REAUTH_WINDOW
+// 算出它。
+func TestSessionIdentifier_ReauthUntilFollowsWindow(t *testing.T) {
 	tests := []struct {
 		name     string
 		authTime time.Time
-		wantCode int
+		fresh    bool
 	}{
-		{"刚验证过，放行", time.Now(), http.StatusOK},
-		{"超过窗口，拒绝", time.Now().Add(-11 * time.Minute), http.StatusForbidden},
+		{"刚验证过", time.Now(), true},
+		{"超过窗口", time.Now().Add(-11 * time.Minute), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,18 +179,12 @@ func TestRequireRecentAuth_Window(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c, s, ok, err := identify(id, "Bearer "+token)
+			_, s, ok, err := identify(id, "Bearer "+token)
 			if err != nil || !ok {
 				t.Fatal(ok, err)
 			}
-			httpserver.SetUserSession(c, s)
-			called := false
-			err = httpserver.NewRequireRecentAuth()(handlerFor(&called))(c)
-			if tt.wantCode == http.StatusOK && err != nil {
-				t.Errorf("error = %v, want nil", err)
-			}
-			if tt.wantCode == http.StatusForbidden && !errors.Is(err, domain.ErrReauthRequired) {
-				t.Errorf("error = %v, want ErrReauthRequired", err)
+			if fresh := time.Now().Before(s.ReauthUntil); fresh != tt.fresh {
+				t.Errorf("ReauthUntil = %v, fresh = %v, want %v", s.ReauthUntil, fresh, tt.fresh)
 			}
 		})
 	}

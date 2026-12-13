@@ -160,6 +160,8 @@ func apiServerDeps(in *Infra, mods *Modules) httpserver.Deps {
 		RateLimiter:     ratelimit.New(in.Redis, "global", globalRate(in), in.Logger),
 		Routes:          mods.httpRegistrars(),
 		UserIdentifiers: mods.userIdentity(),
+		Operations:      apiOperations(),
+		Membership:      mods.membership(),
 		Metrics:         in.Metrics,
 		Tracer:          in.Tracer,
 	}

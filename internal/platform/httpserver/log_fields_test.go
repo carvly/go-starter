@@ -42,7 +42,7 @@ func parseLogLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
 func TestServer_EveryLogInRequestCarriesCorrelationFields(t *testing.T) {
 	var buf bytes.Buffer
 	root := logger.New("info", &buf, process.New("api", "host-a").LogAttrs()...)
-	e, err := httpserver.New(httpserver.Deps{
+	e, err := httpserver.New(declared(httpserver.Deps{
 		Tracer: tracing.Disabled(),
 		Logger: root,
 		HTTP: config.HTTPConfig{
@@ -64,7 +64,7 @@ func TestServer_EveryLogInRequestCarriesCorrelationFields(t *testing.T) {
 				return errWidgetNotFound
 			}, auth)
 		}},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestServer_ErrorLogLevelFollowsStatus(t *testing.T) {
 		"invalid": errs.KindInvalid, "unauthorized": errs.KindUnauthorized, "forbidden": errs.KindForbidden,
 		"not_found": errs.KindNotFound, "too_many": errs.KindTooManyRequests, "internal": errs.KindInternal,
 	}
-	e, err := httpserver.New(httpserver.Deps{
+	e, err := httpserver.New(declared(httpserver.Deps{
 		Tracer: tracing.Disabled(),
 		Logger: logger.New("debug", &buf),
 		HTTP: config.HTTPConfig{
@@ -183,7 +183,7 @@ func TestServer_ErrorLogLevelFollowsStatus(t *testing.T) {
 				return errs.New(kinds[c.Param("kind")], "x", "x")
 			})
 		}},
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

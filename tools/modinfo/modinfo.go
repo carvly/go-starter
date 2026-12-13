@@ -164,6 +164,34 @@ func UserAuthProvider(src Source, modules []string) (string, error) {
 	}
 }
 
+// MembershipProvider 是提供会员的模块：module.go 里有 func (m *Module) Membership() httpserver.Membership（前台 server
+// 用它检查 spec 里声明的 member，见 docs/agents/auth.md）。没有时返回空串，多于一个时报错。生成器的
+// REPO-MEMBER-MISSING 和删除计划都经它判断。
+func MembershipProvider(src Source, modules []string) (string, error) {
+	var found []string
+	for _, module := range modules {
+		data, err := src.Read("internal/modules/" + module + "/module.go")
+		if err != nil {
+			return "", err
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), module+"/module.go", data, 0)
+		if err != nil {
+			return "", err
+		}
+		if hasModuleMethod(f, "Membership", "Membership") {
+			found = append(found, module)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", nil
+	case 1:
+		return found[0], nil
+	default:
+		return "", fmt.Errorf("多个模块提供会员（Membership()）：%s", strings.Join(found, ", "))
+	}
+}
+
 // hasModuleMethod 报告 f 里有没有 func (m *Module) <name>() <pkg>.<result>。
 func hasModuleMethod(f *ast.File, name, result string) bool {
 	for _, decl := range f.Decls {

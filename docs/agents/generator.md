@@ -124,6 +124,7 @@ go run ./tools/gen meta <admin.yaml> <meta.gen.ts>   # 从后台 spec 生成前�
 | "X 不能早于 Y" | `rules` + `errors` | — | — |
 | "按 X 筛选 / 排序 / 搜索" | `admin.list.filter` / `sort` / `search` | 数据量大概多少（决定 `indexes`） | 按创建时间倒序 |
 | "前台能看到""用户能提交" | `web`，`auth` 写需要登录的操作 | 哪些操作要登录 | 写操作要登录 |
+| "会员才能用" | `web.member`（同时写进 `auth`） | 哪些操作只给会员 | — |
 
 ## 描述文件
 
@@ -274,6 +275,7 @@ rules:
 | `operations` | `list`、`get`、`create` 的子集（修改、删除涉及归属规则，第一版不生成） |
 | `auth` | 需要登录的操作，在 `routes.go` 里按 operationId 挂组合根注入的鉴权中间件 |
 | `optional_auth` | 登录可选的读操作（`list`、`get` 的子集，不能和 `auth` 重叠）：spec 写 `security: [{}, {bearerAuth: []}]` 和 401，handler 先调 `OptionalUserSessionFrom`，`http_test.go` 用假识别器测带失效令牌返回 401、不带令牌按未登录返回；按身份返回不同内容由你补上（见 [auth.md](auth.md) 的"给操作加鉴权"） |
+| `member` | 只给会员的操作，如 `[get, create]`（`auth` 的子集，不分级别）：spec 写 `security: [{bearerAuth: [member]}]` 和 403 `Forbidden`，模块代码不加东西，门槛由前台 server 检查；`http_test.go` 用假识别器和假会员测没带令牌 401、不是会员 403 `membership_required`，其余用例以会员调用（见 [auth.md](auth.md) 的"给操作加鉴权"） |
 
 不在 `auth` 和 `optional_auth` 里的操作不读身份，spec 写 `security: []`。
 

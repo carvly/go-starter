@@ -159,8 +159,10 @@ Echo/JWT 类型带进 domain；两者的选择见 [auth.md](auth.md) 的"前台�
 
 全局链固定为：请求入口 → 指标 → Recover → BodyLimit → CORS → Secure → 全局限流 →
 Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
-后台和 api 的内部端口共用；后台、内部端口没有 CORS，三者的限流各自计数）。鉴权是操作级中间件，由模块挂载；user 还给自己的操作挂了按 IP
-的限流和只接受 JSON 请求体的中间件，见 [user.md](../../internal/modules/user/docs/user.md) 的"登录接口的防护"。
+后台和 api 的内部端口共用；后台、内部端口没有 CORS，三者的限流各自计数）。必须登录是操作级中间件，由模块挂载；user 还给自己的操作挂了按 IP
+的限流和只接受 JSON 请求体的中间件，见 [user.md](../../internal/modules/user/docs/user.md) 的"登录接口的防护"。spec 声明的门槛
+（最近验证、会员）不是中间件：前台 server 在注册路由时把检查包在 handler 外面，在全部操作级中间件之后、请求体绑定之前
+执行，见 [auth.md](auth.md) 的"给操作加鉴权"。
 
 - 请求入口（`trace.go` 的 `newRequestMiddleware`）在最外层：建 server span、写响应头 `X-Trace-Id`、在 ctx 里绑定 logger 和
   `method`、`route` 字段，之后的一切（指标的 exemplar、错误日志）都用得到；span 的状态取指标中间件渲染后的实际状态码。
@@ -361,8 +363,9 @@ hash 路由、标题锚点规则和根节点的明暗类）在升级 Redoc 时�
 - 通用请求校验、业务错误渲染、请求体过大：`internal/app/http_test.go`，用真实中间件链，
   只把 Repository 换成 `domaintest` 的 fake；
 - 客户端请求头的解析、日志字段和 CORS：`internal/platform/httpserver/client_test.go`；
-- 识别器和中间件的单测放在定义它的包里：会话识别器 `internal/modules/user/httpapi/middleware_test.go`，网关识别器、
-  `RequireRecentAuth` 和内部端口 `internal/platform/httpserver/gateway_identity_test.go`，按需识别、缓存头和识别器只在
+- 识别器和中间件的单测放在定义它的包里：会话识别器 `internal/modules/user/httpapi/middleware_test.go`，网关识别器和
+  内部端口 `internal/platform/httpserver/gateway_identity_test.go`，门槛声明的解析与检查（最近验证、会员、启动检查）
+  `internal/platform/httpserver/access_test.go`，按需识别、缓存头和识别器只在
   前台 `internal/platform/httpserver/identity_test.go`，两种模式结果一致 `internal/modules/user/httpapi/identifier_parity_test.go`；
 - user 的登录链路和网关模式的端到端：`internal/modules/user/httpapi/` 下的 `chain_test.go`、`flow_test.go`、
   `login_client_test.go`、`gateway_test.go`；真实 OpenResty 里的网关鉴权：`deploy/baremetal/gatewaytest`（集成测试）。

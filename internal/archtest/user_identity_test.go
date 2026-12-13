@@ -217,9 +217,10 @@ func a(c any) { OptionalUserSessionFrom(c) }
 	}
 }
 
-// requireUserMiddlewares 是必须登录、† 操作的中间件：业务模块只能经 Deps 由组合根从提供前台登录的模块注入
-// （user.Module.Middleware、RequireRecentAuth），在 modules.go 里显式依赖提供方，删除演练会连带处理。
-var requireUserMiddlewares = []string{"NewRequireUser", "NewRequireRecentAuth"}
+// requireUserMiddlewares 是必须登录的中间件：业务模块只能经 Deps 由组合根从提供前台登录的模块注入
+// （user.Module.Middleware），在 modules.go 里显式依赖提供方，删除演练会连带处理。† 操作的最近验证是 spec 声明的门槛，
+// 由前台 server 统一检查，没有可挂的中间件。
+var requireUserMiddlewares = []string{"NewRequireUser"}
 
 // httpserverRefs 是文件里对 httpserver.<names> 的引用（调用或取函数值都算，点导入也算）；httpserver 包自己不算。
 func httpserverRefs(t *testing.T, path string, src any, names []string) []httpserverRef {
@@ -243,8 +244,8 @@ func httpserverRefs(t *testing.T, path string, src any, names []string) []httpse
 	return refs
 }
 
-// 必须登录、† 操作的中间件只能由前台登录的提供方（tools/modinfo 的 UserAuthProvider）给出，其它代码——业务模块和组合根——
-// 经提供方拿（userM.Middleware()、userM.RequireRecentAuth()）：直接调用时 modules.go 里看不出依赖提供方，删掉提供方后
+// 必须登录的中间件只能由前台登录的提供方（tools/modinfo 的 UserAuthProvider）给出，其它代码——业务模块和组合根——
+// 经提供方拿（userM.Middleware()）：直接调用时 modules.go 里看不出依赖提供方，删掉提供方后
 // 它的必须登录操作一律 401，而不是随之删除。httpserver 包自己和测试代码不受限。
 func TestRequireUserMiddlewares_OnlyFromProvider(t *testing.T) {
 	root := repoRoot()
@@ -270,7 +271,7 @@ func TestRequireUserMiddlewares_OnlyFromProvider(t *testing.T) {
 			}
 			for _, r := range httpserverRefs(t, path, nil, requireUserMiddlewares) {
 				t.Errorf("%s:%d 直接用了 httpserver.%s：只有提供前台登录的模块可以用，业务模块经 Deps 由组合根注入，组合根从提供方拿"+
-					"（Auth: userM.Middleware()、RequireRecentAuth: userM.RequireRecentAuth()），见 docs/agents/auth.md 的\"给操作加鉴权\"", rel, r.line, r.name)
+					"（Auth: userM.Middleware()），见 docs/agents/auth.md 的\"给操作加鉴权\"", rel, r.line, r.name)
 			}
 		})
 	}
@@ -282,11 +283,11 @@ func TestHTTPServerRefs_FindsCallsAndValues(t *testing.T) {
 import "app.local/internal/platform/httpserver"
 
 var a = httpserver.NewRequireUser()
-var b = httpserver.NewRequireRecentAuth
+var b = httpserver.NewRequireUser
 var c = httpserver.UserSessionFrom
 `
 	refs := httpserverRefs(t, "p.go", src, requireUserMiddlewares)
-	if len(refs) != 2 || refs[0].name != "NewRequireUser" || refs[1].name != "NewRequireRecentAuth" {
+	if len(refs) != 2 || refs[0].name != "NewRequireUser" || refs[1].name != "NewRequireUser" {
 		t.Errorf("refs = %+v", refs)
 	}
 	dot := `package p

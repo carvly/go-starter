@@ -18,6 +18,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"app.local/internal/config"
+	"app.local/internal/platform/apispec"
 	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/tracing"
@@ -82,8 +83,22 @@ func main() {
 	})
 
 	auth := httpserver.NewRequireUser()
+	// 前台 server 要求每条业务路由都有访问声明；桩的路由都没有门槛。
+	ops, err := apispec.ParseAPIOperations([]byte(`
+paths:
+  /whoami: {get: {}}
+  /upload: {post: {}}
+  /optional: {get: {}}
+  /echo-authorization: {get: {}}
+  /public: {get: {}}
+  /debug/verify-calls: {get: {}}
+`))
+	if err != nil {
+		log.Fatal(err)
+	}
 	front, err := httpserver.New(httpserver.Deps{
-		Logger: slog.New(slog.NewJSONHandler(os.Stderr, nil)),
+		Operations: ops,
+		Logger:     slog.New(slog.NewJSONHandler(os.Stderr, nil)),
 		HTTP: config.HTTPConfig{
 			BodyLimitBytes: 4 << 20, RequestTimeout: 60 * time.Second, GlobalRateLimitPerSecond: 1000, TrustedProxy: true,
 		},

@@ -185,7 +185,7 @@ func (s *Service) resolveAvatars(ctx context.Context, users ...*User) error {
 	return nil
 }
 
-// DeleteMe 是账号注销（†，auth_time 已由中间件检查）：先做注销前置检查（checkDeletion，acknowledged 是用户确认过的
+// DeleteMe 是账号注销（†：最近验证已由前台 server 按 spec 的 recent_auth 检查）：先做注销前置检查（checkDeletion，acknowledged 是用户确认过的
 // 事项），再把状态置 deleted、清空昵称头像、吊销全部会话、删除全部登录方式和微信 openid，并在同一事务里发布
 // user_deleted 让各模块清理数据。
 func (s *Service) DeleteMe(ctx context.Context, userID string, acknowledged []string) error {

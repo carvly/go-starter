@@ -83,6 +83,28 @@ func TestAdmin_NotificationRetry(t *testing.T) {
 	}
 }
 
+// IsMember 与 Level 同一份计算：买了卡是会员；卡到期后不是；从没买过不是。
+func TestIsMember_FollowsLevel(t *testing.T) {
+	e := newEnv(t)
+	member, never := newUser(), newUser()
+	isMember := func(user string) bool {
+		t.Helper()
+		ok, err := e.svc.IsMember(t.Context(), user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	e.buy(member, e.listing(e.product(proMonthCard()), 2000), 1)
+	if !isMember(member) || isMember(never) {
+		t.Fatal("买了卡是会员，没买过不是")
+	}
+	e.advance(40 * 24 * time.Hour)
+	if isMember(member) {
+		t.Error("卡到期后不再是会员")
+	}
+}
+
 // 部分退款只退钱，不动时长；之后全额退款收回，只在收回时记一条变动记录（起因是那笔退款）。
 func TestAdmin_PartialThenFullRefund(t *testing.T) {
 	e := newEnv(t)

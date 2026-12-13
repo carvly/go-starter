@@ -36,7 +36,7 @@ func newTraceServer(t *testing.T, trusted bool) traceServer {
 	t.Helper()
 	rec := tracetest.NewSpanRecorder()
 	var logs bytes.Buffer
-	e, err := httpserver.New(httpserver.Deps{
+	e, err := httpserver.New(declared(httpserver.Deps{
 		Logger: logger.New("info", &logs),
 		HTTP: config.HTTPConfig{
 			BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000, TrustedProxy: trusted,
@@ -45,7 +45,7 @@ func newTraceServer(t *testing.T, trusted bool) traceServer {
 		Routes:  []func(*echo.Group){testRoutes},
 		Tracer:  tracing.NewWithProcessor(rec),
 		Metrics: metrics.NewRegistry(process.New("api", "test")),
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -98,6 +98,7 @@ func TestStarterOwnedPathsExcludesRemovedModules(t *testing.T) {
 	writeFiles(t, root, map[string]string{
 		"starter-owned.txt":                    "internal/modules/crew/\ninternal/modules/ship/\n",
 		"internal/app/modules.go":              "package app\nfunc build() {\n\tcrewM := crew.New()\n\tshipM := ship.New()\n}\n",
+		"api/openapi.yaml":                     "openapi: 3.2.0\npaths: {}\n",
 		"internal/modules/crew/module.go":      "package crew\n",
 		"internal/modules/crew/module.yaml":    "web_paths:\n  - web/admin/src/features/crew\n",
 		"internal/modules/crew/domain/x.go":    "package domain\n",

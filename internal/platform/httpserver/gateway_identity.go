@@ -2,7 +2,6 @@ package httpserver
 
 import (
 	"errors"
-	"time"
 
 	"github.com/labstack/echo/v5"
 
@@ -72,23 +71,6 @@ func NewRequireUser() echo.MiddlewareFunc {
 		return func(c *echo.Context) error {
 			if _, err := UserSessionFrom(c); err != nil {
 				return err
-			}
-			return next(c)
-		}
-	}
-}
-
-// NewRequireRecentAuth 保护 † 操作（绑定/解绑、注销等）：要求最近验证过身份（UserSession.ReauthUntil 未过）。
-// 挂在 NewRequireUser 之后；两种识别器都填 ReauthUntil，行为相同。
-func NewRequireRecentAuth() echo.MiddlewareFunc {
-	return func(next echo.HandlerFunc) echo.HandlerFunc {
-		return func(c *echo.Context) error {
-			s, err := UserSessionFrom(c)
-			if err != nil {
-				return err
-			}
-			if s.ReauthUntil.IsZero() || !time.Now().Before(s.ReauthUntil) {
-				return authn.ErrReauthRequired
 			}
 			return next(c)
 		}

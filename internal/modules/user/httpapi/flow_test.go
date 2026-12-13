@@ -13,11 +13,13 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"app.local/api"
 	"app.local/internal/config"
 	"app.local/internal/kit/uow/uowtest"
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/modules/user/domain/domaintest"
 	"app.local/internal/modules/user/httpapi"
+	"app.local/internal/platform/apispec"
 	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/oauth"
@@ -118,12 +120,12 @@ func newFlowServerAuth(t *testing.T, registry oauth.Registry, identifier func(*d
 		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
 		CORS:            config.CORSConfig{AllowOrigins: []string{"https://app.example.com", "https://evil.example.com"}},
 		UserIdentifiers: []httpserver.UserIdentifier{identifier(svc)},
+		Operations:      apiOperations(t),
 		Routes: []func(g *echo.Group){
 			func(g *echo.Group) {
 				httpapi.Register(g, h, httpapi.Middlewares{
-					Auth:              httpserver.NewRequireUser(),
-					RequireRecentAuth: httpserver.NewRequireRecentAuth(),
-					RateLimit:         pass,
+					Auth:      httpserver.NewRequireUser(),
+					RateLimit: pass,
 				})
 			},
 		},
@@ -456,4 +458,14 @@ func TestListMySessions_Paging(t *testing.T) {
 	if rec := list("?cursor=bogus"); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_cursor") {
 		t.Errorf("非法 cursor = %d %s, want 400 invalid_cursor", rec.Code, rec.Body.String())
 	}
+}
+
+// apiOperations 是真实 api/openapi.yaml 的访问声明：† 操作的最近验证由前台 server 按它检查，测试与线上同一份声明。
+func apiOperations(t *testing.T) []apispec.APIOperation {
+	t.Helper()
+	ops, err := apispec.ParseAPIOperations(api.OpenAPISpec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ops
 }

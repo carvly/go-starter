@@ -14,8 +14,11 @@ var (
 	// ErrSessionReplaced：会话被新登录按登录策略顶掉。客户端提示后由用户确认再登录，不能自动重新登录，
 	// 否则两台设备会互相顶下线。
 	ErrSessionReplaced = errs.New(errs.KindUnauthorized, "session_replaced", "账号已在其它设备登录，请重新登录")
-	// ErrReauthRequired：† 操作要求最近验证过身份。
+	// ErrReauthRequired：操作声明了最近验证门槛（spec 的 security 带 recent_auth，即 † 操作），最近验证已过期。
 	ErrReauthRequired = errs.New(errs.KindForbidden, "recent_auth_required", "该操作需要最近验证过身份，请重新验证后再试")
+	// ErrMembershipRequired：操作声明了会员门槛（spec 的 security 带 member），用户现在不是会员。客户端打开购买页，
+	// 购买后重试；不刷新、不清令牌。
+	ErrMembershipRequired = errs.New(errs.KindForbidden, "membership_required", "开通会员后可以使用")
 	// ErrAuthUnavailable：服务端暂时无法确认登录状态（会话校验不可用、身份断言因服务端原因验不过）。不返回 401：
 	// 客户端收到 401 会清令牌，服务端的问题不能把用户登出。
 	ErrAuthUnavailable = errs.New(errs.KindUnavailable, "auth_unavailable", "登录状态校验暂时不可用，请稍后重试")

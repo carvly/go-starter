@@ -17,6 +17,7 @@ import (
 	"app.local/internal/modules/staff/adminapi"
 	staff "app.local/internal/modules/staff/domain"
 	"app.local/internal/modules/staff/domain/domaintest"
+	"app.local/internal/platform/apispec"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/tracing"
 )
@@ -42,7 +43,7 @@ func newServer(t *testing.T) *testServer {
 // newServerWith：plainHTTP 为 true 时模拟后台 origin 是明文的测试环境。
 func newServerWith(t *testing.T, plainHTTP bool) *testServer {
 	t.Helper()
-	parsed, err := httpserver.ParseAdminOperations(api.AdminSpec)
+	parsed, err := apispec.ParseAdminOperations(api.AdminSpec)
 	if err != nil {
 		t.Fatal(err)
 	}

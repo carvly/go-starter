@@ -42,6 +42,7 @@ type Model struct {
 	WebAuth                    []string // 需要登录的 operationId
 	WebAuthModule              string   // 提供前台登录检查的模块（WebAuth 非空时由 MakePlan 从代码推导）
 	WebOptionalAuth            []string // 登录可选的 operationId
+	WebMember                  []string // 只给会员的 operationId
 
 	Migration string // 新 migration 的序号前缀，如 0008
 }
@@ -162,6 +163,9 @@ func BuildModel(d *Descriptor, goMod string, migration string) *Model {
 		}
 		for _, op := range w.OptionalAuth {
 			m.WebOptionalAuth = append(m.WebOptionalAuth, ops[op])
+		}
+		for _, op := range w.Member {
+			m.WebMember = append(m.WebMember, ops[op])
 		}
 	}
 	if !m.HasCreate {

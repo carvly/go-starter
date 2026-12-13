@@ -3,6 +3,65 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.13.0 — 未发布
+
+接口访问声明：最近验证（† 操作）和会员改为在 `api/openapi.yaml` 的 `security` 里声明，由前台 server 统一检查，模块代码里
+不再挂这类中间件。`[{bearerAuth: [recent_auth]}]` 要求最近验证过身份，`[{bearerAuth: [member]}]` 要求现在是会员（不分级别）；
+检查放在操作级中间件之后、请求体绑定之前，不会漏挂。规则见 `docs/agents/auth.md` 的"给操作加鉴权"，客户端约定见
+`api/openapi.yaml` 开头的"登录与令牌"。
+
+### 破坏性变更
+
+- `httpserver.NewRequireRecentAuth` 删除，user 的 `Module.RequireRecentAuth()` 和 `httpapi.Middlewares.RequireRecentAuth`
+  删除；† 操作改为在 spec 里写 `security: [{bearerAuth: [recent_auth]}]`。
+- 前台 server 要求每条注册的业务路由都在 `httpserver.Deps.Operations`（`apispec.ParseAPIOperations(api.OpenAPISpec)`）
+  里，否则 `httpserver.New` 返回错误、服务拒绝启动；组合根由 `internal/app/api_spec.go` 的 `apiOperations()` 提供。
+- spec 的 `security` 写法有了约束，写错时服务拒绝启动：角色只能是 `recent_auth`、`member`；带角色时只能有这一项（不能和
+  `{}` 并存）；根级 `security` 不能带角色。带门槛的操作要声明 401 和 403（`internal/app/spec_security_test.go`）。
+- archtest 的"必须登录中间件只能由提供方给出"规则只剩 `httpserver.NewRequireUser`。
+- spec 解析挪到只依赖 yaml 的 `internal/platform/apispec`（前台 server、组合根、删除工具共用）：
+  `httpserver.ParseAdminOperations`、`httpserver.AdminOperation` 改为 `apispec.ParseAdminOperations`、`apispec.AdminOperation`；
+  `httpserver.APIPrefix`、`httpserver.AdminAPIPrefix` 不变。
+
+### 新增
+
+- 会员门槛：`httpserver.Membership`（`IsMember`）、`httpserver.Deps.Membership`；billing 的 `Module.Membership()`（当前级别
+  大于 0 就是会员）。不是会员返回 403 `membership_required`（`authn.ErrMembershipRequired`）。本 server 注册了带 `member` 的
+  操作而没有提供方时拒绝启动。
+- 生成器 `web.member`（只给会员的操作），规则 `WEB-MEMBER`、`REPO-MEMBER-MISSING`；`tools/modinfo` 的 `MembershipProvider`。
+- 删除演练从 spec 推导会员依赖：tag 下有 `member` 操作的模块，删除提供会员的模块（billing）时一起删除。
+
+### 升级说明
+
+#### 合并时
+
+- `api/openapi.yaml`（双方都改）：starter 给 6 个 † 操作加了 `security: [{bearerAuth: [recent_auth]}]`、删掉了描述开头的
+  "要求最近重新验证过身份（†）。"，"登录与令牌"增加门槛说明，`components.responses.Forbidden` 的说明加上
+  `membership_required`。冲突时保留双方的操作，† 操作以 starter 的写法为准。
+
+#### 合并后迁移前
+
+- 在 `internal/app/modules.go`（项目所有）的 `userIdentity()` 后面加 `membership()`（删掉 billing 的项目返回空切片）：
+
+  ```go
+  func (m *Modules) membership() []httpserver.Membership {
+  	return []httpserver.Membership{
+  		m.Billing.Membership(),
+  	}
+  }
+  ```
+
+- 项目自己的 † 操作：删掉 `routes.go` 里的 `mw.RequireRecentAuth`（和 `Deps`、`Middlewares` 里对应的字段），在 spec 里写
+  `security: [{bearerAuth: [recent_auth]}]`，声明 401、403。
+- 项目 handler 里"整个接口只给会员"的判断（`if level == 0` 后返回错误）可以改成 spec 声明 `member` 加 403 `Forbidden`，删掉
+  handler 里的判断；按级别区分的逻辑不动。
+- 自建前台 server 的测试（`httpserver.New`）传 `Operations`：模块测试用 `apispec.ParseAPIOperations(api.OpenAPISpec)`，
+  注册了 spec 里没有的假路由的测试传自己的小 spec。
+
+#### 部署后
+
+- 客户端处理 403 `membership_required`：打开购买页，购买成功后重试原请求，不刷新、不清令牌。
+
 ## v0.12.1 — 2026-12-14
 
 starter 发版改用 make release 打 tag：tag 说明从 changelog 该版本的导语推出，格式统一为"vX.Y.Z：<主题>（见

@@ -1,0 +1,14 @@
+# 前台资源：列表要登录，详情和新建只给会员（member，见 docs/agents/auth.md 的"给操作加鉴权"）。
+module: fixturevip
+resource: guide
+title: 攻略
+fields:
+  title:   { type: string, title: 标题, required: true, max: 60 }
+  content: { type: text, title: 正文, required: true, max: 2000 }
+indexes:
+  - columns: [-created_at, -id]
+    for: 前台列表的 cursor 分页：WHERE (created_at, id) < ($1, $2) ORDER BY created_at DESC, id DESC
+web:
+  operations: [list, get, create]
+  auth: [list, get, create]
+  member: [get, create]

@@ -122,25 +122,6 @@ func TestGatewayIdentifier_Rejections(t *testing.T) {
 	}
 }
 
-func TestRequireRecentAuth_ComparesReauthUntil(t *testing.T) {
-	for name, tc := range map[string]struct {
-		until time.Time
-		ok    bool
-	}{
-		"还在窗口内": {time.Now().Add(time.Minute), true},
-		"已过":    {time.Now().Add(-time.Second), false},
-		"没有":    {time.Time{}, false},
-	} {
-		c := echo.New().NewContext(httptest.NewRequest(http.MethodPost, "/", nil), httptest.NewRecorder())
-		httpserver.SetUserSession(c, httpserver.UserSession{UserID: "u", SessionID: "s", ReauthUntil: tc.until})
-		called := false
-		err := httpserver.NewRequireRecentAuth()(func(*echo.Context) error { called = true; return nil })(c)
-		if called != tc.ok || (!tc.ok && !errors.Is(err, authn.ErrReauthRequired)) {
-			t.Errorf("%s: called = %v error = %v", name, called, err)
-		}
-	}
-}
-
 func newInternalTestServer(t *testing.T, reg *prometheus.Registry, rate float64) *echo.Echo {
 	t.Helper()
 	e, err := httpserver.NewInternalAPI(httpserver.InternalDeps{

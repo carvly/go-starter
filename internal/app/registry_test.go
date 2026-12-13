@@ -193,9 +193,6 @@ func newZeroInfra() *Infra {
 	return &Infra{Config: baseTestConfig(), Logger: discardLogger(), Tracer: tracing.Disabled()}
 }
 
-// specParamToEcho 把 spec 的 /orders/{id} 写法换成 Echo 的 /orders/:id。
-var specParamToEcho = strings.NewReplacer("{", ":", "}", "")
-
 type spec struct {
 	Paths map[string]map[string]yaml.Node `yaml:"paths"`
 }
@@ -211,17 +208,14 @@ func TestRoutes_MatchOpenAPISpec(t *testing.T) {
 	var got []string
 	for _, r := range e.Router().Routes() {
 		if strings.HasPrefix(r.Path, httpserver.APIPrefix+"/") {
-			got = append(got, r.Method+" "+strings.TrimPrefix(r.Path, httpserver.APIPrefix))
+			got = append(got, r.Method+" "+r.Path)
 		}
 	}
 
+	// 期望取前台 server 用的同一份解析结果（apispec），路由模板的换算只有一处。
 	var want []string
-	for path, ops := range readSpec(t, "openapi.yaml").Paths {
-		for method := range ops {
-			if isHTTPMethod(method) {
-				want = append(want, strings.ToUpper(method)+" "+specParamToEcho.Replace(path))
-			}
-		}
+	for _, o := range apiOperations() {
+		want = append(want, o.Method+" "+o.Route)
 	}
 
 	for _, w := range want {
@@ -249,17 +243,13 @@ func TestAdminRoutes_MatchAdminSpec(t *testing.T) {
 	var got []string
 	for _, r := range e.Router().Routes() {
 		if r.Method != echo.RouteNotFound && strings.HasPrefix(r.Path, httpserver.AdminAPIPrefix+"/") {
-			got = append(got, r.Method+" "+strings.TrimPrefix(r.Path, httpserver.AdminAPIPrefix))
+			got = append(got, r.Method+" "+r.Path)
 		}
 	}
 
 	var want []string
-	for path, ops := range readSpec(t, "admin.yaml").Paths {
-		for method := range ops {
-			if isHTTPMethod(method) {
-				want = append(want, strings.ToUpper(method)+" "+specParamToEcho.Replace(path))
-			}
-		}
+	for _, o := range adminOperations() {
+		want = append(want, o.Method+" "+o.Route)
 	}
 
 	for _, w := range want {

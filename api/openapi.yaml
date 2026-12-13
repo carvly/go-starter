@@ -32,6 +32,14 @@ info:
       里写明两种情况各返回什么；
     - **不需要登录**（没有 Authorizations）：不看令牌（登录、刷新、支付回调等）。
 
+    需要登录的接口还可能在 Authorizations 里标出门槛（"Required scopes"），要同时满足：
+
+    - `recent_auth`：要求最近 10 分钟内重新验证过身份（文档里称 † 操作，如注销、绑定和换绑登录方式），不满足返回 403
+      `recent_auth_required`，按 [重新验证身份](#/user/重新验证身份) 处理后重试；
+    - `member`：要求现在是会员（任一级别都算，见 [当前会员](#/billing/getbillingmembership)），不是会员返回 403
+      `membership_required`：打开购买页，购买成功后重试原请求。不刷新令牌、不清令牌。两种门槛都标出且都不满足时先返回
+      `membership_required`。
+
     客户端不需要按接口区分，统一这样处理：
 
     - **持有令牌时，所有请求都带 `Authorization: Bearer <access_token>`**。只给需要登录的接口带令牌，登录可选的接口会一直按
@@ -174,7 +182,8 @@ tags:
 
       ## 重新验证身份
 
-      注销账号、绑定和换绑登录方式等 † 操作要求最近 10 分钟内重新验证过身份，否则返回 403 `recent_auth_required`。账号绑定了
+      注销账号、绑定和换绑登录方式等 † 操作（Authorizations 标 `recent_auth` 的接口）要求最近 10 分钟内重新验证过身份，
+      否则返回 403 `recent_auth_required`。账号绑定了
       手机号时只能用手机验证码重新验证；没有手机号的账号用微信重新验证。
 
       **调用时序**
@@ -976,9 +985,10 @@ paths:
     delete:
       operationId: deleteMe
       tags: [user]
+      security: [{bearerAuth: [recent_auth]}]
       summary: 注销账号
       description: |
-        要求最近重新验证过身份（†）。先调 [注销前要确认的事项](#/user/listmydeletionblockers)：有不能确认的事项，或可以确认
+        先调 [注销前要确认的事项](#/user/listmydeletionblockers)：有不能确认的事项，或可以确认
         的事项没有放进 `acknowledged` 时返回 409 `deletion_blocked`，不注销。注销后全部设备登出、账号数据被清理，不能恢复；
         收到 204 后清除本地令牌。之后用同一个微信或手机号登录会创建新账号。
       parameters:
@@ -1047,9 +1057,10 @@ paths:
     post:
       operationId: bindIdentityOAuth
       tags: [user]
+      security: [{bearerAuth: [recent_auth]}]
       summary: 发起浏览器绑定第三方登录方式
       description: |
-        要求最近重新验证过身份（†）。返回 authorize_url，整页跳转到第三方授权页，回调里完成绑定，结果见
+        返回 authorize_url，整页跳转到第三方授权页，回调里完成绑定，结果见
         [第三方授权回调](#/user/oauthcallback) 的 `result`。账号已有微信时换成新的微信，用旧微信登录的其它会话被登出。
       parameters:
         - name: provider
@@ -1072,9 +1083,10 @@ paths:
     post:
       operationId: bindIdentityNative
       tags: [user]
+      security: [{bearerAuth: [recent_auth]}]
       summary: 原生 SDK 绑定第三方登录方式
       description: |
-        要求最近重新验证过身份（†）。用 SDK 凭证把微信绑定到当前账号，同步完成；账号已有微信时换成新的微信，用旧微信登录
+        用 SDK 凭证把微信绑定到当前账号，同步完成；账号已有微信时换成新的微信，用旧微信登录
         的其它会话被登出，当前会话保留。这个微信已绑定其它账号返回 409 `identity_bound`；凭证无效返回 401 `login_failed`
         （与当前会话无关，不要刷新令牌）；账号已被停用返回 403 `account_unavailable`。
       parameters:
@@ -1108,9 +1120,10 @@ paths:
     post:
       operationId: sendBindOTP
       tags: [user]
+      security: [{bearerAuth: [recent_auth]}]
       summary: 发送绑定手机号的验证码
       description: |
-        要求最近重新验证过身份（†）。向要绑定的新号码发送验证码，规则同 [发送登录验证码](#/user/sendloginotp)；
+        向要绑定的新号码发送验证码，规则同 [发送登录验证码](#/user/sendloginotp)；
         发送时不检查号码是否已被其它账号绑定，提交验证码时才会返回 409 `identity_bound`。
         接入步骤见 [绑定和换绑手机号](#/user/绑定和换绑手机号)。
       requestBody:
@@ -1141,9 +1154,10 @@ paths:
     put:
       operationId: bindPhone
       tags: [user]
+      security: [{bearerAuth: [recent_auth]}]
       summary: 绑定或换绑手机号
       description: |
-        要求最近重新验证过身份（†）。用绑定验证码把号码绑定到当前账号；账号已有手机号时换成新号码（换绑），吊销用旧号码
+        用绑定验证码把号码绑定到当前账号；账号已有手机号时换成新号码（换绑），吊销用旧号码
         登录的其它会话，当前会话保留。验证码不对、过期或已用过返回 400 `otp_invalid`；号码已绑定其它账号返回 409
         `identity_bound`。接入步骤见 [绑定和换绑手机号](#/user/绑定和换绑手机号)。
       requestBody:
@@ -1176,9 +1190,10 @@ paths:
     delete:
       operationId: unbindIdentity
       tags: [user]
+      security: [{bearerAuth: [recent_auth]}]
       summary: 解绑登录方式
       description: |
-        要求最近重新验证过身份（†）。拒绝解绑最后一种登录方式（409 `last_identity`）。用被解绑的方式登录的其它会话随之
+        拒绝解绑最后一种登录方式（409 `last_identity`）。用被解绑的方式登录的其它会话随之
         登出。
       parameters:
         - $ref: "#/components/parameters/ID"
@@ -1934,7 +1949,10 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     Forbidden:
-      description: 权限不足（含 † 操作要求的最近重新验证未满足）
+      description: |
+        权限不足，按 code 处理：`recent_auth_required` 是 † 操作（Authorizations 标 `recent_auth`）要求的最近重新验证未满足，
+        重新验证后重试；`membership_required` 是接口只给会员（Authorizations 标 `member`）而当前用户
+        不是会员，打开购买页，购买成功后重试原请求，不刷新、不清令牌。见顶部"登录与令牌"。
       content:
         application/json:
           schema:

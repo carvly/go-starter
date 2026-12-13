@@ -14,6 +14,7 @@ internal/app/listeners.go
 internal/app/queue.go
 internal/app/command.go
 internal/app/admin_spec.go
+internal/app/api_spec.go
 internal/app/admin_ui.go
 internal/app/adapters_billing_user.go
 internal/app/api_test.go

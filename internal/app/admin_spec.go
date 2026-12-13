@@ -5,16 +5,24 @@ import (
 	"sync"
 
 	"app.local/api"
-	"app.local/internal/platform/httpserver"
+	"app.local/internal/platform/apispec"
 )
 
-// adminOperations 是内嵌 api/admin.yaml 里的后台操作（路由模板 → x-permission），
-// 交给提供后台鉴权的模块做权限映射。spec 编进二进制、由测试保证能解析，解析失败
-// 是构建产物本身坏了，直接 panic。
-var adminOperations = sync.OnceValue(func() []httpserver.AdminOperation {
-	ops, err := httpserver.ParseAdminOperations(api.AdminSpec)
+// parseAdminOperations 解析内嵌的 api/admin.yaml（路由模板 → x-permission），只解析一次。
+var parseAdminOperations = sync.OnceValues(func() ([]apispec.AdminOperation, error) {
+	ops, err := apispec.ParseAdminOperations(api.AdminSpec)
 	if err != nil {
-		panic(fmt.Sprintf("app: embedded api/admin.yaml: %v", err))
+		return nil, fmt.Errorf("app: embedded api/admin.yaml: %w", err)
+	}
+	return ops, nil
+})
+
+// adminOperations 是后台操作，交给提供后台鉴权的模块做权限映射。解析错误在启动时由 NewInfra（checkEmbeddedSpecs）返回，
+// 到这里已经解析过；仍然失败只可能是绕过了 NewInfra（测试），直接 panic。
+func adminOperations() []apispec.AdminOperation {
+	ops, err := parseAdminOperations()
+	if err != nil {
+		panic(err)
 	}
 	return ops
-})
+}

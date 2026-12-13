@@ -1,6 +1,9 @@
 package {{.N.APIPackage}}_test
 
 import (
+{{- if .WebMember}}
+	"context"
+{{- end}}
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +16,9 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+{{- if not .Admin}}
+	"{{.GoMod}}/api"
+{{- end}}
 	"{{.GoMod}}/internal/config"
 {{- if .WebOptionalAuth}}
 	"{{.GoMod}}/internal/kit/authn"
@@ -20,12 +26,16 @@ import (
 	"{{.GoMod}}/internal/modules/{{.N.Module}}/{{.N.APIPackage}}"
 	"{{.GoMod}}/internal/modules/{{.N.Module}}/domain"
 	"{{.GoMod}}/internal/modules/{{.N.Module}}/domain/domaintest"
+{{- if not .Admin}}
+	"{{.GoMod}}/internal/platform/apispec"
+{{- end}}
 	"{{.GoMod}}/internal/platform/httpserver"
 	"{{.GoMod}}/internal/platform/tracing"
 )
 
 // newServer 用真实的{{if .Admin}}后台 {{end}}server（中间件链、校验器、错误处理）挂上本模块的操作。
-// 登录{{if .Admin}}和权限{{end}}检查不在这里测，用一个放行的中间件代替。
+// 登录{{if .Admin}}和权限{{end}}检查不在这里测，用一个放行的中间件代替{{if .WebMember}}；会员门槛按 spec 的声明由 server 检查，
+// 测试默认以会员（Bearer member）调用{{end}}。
 func newServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Repository) {
 	t.Helper()
 	repo := domaintest.NewRepository()
@@ -41,16 +51,24 @@ func newServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Repositor
 		Auth:   []echo.MiddlewareFunc{pass},
 	})
 {{- else}}
+	ops, err := apispec.ParseAPIOperations(api.OpenAPISpec)
+	if err != nil {
+		t.Fatal(err)
+	}
 	e, err := httpserver.New(httpserver.Deps{
-		Tracer: tracing.Disabled(),
+		Operations: ops,
+		Tracer:     tracing.Disabled(),
 		Logger: slog.New(slog.DiscardHandler),
 		HTTP:   config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
 		CORS:   config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Routes: []func(*echo.Group){func(g *echo.Group) {
 			httpapi.Register(g, httpapi.NewHandler(svc){{if .WebAuth}}, httpapi.Middlewares{Auth: pass}{{end}})
 		}},
-{{- if .WebOptionalAuth}}
+{{- if or .WebOptionalAuth .WebMember}}
 		UserIdentifiers: []httpserver.UserIdentifier{fakeIdentifier},
+{{- end}}
+{{- if .WebMember}}
+		Membership: []httpserver.Membership{fakeMembership{}},
 {{- end}}
 	})
 	_ = pass
@@ -63,10 +81,23 @@ func newServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Repositor
 
 func do(t *testing.T, e *echo.Echo, method, path, body string) (int, map[string]any) {
 	t.Helper()
+{{- if .WebMember}}
+	return doAs(t, e, method, path, body, "Bearer member")
+}
+
+// doAs 以 authorization 调用（空串是没带令牌）。
+func doAs(t *testing.T, e *echo.Echo, method, path, body, authorization string) (int, map[string]any) {
+	t.Helper()
+{{- end}}
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	if body != "" {
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	}
+{{- if .WebMember}}
+	if authorization != "" {
+		req.Header.Set(echo.HeaderAuthorization, authorization)
+	}
+{{- end}}
 	rec := httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	var m map[string]any
@@ -75,19 +106,60 @@ func do(t *testing.T, e *echo.Echo, method, path, body string) (int, map[string]
 }
 
 const prefix = "{{if .Admin}}/admin/v1{{else}}/v1{{end}}{{.N.Path}}"
-{{if .WebOptionalAuth}}
-// fakeIdentifier 代替真实的前台用户识别器：没带令牌是匿名，Bearer invalid 是失效的令牌，其余是用户 u-1。
+{{if or .WebOptionalAuth .WebMember}}
+// fakeIdentifier 代替真实的前台用户识别器：没带令牌是匿名{{if .WebOptionalAuth}}，Bearer invalid 是失效的令牌{{end}}{{if .WebMember}}，
+// Bearer member 是会员 u-member{{end}}，其余是用户 u-1。
 func fakeIdentifier(c *echo.Context) (httpserver.UserSession, bool, error) {
 	authorization, present := httpserver.Authorization(c.Request())
 	switch {
 	case !present:
 		return httpserver.UserSession{}, false, nil
+{{- if .WebOptionalAuth}}
 	case authorization == "Bearer invalid":
 		return httpserver.UserSession{}, false, authn.ErrInvalidToken
+{{- end}}
+{{- if .WebMember}}
+	case authorization == "Bearer member":
+		return httpserver.UserSession{UserID: "u-member", SessionID: "s-member"}, true, nil
+{{- end}}
 	default:
 		return httpserver.UserSession{UserID: "u-1", SessionID: "s-1"}, true, nil
 	}
 }
+{{end}}
+{{- if .WebMember}}
+// fakeMembership 代替 billing：u-member 是会员，其他用户不是。
+type fakeMembership struct{}
+
+func (fakeMembership) IsMember(_ context.Context, userID string) (bool, error) {
+	return userID == "u-member", nil
+}
+
+// 只给会员的操作：没带令牌 401，不是会员 403 membership_required；会员照常处理（见上面各操作的测试）。
+func TestMembership_Gate(t *testing.T) {
+	e, _, _ := newServer(t)
+	for _, tc := range []struct{ method, path, body string }{
+{{- if has .WebMember .N.OpList}}
+		{http.MethodGet, prefix, ""},
+{{- end}}
+{{- if has .WebMember .N.OpGet}}
+		{http.MethodGet, prefix + "/0199f1a2-3b4c-7d5e-8f60-718293a4b5c6", ""},
+{{- end}}
+{{- if has .WebMember .N.OpCreate}}
+		{http.MethodPost, prefix, "{}"},
+{{- end}}
+	} {
+		if code, body := doAs(t, e, tc.method, tc.path, tc.body, ""); code != http.StatusUnauthorized {
+			t.Errorf("%s %s 没带令牌 = %d %v, want 401", tc.method, tc.path, code, body)
+		}
+		code, body := doAs(t, e, tc.method, tc.path, tc.body, "Bearer someone")
+		if code != http.StatusForbidden || body["code"] != "membership_required" {
+			t.Errorf("%s %s 不是会员 = %d %v, want 403 membership_required", tc.method, tc.path, code, body)
+		}
+	}
+}
+{{end}}
+{{- if .WebOptionalAuth}}
 
 // 登录可选的操作：带了令牌但识别失败返回 401 invalid_token，不降级成匿名；没带令牌按未登录返回。
 func TestOptionalAuth_InvalidTokenIsNotAnonymous(t *testing.T) {
@@ -107,7 +179,7 @@ func TestOptionalAuth_InvalidTokenIsNotAnonymous(t *testing.T) {
 		if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), `"invalid_token"`) {
 			t.Errorf("%s 带失效令牌 = %d %s, want 401 invalid_token", path, rec.Code, rec.Body.String())
 		}
-		if code, body := do(t, e, http.MethodGet, path, ""); code == http.StatusUnauthorized {
+		if code, body := {{if .WebMember}}doAs(t, e, http.MethodGet, path, "", ""){{else}}do(t, e, http.MethodGet, path, ""){{end}}; code == http.StatusUnauthorized {
 			t.Errorf("%s 没带令牌 = %d %v, want 按未登录返回", path, code, body)
 		}
 	}

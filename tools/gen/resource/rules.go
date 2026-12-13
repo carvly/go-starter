@@ -57,16 +57,18 @@ var Rules = map[string]string{
 	"WEB-OPERATION":     "web.operations 的取值不对",
 	"WEB-AUTH":          "web.auth 不是 operations 的子集",
 	"WEB-OPTIONAL-AUTH": "web.optional_auth 只能列读操作，且不能和 web.auth 重叠",
+	"WEB-MEMBER":        "web.member 不是 auth 的子集",
 
 	"INDEX-COLUMN":    "索引引用了不存在的列",
 	"INDEX-FOR":       "索引缺少 for",
 	"INDEX-REDUNDANT": "冗余索引",
 	"INDEX-MISSING":   "有排序或筛选但没有索引（提示）",
 
-	"REPO-MODULE-EXISTS": "模块已存在",
-	"REPO-TABLE-EXISTS":  "表已存在",
-	"REPO-SPEC-CONFLICT": "路径、tag、权限码或 schema 与 spec 已有的重复",
-	"REPO-AUTH-MISSING":  "web.auth 需要的前台登录检查没有唯一的提供者",
+	"REPO-MODULE-EXISTS":  "模块已存在",
+	"REPO-TABLE-EXISTS":   "表已存在",
+	"REPO-SPEC-CONFLICT":  "路径、tag、权限码或 schema 与 spec 已有的重复",
+	"REPO-AUTH-MISSING":   "web.auth 需要的前台登录检查没有唯一的提供者",
+	"REPO-MEMBER-MISSING": "web.member 需要的会员没有唯一的提供者",
 }
 
 var (
@@ -512,6 +514,11 @@ func (c *checker) web(d *Descriptor) {
 			c.add("WEB-OPTIONAL-AUTH", path, fmt.Sprintf("%q 不在 web.operations 里", op), "optional_auth 只能列 operations 里有的操作")
 		case slices.Contains(w.Auth, op):
 			c.add("WEB-OPTIONAL-AUTH", path, fmt.Sprintf("%q 同时在 web.auth 里", op), "必须登录的操作只写在 auth，登录可选的只写在 optional_auth")
+		}
+	}
+	for i, op := range w.Member {
+		if !slices.Contains(w.Auth, op) {
+			c.add("WEB-MEMBER", fmt.Sprintf("web.member[%d]", i), fmt.Sprintf("%q 不在 web.auth 里", op), "只给会员的操作必须登录：同时写进 auth（不能是 optional_auth）")
 		}
 	}
 }

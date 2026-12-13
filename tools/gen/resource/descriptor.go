@@ -98,6 +98,8 @@ type Web struct {
 	Auth       []string `yaml:"auth" desc:"需要登录的操作"`
 	// OptionalAuth 是登录可选的读操作：没带令牌按未登录返回，带了有效令牌按当前用户返回（docs/agents/auth.md）。
 	OptionalAuth []string `yaml:"optional_auth" desc:"登录可选的读操作（list、get 的子集）"`
+	// Member 是只给会员的操作（不分级别）：spec 的 security 写 member，前台 server 统一检查（docs/agents/auth.md）。
+	Member []string `yaml:"member" desc:"只给会员的操作（auth 的子集）"`
 }
 
 // Entry 是 Ordered 的一项。

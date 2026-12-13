@@ -21,13 +21,15 @@ import (
 	"app.local/api"
 	"app.local/internal/config"
 	"app.local/internal/kit/lifecycle"
+	"app.local/internal/platform/apispec"
 	"app.local/internal/platform/logger"
 	"app.local/internal/platform/metrics"
 	"app.local/internal/platform/ratelimit"
 )
 
-// APIPrefix 是全部业务路由的前缀，与 api/openapi.yaml 的 servers.url 一致。
-const APIPrefix = "/v1"
+// APIPrefix 是全部业务路由的前缀，与 api/openapi.yaml 的 servers.url 一致；与 apispec.APIPrefix 是同一个值，定义在
+// apispec 是因为解析 spec 时要用它拼路由模板，而 apispec 不依赖 httpserver。
+const APIPrefix = apispec.APIPrefix
 
 type Deps struct {
 	Logger  *slog.Logger
@@ -43,6 +45,12 @@ type Deps struct {
 	// UserIdentifiers 是前台用户的识别器，由提供前台登录的模块给出：为空时所有请求都是匿名，多于一个时 New 返回错误
 	// （同一个请求不能有两种身份来源）。
 	UserIdentifiers []UserIdentifier
+	// Operations 是 api/openapi.yaml 的访问声明（apispec.ParseAPIOperations）。Routes 注册的业务路由都必须在里面，否则 New 返回
+	// 错误；声明了门槛的操作由 New 装上检查（access.go）。没有业务路由时可以不传。
+	Operations []apispec.APIOperation
+	// Membership 回答是不是会员，由提供会员的模块给出：本 server 注册了带 member 门槛的操作时必须恰好一个，多于一个时
+	// New 总是返回错误。
+	Membership []Membership
 
 	// Metrics 是前台端口的 Registry，HTTP 指标注册进去，由本端口的 /metrics 输出；为 nil 时用一个空的。
 	Metrics *prometheus.Registry
@@ -64,11 +72,19 @@ const corsPreflightMaxAge = 600
 
 // New 按固定顺序注册中间件：请求入口（span、trace_id、日志字段）→ 指标 → Recover → BodyLimit → CORS →
 // Secure → 全局限流 → Timeout → 登记前台用户识别器；令牌在第一次读身份时才校验（UserSessionFrom、
-// OptionalUserSessionFrom），必须登录的操作由各模块挂 NewRequireUser。
+// OptionalUserSessionFrom），必须登录的操作由各模块挂 NewRequireUser。spec 声明了门槛的操作在注册路由时装上检查。
 func New(deps Deps) (*echo.Echo, error) {
 	if len(deps.UserIdentifiers) > 1 {
 		return nil, fmt.Errorf("configure server: %d user identifiers, want at most one", len(deps.UserIdentifiers))
 	}
+	if len(deps.Membership) > 1 {
+		return nil, fmt.Errorf("configure server: %d membership providers, want at most one", len(deps.Membership))
+	}
+	var membership Membership
+	if len(deps.Membership) == 1 {
+		membership = deps.Membership[0]
+	}
+	router := newAccessRouter(deps.Operations, membership)
 	// CORS 必须排在鉴权/限流前面，否则预检请求会被拦掉。
 	corsMw, err := (middleware.CORSConfig{
 		Skipper:      healthEndpointSkipper,
@@ -98,6 +114,7 @@ func New(deps Deps) (*echo.Echo, error) {
 		Name:        "api",
 		Metrics:     deps.Metrics,
 		Tracer:      deps.Tracer,
+		Router:      router,
 	})
 	if err != nil {
 		return nil, err
@@ -111,6 +128,9 @@ func New(deps Deps) (*echo.Echo, error) {
 	v1 := e.Group(APIPrefix)
 	for _, register := range deps.Routes {
 		register(v1)
+	}
+	if err := router.check(); err != nil {
+		return nil, fmt.Errorf("configure server: %w", err)
 	}
 	RegisterHealthz(e)
 	RegisterReadyz(e, deps.Pingers)
@@ -137,6 +157,8 @@ type common struct {
 	Tracer  trace.TracerProvider
 	// SkipRateLimit 额外跳过全局限流的请求（健康检查和指标总是跳过）。
 	SkipRateLimit func(c *echo.Context) bool
+	// Router 为 nil 时用 Echo 的默认 router；前台用它装门槛检查。
+	Router echo.Router
 }
 
 // newServer 构造 Echo 并注册共用的中间件链：请求入口 → 指标 → Recover → BodyLimit →
@@ -145,6 +167,9 @@ func newServer(d common) (*echo.Echo, *prometheus.Registry, error) {
 	// 调用方传入的 logger 不一定来自 logger.New，包一层才能保证请求日志带上关联字段。
 	log := logger.Ensure(d.Logger)
 	e := echo.New()
+	if d.Router != nil {
+		e = echo.NewWithConfig(echo.Config{Router: d.Router})
+	}
 	e.Logger = log
 	e.Validator = newRequestValidator()
 	e.HTTPErrorHandler = newHTTPErrorHandler()

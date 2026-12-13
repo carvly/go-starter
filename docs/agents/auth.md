@@ -1,6 +1,6 @@
 # 鉴权
 
-事实来源：`internal/platform/httpserver/identity.go`、`internal/platform/httpserver/gateway_identity.go`、`internal/archtest/user_identity_test.go`、`internal/platform/crypto/`、`internal/platform/oauth/`、`internal/kit/authn/`、`internal/modules/user/module.go`、`internal/modules/user/httpapi/`、`internal/modules/staff/adminapi/guard.go`、`deploy/baremetal/openresty/`
+事实来源：`internal/platform/httpserver/identity.go`、`internal/platform/httpserver/access.go`、`internal/platform/apispec/`、`internal/platform/httpserver/gateway_identity.go`、`internal/archtest/user_identity_test.go`、`internal/platform/crypto/`、`internal/platform/oauth/`、`internal/kit/authn/`、`internal/modules/user/module.go`、`internal/modules/user/httpapi/`、`internal/modules/staff/adminapi/guard.go`、`deploy/baremetal/openresty/`
 
 给接口加鉴权、改身份类型或密码与令牌的实现之前读这篇。各模块自己的规则跟模块放在一起，随模块一起删除：
 
@@ -158,39 +158,78 @@
 **排查**：校验结果、已加载的公钥和网关访问日志的 `auth` 字段见 [observability.md](observability.md) 的"指标"。
 
 **拆出去的服务**：没有 user 模块的代码，在自己的组合根里把 `httpserver.NewGatewayIdentifier(Infra 的验证器)` 交给
-`httpserver.Deps.UserIdentifiers`，必须登录的操作挂 `httpserver.NewRequireUser()`、† 操作再挂
-`httpserver.NewRequireRecentAuth()`；生成器和 archtest"恰好一个模块提供前台登录"的规则在拆分时随各服务的组合根
+`httpserver.Deps.UserIdentifiers`，把 `apispec.ParseAPIOperations(api.OpenAPISpec)` 交给 `httpserver.Deps.Operations`，
+必须登录的操作挂 `httpserver.NewRequireUser()`。† 操作和会员操作的门槛由前台 server 按声明检查，不需要另外接线（断言带
+`reauth_until`，网关模式下照样能判断最近验证）；注册了会员操作的服务还要一个 `httpserver.Membership`，没有 billing 的
+服务需要远程实现。生成器和 archtest"恰好一个模块提供前台登录"的规则在拆分时随各服务的组合根
 一起重新设计（见 [modules.md](modules.md) 的"拆成独立部署的服务：前置条件"）。
 
 ## 给操作加鉴权
 
-前台接口分三类，spec 的 `security` 分别写：
+前台操作的访问前提分两类，强制的位置不同：
+
+- **身份**（必须登录、登录可选）：handler 要知道是谁才能干活，强制点天然在读身份的那一行（`UserSessionFrom`、
+  `OptionalUserSessionFrom`）；spec 的 `security` 是给客户端的文档，`mw.Auth` 只负责提前拒绝。写错 spec 或漏挂 `mw.Auth`
+  不会造成越权，只是文档不准或 401 晚一步；
+- **门槛**（最近验证、会员）：handler 不需要也能运行，没有天然的强制点。所以只写在 spec 里，由前台 server 统一检查，
+  模块代码里没有门槛——不存在"漏挂"。
+
+spec 的 `security` 这样写（客户端的处理写在 `api/openapi.yaml` 开头的"登录与令牌"，以它为准）：
 
 | 类别 | spec `security` | 服务端 | 例子 |
 |---|---|---|---|
 | 必须登录 | 默认（`bearerAuth`） | 挂 `mw.Auth`，handler 用 `UserSessionFrom` | `getMe` |
 | 登录可选（只用于 GET） | `[{}, {bearerAuth: []}]`，并声明 401（`$ref: "#/components/responses/Unauthorized"`）；描述写明匿名和登录时各返回什么 | 什么都不挂，handler 用 `OptionalUserSessionFrom` | 首页推荐 |
 | 不读身份 | `[]` | 什么都不挂，不读身份 | 登录流程、支付回调 |
+| 必须登录 + 最近验证（† 操作） | `[{bearerAuth: [recent_auth]}]`，声明 401、403（`Forbidden`） | 同必须登录；门槛由 server 检查，不满足 403 `recent_auth_required` | 注销、换绑 |
+| 必须登录 + 会员 | `[{bearerAuth: [member]}]`，声明 401、403（`Forbidden`） | 同必须登录；门槛由 server 检查，不是会员 403 `membership_required` | 只给会员的功能 |
 
-第二、三类的区别只影响文档和客户端预期，不影响服务端行为：handler 读不读身份由代码决定，写错 spec 不会造成越权或悄悄
-降级。客户端怎么处理三类接口写在 `api/openapi.yaml` 开头的"登录与令牌"，以它为准。
+门槛写在 security requirement 的角色名里（OpenAPI 3.1 起非 oauth2 方案也可以写角色），Redoc 显示为
+"Required scopes"，oapi-codegen 不读它（生成代码不变）。规则由 `apispec.ParseAPIOperations` 检查，写错时服务启动失败
+（`internal/platform/apispec` 只依赖 yaml，组合根、前台 server、删除工具共用这一套规则）：
+
+- 角色只有 `recent_auth` 和 `member`（现在是会员，任一级别都算；会员门槛不分级别）；可以组合，同一项里是"且"：
+  `[{bearerAuth: [member, recent_auth]}]`；
+- 带角色的 `security` 只能有这一项：不能和 `{}`（登录可选）并存，也不能有第二种方式（多项是"或"）；
+- 根级 `security` 不能带角色：门槛写在需要它的操作上，不让没写 `security` 的操作悄悄继承；
+- 带门槛的操作声明 401 和 403（`internal/app/spec_security_test.go`）。
+
+**门槛怎么执行**（`internal/platform/httpserver/access.go`）：组合根把 `apispec.ParseAPIOperations(api.OpenAPISpec)`
+交给 `httpserver.Deps.Operations`（`internal/app/api_spec.go`）。前台 server 换掉 Echo 的 router，注册路由时按"请求方法 +
+路由模板"查声明，给有门槛的操作把 handler 包一层检查。所以检查在操作级中间件（按 IP 限流、只接受 JSON、`mw.Auth`）之后、
+handler（含请求体绑定）之前，现有顺序不变。检查依次：读身份（`mw.Auth` 识别过时命中本次请求的缓存，漏挂时在这里拒绝匿名）→
+会员 → 最近验证（比较 `UserSession.ReauthUntil`，窗口是 `USER_REAUTH_WINDOW`）。先会员后最近验证：两者都不满足时
+用户先看到"开通会员"，不会白验证一次。查会员失败返回 500，不放行；每次现查、不缓存，到期和退款收回立即生效。
+
+`New` 在全部路由注册完之后检查，只看本 server 注册了的路由（模块测试、拆出去的服务只注册一部分操作；"spec 的每个操作
+都已注册"由 `TestRoutes_MatchOpenAPISpec` 检查单体）：
+
+- 注册了 `Operations` 里没有的业务路由，拒绝启动（漏传 `Operations` 时所有路由都查不到，同样启动不了）。查不到时不从
+  router 的 `Add` 返回错误：生成的注册代码走 `echo.Group.Add`，它遇到错误直接 panic，启动会崩溃而不是返回说明；
+- 注册了带 `member` 的操作时，`Deps.Membership` 必须恰好一个（组合根的 `membership()`，由 billing 的 `Membership()` 提供：
+  当前级别大于 0 就是会员）；多于一个提供方总是拒绝。
+
+平台认识"会员"，但只认识契约 `httpserver.Membership`（`IsMember`）——不知道会员从哪来、怎么买、分几级，与它认识"前台用户
+身份"而不认识 user 模块是同一种关系。
+
+**会员门槛和按级别给不同内容**：整个接口只给会员，写 `member`，模块代码什么都不加。门槛只区分会员和非会员，不分级别；"专业版多给 10 张图"这类
+按级别给不同内容的逻辑是业务规则，仍由 handler 经窄端口查级别（见 `internal/modules/billing/docs/billing.md` 的"业务模块怎么
+接入"），要区分级别的接口也这样做。删除 billing 时，tag 下有 `member` 操作的模块一起删除（`tools/starter` 从 spec 推导这种依赖，见
+[modules.md](modules.md) 的"删除一个模块"）：把门槛降成"只要登录"等于把付费功能变成免费，删除工具不替业务改产品规则。
 
 **必须登录**：模块的 `Deps` 收一个 `Auth echo.MiddlewareFunc`，由组合根传入 `userM.Middleware()`（实现是
 `httpserver.NewRequireUser()`，与 user 无关；从 `userM` 拿是为了让模块在 `modules.go` 里依赖 user，删除演练会连带处理）；在
 `httpapi/routes.go` 的 `OperationMiddlewares` 里按 operationId 挂上，在 handler 之前（早于请求体绑定）拒绝匿名和无效令牌，
-spec 里对应操作去掉 `security: []`。敏感操作（改绑登录方式、注销等，接口文档标 †）在 Auth 之后再挂
-`mw.RequireRecentAuth`，由组合根传入 `userM.RequireRecentAuth()`（`httpserver.NewRequireRecentAuth`：比较
-`UserSession.ReauthUntil`，窗口是 `USER_REAUTH_WINDOW`）。这两个中间件只能由前台登录的提供方给出：业务模块经 `Deps` 拿，
-组合根从 `userM` 拿；其它代码（包括组合根）直接用 `httpserver.NewRequireUser`、`NewRequireRecentAuth` 由 `internal/archtest`
-拦下。
+spec 里对应操作去掉 `security: []`。这个中间件只能由前台登录的提供方给出：业务模块经 `Deps` 拿，组合根从 `userM` 拿；其它
+代码（包括组合根）直接用 `httpserver.NewRequireUser` 由 `internal/archtest` 拦下。
 
 ```go
 // internal/modules/<m>/httpapi/routes.go
 func Register(g *echo.Group, h *Handler, mw Middlewares) {
 	oapi.RegisterHandlersWithOptions(g, h, oapi.RegisterHandlersOptions{
 		OperationMiddlewares: map[string][]echo.MiddlewareFunc{
-			"createThing":     {mw.Auth},
-			"dangerousThing":  {mw.Auth, mw.RequireRecentAuth},
+			"createThing":    {mw.Auth},
+			"dangerousThing": {mw.Auth}, // spec 声明 recent_auth：门槛由 server 在这些中间件之后检查
 		},
 	})
 }
@@ -219,8 +258,9 @@ func (h *Handler) ListFeed(c *echo.Context, params oapi.ListFeedParams) error {
 用户、匿名按 IP"（经 `OptionalUserSessionFrom`）。
 
 生成器的 `web.auth` 生成必须登录（`{mw.Auth}`），`web.optional_auth` 生成登录可选（spec 和 handler 里的
-`OptionalUserSessionFrom`）；† 操作的 `RequireRecentAuth` 要手动加。`REPO-AUTH-MISSING` 检查 `web.auth` 恰好有一个模块
-提供前台登录（`Middleware()` 和 `Identifier()`），见 [generator-rules.md](generator-rules.md)。
+`OptionalUserSessionFrom`），`web.member` 生成会员门槛（spec 的 `member` 和 403）；† 操作生成后在 spec 里加 `recent_auth`。
+`REPO-AUTH-MISSING` 检查 `web.auth` 恰好有一个模块提供前台登录（`Middleware()` 和 `Identifier()`），`REPO-MEMBER-MISSING`
+检查 `web.member` 恰好有一个模块提供会员（`Membership()`），见 [generator-rules.md](generator-rules.md)。
 
 管理类操作（新建、修改、调整业务数据）放在后台接入面，由员工的会话和权限码保护（见
 `internal/modules/staff/docs/staff.md`），不是"登录用户即管理员"。后台操作不需要上面这些，写 `x-permission` 即可。

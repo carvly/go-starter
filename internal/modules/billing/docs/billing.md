@@ -491,9 +491,16 @@ Apple 报告的金额和币种（`amount_known` 规则见"Apple 自动续费订�
 
 **先登记级别**：会员分几级、叫什么写在业务能力清单 `internal/app/capabilities_billing.go` 的 `SetLevels`（见"业务登记的名字"）。
 
-**查级别（同步只读）**：`billing.Module.Level(ctx, userID)`（`domain.Service.Level`）返回现在的级别，没有会员是 0。billing 不认识
+**整个接口只给会员（声明）**：在 `api/openapi.yaml` 这个操作的 `security` 写 `[{bearerAuth: [member]}]`，并声明 401、403
+（`$ref: "#/components/responses/Forbidden"`）；模块代码什么都不加。门槛只区分会员和非会员（当前级别大于 0 就是会员），不分
+级别。前台 server 用 billing 的 `Membership()`（组合根 `modules.go` 的 `membership()`）统一检查，不是会员返回 403
+`membership_required`，客户端打开购买页。规则见 [auth.md](../../../../docs/agents/auth.md) 的"给操作加鉴权"。删除 billing
+时，声明了会员门槛的模块一起删除。
+
+**查级别（同步只读）**：要按级别区分时用——某个接口只给专业版、按级别给不同内容（"专业版多给 10 张图"）。`billing.Module.Level(ctx, userID)`（`domain.Service.Level`）返回现在的级别，没有会员是 0。billing 不认识
 功能，业务按自己的产品规则判断（`level >= 2`）。业务模块在自己的 domain 定义窄端口（如 `MemberLevels.Level`），由组合根用
-billing 适配（`internal/app/adapters_billing_<模块>.go`），在开事务之前调用。前台按 `GET /v1/billing/membership` 的级别展示。
+billing 适配（`internal/app/adapters_billing_<模块>.go`），在开事务之前调用；构造参数引用了 `billingM`，删除 billing 时这个模块
+一起删除。前台按 `GET /v1/billing/membership` 的级别展示。
 
 **发放（入站事件）**：业务自己的奖励玩法请求 billing 发放"级别 + 时长"，入队 `events.GrantRequested`，见"授予与免费试用"的业务发放。
 业务模块不 import billing（连 `billing/events` 也不 import），删除 billing 时只删适配器，业务模块换一个端口实现。规则见

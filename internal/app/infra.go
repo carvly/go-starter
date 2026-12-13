@@ -72,6 +72,9 @@ func newProcess(cfg *config.Config, name string, w io.Writer) (process.Identity,
 }
 
 func NewInfra(ctx context.Context, cfg *config.Config, id process.Identity, log *slog.Logger) (*Infra, error) {
+	if err := checkEmbeddedSpecs(); err != nil {
+		return nil, err
+	}
 	tp, err := tracing.New(ctx, id, cfg.Tracing.OTLPEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("app: build infra: %w", err)

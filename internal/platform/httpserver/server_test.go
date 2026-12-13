@@ -17,6 +17,7 @@ import (
 
 	"app.local/internal/config"
 	"app.local/internal/kit/errs"
+	"app.local/internal/platform/apispec"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/tracing"
 )
@@ -69,7 +70,7 @@ type widgetRequest struct {
 
 func newTestServer(t *testing.T, logger *slog.Logger, apiDocs bool, pingers ...httpserver.Pinger) *echo.Echo {
 	t.Helper()
-	e, err := httpserver.New(httpserver.Deps{
+	e, err := httpserver.New(declared(httpserver.Deps{
 		Tracer: tracing.Disabled(),
 		Logger: logger,
 		HTTP: config.HTTPConfig{
@@ -81,7 +82,7 @@ func newTestServer(t *testing.T, logger *slog.Logger, apiDocs bool, pingers ...h
 		CORS:    config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Pingers: pingers,
 		Routes:  []func(*echo.Group){testRoutes},
-	})
+	}))
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
 	}
@@ -299,4 +300,20 @@ func TestServer_MetricsRouteLabelIsRouteTemplate(t *testing.T) {
 	if want := `route="` + httpserver.APIPrefix + `/widgets/:id"`; !strings.Contains(body, want) {
 		t.Errorf("/metrics 里没有 %s，带参数的路由应按模板计数", want)
 	}
+}
+
+// declared 把 deps.Routes 注册的路由全部登记成没有门槛的访问声明：这些测试的路由是为测别的行为写的，不在
+// api/openapi.yaml 里，前台 server 要求每条业务路由都有声明（access.go）。门槛本身见 access_test.go。
+func declared(deps httpserver.Deps) httpserver.Deps {
+	scratch := echo.New()
+	g := scratch.Group(httpserver.APIPrefix)
+	for _, register := range deps.Routes {
+		register(g)
+	}
+	for _, r := range scratch.Router().Routes() {
+		if strings.HasPrefix(r.Path, httpserver.APIPrefix+"/") && r.Method != echo.RouteNotFound {
+			deps.Operations = append(deps.Operations, apispec.APIOperation{Method: r.Method, Route: r.Path})
+		}
+	}
+	return deps
 }

@@ -143,7 +143,7 @@ func (s *Service) SendLoginCode(ctx context.Context, channel, target, captchaTok
 	return s.sendCode(ctx, c, captchaToken, ip)
 }
 
-// SendBindCode 发送绑定验证码（† 由路由保证）。不检查号码是否被占用：未证明持有号码之前不暴露它属于哪个账号。
+// SendBindCode 发送绑定验证码（†：spec 声明 recent_auth，前台 server 在调用前检查）。不检查号码是否被占用：未证明持有号码之前不暴露它属于哪个账号。
 func (s *Service) SendBindCode(ctx context.Context, userID, channel, target, captchaToken, ip string) (*CodeSent, error) {
 	c, err := challenge(userID, channel, target, OTPPurposeBind)
 	if err != nil {

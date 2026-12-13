@@ -41,11 +41,13 @@
   登记 `userM.AddDataCleaner(...)` 并提供每日清扫。后台要在"一个用户"的视角下展示本模块的数据时，给用户详情挂一个页签
   （`routes/_authed/users/$id/<m>.tsx`，`order` 50 起，登记到本模块的 `web_paths`），不另开按用户 ID 查看的页面，也不改 user 的文件
   （[admin.md](admin.md) 的"详情页的子页签"）。
-- 必须登录的前台接口挂 `userM.Middleware()`，敏感操作再挂 `RequireRecentAuth()`；登录可选的（只限 GET，没登录给通用内容、
+- 必须登录的前台接口挂 `userM.Middleware()`；敏感操作（†）和只给会员的操作在 spec 的 `security` 写门槛（`recent_auth`、
+  `member`），模块代码不加东西；登录可选的（只限 GET，没登录给通用内容、
   登录了给个性化内容）什么都不挂、handler 用 `OptionalUserSessionFrom`，见 [auth.md](auth.md) 的"给操作加鉴权"；后台操作写
   `x-permission`。
   前台路径放在模块自己的命名空间下，当前用户的资料写成 `/<模块>/x`，不放进 user 的 `/me/`（[http.md](http.md)）。
-- 业务功能按会员级别开放时，经组合根适配器读 billing 的 `Level`，按自己的产品规则判断；会员级别和资格条件加进
+- 整个接口只给会员时，在 spec 的 `security` 写 `member`（不分级别）；按级别区分时，经组合根适配器读 billing 的
+  `Level`，按自己的产品规则判断；会员级别和资格条件加进
   `internal/app/capabilities_billing.go`。需要积分的做法见 [billing.md](../../internal/modules/billing/docs/billing.md) 的"业务模块怎么接入"。
 - 跨模块同步调用经 `internal/app/adapters_*.go`；构造行推导不出的必需依赖写在可选的 `moduleRequires` 里（只在有这类依赖时写）。
 - 模块配置在自己的包里定义 `Config` / `LoadConfig`，在组合根加一行；CI 配置写 `project/ci/env`。

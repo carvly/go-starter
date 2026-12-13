@@ -130,12 +130,6 @@ func (m *Module) sessionAuthConfig() httpapi.SessionAuthConfig {
 	}
 }
 
-// RequireRecentAuth 返回保护 † 操作（改绑登录方式、注销等）的中间件：最近验证要在 USER_REAUTH_WINDOW 之内，
-// 挂在 Middleware() 之后。两种识别器都把截止时间写进 UserSession.ReauthUntil。
-func (m *Module) RequireRecentAuth() echo.MiddlewareFunc {
-	return httpserver.NewRequireRecentAuth()
-}
-
 // RegisterInternalHTTP 挂载 user 在 api 内部端口上的接口：网关的会话校验端点。没配签名私钥时端点照样注册、
 // 一律 500（见 httpapi.NewVerifyHandler）。
 func (m *Module) RegisterInternalHTTP(g *echo.Group) {
@@ -158,9 +152,8 @@ func (m *Module) RegisterHTTP(g *echo.Group) {
 		CookieDeliveryOrigins: m.cfg.CookieDeliveryOrigin,
 		PlainHTTP:             config.IsInsecureOrigin(m.cfg.PublicBaseURL),
 	}), httpapi.Middlewares{
-		Auth:              m.Middleware(),
-		RequireRecentAuth: m.RequireRecentAuth(),
-		RateLimit:         ratelimit.Middleware(ratelimit.New(m.redis, "auth", ratelimit.PerSecond(authRatePerSecond), m.logger), ratelimit.Config{}),
+		Auth:      m.Middleware(),
+		RateLimit: ratelimit.Middleware(ratelimit.New(m.redis, "auth", ratelimit.PerSecond(authRatePerSecond), m.logger), ratelimit.Config{}),
 	})
 }
 

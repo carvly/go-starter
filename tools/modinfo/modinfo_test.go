@@ -85,6 +85,25 @@ func TestUserAuthProvider(t *testing.T) {
 	}
 }
 
+func TestMembershipProvider(t *testing.T) {
+	const provider = "func (m *Module) Membership() httpserver.Membership { return nil }\n"
+	src := mapSource{
+		"internal/modules/vip/module.go":  "package vip\n" + provider,
+		"internal/modules/shop/module.go": "package shop\nfunc (m *Module) Members() httpserver.Membership { return nil }\n",
+	}
+	got, err := MembershipProvider(src, []string{"vip", "shop"})
+	if err != nil || got != "vip" {
+		t.Fatalf("MembershipProvider = %q, %v；提供者换名后仍应从代码找到", got, err)
+	}
+	if got, err := MembershipProvider(src, []string{"shop"}); err != nil || got != "" {
+		t.Fatalf("没有提供者时应返回空串，got %q, %v", got, err)
+	}
+	src["internal/modules/shop/module.go"] = "package shop\n" + provider
+	if _, err := MembershipProvider(src, []string{"vip", "shop"}); err == nil {
+		t.Fatal("两个提供者应报错")
+	}
+}
+
 func TestReadManifestRejectsInvalidPath(t *testing.T) {
 	src := mapSource{"internal/modules/x/module.yaml": "web_paths:\n  - web/admin/../etc\n"}
 	if _, err := ReadManifest(src, "x"); err == nil {

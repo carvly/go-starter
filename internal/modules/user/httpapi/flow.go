@@ -131,7 +131,7 @@ func (h *Handler) authorizeURL(c *echo.Context, provider string, entry oauth.Ent
 }
 
 // startBoundFlow 是绑定/重新验证的发起（POST /v1/me/...）：当前会话做 sid、
-// auth_time 由 RequireRecentAuth（†，仅绑定）或会话本身（重新验证）保证。
+// auth_time 由前台 server 的 recent_auth 检查（†，仅绑定）或会话本身（重新验证）保证。
 func (h *Handler) startBoundFlow(c *echo.Context, provider string, intent domain.OAuthFlowIntent) error {
 	entry, ok := h.oauth.Browser(provider)
 	if !ok {

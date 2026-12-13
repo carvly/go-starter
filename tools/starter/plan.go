@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"app.local/internal/platform/apispec"
 	"app.local/tools/modinfo"
 )
 
@@ -198,6 +199,13 @@ func compute(repo repository, removed []string) (DeletionSet, error) {
 	for module, hosts := range routeDeps {
 		deps[module] = append(deps[module], hosts...)
 	}
+	members, err := membershipDependencies(repo, modules)
+	if err != nil {
+		return DeletionSet{}, fmt.Errorf("starter: %w", err)
+	}
+	for module, providers := range members {
+		deps[module] = append(deps[module], providers...)
+	}
 	adminAuth, err := modinfo.AdminAuthProviders(modulesGo)
 	if err != nil {
 		return DeletionSet{}, fmt.Errorf("starter: parse %s: %w", modinfo.ModulesGo, err)
@@ -251,6 +259,53 @@ func compute(repo repository, removed []string) (DeletionSet, error) {
 	}
 	paths := slices.Sorted(maps.Keys(pathSet))
 	return DeletionSet{Modules: drop, Paths: paths, HTTPTags: unique(httpTags), AdminTags: unique(adminTags), AdminSurface: adminSurface}, nil
+}
+
+// membershipDependencies 是构造行里看不出来的会员依赖：模块的 tag 下有声明 member 的前台操作（spec 的 security 角色），
+// 它就依赖提供会员的模块（modinfo.MembershipProvider），删除提供方时一起删除——把门槛降成"只要登录"等于把付费功能
+// 变成免费，删除工具不替业务改产品规则。
+func membershipDependencies(repo repository, modules []string) (map[string][]string, error) {
+	spec, err := repo.Read("api/openapi.yaml")
+	if err != nil {
+		return nil, err
+	}
+	ops, err := apispec.ParseAPIOperations([]byte(spec))
+	if err != nil {
+		return nil, err
+	}
+	owner := map[string]string{}
+	for _, module := range modules {
+		content, err := repo.Read("internal/modules/" + module + "/httpapi/oapi/config.yaml")
+		if err != nil {
+			continue
+		}
+		for tag := range strings.SplitSeq(includeTag(content), ",") {
+			if tag != "" {
+				owner[tag] = module
+			}
+		}
+	}
+	var provider string
+	deps := map[string][]string{}
+	for _, op := range ops {
+		module := owner[op.Tag]
+		if !op.Access.Member || module == "" {
+			continue
+		}
+		if provider == "" {
+			if provider, err = modinfo.MembershipProvider(repo, modules); err != nil {
+				return nil, err
+			}
+			if provider == "" {
+				return nil, fmt.Errorf("api/openapi.yaml 的 %s %s 声明了会员门槛，但没有模块提供会员（module.go 里的 Membership()）",
+					op.Method, op.Route)
+			}
+		}
+		if module != provider && !slices.Contains(deps[module], provider) {
+			deps[module] = append(deps[module], provider)
+		}
+	}
+	return deps, nil
 }
 
 func unique(in []string) []string {

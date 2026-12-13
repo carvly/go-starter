@@ -44,8 +44,9 @@ func newPipelineTestAPI(t *testing.T) *echo.Echo {
 		Routes: []func(*echo.Group){func(g *echo.Group) {
 			httpapi.Register(g, httpapi.NewHandler(httpapi.Deps{
 				Service: svc, OAuth: oauth.Registry{}, PublicBaseURL: "https://api.example.com",
-			}), httpapi.Middlewares{Auth: identified, RequireRecentAuth: pass, RateLimit: pass})
+			}), httpapi.Middlewares{Auth: identified, RateLimit: pass})
 		}},
+		Operations: apiOperations(),
 	})
 	if err != nil {
 		t.Fatal(err)

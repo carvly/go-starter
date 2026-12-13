@@ -101,6 +101,10 @@ func (m *Module) perUser(name string, n int) echo.MiddlewareFunc {
 	})
 }
 
+// Membership 回答用户现在是不是会员（Service.IsMember，任一级别都算），组合根交给前台 server：spec 里声明了 member 的
+// 操作由 server 统一检查，见 docs/agents/auth.md 的"给操作加鉴权"。
+func (m *Module) Membership() httpserver.Membership { return m.Service }
+
 // RegisterAdminHTTP 挂载 api/admin.yaml 中 tag=billing 的全部操作。
 func (m *Module) RegisterAdminHTTP(g *echo.Group) {
 	adminapi.Register(g, adminapi.NewHandler(m.Service))

@@ -15,10 +15,10 @@ import (
 	"app.local/internal/modules/staff/domain"
 	"app.local/internal/modules/staff/jobs"
 	"app.local/internal/modules/staff/postgres"
+	"app.local/internal/platform/apispec"
 	"app.local/internal/platform/cli"
 	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/dbtx"
-	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/queue"
 )
 
@@ -28,7 +28,7 @@ type Deps struct {
 	// Argon2 是基础设施配置里的密码哈希参数（按部署硬件调优，不属于某个模块）。
 	Argon2 config.Argon2Params
 	// Operations 来自 api/admin.yaml，用于权限映射和可授予的权限码清单。
-	Operations []httpserver.AdminOperation
+	Operations []apispec.AdminOperation
 	Logger     *slog.Logger
 	// AdminOrigin 是后台前端的 origin（HTTP_ADMIN_ORIGIN）。它是明文（config.IsInsecureOrigin，只有 HTTP_INSECURE_ORIGINS
 	// 登记的测试环境）时会话 cookie 不带 Secure、不用 __Host- 前缀；https 和本机地址照常。

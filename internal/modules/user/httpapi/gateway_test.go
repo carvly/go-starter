@@ -138,7 +138,7 @@ func TestGatewayMode_EndToEnd(t *testing.T) {
 	}
 	// † 操作：刚登录，auth_time 在窗口内。
 	if rec := g.do(t, authed(http.MethodPost, "/v1/me/identities/oauth/plain", access)); rec.Code != http.StatusOK {
-		t.Errorf("† 操作 = %d %s, want 200（ReauthUntil 经断言传给 RequireRecentAuth）", rec.Code, rec.Body.String())
+		t.Errorf("† 操作 = %d %s, want 200（ReauthUntil 经断言传给前台 server 的 recent_auth 检查）", rec.Code, rec.Body.String())
 	}
 	// 不带令牌访问需要登录的操作：401 authentication_required；公开接口不受影响（上面的登录就是）。
 	if rec := g.do(t, httptest.NewRequest(http.MethodGet, "/v1/me/sessions", nil)); !hasCode(rec, http.StatusUnauthorized, "authentication_required") {

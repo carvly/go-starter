@@ -95,6 +95,14 @@ func (m *Modules) userIdentity() []httpserver.UserIdentifier {
 	}
 }
 
+// membership 回答是不是会员，由提供会员的模块实现。前台 server 注册了 spec 里声明 member 的操作时必须恰好一个，否则
+// 拒绝启动；没有这样的操作时可以为空。
+func (m *Modules) membership() []httpserver.Membership {
+	return []httpserver.Membership{
+		m.Billing.Membership(),
+	}
+}
+
 func (m *Modules) jobRegistrars() []func(*queue.Workers) {
 	return []func(*queue.Workers){
 		m.Billing.RegisterJobs,

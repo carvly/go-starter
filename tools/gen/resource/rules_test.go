@@ -82,6 +82,7 @@ var ruleCases = map[string]string{
 	"WEB-OPERATION":     strings.Replace(webBase, "[list, create]", "[list, update]", 1),
 	"WEB-AUTH":          webBase + "  auth: [get]\n",
 	"WEB-OPTIONAL-AUTH": webBase + "  optional_auth: [create]\n",
+	"WEB-MEMBER":        webBase + "  member: [list]\n",
 
 	"INDEX-COLUMN":    strings.Replace(base, "columns: [name]\n    for", "columns: [nope]\n    for", 1),
 	"INDEX-FOR":       strings.Replace(base, "    for: 按名称排序\n", "", 1),
@@ -91,6 +92,8 @@ var ruleCases = map[string]string{
 	"REPO-MODULE-EXISTS": strings.Replace(base, "module: shop", "module: existing", 1),
 	"REPO-TABLE-EXISTS":  strings.Replace(base, "resource: item", "resource: thing", 1),
 	"REPO-SPEC-CONFLICT": strings.Replace(base, "resource: item", "resource: account", 1),
+	// fakeRepo 里没有提供会员的模块。
+	"REPO-MEMBER-MISSING": webBase + "  auth: [create]\n  member: [create]\n",
 }
 
 func init() {
@@ -212,6 +215,32 @@ func TestWebOptionalAuth(t *testing.T) {
 	}
 	if probs := checkAll(t, fakeRepo(t, false), webBase+"  optional_auth: [list]\n"); has(probs, "WEB-OPTIONAL-AUTH") || has(probs, "REPO-AUTH-MISSING") {
 		t.Errorf("合法的 optional_auth 不应报错：%v", probs)
+	}
+}
+
+// member：只能列 auth 里的操作（只给会员蕴含必须登录）；需要唯一一个提供会员的模块。
+func TestWebMember(t *testing.T) {
+	has := func(probs []Problem, rule string) bool {
+		return slices.ContainsFunc(probs, func(p Problem) bool { return p.Rule == rule })
+	}
+	for name, extra := range map[string]string{
+		"不在 auth":         "  member: [create]\n",
+		"在 optional_auth": "  optional_auth: [list]\n  member: [list]\n",
+	} {
+		if probs := checkAll(t, fakeRepo(t, true), webBase+extra); !has(probs, "WEB-MEMBER") {
+			t.Errorf("%s 没有报出 WEB-MEMBER：%v", name, probs)
+		}
+	}
+	root := fakeRepo(t, true)
+	if err := os.MkdirAll(filepath.Join(root, "internal/modules/vip"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "internal/modules/vip/module.go"),
+		[]byte("package vip\n\nfunc (m *Module) Membership() httpserver.Membership { return nil }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if probs := checkAll(t, root, webBase+"  auth: [list, create]\n  member: [list]\n"); has(probs, "WEB-MEMBER") || has(probs, "REPO-MEMBER-MISSING") {
+		t.Errorf("合法的 member（提供者换了名字）不应报错：%v", probs)
 	}
 }
 

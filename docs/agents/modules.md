@@ -192,7 +192,8 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 模块的场景指南写在它的 tag 描述里，随 tag 定义一起删除；同一份 spec 里其他描述指向它的链接
 （`[文字](#/<tag>)`、`[文字](#/<tag>/...)`）退化为纯文字，见 [http.md](http.md) 的"场景指南"。
 依赖它的模块会一起删除：构造参数里引用了 `<m>M` 的模块依赖它；后台路由挂在它的路由下的模块依赖它（见下面的"前端文件的
-归属"）；两者都推导不出的依赖（如 A 发布的事件只有 B 消费）在
+归属"）；tag 下有声明 `member` 的前台操作的模块依赖提供会员的模块（`tools/modinfo` 的 `MembershipProvider`，见
+[auth.md](auth.md) 的"给操作加鉴权"）；都推导不出的依赖（如 A 发布的事件只有 B 消费）在
 `internal/app/modules.go` 里用可选的 `moduleRequires` 声明，没有这类依赖时不写这个变量（写法见 modules.go 顶部注释）。工具默认把模块名写入 `starter-removed.yaml`，
 数据库里已有的表不会自动删除；所有实例部署后还要执行 `api queue cancel-orphans`。
 
@@ -282,7 +283,7 @@ Repository 不是任何公开字段。
 | river 只在同一个库里投递 | river 继续做本服务的 outbox，新增 relay worker 转发到外部 MQ | [queue.md](queue.md) 的“外部消息队列” |
 | JWT 用 HS256 共享密钥 | 拆出去的服务不验 access token：用网关鉴权（`USER_AUTH_MODE=gateway`），只验 ES256 的身份断言 | [auth.md](auth.md) 的"网关鉴权" |
 | 一个组合根装配全部模块 | 每个服务一个显式的组合根（`modules.go`），不在运行时自动判断对方在本进程还是远程 | `internal/app/modules.go` |
-| 前台会话校验每个请求查 `user_sessions` | 已实现网关鉴权：网关子请求 user 服务内部端口的校验端点，换成断言转给各服务，结果不缓存，user 服务不可用时带令牌的请求 503。拆分时把网关 `/_auth` 的 upstream 指向 user 服务的内部地址；拆出去的服务在自己的组合根里把 `httpserver.NewGatewayIdentifier` 交给 `httpserver.Deps.UserIdentifiers`，用 `httpserver.NewRequireUser`、`httpserver.NewRequireRecentAuth` 接线，生成器和 archtest"恰好一个模块提供前台登录"的规则随之重新设计 | [auth.md](auth.md) 的"网关鉴权"、[deploy-ci.md](deploy-ci.md) 的"网关鉴权" |
+| 前台会话校验每个请求查 `user_sessions` | 已实现网关鉴权：网关子请求 user 服务内部端口的校验端点，换成断言转给各服务，结果不缓存，user 服务不可用时带令牌的请求 503。拆分时把网关 `/_auth` 的 upstream 指向 user 服务的内部地址；拆出去的服务在自己的组合根里把 `httpserver.NewGatewayIdentifier` 交给 `httpserver.Deps.UserIdentifiers`，把 `apispec.ParseAPIOperations` 的结果交给 `httpserver.Deps.Operations`，必须登录的操作挂 `httpserver.NewRequireUser`（† 操作和会员操作的门槛由前台 server 按声明检查，注册了会员操作的服务另需远程的 `httpserver.Membership`），生成器和 archtest"恰好一个模块提供前台登录"的规则随之重新设计 | [auth.md](auth.md) 的"网关鉴权"、[deploy-ci.md](deploy-ci.md) 的"网关鉴权" |
 
 明确不做：运行时服务注册表 / 自动识别本地或远程调用、能在 river 和外部 MQ 之间切换的
 通用事件总线、为了“以后可能拆”让单体也走远程语义。本地调用和远程调用的事务、失败模式、

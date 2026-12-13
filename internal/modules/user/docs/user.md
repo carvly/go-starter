@@ -97,10 +97,10 @@
   `GET /v1/me/identities` 按 cursor 分页，按创建时间倒序（`PageByUser`）；登录方式带给本人看的 `display`
   （`Identity.Display`：手机号用 `maskTarget` 脱敏，微信是授权时的昵称），不返回完整号码和 unionid；后台用户详情页
   的两个列表和账号内部逻辑用全量的 `ListByUser`。
-- **重新验证**：† 操作要求 `auth_time` 在 `USER_REAUTH_WINDOW`（默认 10 分钟）内，
-  由 `RequireRecentAuth` 中间件检查（见 `docs/agents/auth.md` 的"给操作加鉴权"）。账号有手机号时只能用短信验证码重新验证；
+- **重新验证**：† 操作要求 `auth_time` 在 `USER_REAUTH_WINDOW`（默认 10 分钟）内。† 操作在 `api/openapi.yaml` 的 `security`
+  声明 `recent_auth`，由前台 server 统一检查（见 `docs/agents/auth.md` 的"给操作加鉴权"）。账号有手机号时只能用短信验证码重新验证；
   没有手机号的账号用微信（小程序入口静默完成，客户端在注销/换绑前自己弹确认框）。强度规则在 `Service.Reauthenticate`
-  共用的 `checkReauthStrength` 里，浏览器回调、原生、验证码三条路径都经过它；中间件只看时间，不另外检查 amr。
+  共用的 `checkReauthStrength` 里，浏览器回调、原生、验证码三条路径都经过它；门槛检查只看时间，不另外检查 amr。
 - **注销**：`DELETE /v1/me`（†）在一个事务里置 `status=deleted`、清空昵称头像、
   吊销全部会话、删除全部登录方式和 openid，并发布 `user_deleted` 事件
   （worker 在 user 的 `jobs/` 里，清理器在组合根通过 `userM.AddDataCleaner(...)` 登记，

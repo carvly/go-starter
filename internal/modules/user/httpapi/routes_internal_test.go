@@ -23,7 +23,7 @@ func TestRateLimitedOperationsDeclare429(t *testing.T) {
 		t.Fatal(err)
 	}
 	rl := reflect.ValueOf(rateLimitMarker).Pointer()
-	mws := operationMiddlewares(Middlewares{Auth: otherMarker, RequireRecentAuth: otherMarker, RateLimit: rateLimitMarker})
+	mws := operationMiddlewares(Middlewares{Auth: otherMarker, RateLimit: rateLimitMarker})
 	checked := 0
 	for id, chain := range mws {
 		for _, m := range chain {

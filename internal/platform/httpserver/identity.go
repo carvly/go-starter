@@ -27,7 +27,7 @@ type UserSession struct {
 	SessionID string
 	AuthTime  time.Time
 	AMR       []string
-	// ReauthUntil 是最近验证的截止时间（AuthTime + 重新验证窗口），RequireRecentAuth 只比较它：
+	// ReauthUntil 是最近验证的截止时间（AuthTime + 重新验证窗口），recent_auth 门槛（access.go）只比较它：
 	// 窗口长度只有 user 模块知道，拆出去的服务不需要这份配置。
 	ReauthUntil time.Time
 }

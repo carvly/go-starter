@@ -292,6 +292,12 @@ func (s *Service) Level(ctx context.Context, userID string) (int, error) {
 	return levelAt(segs, now, s.maxLevel()), nil
 }
 
+// IsMember 报告用户现在是不是会员（任一级别都算）：前台 server 按它检查 spec 里声明了 member 的操作，与 Level 同一份计算。
+func (s *Service) IsMember(ctx context.Context, userID string) (bool, error) {
+	level, err := s.Level(ctx, userID)
+	return level > 0, err
+}
+
 // HasPaid 报告用户有没有付款成功过（有一笔已支付的订单，后来退款了也算；兑换、试用、员工发放不算）。资格规则用它
 // 判断首单、老用户等，"谁算新用户"这类策略由业务决定。
 func (s *Service) HasPaid(ctx context.Context, userID string) (bool, error) {

@@ -82,6 +82,7 @@ func routeRepository(t *testing.T, tree string, register bool) string {
 	}
 	files := map[string]string{
 		"internal/app/modules.go":            "package app\nfunc build() {\n\tuserM := user.New()\n\tdeltaM := delta.New()\n}\n",
+		"api/openapi.yaml":                   "openapi: 3.2.0\npaths: {}\n",
 		"internal/modules/user/module.go":    "package user\n",
 		"internal/modules/user/module.yaml":  "web_paths:\n  - " + routes + "_authed/users/$id.tsx\n  - " + routes + "_authed/users/$id/index.tsx\n",
 		"internal/modules/delta/module.go":   "package delta\n",
@@ -153,6 +154,47 @@ func TestComputeOrderClosure(t *testing.T) {
 	}
 	if plan.AdminSurface {
 		t.Error("删除 beta 不应移除整个后台接入面")
+	}
+}
+
+// 声明了会员门槛的模块，构造行里看不出依赖会员提供方：删除提供方时从 spec 推导出来，一起删除。
+func TestComputeRemovesModulesGatedByMembership(t *testing.T) {
+	root := testRepository(t)
+	writeFiles(t, root, map[string]string{
+		"internal/modules/alpha/module.go":                "package alpha\nfunc (m *Module) Membership() httpserver.Membership { return nil }\n",
+		"internal/modules/staff/httpapi/oapi/config.yaml": "include-tags: [crew]\n",
+		"api/openapi.yaml": `openapi: 3.2.0
+security: [{bearerAuth: []}]
+paths:
+  /crew/plain: {get: {tags: [crew]}}
+  /crew/pro: {get: {tags: [crew], security: [{bearerAuth: [member]}]}}
+`,
+	})
+	plan, err := compute(repository{root: root}, []string{"alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(plan.Modules, "staff") {
+		t.Fatalf("modules = %v：staff 的 tag 有会员门槛，删除会员的提供方 alpha 时要一起删", plan.Modules)
+	}
+
+	// 没有会员门槛时不产生依赖。
+	writeFiles(t, root, map[string]string{"api/openapi.yaml": "openapi: 3.2.0\npaths:\n  /crew/plain: {get: {tags: [crew]}}\n"})
+	plan, err = compute(repository{root: root}, []string{"alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(plan.Modules, "staff") {
+		t.Fatalf("modules = %v：没有会员门槛时 staff 不依赖 alpha", plan.Modules)
+	}
+
+	// 有会员门槛却没有提供方：报错，而不是悄悄不推导。
+	writeFiles(t, root, map[string]string{
+		"internal/modules/alpha/module.go": "package alpha\n",
+		"api/openapi.yaml":                 "openapi: 3.2.0\npaths:\n  /crew/pro: {get: {tags: [crew], security: [{bearerAuth: [member]}]}}\n",
+	})
+	if _, err := compute(repository{root: root}, []string{"alpha"}); err == nil || !strings.Contains(err.Error(), "没有模块提供会员") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

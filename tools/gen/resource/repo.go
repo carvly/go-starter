@@ -90,6 +90,20 @@ func (r *Repo) Check(p *Parsed) []Problem {
 			c.add("REPO-AUTH-MISSING", "web.auth", "web.auth 需要提供前台登录的模块（module.go 里有 func (m *Module) Middleware() echo.MiddlewareFunc 和 Identifier() httpserver.UserIdentifier），但没有找到", "去掉 web.auth（或改用 web.optional_auth），或者先恢复提供前台登录的模块")
 		}
 	}
+	if d.Web != nil && len(d.Web.Member) > 0 {
+		src := modinfo.Dir(r.Root)
+		files, err := src.Files()
+		provider := ""
+		if err == nil {
+			provider, err = modinfo.MembershipProvider(src, modinfo.List(files))
+		}
+		switch {
+		case err != nil:
+			c.add("REPO-MEMBER-MISSING", "web.member", "web.member 需要唯一一个提供会员的模块："+err.Error(), "只保留一个模块提供 func (m *Module) Membership() httpserver.Membership")
+		case provider == "":
+			c.add("REPO-MEMBER-MISSING", "web.member", "web.member 需要提供会员的模块（module.go 里有 func (m *Module) Membership() httpserver.Membership），但没有找到", "去掉 web.member，或者先恢复提供会员的模块（billing）")
+		}
+	}
 	return c.problems
 }
 

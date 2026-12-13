@@ -6,17 +6,15 @@ import (
 	"app.local/internal/modules/user/httpapi/oapi"
 )
 
-// Middlewares 是 Register 需要的操作级中间件：Auth 是会话校验，RequireRecentAuth
-// 保护 † 操作，RateLimit 是 /v1/auth/* 的按 IP 限流（全局限流之外的一道）。
+// Middlewares 是 Register 需要的操作级中间件：Auth 是会话校验，RateLimit 是 /v1/auth/* 的按 IP 限流（全局限流之外的
+// 一道）。† 操作要求的最近验证不在这里：spec 声明 recent_auth，由前台 server 统一检查。
 type Middlewares struct {
-	Auth              echo.MiddlewareFunc
-	RequireRecentAuth echo.MiddlewareFunc
-	RateLimit         echo.MiddlewareFunc
+	Auth      echo.MiddlewareFunc
+	RateLimit echo.MiddlewareFunc
 }
 
 // Register 挂载 api/openapi.yaml 中 tag=user 的全部操作。公开操作（登录、回调、
-// 兑换、刷新、登出）不挂 Auth，但和 /v1/auth/* 下其它操作一样挂 RateLimit；
-// † 操作在 Auth 之后再挂 RequireRecentAuth。
+// 兑换、刷新、登出）不挂 Auth，但和 /v1/auth/* 下其它操作一样挂 RateLimit。
 func Register(g *echo.Group, h *Handler, mw Middlewares) {
 	oapi.RegisterHandlersWithOptions(g, h, oapi.RegisterHandlersOptions{OperationMiddlewares: operationMiddlewares(mw)})
 }
@@ -50,12 +48,12 @@ func operationMiddlewares(mw Middlewares) map[string][]echo.MiddlewareFunc {
 		"reauthenticateNative":   {jsonOnly, mw.Auth},
 		"sendReauthOTP":          {jsonOnly, mw.RateLimit, mw.Auth},
 		"reauthenticateOTP":      {jsonOnly, mw.RateLimit, mw.Auth},
-		// †：要求最近重新验证过身份。
-		"bindIdentityOAuth":  {mw.Auth, mw.RequireRecentAuth},
-		"bindIdentityNative": {jsonOnly, mw.Auth, mw.RequireRecentAuth},
-		"unbindIdentity":     {mw.Auth, mw.RequireRecentAuth},
-		"sendBindOTP":        {jsonOnly, mw.RateLimit, mw.Auth, mw.RequireRecentAuth},
-		"bindPhone":          {jsonOnly, mw.RateLimit, mw.Auth, mw.RequireRecentAuth},
-		"deleteMe":           {mw.Auth, mw.RequireRecentAuth},
+		// †：spec 声明 recent_auth，最近验证由前台 server 在这些中间件之后检查。
+		"bindIdentityOAuth":  {mw.Auth},
+		"bindIdentityNative": {jsonOnly, mw.Auth},
+		"unbindIdentity":     {mw.Auth},
+		"sendBindOTP":        {jsonOnly, mw.RateLimit, mw.Auth},
+		"bindPhone":          {jsonOnly, mw.RateLimit, mw.Auth},
+		"deleteMe":           {mw.Auth},
 	}
 }

@@ -1,14 +1,14 @@
-package httpserver_test
+package apispec_test
 
 import (
 	"testing"
 
 	"app.local/api"
-	"app.local/internal/platform/httpserver"
+	"app.local/internal/platform/apispec"
 )
 
 func TestParseAdminOperations(t *testing.T) {
-	ops, err := httpserver.ParseAdminOperations([]byte(`
+	ops, err := apispec.ParseAdminOperations([]byte(`
 tags:
   - name: things
     summary: 东西
@@ -27,7 +27,7 @@ paths:
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []httpserver.AdminOperation{
+	want := []apispec.AdminOperation{
 		{Method: "POST", Route: "/admin/v1/auth/login", Permission: "public", Tag: "staff"},
 		{Method: "PUT", Route: "/admin/v1/things/:id", Permission: "thing:update", Tag: "things", Summary: "修改东西", TagSummary: "东西"},
 	}
@@ -43,7 +43,7 @@ paths:
 
 // 内嵌的 admin.yaml 必须能解析：组合根启动时依赖它构造权限映射。
 func TestParseAdminOperations_EmbeddedSpec(t *testing.T) {
-	ops, err := httpserver.ParseAdminOperations(api.AdminSpec)
+	ops, err := apispec.ParseAdminOperations(api.AdminSpec)
 	if err != nil {
 		t.Fatal(err)
 	}
