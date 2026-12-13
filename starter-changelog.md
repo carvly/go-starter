@@ -3,7 +3,7 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
-## v0.12.1 — 未发布
+## v0.12.1 — 2026-12-14
 
 starter 发版改用 make release 打 tag：tag 说明从 changelog 该版本的导语推出，格式统一为"vX.Y.Z：<主题>（见
 starter-changelog.md）"，不再出现只有版本号的 tag。
