@@ -3,7 +3,7 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
-## v0.13.0 — 未发布
+## v0.13.0 — 2026-12-14
 
 接口访问声明：最近验证（† 操作）和会员改为在 `api/openapi.yaml` 的 `security` 里声明，由前台 server 统一检查，模块代码里
 不再挂这类中间件。`[{bearerAuth: [recent_auth]}]` 要求最近验证过身份，`[{bearerAuth: [member]}]` 要求现在是会员（不分级别）；
