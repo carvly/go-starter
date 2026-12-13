@@ -51,6 +51,8 @@ const upgradeChangelogFixture = `# 更新日志
 
 ## v0.1.0 — 2026-11-20
 
+夹具：升级流程测试的起始版本。
+
 ### 升级说明
 
 #### 合并前
@@ -400,7 +402,7 @@ func TestUpgradeStopsForCodeFixBeforeBuild(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(legacy)); err != nil {
 		t.Fatal(err)
 	}
-	appendFile(t, filepath.Join(root, "starter-changelog.md"), "\n## v0.3.0 — 2026-11-21\n\n### 升级说明\n\n#### 合并后迁移前\n\n- 夹具：legacyx 已删除，改掉引用\n")
+	appendFile(t, filepath.Join(root, "starter-changelog.md"), "\n## v0.3.0 — 2026-11-21\n\n夹具：删除 legacyx。\n\n### 升级说明\n\n#### 合并后迁移前\n\n- 夹具：legacyx 已删除，改掉引用\n")
 	commitUpgradeFixture(t, root, "remove legacyx", "v0.3.0")
 
 	out, err := runUpgradeMake(project, dsn, "v0.3.0")
