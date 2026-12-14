@@ -580,7 +580,9 @@ tags:
                   API-->>C: 当前会员
               else 不能领
                   API-->>C: 409 错误码和文案
+                  C->>C: 按文案提示
                   C->>API: GET /billing/trial
+                  API-->>C: 刷新入口
               end
           end
       ```
@@ -607,12 +609,12 @@ tags:
 
       **异常与恢复**
 
-      - 409 `trial_used`：已经领过，隐藏入口；
-      - 409 `trial_unavailable`：试用没有开放、现在已有会员或不满足业务设定的资格，隐藏入口；
-      - 409 `subscription_active`、`subscription_on_hold`、`subscription_family_shared`：有订阅（含家庭共享）时不能领，按文案提示；
+      - 409：按文案提示，再按刷新后的 `available` 处理入口（同步骤 1）。可能的错误码：`trial_used` 已经领过；
+        `trial_unavailable` 试用没有开放、现在已有会员或不满足业务设定的资格；`subscription_active`、`subscription_on_hold`、
+        `subscription_family_shared` 有订阅（含家庭共享）；
       - 401：登录失效，按顶部"登录与令牌"的约定刷新令牌或重新登录后再试；
-      - 网络错误或超时：领取可能已经成功，先调用 [当前会员](#/billing/getbillingmembership) 确认；没有会员再重试领取，重试得到
-        409 `trial_used` 说明上一次已经领到，同样刷新当前会员。
+      - 网络错误或超时：领取可能已经成功，先调用 [免费试用](#/billing/getbillingtrial) 确认：`unavailable_reason` 为
+        `trial_used` 说明已经领到，刷新 [当前会员](#/billing/getbillingmembership)；仍是 `available` 为 true 再重试领取。
 
       **并发与幂等**
 
