@@ -81,6 +81,8 @@ httpOnly cookie 里，前端不接触。规则见 `docs/agents/auth.md`、`inter
 - 文档里的 `BILLING_DEFAULT_CHANNELS=ios=apple` 改为 `ios:apple`（原写法启动失败）。
 - 同一身份并发首次登录：后到的请求不再因唯一约束返回 500、或因会话策略准备的账号对不上返回 401 `login_failed`，改为整体重跑
   一次后按已有账号登录。绑定时别的请求用同一身份首次登录建了号，返回 409 `identity_bound`，不再是 500。
+- `tools/` 的测试在较新的 git 上间歇失败（`failed to copy file`、`unable to read tree`）：commit 后的后台自动维护和测试的
+  clone、清理竞争。建 git 仓库的测试包在 `TestMain` 里关掉自动维护（`tools/internal/gittest`）。
 
 ### 升级说明
 

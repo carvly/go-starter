@@ -355,6 +355,11 @@
 `scripts/test-integration.sh ./internal/modules/user/...`；带值的 `go test` 参数写成
 `-run=X` 这种形式（脚本把 `./`、`../` 开头的参数当作包）。
 
+测试里建 git 仓库的包（`tools/starter`、`tools/gen`、`tools/gen/resource`、`tools/internal/scripttest`）在 `TestMain` 里调用
+`gittest.DisableAutoMaintenance`（`tools/internal/gittest`），新增这样的包时照做。较新的 git 在 commit 之后会起后台进程打包、
+删除松散对象，和测试紧接着的 `git clone --no-hardlinks`、临时目录清理竞争，机器忙时（如 `make test-integration` 全量并行）间歇
+报 `failed to copy file`、`unable to read tree`、`directory not empty`；CI 的 runner 上不一定触发，只在本机出现。
+
 ## 缓存
 
 - 缓存是现成能力，目前没有模块接入；只有真的有热点读的模块才接。端口由模块自己在 `domain/ports.go` 定义，
