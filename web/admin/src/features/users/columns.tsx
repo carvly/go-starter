@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 
 import { userMeta, userSessionClientMeta, userStatusMeta } from "@/api/meta.gen";
 import type { DataTableColumn } from "@/components/data-table";
-import { DateTimeCell, EnumCell } from "@/components/data-table/cells";
+import { DateTimeCell, EnumCell, TextCell } from "@/components/data-table/cells";
 
 import type { User } from "./queries";
 
@@ -23,6 +23,7 @@ export const columns: DataTableColumn<User>[] = [
     header: fields.signup_client.title,
     cell: ({ row }) => <EnumCell value={row.original.signup_client} labels={userSessionClientMeta.labels} />,
   },
+  { header: fields.signup_source.title, cell: ({ row }) => <TextCell value={row.original.signup_source} /> },
   { header: fields.last_login_at.title, cell: ({ row }) => <DateTimeCell value={row.original.last_login_at} /> },
   { header: fields.created_at.title, cell: ({ row }) => <DateTimeCell value={row.original.created_at} /> },
 ];

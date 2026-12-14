@@ -31,6 +31,8 @@ type User struct {
 	Status       UserStatus // 状态
 	LastLoginAt  time.Time
 	SignupClient string
+	// SignupSource 是建号时客户端声明、且服务端登记过的获客来源，没有时是 SignupSourceDirect。可以伪造，只用于统计。
+	SignupSource string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
@@ -69,6 +71,8 @@ type LoginClient struct {
 	DeviceName    string
 	IP            string
 	UserAgent     string
+	// SignupSource 是客户端声明的注册来源，空串表示没有声明；只在这次登录新建账号时使用（见 SignupSources）。
+	SignupSource string
 }
 
 // PublicProfile 是业务模块可以读取的用户公开资料和状态。
@@ -86,6 +90,7 @@ type UserFilter struct {
 	Status                         []UserStatus
 	CreatedAtFrom, CreatedAtTo     *time.Time // 半开区间 [From, To)
 	LastLoginAtFrom, LastLoginAtTo *time.Time // 半开区间 [From, To)
+	SignupSource                   string     // 注册来源等值匹配；为空不限，不限于已登记的值
 }
 
 // ExternalIdentity 是校验通过的第三方身份：oauth.Identity 在 user 的 module.go
@@ -190,7 +195,9 @@ type OAuthState struct {
 	Intent   OAuthFlowIntent
 	SID      string // bind/reauth：发起时的会话；回调时重新校验
 	ReturnTo string // login：发起时的站内跳转路径
-	Identity *ExternalIdentity
+	// SignupSource 是 login 发起时客户端声明的注册来源（格式已校验），随兑换结果带到登录。
+	SignupSource string
+	Identity     *ExternalIdentity
 	// CodeVerifier、Nonce 是浏览器授权发起时按 provider 要求生成的 PKCE verifier 和 nonce，回调时取回。
 	// 明文存放：行在回调时即删除，且 verifier 只有配合一次性授权码才有用，与 state 本身的保护级别一致。
 	CodeVerifier string
@@ -206,4 +213,6 @@ type IssuedSession struct {
 	Token    string
 	Session  Session
 	ReturnTo string // 浏览器登录时带回的站内路径
+	// AccountCreated 报告账号是不是这次登录新建的。同一身份并发首次登录时恰好一次为 true。
+	AccountCreated bool
 }

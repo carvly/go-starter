@@ -273,6 +273,13 @@ func NewOAuthStateRepository() *OAuthStateRepository {
 	return &OAuthStateRepository{byHash: make(map[string]*domain.OAuthState)}
 }
 
+// Len 返回现存的行数（含已过期未清理的），测试断言"没有写 state"用。
+func (f *OAuthStateRepository) Len() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.byHash)
+}
+
 func (f *OAuthStateRepository) Create(_ context.Context, v *domain.OAuthState) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

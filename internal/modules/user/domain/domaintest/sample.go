@@ -25,6 +25,7 @@ func ValidUser() *domain.User {
 		Status:       domain.UserStatusDeleted,
 		LastLoginAt:  time.Now().Truncate(time.Microsecond), // Postgres 存微秒，读回来要相等
 		SignupClient: "web",
+		SignupSource: "test_source_" + Text(n, 6),
 	}
 }
 
@@ -86,13 +87,14 @@ func ValidSession() *domain.Session {
 func ValidState() *domain.OAuthState {
 	n := seq.Add(1)
 	return &domain.OAuthState{
-		IDHash:      "hash-" + Text(n, 24),
-		Kind:        domain.OAuthStateKindState,
-		Provider:    "wechat-web",
-		Intent:      domain.IntentLogin,
-		ReturnTo:    "/orders",
-		BindingHash: ptr("binding-" + Text(n, 16)),
-		ExpiresAt:   time.Now().Add(10 * time.Minute),
+		IDHash:       "hash-" + Text(n, 24),
+		Kind:         domain.OAuthStateKindState,
+		Provider:     "wechat-web",
+		Intent:       domain.IntentLogin,
+		ReturnTo:     "/orders",
+		SignupSource: "test_invitation",
+		BindingHash:  ptr("binding-" + Text(n, 16)),
+		ExpiresAt:    time.Now().Add(10 * time.Minute),
 	}
 }
 

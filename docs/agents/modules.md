@@ -131,6 +131,10 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 组合根在 `internal/app/adapters_user_<模块>.go` 里用该模块的 Service 实现它，并在 `modules.go` 用独立一行
 `userM.AddDeletionGuard(userBilling{billingM.Service})` 登记。删除该模块时登记行和适配器随之删除。
 
+**业务模块的注册来源**（如邀请链接带来的注册）：模块提供 `SignupSources() []string`，组合根在 `modules.go` 用独立一行
+`userM.AddSignupSources("<模块>", <模块>M.SignupSources()...)` 登记，不需要适配器；删除任一方时登记行随之删除。规则见
+`internal/modules/user/docs/user.md` 的"注册来源与新用户"。
+
 **入站事件**（多个发布方、唯一的消费方，如业务模块请求发放会员奖励，billing 发放）：
 
 1. 消费方在自己的 `events/` 里定义事件契约（`internal/modules/billing/events/events.go` 的 `GrantRequested`），

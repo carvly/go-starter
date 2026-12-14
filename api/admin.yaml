@@ -765,6 +765,14 @@ paths:
           schema:
             type: string
             format: date-time
+        - name: signup_source
+          in: query
+          required: false
+          description: "注册来源等值匹配（如 direct），可以查已停用渠道的历史值；格式：小写字母开头，只含小写字母、数字和下划线，最长 64 个字符，不合法返回 400 signup_source_invalid"
+          schema:
+            type: string
+            pattern: "^[a-z][a-z0-9_]{0,63}$"
+            maxLength: 64
         - name: sort
           in: query
           required: false
@@ -2449,7 +2457,7 @@ components:
 
     User:
       type: object
-      required: [id, display_name, avatar_url, status, last_login_at, signup_client, created_at, updated_at]
+      required: [id, display_name, avatar_url, status, last_login_at, signup_client, signup_source, created_at, updated_at]
       properties:
         id:
           title: ID
@@ -2474,6 +2482,11 @@ components:
         signup_client:
           title: "注册客户端"
           $ref: "#/components/schemas/UserSessionClient"
+        signup_source:
+          title: "注册来源"
+          examples: ["direct"]
+          type: string
+          description: "注册时客户端声明的获客渠道（如邀请链接），direct 表示直接访问或没有可识别的渠道。由客户端自报，只作统计参考"
         created_at:
           title: 创建时间
           type: string

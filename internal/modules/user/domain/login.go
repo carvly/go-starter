@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"uuid"
@@ -11,14 +12,12 @@ import (
 	"app.local/internal/kit/logctx"
 )
 
-// ResolveLogin 是"解析账号"的登录分支：所有登录入口都只能经过它。
-func (s *Service) ResolveLogin(ctx context.Context, ext ExternalIdentity, client string) (*User, *Identity, error) {
-	user, idn, _, err := s.resolveLogin(ctx, ext, client)
-	return user, idn, err
-}
+// errLoginStale 是登录依赖的"身份还不存在"或"策略准备的账号"在事务提交前过期了：并发的首次登录先建了号（后到的在
+// 唯一约束上失败），或准备策略之后登录方式换了账号。Login 整体重跑一次。
+var errLoginStale = errors.New("login: identity changed concurrently")
 
-// resolveLogin 的 created 报告账号是不是这次新建的。
-func (s *Service) resolveLogin(ctx context.Context, ext ExternalIdentity, client string) (*User, *Identity, bool, error) {
+// resolveLogin 是"解析账号"的登录分支，所有登录入口都只能经过它（经 Login）。created 报告账号是不是这次新建的。
+func (s *Service) resolveLogin(ctx context.Context, ext ExternalIdentity, lc LoginClient) (*User, *Identity, bool, error) {
 	idn, err := s.identities.GetByProviderSubject(ctx, ext.Provider, ext.Subject)
 	if err != nil && !errors.Is(err, ErrIdentityNotFound) {
 		return nil, nil, false, fmt.Errorf("resolve login: %w", err)
@@ -41,6 +40,7 @@ func (s *Service) resolveLogin(ctx context.Context, ext ExternalIdentity, client
 		return user, idn, false, nil
 	}
 
+	source, _ := s.signupSources.resolve(lc.SignupSource)
 	now := time.Now()
 	user := &User{
 		ID:           uuid.NewV7().String(),
@@ -48,7 +48,8 @@ func (s *Service) resolveLogin(ctx context.Context, ext ExternalIdentity, client
 		AvatarUrl:    normalizeAvatarURL(ext.AvatarURL),
 		Status:       UserStatusActive,
 		LastLoginAt:  now,
-		SignupClient: client,
+		SignupClient: lc.Client,
+		SignupSource: source,
 	}
 	if err := s.users.Create(ctx, user); err != nil {
 		return nil, nil, false, fmt.Errorf("resolve login: create user: %w", err)
@@ -62,6 +63,10 @@ func (s *Service) resolveLogin(ctx context.Context, ext ExternalIdentity, client
 		LastLoginAt: &now,
 	}
 	if err := s.identities.Create(ctx, idn); err != nil {
+		if errors.Is(err, ErrAlreadyBound) {
+			// 并发的首次登录先提交了同一个身份：事务已经失效，由 Login 重跑，第二次走已有账号的分支。
+			return nil, nil, false, errLoginStale
+		}
 		return nil, nil, false, fmt.Errorf("resolve login: create identity: %w", err)
 	}
 	if err := s.upsertOpenID(ctx, user.ID, ext); err != nil {
@@ -70,30 +75,54 @@ func (s *Service) resolveLogin(ctx context.Context, ext ExternalIdentity, client
 	return user, idn, true, nil
 }
 
-// Login 在同一个事务里解析账号和建会话。登记了会话策略时，事务前先准备策略，
-// 事务里按策略顶掉旧会话（admitSession）。
+// Login 在同一个事务里解析账号和建会话。登记了会话策略时，事务前先准备策略，事务里按策略顶掉旧会话（admitSession）。
+// 同一身份并发首次登录时只建一个账号，两次登录都成功、恰好一次 AccountCreated 为 true：依赖的快照过期时（errLoginStale）
+// 整体重跑一次，包括策略的准备；一次性凭证在调用 Login 之前已经校验过，重跑不需要客户端参与。重跑仍然过期时返回
+// ErrLoginFailed。
 func (s *Service) Login(ctx context.Context, lc LoginClient, ext ExternalIdentity) (*IssuedSession, error) {
+	if err := CheckSignupSource(lc.SignupSource); err != nil {
+		return nil, fmt.Errorf("login: %w", err)
+	}
+	issued, err := s.login(ctx, lc, ext)
+	if errors.Is(err, errLoginStale) {
+		issued, err = s.login(ctx, lc, ext)
+	}
+	if errors.Is(err, errLoginStale) {
+		s.log().WarnContext(ctx, "user: login identity kept changing concurrently, giving up", slog.String("provider", ext.Provider))
+		return nil, fmt.Errorf("login: %w", ErrLoginFailed)
+	}
+	return issued, err
+}
+
+func (s *Service) login(ctx context.Context, lc LoginClient, ext ExternalIdentity) (*IssuedSession, error) {
 	prep, err := s.prepareSessionPolicy(ctx, lc, ext)
 	if err != nil {
 		return nil, err
 	}
 	var sess *Session
 	var token string
+	var created bool
 	err = s.uow.Run(ctx, func(ctx context.Context) error {
-		user, idn, created, err := s.resolveLogin(ctx, ext, lc.Client)
+		user, idn, isNew, err := s.resolveLogin(ctx, ext, lc)
 		if err != nil {
 			return err
 		}
-		if err := s.admitSession(ctx, prep, user.ID, created, lc); err != nil {
+		if err := s.admitSession(ctx, prep, user.ID, isNew, lc); err != nil {
 			return err
 		}
+		created = isNew
 		sess, token, err = s.newSession(ctx, user.ID, &idn.ID, lc, ext.method())
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return &IssuedSession{Token: token, Session: *sess}, nil
+	if _, known := s.signupSources.resolve(lc.SignupSource); created && !known {
+		// 来源是统计数据，不认得的值不让登录失败；靠这条日志发现客户端拼错或用了已删除模块的来源。
+		s.log().WarnContext(logctx.WithUserID(ctx, sess.UserID), "user: unregistered signup source, recorded as direct",
+			slog.String("signup_source", lc.SignupSource))
+	}
+	return &IssuedSession{Token: token, Session: *sess, AccountCreated: created}, nil
 }
 
 // preparedPolicy 是事务前准备好的会话策略。userID 为空表示准备时账号还不存在（首次登录）。
@@ -133,9 +162,8 @@ func (s *Service) admitSession(ctx context.Context, prep preparedPolicy, userID 
 		if prep.userID == "" && created {
 			return nil
 		}
-		// 准备之后、加锁之前登录方式换了账号（并发的首次登录或换绑）：准备的数据不属于这个账号，让客户端重试。
-		s.log().WarnContext(logctx.WithUserID(ctx, userID), "user: login identity moved between policy prepare and login, retry")
-		return fmt.Errorf("login: %w", ErrLoginFailed)
+		// 准备之后、加锁之前登录方式换了账号（并发的首次登录先提交，或换绑）：准备的数据已经过期，由 Login 重跑。
+		return errLoginStale
 	}
 	if prep.decide == nil {
 		return nil

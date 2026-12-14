@@ -20,6 +20,9 @@ var (
 	ErrReauthRequired  = authn.ErrReauthRequired
 	// ErrReturnToInvalid 只在 server 配置错误时才会出现，返回给客户端的是同一个文案。
 	ErrReturnToInvalid = errs.New(errs.KindInvalid, "invalid_return_to", "登录跳转地址不合法")
+	// ErrSignupSourceInvalid 是声明的注册来源格式不合法：客户端的编程错误，格式合法但服务端不认得的值不报错。
+	ErrSignupSourceInvalid = errs.New(errs.KindInvalid, "signup_source_invalid",
+		"注册来源格式不合法：小写字母开头，只含小写字母、数字和下划线，最长 64 个字符")
 
 	ErrIdentityNotFound   = errs.New(errs.KindNotFound, "identity_not_found", "登录方式不存在")
 	ErrSessionNotFound    = errs.New(errs.KindNotFound, "session_not_found", "会话不存在")

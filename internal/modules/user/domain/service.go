@@ -25,6 +25,13 @@ type Service struct {
 	otp *OTP
 	// files 为 nil 时上传头像不可用（没有登记 SetAvatarFiles）；启动时登记完，之后只读。
 	files AvatarFiles
+	// signupSources 是业务模块登记的注册来源；启动时登记完，之后只读。
+	signupSources SignupSources
+}
+
+// AddSignupSources 登记 module 声明的注册来源，只在启动时调用；规则见 SignupSources.Add。
+func (s *Service) AddSignupSources(module string, names ...string) {
+	s.signupSources.Add(module, names...)
 }
 
 // SetAvatarFiles 登记上传头像用到的文件能力，只在启动时调用。

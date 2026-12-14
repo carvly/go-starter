@@ -77,6 +77,50 @@ func TestSpecListsProviders(t *testing.T) {
 	}
 }
 
+// 注册来源的契约写在 spec 里：格式和代码一致，所有能建号的登录入口都引用同一个 schema，登录响应必有 account_created，
+// user tag 写明客户端的接入规则。
+func TestSpecSignupSource(t *testing.T) {
+	spec := spectest.Load(t, "openapi.yaml")
+	if got := spec.Schema(t, "SignupSource")["pattern"]; got != domain.SignupSourcePattern {
+		t.Errorf("SignupSource 的 pattern = %v, want %s", got, domain.SignupSourcePattern)
+	}
+	fields := append(spec.Properties(func(string) bool { return true }, "signup_source"),
+		spec.Params(spectest.HasTag("user"), "signup_source")...)
+	var entries []string
+	for _, f := range fields {
+		if f.Schema["$ref"] != spectest.Ref("SignupSource") {
+			t.Errorf("%s 没有引用 SignupSource", f.Path)
+		}
+		entries = append(entries, f.Path)
+	}
+	if len(entries) != 3 {
+		t.Errorf("声明注册来源的入口 = %v, want 原生登录、验证码登录的请求体和发起浏览器授权的参数", entries)
+	}
+	required, _ := spec.Schema(t, "SessionResponse")["required"].([]any)
+	if !slices.Contains(required, any("account_created")) {
+		t.Error("SessionResponse 必须把 account_created 列为必填：可选字段在生成的客户端里容易把\"没有\"当成 false")
+	}
+	var desc string
+	for _, tag := range spec["tags"].([]any) {
+		if tag := tag.(map[string]any); tag["name"] == "user" {
+			desc, _ = tag["description"].(string)
+		}
+	}
+	for _, rule := range []string{"## 注册来源与新用户", "之后补不回来", "不能先静默登录", "兑换接口不接收", "只在收到 `true` 时",
+		"引导真正展示后才清除", "恰好一个响应是 `true`", "注销后用同一身份再登录", "只用于", "按 `direct` 记录"} {
+		if !strings.Contains(desc, rule) {
+			t.Errorf("user tag 的说明缺少客户端规则 %q", rule)
+		}
+	}
+	if admin, ok := spectest.LoadIfExists(t, "admin.yaml"); ok {
+		for _, f := range admin.Params(func(_ string, op map[string]any) bool { return op["operationId"] == "listUsers" }, "signup_source") {
+			if f.Schema["pattern"] != domain.SignupSourcePattern {
+				t.Errorf("admin.yaml %s 的 pattern = %v, want %s", f.Path, f.Schema["pattern"], domain.SignupSourcePattern)
+			}
+		}
+	}
+}
+
 func sameSet(t *testing.T, what string, got, want []string) {
 	t.Helper()
 	got, want = slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))

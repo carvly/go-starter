@@ -32,7 +32,7 @@
   （`internal/platform/oauth/` 的 `Provider`：一次性 state + 浏览器绑定 cookie 防
   登录 CSRF，登录多一步兑换）；小程序 `wx.login`、App SDK 走原生接口
   （`Native`）。第三方的 code 换身份在事务之外同步完成；"解析账号"的安全规则
-  写在 `domain` 的 `ResolveLogin`/`ResolveBind` 里，所有入口只能经过它。
+  写在 `domain` 的 `Service.Login`（建号或登录已有账号）和 `Service.ResolveBind` 里，所有入口只能经过它们。
 - **通用链路**：流程按 provider 的能力声明工作，新增 provider 不改流程、表结构和 spec。
   - 浏览器：`Provider.Capabilities()` 返回 `BrowserCapabilities{PKCE, Nonce}`。声明了的，发起时由
     `domain` 的 `StartOAuthFlow` 生成 verifier（43 个字符）和 nonce，随 state 行存进 `oauth_states`
@@ -179,7 +179,8 @@
 - `token`：会话令牌，只在 `delivery=body` 时出现。持有令牌时所有请求都放在 `Authorization: Bearer <令牌>`（登录可选的接口
   靠它返回个性化内容，规则见 `api/openapi.yaml` 开头的"登录与令牌"），不要拼进 URL；
 - `expires_at`：会话的绝对过期时间（超过 7 天没有使用会更早失效）；
-- `return_to`：浏览器登录时带回的站内路径。
+- `return_to`：浏览器登录时带回的站内路径；
+- `account_created`：账号是不是这次登录新建的，见下文"注册来源与新用户"。
 
 令牌在会话有效期间一直可用，没有刷新。各端的保存方式：
 
@@ -324,7 +325,7 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 - **执行归 Service**（`domain/login.go` 的 `admitSession`）：`ResolveLogin` 的 `TouchLogin` 已锁住用户行，事务里
   列出的有效会话（`ListActiveByUser`，和 `GetValid` 共用会话的有效条件，账号状态已由 `TouchLogin` 保证）包含先
   提交的那次登录；`Decide` 返回的 ID 必须都在其中，否则整次登录回滚、返回 500（策略的程序错误）；然后一条 SQL 吊销并标记 `replaced`。准备之后登录方式换了账号（并发的首次登录或换绑）
-  时返回 `login_failed`，客户端重试即可。
+  时，`Login` 连同策略的准备整体重跑一次（见下文"注册来源与新用户"的并发首次登录），重跑仍然对不上才返回 `login_failed`。
 - **被顶掉的设备**：鉴权返回 401 `session_replaced`。会话按令牌摘要定位，只有持有这个令牌的人才能看到
   `session_replaced`，只知道会话 ID 的人探测不出"账号在别处登录了"。被吊销的行
   最多保留 7 天（快到绝对过期的会更早被清理），之后只返回 `invalid_token`。会话被顶掉后账号又被停用，鉴权仍返回
@@ -407,6 +408,46 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 - **没做的**：邮箱验证码、小程序手机号快速验证、一键登录、账号安全通知、号码二次放号的检查。二次放号的风险验证码本身消除
   不了，它只证明当下持有号码；需要账号恢复或更高保证时单独设计，不能放宽重新验证或换绑规则。
 
+## 注册来源与新用户
+
+没有独立的注册接口，"注册"发生在 `Login` 内部（同一身份第一次登录时建号）。对外补两件事：账号记下获客来源，登录响应告诉
+客户端这次是否新建了账号。客户端的接入规则写在 `api/openapi.yaml` user 标签的"注册来源与新用户"。
+
+- **`users.signup_source`**：和 `signup_client` 并列，是建号时客户端声明、且服务端登记过的获客来源，只在新建账号时写入，
+  已有账号登录不改它（请求带了别的值也一样）。迁移把已有账号回填为 `direct`（之前的登录接口都不接收来源）；列默认值
+  `'direct'` 只为发布窗口里还没升级的实例保留，新代码建号时一律显式写入（契约测试里 `ValidUser` 的来源不是 `direct`）。
+  可以伪造，和 `X-Client-Platform` 一样只用于统计，不参与鉴权和业务判断；
+- **来源值的登记**：starter 内置 `domain.SignupSourceDirect`（`direct`）。业务模块的来源经组合根登记，每个声明方独占一行，
+  和 file 的 `AddPurposes` 同一套约定：`userM.AddSignupSources("invite", inviteM.SignupSources()...)`。名字格式是
+  `domain.SignupSourcePattern`，必须以模块名加下划线开头；重复、格式不合法、缺少前缀、登记 `direct` 时 panic
+  （`domain.SignupSources`）。删除模块时这一行随模块删除。登记让库里的值是有限集合：伪造的请求也只能写入登记过的值或
+  `direct`；spec 不枚举业务值（运行时登记），只写格式和内置值，业务值写在业务模块自己 tag 的说明里；
+- **入口**：原生登录、验证码登录的请求体，以及发起浏览器授权（`authorizeOAuth`）的 query 选填 `signup_source`。浏览器
+  登录的来源随 state 存进 `oauth_states.payload`，回调时带到兑换结果，兑换时交给 `Login`；兑换接口本身不接收它；
+- **格式不合法**（`domain.CheckSignupSource`）返回 400 `signup_source_invalid`，在用掉任何一次性凭证和写 state 之前：原生
+  登录在 `verifyNative` 之前（`nativeLoginClient`），验证码登录在消费验证码之前（`LoginWithCode`），浏览器在写 state 之前
+  （`StartOAuthFlow`）；`Login` 自己也检查一次。格式是固定的契约，不随模块增删变化；
+- **格式合法但没有登记**：登录照常进行。只有这次建号时有影响：写入 `direct`，提交后打一条带原值的 warn 日志（
+  `user: unregistered signup source, recorded as direct`），靠它发现客户端拼错。不拒绝的原因：来源会随模块删除或改名失效，
+  小程序旧版本、没升级的 App 会长期带着旧值，拒绝会让这些客户端的所有登录失败，包括根本不会写入来源的老用户；
+- **`account_created`**（`domain.IssuedSession` 的 `AccountCreated`）：取自这次登录是否新建了账号，三个登录接口都返回，必填
+  （可选字段在生成的客户端里容易把"没有"当成 `false`）。注销后用同一身份再登录会建新账号，同样是 `true`；
+- **同一身份并发首次登录**：只建一个账号，两个请求都成功，恰好一个响应是 `true`。`Login` 依赖"身份还不存在"或"策略准备的
+  账号"这份快照，它在提交前过期有两种表现：两个事务都去建号，后提交的在 `uk_user_identities_provider_subject` 上失败
+  （`IdentityRepository.Create` 把这个冲突换成 `domain.ErrAlreadyBound`）；或开了会话策略时，准备策略时还查不到身份、进事务时
+  先到的已经提交，`admitSession` 发现账号对不上。两者都让 `Login` 在原事务之外整体重跑一次（包括策略的准备），第二次走已有
+  账号的分支；一次性凭证在 `Login` 之前已经校验过，重跑不需要客户端参与。重跑仍然过期时返回 401 `login_failed`。绑定路径的
+  同一种冲突（绑定时别的请求用这个身份首次登录建了号）返回 409 `identity_bound`；
+- **后台**：用户列表和详情展示注册来源；`listUsers` 按 `signup_source` 等值筛选，配合 `created_at_from`、`created_at_to` 和列表
+  总数回答"某段时间某个渠道带来多少注册"。筛选值只校验格式，不限于登记过的值：模块删除后历史账号上的旧值仍要能查。总数
+  最多数到 10000（`total_capped`），超过时缩小时间范围分段查；没有建索引，按来源筛选是在创建时间顺序上过滤，经常需要过万
+  时再单独做统计。
+- **统计口径**：升级之前注册的账号都是 `direct`；声明了不认得的值的新账号是 `direct`；注销后用同一身份再登录按新声明的来源
+  再记一次注册；每次登录只声明一个来源，客户端同时满足多个时由业务在客户端约定优先级，服务端不合并；来源可以伪造，统计
+  结果只作运营参考。
+- **不做**：不在建号时校验渠道凭证（如邀请令牌），不在服务端保存"引导是否已展示"（客户端的展示状态），不发布"账号已创建"
+  事件（目前没有消费方，有了再按 `events` 的约定新增）。
+
 ## 业务怎么扩展用户
 
 业务自己的用户资料放在业务模块里，按 `user_id` 关联，不建外键，需要时惰性初始化；
@@ -421,6 +462,10 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
   供支付和订阅消息使用；不存在时返回 `domain.ErrNotFound`；
 - `Service.SignedUpAt(ctx, userID) (time.Time, error)` 是注册时间，供"注册 N 天内的新用户"这类资格条件使用；不存在时返回
   `domain.ErrNotFound`。
+
+业务模块有自己的获客渠道（如邀请链接）时，提供 `SignupSources() []string`，在组合根用独立一行
+`userM.AddSignupSources("<模块>", <模块>M.SignupSources()...)` 登记，并在自己 tag 的 spec 说明里写明有哪些来源值、客户端
+什么情况下带上（见上文"注册来源与新用户"）。
 
 持有用户数据的模块还要同时提供两种幂等清理：
 

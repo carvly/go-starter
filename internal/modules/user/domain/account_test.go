@@ -285,8 +285,8 @@ func TestDeleteMe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tokens2.Session.UserID == user.ID {
-		t.Error("注销后同一微信登录应得到新账号")
+	if tokens2.Session.UserID == user.ID || !tokens2.AccountCreated {
+		t.Errorf("注销后同一微信登录应得到新账号、AccountCreated=true：%+v", tokens2)
 	}
 }
 

@@ -29,6 +29,7 @@ func toUser(v *domain.User) oapi.User {
 		Status:       oapi.UserStatus(v.Status),
 		LastLoginAt:  v.LastLoginAt,
 		SignupClient: oapi.UserSessionClient(v.SignupClient),
+		SignupSource: v.SignupSource,
 		CreatedAt:    v.CreatedAt,
 		UpdatedAt:    v.UpdatedAt,
 	}
@@ -58,6 +59,13 @@ func (h *Handler) ListUsers(c *echo.Context, params oapi.ListUsersParams) error 
 	}
 	f.CreatedAtFrom, f.CreatedAtTo = params.CreatedAtFrom, params.CreatedAtTo
 	f.LastLoginAtFrom, f.LastLoginAtTo = params.LastLoginAtFrom, params.LastLoginAtTo
+	// 空值和 q 一样表示不筛选。
+	if params.SignupSource != nil && *params.SignupSource != "" {
+		if !domain.ValidSignupSource(*params.SignupSource) {
+			return domain.ErrSignupSourceInvalid
+		}
+		f.SignupSource = *params.SignupSource
+	}
 	r, err := h.service.List(c.Request().Context(), f, s, p)
 	if err != nil {
 		return err

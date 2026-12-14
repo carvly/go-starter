@@ -162,6 +162,11 @@ type User struct {
 	// SignupClient 客户端类型
 	SignupClient UserSessionClient `json:"signup_client"`
 
+	// SignupSource 注册时客户端声明的获客渠道（如邀请链接），direct 表示直接访问或没有可识别的渠道。由客户端自报，只作统计参考
+	//
+	// Examples: direct
+	SignupSource string `json:"signup_source"`
+
 	// Status 用户的状态
 	Status    UserStatus `json:"status"`
 	UpdatedAt time.Time  `json:"updated_at"`
@@ -278,6 +283,9 @@ type ListUsersParams struct {
 	// LastLoginAtTo 最近登录时间止（不含）
 	LastLoginAtTo *time.Time `form:"last_login_at_to,omitempty" json:"last_login_at_to,omitempty"`
 
+	// SignupSource 注册来源等值匹配（如 direct），可以查已停用渠道的历史值；格式：小写字母开头，只含小写字母、数字和下划线，最长 64 个字符，不合法返回 400 signup_source_invalid
+	SignupSource *string `form:"signup_source,omitempty" json:"signup_source,omitempty"`
+
 	// Sort 排序字段，- 前缀表示倒序；默认 -created_at
 	Sort *ListUsersParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
 
@@ -367,6 +375,13 @@ func (w *ServerInterfaceWrapper) ListUsers(ctx *echo.Context) error {
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "last_login_at_to", ctx.QueryParams(), &params.LastLoginAtTo, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter last_login_at_to: %s", err))
+	}
+
+	// ------------- Optional query parameter "signup_source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "signup_source", ctx.QueryParams(), &params.SignupSource, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter signup_source: %s", err))
 	}
 
 	// ------------- Optional query parameter "sort" -------------

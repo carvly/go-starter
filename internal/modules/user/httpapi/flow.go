@@ -108,11 +108,11 @@ func (h *Handler) completeLoginCallback(c *echo.Context, st *domain.OAuthState, 
 }
 
 // authorizeURL 写一次性 state（按 provider 的能力声明带上 PKCE verifier、nonce）和浏览器绑定 cookie，
-// 返回授权链接。登录、绑定、重新验证的发起共用它。
-func (h *Handler) authorizeURL(c *echo.Context, provider string, entry oauth.Entry, intent domain.OAuthFlowIntent, sid, returnTo string) (string, error) {
+// 返回授权链接。登录、绑定、重新验证的发起共用它；returnTo、signupSource 只有登录用。
+func (h *Handler) authorizeURL(c *echo.Context, provider string, entry oauth.Entry, intent domain.OAuthFlowIntent, sid, returnTo, signupSource string) (string, error) {
 	caps := entry.Provider.Capabilities()
 	binding := newBindingValue()
-	start, err := h.service.StartOAuthFlow(c.Request().Context(), provider, intent, sid, returnTo, hashCookieValue(binding),
+	start, err := h.service.StartOAuthFlow(c.Request().Context(), provider, intent, sid, returnTo, signupSource, hashCookieValue(binding),
 		domain.OAuthStartOptions{PKCE: caps.PKCE, Nonce: caps.Nonce})
 	if err != nil {
 		return "", err
@@ -141,7 +141,7 @@ func (h *Handler) startBoundFlow(c *echo.Context, provider string, intent domain
 	if err != nil {
 		return err
 	}
-	u, err := h.authorizeURL(c, provider, entry, intent, s.SessionID, "")
+	u, err := h.authorizeURL(c, provider, entry, intent, s.SessionID, "", "")
 	if err != nil {
 		return err
 	}

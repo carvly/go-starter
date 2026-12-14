@@ -111,6 +111,9 @@ func match(v *domain.User, f domain.UserFilter) bool {
 	if len(f.Status) > 0 && !slices.Contains(f.Status, v.Status) {
 		return false
 	}
+	if f.SignupSource != "" && v.SignupSource != f.SignupSource {
+		return false
+	}
 	if !inRange(&v.CreatedAt, f.CreatedAtFrom, f.CreatedAtTo) {
 		return false
 	}

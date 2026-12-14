@@ -19,12 +19,23 @@ export function UsersPage({ filters, onChange }: { filters: UserFilters; onChang
     <div className="flex flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
         <h1 className="text-lg font-medium">
-          <TitleWithTip tip={"前台用户。账号由登录创建，后台只能查看、停用和启用"}>用户</TitleWithTip>
+          <TitleWithTip
+            tip={
+              "前台用户。账号由登录创建，后台只能查看、停用和启用。按注册来源加创建时间筛选，可以看某段时间某个渠道带来多少新用户；来源由用户的客户端上报，只作统计参考"
+            }
+          >
+            用户
+          </TitleWithTip>
         </h1>
       </div>
       <FilterBar>
         <SearchInput value={filters.q} placeholder="按昵称或用户 ID 搜索" onSearch={(q) => filter({ q })} />
         <EnumFilter label="状态" options={enumOptions(userStatusMeta)} value={filters.status} onChange={(status) => filter({ status })} />
+        <SearchInput
+          value={filters.signup_source}
+          placeholder="注册来源，如 direct"
+          onSearch={(v) => filter({ signup_source: v?.trim() || undefined })}
+        />
         <DateRangeFilter
           id="users-created_at"
           label="创建时间"

@@ -87,6 +87,30 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) domain.Repos
 		}
 	})
 
+	t.Run("List 按注册来源等值匹配，结果和总数只含这个来源", func(t *testing.T) {
+		repo := newRepo(t)
+		a := ValidUser()
+		a.SignupSource = "removed_module_invitation"
+		create(t, repo, a)
+		b := ValidUser()
+		b.SignupSource = "removed_module_invitation"
+		create(t, repo, b)
+		create(t, repo, ValidUser())
+		p, err := page.New(1, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := repo.List(ctx, domain.UserFilter{SignupSource: "removed_module_invitation"}, domain.DefaultSort, p)
+		if err != nil || len(r.Items) != 2 || r.Total != 2 {
+			t.Fatalf("按注册来源过滤 = %d 条 / 总数 %d, %v，期望 a 和 b", len(r.Items), r.Total, err)
+		}
+		for _, v := range r.Items {
+			if v.SignupSource != "removed_module_invitation" {
+				t.Errorf("结果里混进了来源 %q", v.SignupSource)
+			}
+		}
+	})
+
 	t.Run("ListByIDs 只返回存在的用户，TouchLogin 只更新 active 账号的最近登录时间", func(t *testing.T) {
 		repo := newRepo(t)
 		v := ValidUser()

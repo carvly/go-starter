@@ -53,10 +53,14 @@ func ValidReturnTo(returnTo string) bool {
 
 // StartOAuthFlow 生成 state（以及 provider 要求的 PKCE verifier、nonce）并写入 oauth_states（10 分钟）。
 // bindingHash 是浏览器绑定 cookie 值的摘要（发起方生成 cookie 值并传入它的摘要），
-// 防登录 CSRF；发起方负责写 cookie 和拼授权链接。
-func (s *Service) StartOAuthFlow(ctx context.Context, provider string, intent OAuthFlowIntent, sid, returnTo, bindingHash string, opts OAuthStartOptions) (*OAuthStart, error) {
+// 防登录 CSRF；发起方负责写 cookie 和拼授权链接。signupSource 是登录时客户端声明的注册来源，随 state 存下，
+// 兑换时交给 Login（浏览器登录的建号发生在兑换时，来源在发起时就定了）。
+func (s *Service) StartOAuthFlow(ctx context.Context, provider string, intent OAuthFlowIntent, sid, returnTo, signupSource, bindingHash string, opts OAuthStartOptions) (*OAuthStart, error) {
 	if returnTo != "" && !ValidReturnTo(returnTo) {
 		return nil, fmt.Errorf("start oauth flow: %w", ErrReturnToInvalid)
+	}
+	if err := CheckSignupSource(signupSource); err != nil {
+		return nil, fmt.Errorf("start oauth flow: %w", err)
 	}
 	start := &OAuthStart{State: secrand.Hex(32)}
 	if opts.PKCE {
@@ -73,6 +77,7 @@ func (s *Service) StartOAuthFlow(ctx context.Context, provider string, intent OA
 		Intent:       intent,
 		SID:          sid,
 		ReturnTo:     returnTo,
+		SignupSource: signupSource,
 		CodeVerifier: start.CodeVerifier,
 		Nonce:        start.Nonce,
 		BindingHash:  strPtr(bindingHash),
@@ -143,17 +148,18 @@ func ExchangeCodePrefix(code string) string {
 }
 
 // StoreOAuthResult 把登录结果写成一次性兑换（60 秒）：identity 在回调里已经换好，
-// 和绑定摘要、return_to 一起暂存；兑换码明文由调用方放进跳转 URL。
+// 和绑定摘要、return_to、注册来源一起暂存；兑换码明文由调用方放进跳转 URL。
 func (s *Service) StoreOAuthResult(ctx context.Context, st *OAuthState, identity *ExternalIdentity, exchangeCode string) error {
 	row := &OAuthState{
-		IDHash:      secrand.Hash(exchangeCode),
-		Kind:        OAuthStateKindResult,
-		Provider:    st.Provider,
-		Intent:      IntentLogin,
-		ReturnTo:    st.ReturnTo,
-		Identity:    identity,
-		BindingHash: st.BindingHash,
-		ExpiresAt:   time.Now().Add(OAuthResultTTL),
+		IDHash:       secrand.Hash(exchangeCode),
+		Kind:         OAuthStateKindResult,
+		Provider:     st.Provider,
+		Intent:       IntentLogin,
+		ReturnTo:     st.ReturnTo,
+		SignupSource: st.SignupSource,
+		Identity:     identity,
+		BindingHash:  st.BindingHash,
+		ExpiresAt:    time.Now().Add(OAuthResultTTL),
 	}
 	if err := s.states.Create(ctx, row); err != nil {
 		return fmt.Errorf("store oauth result: %w", err)

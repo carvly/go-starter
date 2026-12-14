@@ -343,6 +343,15 @@ type NativeLoginRequest struct {
 	//
 	// Examples: 3f9c0e...
 	Nonce *string `json:"nonce,omitempty" validate:"omitempty,min=1,max=128"`
+
+	// SignupSource 注册来源（获客渠道），只在这次登录新建账号时写入账号，之后不会改，已有账号登录时忽略。由客户端声明，可以伪造，只用于
+	// 统计，不参与鉴权和业务判断。格式：小写字母开头，只含小写字母、数字和下划线，最长 64 个字符；格式不合法返回 400
+	// `signup_source_invalid`。内置值 `direct`（直接访问）；业务模块登记的值以模块名加下划线开头，写在各业务模块的说明里。
+	// 不传时记为 `direct`；格式合法但服务端没有登记的值不影响登录，按 `direct` 记录。
+	//
+	//
+	// Examples: direct
+	SignupSource *SignupSource `json:"signup_source,omitempty"`
 }
 
 // NativeLoginRequestDeviceClass 设备形态，App 入口必填（iOS 按 userInterfaceIdiom，Android 按屏幕最短边 ≥ 600dp 为 tablet）；其它入口不使用，但取值仍须合法。
@@ -414,6 +423,15 @@ type OTPLoginRequest struct {
 
 	// DeviceName Examples: iPhone 16
 	DeviceName *string `json:"device_name,omitempty" validate:"omitempty,max=128"`
+
+	// SignupSource 注册来源（获客渠道），只在这次登录新建账号时写入账号，之后不会改，已有账号登录时忽略。由客户端声明，可以伪造，只用于
+	// 统计，不参与鉴权和业务判断。格式：小写字母开头，只含小写字母、数字和下划线，最长 64 个字符；格式不合法返回 400
+	// `signup_source_invalid`。内置值 `direct`（直接访问）；业务模块登记的值以模块名加下划线开头，写在各业务模块的说明里。
+	// 不传时记为 `direct`；格式合法但服务端没有登记的值不影响登录，按 `direct` 记录。
+	//
+	//
+	// Examples: direct
+	SignupSource *SignupSource `json:"signup_source,omitempty"`
 
 	// Target E.164 格式的手机号：`+`、国家码和号码，不带空格和连字符。由客户端的国家码选择器拼好，服务端不猜测国家码。
 	//
@@ -567,6 +585,13 @@ type SessionList struct {
 
 // SessionResponse defines model for SessionResponse.
 type SessionResponse struct {
+	// AccountCreated 账号是不是这次登录新建的。同一身份并发首次登录时只建一个账号，恰好一个响应是 true；注销后用同一身份再登录会建新账号，
+	// 同样是 true。用法见 [注册来源与新用户](#/user/注册来源与新用户)。
+	//
+	//
+	// Examples: true
+	AccountCreated bool `json:"account_created"`
+
 	// Delivery 本次会话令牌的交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
 	//
 	// Examples: cookie
@@ -592,6 +617,14 @@ type SessionResponse struct {
 //
 // Examples: cookie
 type SessionResponseDelivery string
+
+// SignupSource 注册来源（获客渠道），只在这次登录新建账号时写入账号，之后不会改，已有账号登录时忽略。由客户端声明，可以伪造，只用于
+// 统计，不参与鉴权和业务判断。格式：小写字母开头，只含小写字母、数字和下划线，最长 64 个字符；格式不合法返回 400
+// `signup_source_invalid`。内置值 `direct`（直接访问）；业务模块登记的值以模块名加下划线开头，写在各业务模块的说明里。
+// 不传时记为 `direct`；格式合法但服务端没有登记的值不影响登录，按 `direct` 记录。
+//
+// Examples: direct
+type SignupSource = string
 
 // UpdateMeRequest defines model for UpdateMeRequest.
 type UpdateMeRequest struct {
@@ -697,7 +730,8 @@ type ExchangeOAuthParams struct {
 // AuthorizeOAuthParams defines parameters for AuthorizeOAuth.
 type AuthorizeOAuthParams struct {
 	// ReturnTo 登录成功后的站内跳转路径，以单个 / 开头。
-	ReturnTo *string `form:"return_to,omitempty" json:"return_to,omitempty"`
+	ReturnTo     *string       `form:"return_to,omitempty" json:"return_to,omitempty"`
+	SignupSource *SignupSource `form:"signup_source,omitempty" json:"signup_source,omitempty"`
 }
 
 // OauthCallbackParams defines parameters for OauthCallback.
@@ -1076,6 +1110,13 @@ func (w *ServerInterfaceWrapper) AuthorizeOAuth(ctx *echo.Context) error {
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "return_to", ctx.QueryParams(), &params.ReturnTo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter return_to: %s", err))
+	}
+
+	// ------------- Optional query parameter "signup_source" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "signup_source", ctx.QueryParams(), &params.SignupSource, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter signup_source: %s", err))
 	}
 
 	// Invoke the callback with all the unmarshaled arguments

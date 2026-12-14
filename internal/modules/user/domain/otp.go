@@ -270,10 +270,14 @@ func (s *Service) consumeCode(ctx context.Context, c CodeChallenge, code string)
 	return ok, nil
 }
 
-// LoginWithCode 是验证码登录：码通过后按 (phone, 号码) 走 Login，第一次登录时建号。码不对一律是登录失败。
+// LoginWithCode 是验证码登录：码通过后按 (phone, 号码) 走 Login，第一次登录时建号。码不对一律是登录失败。声明的注册来源
+// 在消费验证码之前检查，格式不对时码还能用。
 func (s *Service) LoginWithCode(ctx context.Context, lc LoginClient, channel, target, code string) (*IssuedSession, error) {
 	if s.otp == nil {
 		return nil, ErrOTPUnavailable
+	}
+	if err := CheckSignupSource(lc.SignupSource); err != nil {
+		return nil, fmt.Errorf("login with code: %w", err)
 	}
 	c, err := challenge("", channel, target, OTPPurposeLogin)
 	if err != nil {

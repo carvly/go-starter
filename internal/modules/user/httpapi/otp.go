@@ -43,6 +43,7 @@ func (h *Handler) LoginOTP(c *echo.Context, params oapi.LoginOTPParams) error {
 	if err != nil {
 		return err
 	}
+	lc.SignupSource = deref(body.SignupSource)
 	tokens, err := h.service.LoginWithCode(c.Request().Context(), lc, string(body.Channel), body.Target, body.Code)
 	if err != nil {
 		return err

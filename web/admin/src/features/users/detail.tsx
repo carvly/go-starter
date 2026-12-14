@@ -77,6 +77,12 @@ export function UserProfileTab({ id }: { id: string }) {
             <DescriptionItem label={fields.status.title}>
               <EnumCell value={v.status} labels={userStatusMeta.labels} />
             </DescriptionItem>
+            <DescriptionItem label={fields.signup_client.title}>
+              <EnumCell value={v.signup_client} labels={userSessionClientMeta.labels} />
+            </DescriptionItem>
+            <DescriptionItem label={fields.signup_source.title}>
+              <TextCell value={v.signup_source} />
+            </DescriptionItem>
             <DescriptionItem label={fields.created_at.title}>
               <DateTimeCell value={v.created_at} />
             </DescriptionItem>

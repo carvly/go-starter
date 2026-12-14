@@ -22,11 +22,11 @@ func NewRepository(handle *dbtx.Handle) *Repository {
 	return &Repository{handle: handle}
 }
 
-const columns = `id, display_name, avatar_url, COALESCE(avatar_file_id::text, '') AS avatar_file_id, status, last_login_at, signup_client, created_at, updated_at`
+const columns = `id, display_name, avatar_url, COALESCE(avatar_file_id::text, '') AS avatar_file_id, status, last_login_at, signup_client, signup_source, created_at, updated_at`
 
 func scan(row pgx.CollectableRow) (*domain.User, error) {
 	var v domain.User
-	err := row.Scan(&v.ID, &v.DisplayName, &v.AvatarUrl, &v.AvatarFileID, &v.Status, &v.LastLoginAt, &v.SignupClient, &v.CreatedAt, &v.UpdatedAt)
+	err := row.Scan(&v.ID, &v.DisplayName, &v.AvatarUrl, &v.AvatarFileID, &v.Status, &v.LastLoginAt, &v.SignupClient, &v.SignupSource, &v.CreatedAt, &v.UpdatedAt)
 	return &v, err
 }
 
@@ -37,10 +37,10 @@ func mapErr(op string, err error) error {
 
 func (r *Repository) Create(ctx context.Context, v *domain.User) error {
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
-		INSERT INTO users (id, display_name, avatar_url, avatar_file_id, status, last_login_at, signup_client, created_at, updated_at)
-		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, now(), now())
+		INSERT INTO users (id, display_name, avatar_url, avatar_file_id, status, last_login_at, signup_client, signup_source, created_at, updated_at)
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7, $8, now(), now())
 		RETURNING created_at, updated_at
-	`, v.ID, v.DisplayName, v.AvatarUrl, v.AvatarFileID, v.Status, v.LastLoginAt, v.SignupClient).Scan(&v.CreatedAt, &v.UpdatedAt)
+	`, v.ID, v.DisplayName, v.AvatarUrl, v.AvatarFileID, v.Status, v.LastLoginAt, v.SignupClient, v.SignupSource).Scan(&v.CreatedAt, &v.UpdatedAt)
 	if err != nil {
 		return mapErr("create", err)
 	}
@@ -101,6 +101,9 @@ func (r *Repository) List(ctx context.Context, f domain.UserFilter, s page.Sort,
 	}
 	w.Contains(f.Keyword, "display_name")
 	w.In("status", strs(f.Status))
+	if f.SignupSource != "" {
+		w.Eq("signup_source", f.SignupSource)
+	}
 	w.Range("created_at", f.CreatedAtFrom, f.CreatedAtTo)
 	w.Range("last_login_at", f.LastLoginAtFrom, f.LastLoginAtTo)
 	return platformpg.ListPage(ctx, r.handle.Resolve(ctx), "users", columns, w, s, p, scan)

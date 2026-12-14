@@ -103,17 +103,25 @@ func (r *IdentityRepository) PageByUser(ctx context.Context, userID, cursor stri
 	return items[:limit], platformpg.EncodeCursor(last.CreatedAt, last.ID), nil
 }
 
+// Create 插入登录方式；(provider, subject) 已经属于别的行时返回 domain.ErrAlreadyBound。
 func (r *IdentityRepository) Create(ctx context.Context, v *domain.Identity) error {
 	profile, err := json.Marshal(v.Profile)
 	if err != nil {
 		return fmt.Errorf("postgres: create identity: marshal profile: %w", err)
 	}
-	return r.handle.Resolve(ctx).QueryRow(ctx, `
+	err = r.handle.Resolve(ctx).QueryRow(ctx, `
 		INSERT INTO user_identities (id, user_id, provider, subject, profile, last_login_at, created_at, updated_at)
 		VALUES ($1, $2, $3, $4, $5, $6, now(), now())
 		RETURNING created_at, updated_at`,
 		v.ID, v.UserID, v.Provider, v.Subject, profile, v.LastLoginAt,
 	).Scan(&v.CreatedAt, &v.UpdatedAt)
+	if platformpg.UniqueViolation(err) == "uk_user_identities_provider_subject" {
+		return domain.ErrAlreadyBound
+	}
+	if err != nil {
+		return fmt.Errorf("postgres: create identity: %w", err)
+	}
+	return nil
 }
 
 // Replace 删掉账号在该 provider 下的旧行、插入新行（新 ID）。和写操作在同一事务里，

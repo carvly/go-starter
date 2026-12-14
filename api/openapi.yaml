@@ -95,7 +95,8 @@ tags:
     summary: 用户：登录与会话
     description: |
       前台用户的登录（微信各入口、手机号验证码）、会话和账号。没有独立的注册接口：同一个微信身份或手机号第一次登录成功时
-      自动建号，之后登录同一账号。一个账号可以同时有微信和手机号两种登录方式，各最多一个。登录后用
+      自动建号，之后登录同一账号；建号时记下客户端声明的注册来源，登录响应告诉客户端这次是否新建了账号，见
+      [注册来源与新用户](#/user/注册来源与新用户)。一个账号可以同时有微信和手机号两种登录方式，各最多一个。登录后用
       [当前账号](#/user/getme) 取昵称和头像，用 [当前账号的登录方式](#/user/listmyidentities) 取已绑定的方式（带脱敏的显示名）。
 
       ## 手机号验证码登录
@@ -422,6 +423,42 @@ tags:
       2. 收到 204 后 App、小程序清除本地令牌（Web 的 Cookie 由这次响应清除）。
 
       登出是幂等的：令牌无效、会话已失效时也返回 204，失败重试是安全的。
+
+      ## 注册来源与新用户
+
+      没有独立的注册接口，"注册"就是同一身份的第一次登录。客户端可以在登录时声明注册来源（`signup_source`，获客渠道，如
+      邀请链接），服务端在这次登录新建账号时记下它；登录响应的 `account_created` 告诉客户端这次是不是新建了账号，用来只给
+      新用户展示一次欢迎引导。
+
+      **前置条件**
+
+      要声明的来源值来自业务模块的说明（内置值只有 `direct`，不需要声明）。
+
+      **调用步骤**
+
+      1. 在第一次登录**之前**确定要声明的来源：注册来源只在建号那一次写入，之后补不回来，已有账号登录时服务端忽略它；
+         - 小程序：先从启动参数（`onLaunch` / `onShow` 的 `query`、`scene`，以及分享卡片 `path` 上的参数）读出来源，再调
+           `wx.login` 和 [原生 SDK 登录](#/user/nativelogin)，请求体带 `signup_source`。不能先静默登录、再解析链接；
+         - 网页：跳转 [发起浏览器授权](#/user/authorizeoauth) 时在 query 带上 `signup_source`，兑换接口不接收它；
+         - App：调用 [原生 SDK 登录](#/user/nativelogin) 或 [手机号验证码登录](#/user/loginotp) 时在请求体带上；
+      2. 没有来源时不传，服务端记为 `direct`。每次登录只声明一个来源，同时满足多个时由客户端按业务约定的优先级选一个；
+      3. 登录成功后看响应的 `account_created`：
+         - 只在收到 `true` 时，按用户 ID 在本地记下"待展示新用户引导"；
+         - 之后收到 `false`、重新登录，都不清除这个状态；只有引导真正展示后才清除。注册后中途退出，下次再来仍会展示。
+
+      **客户端状态**
+
+      - 本地按用户 ID 保存"待展示新用户引导"，引导展示后清除；
+      - `signup_source` 由客户端声明，服务端只用于统计，客户端不能据此期待任何业务效果。
+
+      **异常与恢复**
+
+      - 400 `signup_source_invalid`：来源格式不合法（小写字母开头，只含小写字母、数字和下划线，最长 64 个字符），此时授权码、
+        nonce 和验证码都还没有被使用，修正后可以直接重试；
+      - 格式合法但服务端不认得的值（拼错、所属模块已删除）不报错，登录照常成功，新账号按 `direct` 记录；
+      - 同一身份并发首次登录（如连点）时恰好一个响应是 `true`。客户端丢弃了这个响应（如取消了前一个请求）时就看不到引导，
+        只影响这一次展示，服务端不另做补偿；
+      - 注销后用同一身份再登录会建新账号，`account_created` 为 `true`，按新声明的来源再记一次注册。
   - name: billing
     summary: 计费：会员、订单与支付
     description: |
@@ -677,6 +714,8 @@ paths:
         直接访问本接口；绑定和重新验证先调对应的 /v1/me 接口拿到 authorize_url。
         return_to 只接受以单个 / 开头的站内相对路径。回调最终跳回前端
         /auth/complete，浏览器登录多一步兑换（POST /v1/auth/oauth/exchange）。
+        `signup_source` 是这次登录要声明的注册来源，在这里带上，兑换接口不接收它；格式不合法时返回 400
+        `signup_source_invalid`，不发起授权。规则见 [注册来源与新用户](#/user/注册来源与新用户)。
       security: []
       parameters:
         - name: provider
@@ -689,6 +728,10 @@ paths:
           description: 登录成功后的站内跳转路径，以单个 / 开头。
           schema:
             type: string
+        - name: signup_source
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/SignupSource" }
       responses:
         "302":
           description: 跳转到第三方授权页
@@ -853,8 +896,10 @@ paths:
       description: |
         会话的客户端由登录入口决定：小程序入口固定为 wechat-miniprogram；App 入口（wechat-app）按
         `X-Client-Platform` 区分 android、ios、harmonyos，并且请求体必须带 `device_class`。两者缺失或不合法时
-        返回 400，此时授权码还没有被使用，客户端修正后可以直接重试。凭证无效返回 401 `login_failed`；账号已被停用返回
-        403 `account_unavailable`。接入步骤见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)。
+        返回 400，此时授权码还没有被使用，客户端修正后可以直接重试；`signup_source` 格式不合法时同样返回 400
+        `signup_source_invalid`。凭证无效返回 401 `login_failed`；账号已被停用返回
+        403 `account_unavailable`。接入步骤见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)，
+        注册来源见 [注册来源与新用户](#/user/注册来源与新用户)。
       security: []
       parameters:
         - name: provider
@@ -925,8 +970,9 @@ paths:
       description: |
         用登录验证码登录，号码第一次登录时自动建号。验证码只能用一次，同一个码最多试 5 次。验证码不对、过期或已用过一律
         返回 401 `login_failed`。客户端信息按 `X-Client-Platform` 记录：取 web、android、ios、harmonyos 或
-        wechat-miniprogram，App（android、ios、harmonyos）还必须带 `device_class`。这两项不合法时返回 400，此时验证码
-        还没有被使用，修正后可以用同一个码重试。接入步骤见 [手机号验证码登录](#/user/手机号验证码登录)。
+        wechat-miniprogram，App（android、ios、harmonyos）还必须带 `device_class`。这两项或 `signup_source` 不合法时返回
+        400，此时验证码还没有被使用，修正后可以用同一个码重试。接入步骤见 [手机号验证码登录](#/user/手机号验证码登录)，
+        注册来源见 [注册来源与新用户](#/user/注册来源与新用户)。
       security: []
       parameters:
         - $ref: "#/components/parameters/XClientPlatform"
@@ -2185,6 +2231,8 @@ components:
           maxLength: 128
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=128"
+        signup_source:
+          $ref: "#/components/schemas/SignupSource"
 
     NativeBindRequest:
       type: object
@@ -2265,6 +2313,8 @@ components:
           maxLength: 128
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=128"
+        signup_source:
+          $ref: "#/components/schemas/SignupSource"
 
     BindPhoneRequest:
       type: object
@@ -2330,9 +2380,20 @@ components:
       x-oapi-codegen-extra-tags:
         validate: "required,max=4096"
 
+    SignupSource:
+      examples: ["direct"]
+      type: string
+      pattern: "^[a-z][a-z0-9_]{0,63}$"
+      maxLength: 64
+      description: |
+        注册来源（获客渠道），只在这次登录新建账号时写入账号，之后不会改，已有账号登录时忽略。由客户端声明，可以伪造，只用于
+        统计，不参与鉴权和业务判断。格式：小写字母开头，只含小写字母、数字和下划线，最长 64 个字符；格式不合法返回 400
+        `signup_source_invalid`。内置值 `direct`（直接访问）；业务模块登记的值以模块名加下划线开头，写在各业务模块的说明里。
+        不传时记为 `direct`；格式合法但服务端没有登记的值不影响登录，按 `direct` 记录。
+
     SessionResponse:
       type: object
-      required: [delivery, expires_at]
+      required: [delivery, expires_at, account_created]
       properties:
         token:
           examples: ["3q2-7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
@@ -2352,6 +2413,12 @@ components:
           examples: ["/orders"]
           type: string
           description: 只在浏览器登录兑换时返回，是发起授权时传入的站内跳转路径。
+        account_created:
+          examples: [true]
+          type: boolean
+          description: |
+            账号是不是这次登录新建的。同一身份并发首次登录时只建一个账号，恰好一个响应是 true；注销后用同一身份再登录会建新账号，
+            同样是 true。用法见 [注册来源与新用户](#/user/注册来源与新用户)。
 
     OAuthCallbackForm:
       type: object

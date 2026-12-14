@@ -33,8 +33,8 @@ func RunIdentityRepositoryContract(t *testing.T, newRepo func(t *testing.T) doma
 
 		dupSubject := ValidIdentity()
 		dupSubject.Provider, dupSubject.Subject = v.Provider, v.Subject
-		if err := repo.Create(ctx, dupSubject); err == nil {
-			t.Error("重复 (provider, subject) 应该失败")
+		if err := repo.Create(ctx, dupSubject); !errors.Is(err, domain.ErrAlreadyBound) {
+			t.Errorf("重复 (provider, subject) error = %v, want ErrAlreadyBound", err)
 		}
 		dupProvider := ValidIdentity()
 		dupProvider.UserID, dupProvider.Provider = v.UserID, v.Provider
@@ -550,7 +550,7 @@ func RunOAuthStateRepositoryContract(t *testing.T, newRepo func(t *testing.T) do
 			t.Fatal(err)
 		}
 		got, err := repo.Take(ctx, v.IDHash)
-		if err != nil || got.IDHash != v.IDHash || got.ReturnTo != v.ReturnTo || got.Intent != v.Intent {
+		if err != nil || got.IDHash != v.IDHash || got.ReturnTo != v.ReturnTo || got.Intent != v.Intent || got.SignupSource != v.SignupSource {
 			t.Fatalf("Take = %+v, %v", got, err)
 		}
 		if _, err := repo.Take(ctx, v.IDHash); !errors.Is(err, domain.ErrNotFound) {

@@ -81,7 +81,7 @@ func (h *Handler) AuthorizeOAuth(c *echo.Context, provider oapi.OAuthProvider, p
 	if !ok {
 		return errUnknownProvider(string(provider))
 	}
-	u, err := h.authorizeURL(c, string(provider), entry, domain.IntentLogin, "", deref(params.ReturnTo))
+	u, err := h.authorizeURL(c, string(provider), entry, domain.IntentLogin, "", deref(params.ReturnTo), deref(params.SignupSource))
 	if err != nil {
 		return err
 	}
@@ -148,6 +148,7 @@ func (h *Handler) ExchangeOAuth(c *echo.Context, params oapi.ExchangeOAuthParams
 	client := httpserver.ClientInfo{Version: deref(params.XClientVersion)}.Sanitized()
 	tokens, err := h.service.Login(ctx, domain.LoginClient{
 		Client: domain.ClientWeb, ClientVersion: client.Version, IP: c.RealIP(), UserAgent: c.Request().UserAgent(),
+		SignupSource: st.SignupSource,
 	}, *st.Identity)
 	if err != nil {
 		return err
@@ -185,7 +186,7 @@ func (h *Handler) NativeLogin(c *echo.Context, provider oapi.NativeProvider, par
 
 // nativeLoginClient 按入口的登记决定会话的客户端：小程序入口取登记的值，App 入口要求 X-Client-Platform 是
 // android、ios、harmonyos，并且请求体带 device_class。系统按决定下来的客户端推出（App 由端决定，小程序取 X-Client-OS）；
-// 其余客户端信息是自报的，格式不对就不记。
+// 其余客户端信息是自报的，格式不对就不记。声明的注册来源格式不对时拒绝（它会写进账号）。
 func (h *Handler) nativeLoginClient(c *echo.Context, provider string, params oapi.NativeLoginParams, body oapi.NativeLoginRequest) (domain.LoginClient, error) {
 	fixed, ok := h.nativeClients[provider]
 	if _, enabled := h.oauth.NativeEntry(provider); !ok || !enabled {
@@ -198,7 +199,10 @@ func (h *Handler) nativeLoginClient(c *echo.Context, provider string, params oap
 	info := httpserver.ClientInfo{Platform: platform, OS: deref(params.XClientOS), Version: deref(params.XClientVersion)}.Sanitized()
 	lc := domain.LoginClient{
 		Client: fixed, ClientVersion: info.Version, ClientOS: info.OS, DeviceName: deref(body.DeviceName),
-		IP: c.RealIP(), UserAgent: c.Request().UserAgent(),
+		IP: c.RealIP(), UserAgent: c.Request().UserAgent(), SignupSource: deref(body.SignupSource),
+	}
+	if err := domain.CheckSignupSource(lc.SignupSource); err != nil {
+		return domain.LoginClient{}, err
 	}
 	if fixed != "" {
 		return lc, nil
@@ -440,7 +444,7 @@ func (h *Handler) checkBindingCookie(c *echo.Context, statePrefix8 string, want 
 // respondWithSession 按请求来源交付会话令牌（见 internal/modules/user/docs/user.md 的"会话"）：Origin 在
 // HTTP_SESSION_COOKIE_ORIGINS 里 → 只进 httpOnly cookie，响应体不含；否则放响应体，客户端存进系统安全存储。
 func (h *Handler) respondWithSession(c *echo.Context, issued *domain.IssuedSession) error {
-	resp := oapi.SessionResponse{Delivery: oapi.Body, ExpiresAt: issued.Session.ExpiresAt}
+	resp := oapi.SessionResponse{Delivery: oapi.Body, ExpiresAt: issued.Session.ExpiresAt, AccountCreated: issued.AccountCreated}
 	if issued.ReturnTo != "" {
 		resp.ReturnTo = &issued.ReturnTo
 	}

@@ -14,7 +14,7 @@ import (
 )
 
 // OAuthStateRepository 是 domain.OAuthStateRepository 的 Postgres 实现。
-// 表里的 payload JSONB 存流程上下文（intent、sid、return_to、兑换结果、PKCE verifier、nonce），其它字段是独立的列。
+// 表里的 payload JSONB 存流程上下文（intent、sid、return_to、注册来源、兑换结果、PKCE verifier、nonce），其它字段是独立的列。
 type OAuthStateRepository struct {
 	handle *dbtx.Handle
 }
@@ -24,12 +24,13 @@ func NewOAuthStateRepository(handle *dbtx.Handle) *OAuthStateRepository {
 }
 
 type statePayload struct {
-	Intent   domain.OAuthFlowIntent   `json:"intent"`
-	SID      string                   `json:"sid,omitempty"`
-	ReturnTo string                   `json:"return_to,omitempty"`
-	Identity *domain.ExternalIdentity `json:"identity,omitempty"`
-	Verifier string                   `json:"code_verifier,omitempty"`
-	Nonce    string                   `json:"nonce,omitempty"`
+	Intent       domain.OAuthFlowIntent   `json:"intent"`
+	SID          string                   `json:"sid,omitempty"`
+	ReturnTo     string                   `json:"return_to,omitempty"`
+	SignupSource string                   `json:"signup_source,omitempty"`
+	Identity     *domain.ExternalIdentity `json:"identity,omitempty"`
+	Verifier     string                   `json:"code_verifier,omitempty"`
+	Nonce        string                   `json:"nonce,omitempty"`
 }
 
 const stateColumns = `id_hash, kind, provider, payload, binding_hash, expires_at, created_at`
@@ -46,13 +47,16 @@ func scanState(row pgx.CollectableRow) (*domain.OAuthState, error) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, fmt.Errorf("postgres: scan oauth state: unmarshal payload: %w", err)
 	}
-	v.Intent, v.SID, v.ReturnTo, v.Identity = payload.Intent, payload.SID, payload.ReturnTo, payload.Identity
+	v.Intent, v.SID, v.ReturnTo, v.SignupSource, v.Identity = payload.Intent, payload.SID, payload.ReturnTo, payload.SignupSource, payload.Identity
 	v.CodeVerifier, v.Nonce = payload.Verifier, payload.Nonce
 	return &v, nil
 }
 
 func (r *OAuthStateRepository) Create(ctx context.Context, v *domain.OAuthState) error {
-	payload, err := json.Marshal(statePayload{Intent: v.Intent, SID: v.SID, ReturnTo: v.ReturnTo, Identity: v.Identity, Verifier: v.CodeVerifier, Nonce: v.Nonce})
+	payload, err := json.Marshal(statePayload{
+		Intent: v.Intent, SID: v.SID, ReturnTo: v.ReturnTo, SignupSource: v.SignupSource, Identity: v.Identity,
+		Verifier: v.CodeVerifier, Nonce: v.Nonce,
+	})
 	if err != nil {
 		return fmt.Errorf("postgres: create oauth state: marshal payload: %w", err)
 	}

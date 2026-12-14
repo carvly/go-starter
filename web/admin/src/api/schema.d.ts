@@ -1658,6 +1658,12 @@ export interface components {
             /** 注册客户端 */
             signup_client: components["schemas"]["UserSessionClient"];
             /**
+             * 注册来源
+             * @description 注册时客户端声明的获客渠道（如邀请链接），direct 表示直接访问或没有可识别的渠道。由客户端自报，只作统计参考
+             * @example direct
+             */
+            signup_source: string;
+            /**
              * 创建时间
              * Format: date-time
              */
@@ -3995,6 +4001,8 @@ export interface operations {
                 last_login_at_from?: string;
                 /** @description 最近登录时间止（不含） */
                 last_login_at_to?: string;
+                /** @description 注册来源等值匹配（如 direct），可以查已停用渠道的历史值；格式：小写字母开头，只含小写字母、数字和下划线，最长 64 个字符，不合法返回 400 signup_source_invalid */
+                signup_source?: string;
                 /** @description 排序字段，- 前缀表示倒序；默认 -created_at */
                 sort?: "created_at" | "-created_at" | "last_login_at" | "-last_login_at";
                 /** @description 页码，从 1 开始，默认 1。只能翻到前 10000 条（page_out_of_range），更后面的数据加筛选条件查。 */

@@ -15,6 +15,11 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
 7 天），没有 access token、刷新、轮换和客户端的串行刷新。App、小程序带 `Authorization: Bearer <令牌>`；Web 的令牌只在
 httpOnly cookie 里，前端不接触。规则见 `docs/agents/auth.md`、`internal/modules/user/docs/user.md` 的"会话"。
 
+注册来源与新用户：账号记下建号时客户端声明的获客来源（`users.signup_source`，业务模块经 `userM.AddSignupSources` 登记，
+没有声明或不认得的记 `direct`），登录响应加必填的 `account_created`，客户端据此只给新用户展示一次引导；后台用户列表按来源
+筛选。同一身份并发首次登录不再返回 500 或 `login_failed`：只建一个账号，两次都成功，恰好一次 `account_created=true`。规则见
+`internal/modules/user/docs/user.md` 的"注册来源与新用户"。
+
 ### 破坏性变更
 
 - 前台接口：下单请求和订单响应删掉 `payment_scene`，`BillingPaymentScene` 从 `api/openapi.yaml` 移除；客户端按
@@ -46,6 +51,10 @@ httpOnly cookie 里，前端不接触。规则见 `docs/agents/auth.md`、`inter
   `domain.IssuedSession`，`Service.Refresh` 删除，`Authenticate`、`Logout` 改为接收会话令牌；`SessionRepository` 删
   `GetByFamily`、`TryRotateRefresh`，加 `GetValidByTokenHash`、`GetByTokenHash`、`Touch`；`httpapi.SessionAuthConfig` 只剩
   `Sessions`、`ReauthWindow`；`user.Deps` 加 `PublicBaseURL`、`SessionCookie`。
+- user 代码：`domain.Service.ResolveLogin` 删除（登录只经 `Service.Login`）；`Service.StartOAuthFlow` 在 `returnTo` 之后加
+  `signupSource` 参数；postgres 的 `IdentityRepository.Create` 遇到 `(provider, subject)` 冲突返回 `domain.ErrAlreadyBound`
+  （与内存 fake 一致）。
+- 前台接口：`SessionResponse` 加必填的 `account_created`，用严格解码的客户端要更新类型。
 - 数据库：`user_sessions` 删 `refresh_family`、`refresh_token_hash`、`previous_refresh_token_hash`、`rotated_at`，加 `token_hash`；
   migration 先删除全部会话，部署后所有用户重新登录。
 
@@ -63,10 +72,15 @@ httpOnly cookie 里，前端不接触。规则见 `docs/agents/auth.md`、`inter
 - 网关鉴权：`gateway_auth.lua` 认会话 cookie，取出令牌经子请求变量转给校验端点（主请求不加 `Authorization`）；`render.sh`
   按 TLS 渲染 cookie 名。
 - 会话的 `last_used_at` 在鉴权时更新（每分钟最多一次），空闲超时按实际使用计算。
+- 注册来源：`users.signup_source`（迁移把已有账号回填为 `direct`）；原生登录、验证码登录的请求体和发起浏览器授权的 query 选填
+  `signup_source`，格式不合法返回 400 `signup_source_invalid`（在用掉授权码、nonce、验证码之前）；`user.Module.AddSignupSources`；
+  后台 `listUsers` 的 `signup_source` 筛选，用户列表和详情展示注册客户端和注册来源。
 
 ### 修复
 
 - 文档里的 `BILLING_DEFAULT_CHANNELS=ios=apple` 改为 `ios:apple`（原写法启动失败）。
+- 同一身份并发首次登录：后到的请求不再因唯一约束返回 500、或因会话策略准备的账号对不上返回 401 `login_failed`，改为整体重跑
+  一次后按已有账号登录。绑定时别的请求用同一身份首次登录建了号，返回 409 `identity_bound`，不再是 500。
 
 ### 升级说明
 
@@ -90,6 +104,8 @@ httpOnly cookie 里，前端不接触。规则见 `docs/agents/auth.md`、`inter
 - 项目代码里构造 `CreateOrderInput` 时删掉 `PaymentScene`；实现了 `domain.Checkout` 的项目渠道把 `ResolveScene` 改成按
   `PaymentEnv` 映射（见 `internal/modules/billing/channel/wechatpay.go` 的 `weChatPayEnvScene`），删掉 `Scenes()`。
 - 项目测试里网页、小程序的 `ClientContext` 补上 `OS`（如 `{Platform: "web", OS: "macos"}`）。
+- 项目代码里调用 `Service.ResolveLogin` 的改用 `Service.Login`；调用 `StartOAuthFlow` 的补上 `signupSource` 参数（不声明时传空串）。
+  有获客渠道的业务模块按 `internal/modules/user/docs/user.md` 的"注册来源与新用户"登记来源，并在自己 tag 的说明里写明。
 
 #### 部署后
 

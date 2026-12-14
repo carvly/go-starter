@@ -76,6 +76,34 @@ func TestListUsers(t *testing.T) {
 	}
 }
 
+// 按注册来源筛选：结果和总数只含这个来源；未登记的历史值也能筛（只校验格式）；格式不合法返回 400。
+func TestListUsers_FilterBySignupSource(t *testing.T) {
+	e, _, fakes := newServer(t)
+	for _, source := range []string{"removed_invitation", "removed_invitation", domain.SignupSourceDirect} {
+		v := domaintest.ValidUser()
+		v.SignupSource = source
+		if err := fakes.Users.Create(t.Context(), v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, body := do(t, e, http.MethodGet, prefix+"?signup_source=removed_invitation", "")
+	items, _ := body["items"].([]any)
+	if code != http.StatusOK || body["total"] != float64(2) || len(items) != 2 {
+		t.Fatalf("按来源筛选 = %d %v, want 2 条", code, body)
+	}
+	for _, it := range items {
+		if it.(map[string]any)["signup_source"] != "removed_invitation" {
+			t.Errorf("结果里混进了别的来源：%v", it)
+		}
+	}
+	if code, body := do(t, e, http.MethodGet, prefix+"?signup_source=", ""); code != http.StatusOK || body["total"] != float64(3) {
+		t.Errorf("空的来源 = %d %v, want 和 q 一样不筛选", code, body)
+	}
+	if code, body := do(t, e, http.MethodGet, prefix+"?signup_source=Bad-Source", ""); code != http.StatusBadRequest || body["code"] != "signup_source_invalid" {
+		t.Errorf("来源格式不合法 = %d %v, want 400 signup_source_invalid", code, body)
+	}
+}
+
 func TestGetUser_NotFound(t *testing.T) {
 	e, _, _ := newServer(t)
 	if code, body := do(t, e, http.MethodGet, prefix+"/0199f1a2-3b4c-7d5e-8f60-718293a4b5c6", ""); code != http.StatusNotFound || body["code"] != "user_not_found" {
