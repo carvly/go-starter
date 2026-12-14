@@ -175,7 +175,7 @@ func TestBillingDefinitionsHTTP(t *testing.T) {
 			t.Errorf("不再返回 %s：%v", removed, got)
 		}
 	}
-	if p := got["platforms"].([]any)[0].(map[string]any); p["name"] != "android" || p["title"] != "安卓 App" || len(got["os"].([]any)) != 3 {
+	if p := got["platforms"].([]any)[0].(map[string]any); p["name"] != "android" || p["title"] != "安卓 App" || len(got["os"].([]any)) != 7 {
 		t.Errorf("端、系统 = %v %v", got["platforms"], got["os"])
 	}
 	if rules := got["eligibility_rules"].([]any); len(rules) != 0 {
@@ -270,7 +270,8 @@ func TestOrderRefundAdminHTTP(t *testing.T) {
 	if err := h.svc.CreateListing(ctx, l); err != nil {
 		t.Fatal(err)
 	}
-	o, err := h.svc.CreateOrder(ctx, "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f", domain.CreateOrderInput{ListingID: l.ID, Quantity: 1, IdempotencyKey: "order-key"})
+	o, err := h.svc.CreateOrder(ctx, "01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f", domain.CreateOrderInput{ListingID: l.ID, Quantity: 1, IdempotencyKey: "order-key",
+		Client: domain.ClientContext{Platform: "web", OS: "macos"}})
 	if err != nil {
 		t.Fatal(err)
 	}

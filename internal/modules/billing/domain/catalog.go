@@ -199,11 +199,14 @@ func (l *Listing) validate() error {
 	return nil
 }
 
-// ClientContext 是请求商品列表、下单时客户端自报的信息，只决定展示哪些商品，不是安全边界。
+// ClientContext 是请求商品列表、下单时客户端自报的信息，只决定展示哪些商品和用哪种支付方式，不是安全边界。
 type ClientContext struct {
 	Platform string
-	OS       string
-	Version  string
+	// OS 是客户端所在的系统（clientenv.OSes），App 由端决定。
+	OS      string
+	Version string
+	// Container 是网页所在的容器（clientenv.ContainerWeChat 等），只对网页端有值。
+	Container string
 	// Channels 是客户端声明内置了哪些支付 SDK；为空时按平台的默认渠道。
 	Channels []string
 }

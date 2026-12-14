@@ -35,8 +35,10 @@ func deref[T any](p *T) T {
 	return *p
 }
 
-func clientContext(platform, os, version *string, channels []string) domain.ClientContext {
-	info := httpserver.ClientInfo{Platform: deref(platform), OS: deref(os), Version: deref(version)}.Sanitized()
+// clientContext 是客户端自报的信息：请求头（含识别网页容器用的 User-Agent）一律经 httpserver.ParseClientInfo 解析，与日志、
+// 会话看到的相同；channels 是客户端声明的支付渠道。
+func clientContext(c *echo.Context, channels []string) domain.ClientContext {
+	info := httpserver.ParseClientInfo(c.Request().Header)
 	var chs []string
 	for _, c := range channels {
 		if c = strings.TrimSpace(c); c != "" {
@@ -44,7 +46,7 @@ func clientContext(platform, os, version *string, channels []string) domain.Clie
 		}
 	}
 	return domain.ClientContext{
-		Platform: info.Platform, OS: info.OS, Version: info.Version, Channels: chs,
+		Platform: info.Platform, OS: info.OS, Version: info.Version, Container: info.Container, Channels: chs,
 	}
 }
 
@@ -53,7 +55,7 @@ func (h *Handler) GetBillingCatalog(c *echo.Context, params oapi.GetBillingCatal
 	if err != nil {
 		return err
 	}
-	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channelNames(deref(params.Channels)))
+	client := clientContext(c, channelNames(deref(params.Channels)))
 	items, err := h.service.Catalog(c.Request().Context(), s.UserID, client)
 	if err != nil {
 		return err
@@ -147,8 +149,7 @@ func (h *Handler) CreateBillingOrder(c *echo.Context, params oapi.CreateBillingO
 		ListingID:      strings.ToLower(body.ListingId),
 		Quantity:       deref(body.Quantity),
 		IdempotencyKey: params.IdempotencyKey,
-		Client:         clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, channelNames(deref(body.Channels))),
-		PaymentScene:   strings.TrimSpace(string(deref(body.PaymentScene))),
+		Client:         clientContext(c, channelNames(deref(body.Channels))),
 		ClientIP:       c.RealIP(),
 		PromotionCode:  deref(body.PromotionCode),
 		// 每个渠道的付款人凭据各用一个字段名（与客户端的 SDK 对应），domain 只认通用的 PayerCredential。
@@ -174,7 +175,7 @@ func order(o *domain.Order) oapi.BillingOrder {
 		Id: o.ID, Number: o.Number(), ProductCode: o.ProductCode, Kind: oapi.BillingOrderKind(o.Kind), Channel: oapi.BillingChannel(o.Channel), Quantity: o.Quantity,
 		ListAmountCents: o.ListAmountCents, AmountCents: o.AmountCents, DiscountCents: optional(o.DiscountCents),
 		PromotionCode: optional(o.PromotionCode), RefundedCents: o.RefundedCents, Currency: o.Currency, Status: oapi.BillingOrderStatus(o.Status),
-		ExpiresAt: o.ExpiresAt, PaidAt: o.PaidAt, CreatedAt: o.CreatedAt, PaymentScene: optional(oapi.BillingPaymentScene(o.PaymentScene)),
+		ExpiresAt: o.ExpiresAt, PaidAt: o.PaidAt, CreatedAt: o.CreatedAt,
 		Origin: oapi.BillingOrderOrigin(o.Origin), SubscriptionId: optional(o.SubscriptionID),
 		Ownership: oapi.BillingOrderOwnership(o.Ownership), Sandbox: o.Sandbox, AmountKnown: o.AmountKnown,
 	}
@@ -189,7 +190,7 @@ func (h *Handler) GetBillingTrial(c *echo.Context, params oapi.GetBillingTrialPa
 	if err != nil {
 		return err
 	}
-	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
+	client := clientContext(c, nil)
 	offer, err := h.service.AvailableTrial(c.Request().Context(), s.UserID, client)
 	if err != nil {
 		return err
@@ -212,7 +213,7 @@ func (h *Handler) StartBillingTrial(c *echo.Context, params oapi.StartBillingTri
 	if err != nil {
 		return err
 	}
-	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
+	client := clientContext(c, nil)
 	a, err := h.service.StartTrial(c.Request().Context(), s.UserID, client)
 	if err != nil {
 		return err
@@ -232,7 +233,7 @@ func (h *Handler) RedeemBillingCode(c *echo.Context, params oapi.RedeemBillingCo
 	if err := c.Validate(&body); err != nil {
 		return err
 	}
-	client := clientContext(params.XClientPlatform, params.XClientOS, params.XClientVersion, nil)
+	client := clientContext(c, nil)
 	a, err := h.service.Redeem(c.Request().Context(), s.UserID, body.Code, client)
 	if err != nil {
 		return err

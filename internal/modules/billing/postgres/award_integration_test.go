@@ -10,7 +10,7 @@ import (
 	"app.local/internal/modules/billing/domain"
 )
 
-var web = domain.ClientContext{Platform: "web"}
+var web = domain.ClientContext{Platform: "web", OS: "macos"}
 
 // 同一个码并发兑换：只有一个成功，只有一份授予。
 func TestService_ConcurrentRedeemOnce(t *testing.T) {

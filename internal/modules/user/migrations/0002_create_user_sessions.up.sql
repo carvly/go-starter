@@ -36,7 +36,7 @@ COMMENT ON COLUMN user_sessions.id IS '会话 ID（sid），应用层生成的 U
 COMMENT ON COLUMN user_sessions.user_id IS '用户 ID（users.id），无外键';
 COMMENT ON COLUMN user_sessions.client IS '客户端：宿主和形态由登录入口决定，App 的系统是客户端自报的；取值见 domain 的 Client* 常量（web、android、ios、harmonyos、<生态>-<形态>）';
 COMMENT ON COLUMN user_sessions.client_version IS '登录时客户端上报的版本（X-Client-Version）；没有上报时为空字符串';
-COMMENT ON COLUMN user_sessions.client_os IS '登录时小程序宿主所在的系统（X-Client-OS）；没有上报时为空字符串';
+COMMENT ON COLUMN user_sessions.client_os IS '登录时客户端所在的系统：App 由端决定，网页、小程序取 X-Client-OS；没有时为空字符串';
 COMMENT ON COLUMN user_sessions.device_class IS 'App 登录时上报的设备形态；取值 phone、tablet，其它入口为空字符串';
 COMMENT ON COLUMN user_sessions.amr IS '本会话用过的验证方式，如 otp_sms、wechat';
 COMMENT ON COLUMN user_sessions.login_identity_id IS '登录用的登录方式（user_identities.id），解绑它时吊销本会话；NULL 表示没有';

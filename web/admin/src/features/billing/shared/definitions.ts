@@ -47,7 +47,7 @@ export function useDefinitions() {
     // levelOptions 是会员级别，从低到高，值是级别数字的字符串（表单里的数字都是字符串）。
     levelOptions: d.levels.map((l): Option => ({ value: String(l.level), label: l.title })),
     ruleOptions: d.eligibility_rules.map((r): ChecklistOption => ({ value: r.name, label: r.title, description: r.description })),
-    // 端、小程序所在系统：条件里只能从中选。
+    // 端、系统：条件里只能从中选。
     platformOptions: d.platforms.map(toOption),
     osOptions: d.os.map(toOption),
     ruleTitle: (name: string) => titleIn(d.eligibility_rules, name),

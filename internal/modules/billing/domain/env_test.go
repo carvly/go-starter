@@ -102,7 +102,11 @@ func (e *env) listing(p *domain.Product, amount int64) *domain.Listing {
 	return l
 }
 
-var webClient = domain.ClientContext{Platform: "web", Version: "abc1234"}
+// webClient 是电脑浏览器（支付环境 desktop_web），mobileWebClient 是手机浏览器（mobile_web）。
+var (
+	webClient       = domain.ClientContext{Platform: "web", OS: "macos", Version: "abc1234"}
+	mobileWebClient = domain.ClientContext{Platform: "web", OS: "ios", Version: "abc1234"}
+)
 
 // buy 下单并确认支付，返回已付的订单。
 func (e *env) buy(userID string, l *domain.Listing, qty int64) *domain.Order {

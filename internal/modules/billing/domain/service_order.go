@@ -20,9 +20,9 @@ type CreateOrderInput struct {
 	// Quantity 为 0 时按 1。
 	Quantity       int64
 	IdempotencyKey string
-	Client         ClientContext
-	// PaymentScene 是客户端声明的支付场景，为空时渠道按端选默认的；解析后存在订单上，参与幂等比较。
-	PaymentScene string
+	// Client 是客户端自报的信息：支付场景由它推出的支付环境决定（PaymentEnvOf、Checkout.ResolveScene），存在订单上，参与
+	// 幂等比较。
+	Client ClientContext
 	// ClientIP 是用户终端的 IP，只在预下单时使用。
 	ClientIP string
 	// PromotionCode 是用户输入的优惠码；为空时用自动适用的优惠。
@@ -32,9 +32,10 @@ type CreateOrderInput struct {
 	PayerCredential string
 }
 
-// CreateOrder 下单：校验上架项对这个客户端可见、渠道已启用、购买资格和支付场景，按上架项价格和优惠算金额（只来自服务端），
-// 建 pending 订单（用了优惠时在同一个事务里预占），再在事务外向渠道预下单。按 (用户, Idempotency-Key) 幂等：参数（含解析后的支付场景）相同时返回已建的
-// 订单，不同返回 ErrIdempotencyKeyReused；预下单失败时订单保持 pending，用同一个 Key 重试即可。
+// CreateOrder 下单：校验上架项对这个客户端可见、渠道已启用、购买资格和支付场景（由客户端的支付环境推出），按上架项价格和
+// 优惠算金额（只来自服务端），建 pending 订单（用了优惠时在同一个事务里预占），再在事务外向渠道预下单。按 (用户,
+// Idempotency-Key) 幂等：参数（含推出的支付场景）相同时返回已建的订单，不同返回 ErrIdempotencyKeyReused；预下单失败时
+// 订单保持 pending，用同一个 Key 重试即可。
 func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrderInput) (*Order, error) {
 	if in.Quantity == 0 {
 		in.Quantity = 1
@@ -45,6 +46,10 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 		return nil, err
 	}
 
+	env, err := PaymentEnvOf(in.Client)
+	if err != nil {
+		return nil, err
+	}
 	now := s.now()
 	listing, err := s.catalog.GetListing(ctx, in.ListingID)
 	if errors.Is(err, ErrListingNotFound) {
@@ -61,7 +66,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 	if err != nil {
 		return nil, err
 	}
-	offer, err := s.offer(ctx, userID, listing, product, in.Client, held, now)
+	offer, err := s.offer(ctx, userID, listing, product, in.Client, env, held, now)
 	if err != nil {
 		return nil, err
 	}
@@ -94,10 +99,7 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 		discount = promo.UnitOff * in.Quantity
 		amount -= discount
 	}
-	scene, app, err := offer.Checkout.ResolveScene(in.Client, in.PaymentScene)
-	if err != nil {
-		return nil, err
-	}
+	scene, app := offer.Scene, offer.App
 	if f, ok := offer.Checkout.(AmountFloor); ok && amount/in.Quantity < f.MinUnitAmountCents(scene, s.cfg.Currency) {
 		return nil, ErrPaymentAmountTooLow
 	}
@@ -138,8 +140,8 @@ func (s *Service) CreateOrder(ctx context.Context, userID string, in CreateOrder
 	return s.requestPayment(ctx, o, offer.Checkout, paymentRequest(o, listing, product, in))
 }
 
-// replay 处理重复的 Idempotency-Key：参数相同时返回已建的订单。订单还能支付而调起参数没有或已过期时，用订单上存的场景
-// 重新预下单；pending 订单已过期时返回 ErrOrderExpired，客户端换一个 Key 重新下单。
+// replay 处理重复的 Idempotency-Key：参数相同（含这次推出的支付场景）时返回已建的订单。订单还能支付而调起参数没有或已
+// 过期时，用订单上存的场景重新预下单；pending 订单已过期时返回 ErrOrderExpired，客户端换一个 Key 重新下单。
 func (s *Service) replay(ctx context.Context, o *Order, in CreateOrderInput) (*Order, error) {
 	if o.ListingID != in.ListingID || o.Quantity != in.Quantity ||
 		normalizePromotionCode(in.PromotionCode) != o.PromotionCode {
@@ -156,7 +158,11 @@ func (s *Service) replay(ctx context.Context, o *Order, in CreateOrderInput) (*O
 	}
 	var sceneErr error
 	if checkout != nil {
-		scene, _, err := checkout.ResolveScene(in.Client, in.PaymentScene)
+		env, err := PaymentEnvOf(in.Client)
+		scene := ""
+		if err == nil {
+			scene, _, err = checkout.ResolveScene(env)
+		}
 		if err == nil && scene != o.PaymentScene {
 			return nil, ErrIdempotencyKeyReused
 		}

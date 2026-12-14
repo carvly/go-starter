@@ -63,7 +63,7 @@ func (e *pgEnv) sell(t *testing.T, p domain.Product, amount int64) *domain.Listi
 func (e *pgEnv) order(t *testing.T, user string, l *domain.Listing, qty int64) *domain.Order {
 	t.Helper()
 	o, err := e.svc.CreateOrder(t.Context(), user, domain.CreateOrderInput{ListingID: l.ID, Quantity: qty, IdempotencyKey: uuid.NewV7().String(),
-		Client: domain.ClientContext{Platform: "web"}})
+		Client: domain.ClientContext{Platform: "web", OS: "macos"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestService_ConcurrentSameIdempotencyKey(t *testing.T) {
 	ids := make([]string, 8)
 	noErrors(t, parallel(len(ids), func(i int) error {
 		o, err := e.svc.CreateOrder(t.Context(), user, domain.CreateOrderInput{ListingID: l.ID, Quantity: 1, IdempotencyKey: "same-key",
-			Client: domain.ClientContext{Platform: "web"}})
+			Client: domain.ClientContext{Platform: "web", OS: "macos"}})
 		if err == nil {
 			ids[i] = o.ID
 		}

@@ -224,8 +224,8 @@ type noClose struct{ c *domaintest.Checkout }
 
 func (n noClose) Name() string  { return n.c.Name() }
 func (n noClose) Title() string { return n.c.Title() }
-func (n noClose) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
-	return n.c.ResolveScene(client, scene)
+func (n noClose) ResolveScene(env domain.PaymentEnv) (string, string, error) {
+	return n.c.ResolveScene(env)
 }
 func (n noClose) CreatePayment(ctx context.Context, r domain.PaymentRequest) (*domain.Invocation, error) {
 	return n.c.CreatePayment(ctx, r)

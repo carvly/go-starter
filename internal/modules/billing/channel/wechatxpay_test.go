@@ -98,20 +98,24 @@ func TestWeChatXPaySettings(t *testing.T) {
 func TestWeChatXPayResolveScene(t *testing.T) {
 	_, live := newWeChatXPay(t, false)
 	_, sandbox := newWeChatXPay(t, true)
-	mini := domain.ClientContext{Platform: "wechat-miniprogram", OS: "ios"}
-	if scene, app, err := live.ResolveScene(mini, ""); err != nil || scene != WeChatXPayIOS || app != wechatxpaytest.AppID {
+	if scene, app, err := live.ResolveScene(domain.EnvMiniprogramIOS); err != nil || scene != WeChatXPayIOS || app != wechatxpaytest.AppID {
 		t.Fatalf("按系统选场景，应用是小程序 AppID：%s %s %v", scene, app, err)
 	}
-	if scene, _, err := live.ResolveScene(domain.ClientContext{Platform: "wechat-miniprogram", OS: "android"}, ""); err != nil || scene != WeChatXPayOther {
+	if scene, _, err := live.ResolveScene(domain.EnvMiniprogramOther); err != nil || scene != WeChatXPayOther {
 		t.Fatalf("其它系统：%s %v", scene, err)
 	}
-	for name, err := range map[string]error{
-		"不是小程序":    func() error { _, _, err := live.ResolveScene(domain.ClientContext{Platform: "web"}, ""); return err }(),
-		"沙箱没有 iOS": func() error { _, _, err := sandbox.ResolveScene(mini, ""); return err }(),
-		"不认识的场景":   func() error { _, _, err := live.ResolveScene(mini, "native"); return err }(),
-	} {
-		if !errors.Is(err, domain.ErrPaymentSceneUnavailable) {
-			t.Errorf("%s：%v", name, err)
+	if scene, _, err := sandbox.ResolveScene(domain.EnvMiniprogramOther); err != nil || scene != WeChatXPayOther {
+		t.Fatalf("沙箱的其它系统：%s %v", scene, err)
+	}
+	if _, _, err := sandbox.ResolveScene(domain.EnvMiniprogramIOS); !errors.Is(err, domain.ErrPaymentSceneUnavailable) {
+		t.Errorf("沙箱没有 iOS：%v", err)
+	}
+	for _, env := range allEnvs {
+		if env == domain.EnvMiniprogramIOS || env == domain.EnvMiniprogramOther {
+			continue
+		}
+		if _, _, err := live.ResolveScene(env); !errors.Is(err, domain.ErrPaymentSceneUnavailable) {
+			t.Errorf("小程序之外的 %s 不可用：%v", env, err)
 		}
 	}
 	if live.MinUnitAmountCents(WeChatXPayIOS, "CNY") != 100 || live.MinUnitAmountCents(WeChatXPayOther, "CNY") != 0 {

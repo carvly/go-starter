@@ -73,7 +73,8 @@
   并且请求体必须带 `device_class`（`phone`、`tablet`），否则返回 400 `client_platform_invalid` /
   `device_class_invalid`（`device_class` 取值不对时 spec 的校验先拦下，返回 `invalid_request`）。这两项在校验凭证（`verifyNative`）之前检查，授权码和 nonce 还没用掉，客户端修正后可以
   直接重试。入口与客户端的对应登记在 `providers.go` 的 `nativeClients`（`TestNativeClients_CoverEveryNativeEntry`
-  检查每个原生入口都登记了）。`client_version`、`client_os`（小程序宿主所在的系统）取自请求头，格式不合法就不记，
+  检查每个原生入口都登记了）。`client_version`、`client_os`（客户端所在的系统，按 `httpserver.ClientInfo` 推出：App 由端决定，小程序入口按
+  入口决定的客户端取 `X-Client-OS`，不按请求头里的端推）取自请求头，不合法就不记，
   只用于展示（"我的会话"、后台会话列表）；和 `user_agent`、`ip` 一样只记登录那一刻，refresh 不更新。安装 ID 不落库：
   一串 UUID 在会话列表里没有展示价值，有按设备管理会话的需求时再加。客户端判断 `device_class`：iOS 用
   `userInterfaceIdiom == .pad`，Android 按屏幕最短边 ≥ 600dp。接入微信小游戏后，只要绑定在同一个开放平台账号下，

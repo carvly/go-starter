@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"app.local/internal/kit/clientenv"
 )
 
 // Definition 是业务在代码里使用、由组合根登记的一个名字（资格规则）：代码按 Name 判断，后台给运营看 Title、Description，
@@ -27,8 +29,8 @@ type Level struct {
 // MaxLevels 是一个项目最多登记的会员级别数。
 const MaxLevels = 3
 
-// Definitions 是登记过的全部名字，各类按登记顺序。Platforms、OS 是条件能选的端、小程序所在系统，是 billing 内置的
-// 固定清单，Name 和客户端上报的取值一致。
+// Definitions 是登记过的全部名字，各类按登记顺序。Platforms、OS 是条件能选的端、系统，是 billing 内置的固定清单，
+// Name 和客户端上报的取值一致。
 type Definitions struct {
 	Levels           []Level
 	EligibilityRules []Definition
@@ -45,14 +47,18 @@ func newDefinitions() definitions {
 	return definitions{rules: map[string]EligibilityRule{}}
 }
 
-// 条件能选的端、小程序所在系统是固定清单，不由业务登记：端是 starter 客户端上报的 X-Client-Platform，系统是标准取值，
-// 后台只需要它们的中文名称。
+// 条件能选的端、系统是固定清单，不由业务登记：端是 starter 客户端上报的 X-Client-Platform，系统是 clientenv 的统一
+// 词表（对网页、App、小程序都生效，App 由端决定），后台只需要它们的中文名称。
 var (
 	audiencePlatforms = []Definition{
 		{Name: "android", Title: "安卓 App"}, {Name: "ios", Title: "iOS App"}, {Name: "harmonyos", Title: "鸿蒙 App"},
 		{Name: "web", Title: "网页"}, {Name: "wechat-miniprogram", Title: "微信小程序"},
 	}
-	audienceOS = []Definition{{Name: "ios", Title: "iOS"}, {Name: "android", Title: "安卓"}, {Name: "ohos", Title: "鸿蒙"}}
+	audienceOS = []Definition{
+		{Name: clientenv.OSIOS, Title: "iOS"}, {Name: clientenv.OSAndroid, Title: "安卓"}, {Name: clientenv.OSHarmonyOS, Title: "鸿蒙"},
+		{Name: clientenv.OSWindows, Title: "Windows"}, {Name: clientenv.OSMacOS, Title: "macOS"}, {Name: clientenv.OSLinux, Title: "Linux"},
+		{Name: clientenv.OSDevtools, Title: "小程序开发者工具"},
+	}
 )
 
 func findDef(items []Definition, name string) (Definition, bool) {

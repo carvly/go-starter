@@ -10,15 +10,22 @@ info:
 
     ## 通用请求头
 
-    所有请求都带下表中适用于本端的请求头。它们是客户端自报的，用于日志、会话展示和商品的端过滤：除下面说明的登录接口外，
-    取值不合法时被忽略，不会因此拒绝请求；每个头只发一次，声明了它们的接口遇到重复的头返回 400。
+    所有请求都带下表中适用于本端的请求头。它们是客户端自报的，用于日志、会话展示、商品的端过滤和选择支付方式：除下面说明的
+    接口外，取值不合法时被忽略，不会因此拒绝请求；每个头只发一次，声明了它们的接口遇到重复的头返回 400。
 
     | 请求头 | 谁发 | 取值 |
     |---|---|---|
     | `X-Client-Platform` | 所有端 | `android`、`ios`、`harmonyos`、`web`，或 `<生态>-<形态>`（如 `wechat-miniprogram`） |
     | `X-Client-Version` | 所有端 | App、小程序用 semver（可带 `+构建号`），Web 用构建的 commit 短 hash |
-    | `X-Client-OS` | 小程序、小游戏 | 宿主所在的系统，如 `ios`、`android` |
+    | `X-Client-OS` | 网页、小程序、小游戏（App 不发，由端决定） | 所在的系统：`ios`、`android`、`harmonyos`、`windows`、`macos`、`linux`，小程序开发者工具是 `devtools` |
     | `X-Installation-Id` | App、小程序 | 安装级随机 UUID（带连字符的 36 位），卸载即重置；Web 不发 |
+
+    `X-Client-OS` 只收上表的取值：网页按浏览器所在的系统报（iPad 报 `ios`）；小程序原样上报 `wx.getDeviceInfo().platform`，
+    其中的 `ohos`、`mac` 由服务端当作 `harmonyos`、`macos`。服务端还从 `User-Agent` 识别网页是不是在微信里打开的（含小程序
+    web-view），用于选择支付方式，客户端不用另外上报。
+
+    网页和小程序的 [商品列表](#/billing/getbillingcatalog)、[下单](#/billing/createbillingorder) 要求 `X-Client-OS`（服务端靠它选
+    支付方式，如手机浏览器和电脑浏览器、小程序在 iOS 上），没带或不合法时返回 400 `client_os_required`。
 
     两处登录要求 `X-Client-Platform`，缺失或不合法时返回 400 `client_platform_invalid`：原生登录的 App 入口（取 `android`、
     `ios` 或 `harmonyos`），以及手机号验证码登录（取 `web`、`android`、`ios`、`harmonyos` 或 `wechat-miniprogram`）。
@@ -506,7 +513,7 @@ tags:
       1. 调用 [商品列表](#/billing/getbillingcatalog)，`channels` 传客户端能调起的支付渠道；列表只决定展示，`purchasable` 为
          false 的按 `unavailable_reason` 提示，下单时服务端再判断一次；
       2. 为这次购买生成 `Idempotency-Key`（建议 UUID），调用 [下单](#/billing/createbillingorder)，带 `listing_id`，按需带
-         `payment_scene`、`promotion_code`。小程序虚拟支付先调用 `wx.login`，把 code 作为 `wechat_login_code` 一起提交
+         `promotion_code`；支付方式由服务端按客户端环境选，不用传。小程序虚拟支付先调用 `wx.login`，把 code 作为 `wechat_login_code` 一起提交
          （code 只能用一次，每次下单都重新取）；
       3. 用响应的 `client_payload` 调起支付，格式因渠道和支付场景而异（见下单响应）；小程序虚拟支付把它原样作为
          `wx.requestVirtualPayment` 的参数；
@@ -526,7 +533,8 @@ tags:
 
       **异常与恢复**
 
-      - 400 `payment_scene_unavailable`：渠道不支持或没有配置这个支付场景，换场景或渠道；
+      - 400 `client_os_required`：网页、小程序没带 `X-Client-OS`，补上后重试；
+      - 400 `payment_scene_unavailable`：这个渠道在当前环境里付不了（如微信里的支付宝），或服务端没有开通对应的支付方式，换渠道；
       - 400 `quantity_invalid`：件数不在 1–100 之间；
       - 400 `payment_amount_too_low`：实付单价低于这种支付方式的下限（iOS 上的小程序虚拟支付最低 1 元），这个上架项在当前端买不了；
       - 409 `subscription_active`：有本人的订阅（不论是否自动续费），订阅到期后再买；想换级别在 App Store 的订阅里升级；
@@ -537,7 +545,7 @@ tags:
       - 409 `idempotency_key_reused`：同一个 Key 带了不同的参数，确认是新的购买后换 Key；
       - 409 `order_expired`：订单已过期或渠道不再接受这个订单，换一个 Key 重新下单；
       - 409 `promotion_invalid`、`promotion_exhausted`、`promotion_used`：优惠码不可用，去掉或更换后重新下单；
-      - 409 `payer_identity_required`：付款人身份不可用。微信内网页支付（`jsapi`）要求用户用服务号登录过，先完成服务号授权登录；
+      - 409 `payer_identity_required`：付款人身份不可用。微信里打开的网页用微信支付时，要求用户用服务号登录过，先完成服务号授权登录；
         小程序虚拟支付是 `wechat_login_code` 缺少、过期或不是当前登录用户的，重新 `wx.login` 后换新的 Key 下单；
       - 503 `payment_unavailable` 和网络错误：用同一个 Key 重试；
       - 下单后、入账前情况变了（如付款前订阅出现）：入账时用同一个判断重查，不通过就不发放，自动全额退款（订单的
@@ -1438,8 +1446,9 @@ paths:
       summary: 商品列表
       description: |
         当前客户端可见的会员卡和订阅，按级别排序；每项带能不能买（`purchasable`）和不能买的原因。上架项按端
-        （X-Client-Platform、X-Client-OS、X-Client-Version）和支付渠道过滤，这些都是客户端自报的，只决定展示，下单时服务端
-        再判断一次。
+        （X-Client-Platform、X-Client-OS、X-Client-Version）和支付渠道过滤，在当前环境里付不了的渠道（如微信里的支付宝、
+        小程序 web-view 里的网页支付）不列出；这些都是客户端自报的，只决定展示，下单时服务端用同一个判断再判断一次。网页和
+        小程序没带 X-Client-OS 时返回 400 `client_os_required`。
       parameters:
         - name: channels
           in: query
@@ -1474,8 +1483,9 @@ paths:
       tags: [billing]
       summary: 下单
       description: |
-        按上架项下单，金额由服务端按上架项价格和优惠计算。必须带 Idempotency-Key：同一个 Key、同样的参数（包括解析后的支付场景）
-        返回已建的订单，参数不同返回 409 `idempotency_key_reused`。返回的 client_payload 是调起支付的参数（因渠道而异）；
+        按上架项下单，金额由服务端按上架项价格和优惠计算，支付方式由服务端按客户端环境选（不用传）。必须带 Idempotency-Key：
+        同一个 Key、同样的参数（包括按环境选出的支付方式）返回已建的订单，参数不同返回 409 `idempotency_key_reused`。返回的
+        client_payload 是调起支付的参数（因渠道和支付方式而异）；
         参数过期而订单还能支付时，用同一个 Key 再调一次会重新预下单。预下单失败时返回 503 `payment_unavailable`，用同一个
         Key 重试；订单已过期或渠道不再接受这个订单时返回 409 `order_expired`，换一个 Key 重新下单。支付结果以服务端收到的
         渠道通知为准，客户端调起支付后轮询订单。接入步骤和全部错误码见 [购买商品](#/billing/购买商品)。
@@ -1976,7 +1986,10 @@ components:
       name: X-Client-OS
       in: header
       required: false
-      description: 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+      description: |
+        客户端所在的系统：ios、android、harmonyos、windows、macos、linux，小程序开发者工具是 devtools；其它值按没报处理。
+        网页、小程序、小游戏发，App 不发（由端决定）。网页按浏览器所在的系统报；小程序原样上报 wx.getDeviceInfo().platform，
+        其中的 ohos、mac 由服务端当作 harmonyos、macos。网页和小程序的商品列表、下单没带时返回 400 client_os_required。
       schema:
         type: string
         examples: ["ios"]
@@ -2524,7 +2537,7 @@ components:
         client_os:
           examples: ["ios"]
           type: string
-          description: 登录时小程序宿主所在的系统；没有上报时不返回。
+          description: 登录时客户端所在的系统（App 由端决定，网页、小程序取上报的 X-Client-OS）；没有时不返回。
         device_class:
           examples: ["phone"]
           type: string
@@ -2652,19 +2665,6 @@ components:
         - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
         - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
 
-    BillingPaymentScene:
-      type: string
-      enum: [native, h5, jsapi, app, page, wap, miniprogram_ios, miniprogram_other]
-      examples: ["native"]
-      description: |
-        支付场景，按渠道（BillingChannel）分：
-        - wechatpay：`native`（电脑网页扫码，web 的默认）、`h5`（手机浏览器）、`jsapi`（微信内打开的网页，要求用户用服务号登录过）、`app`（App 支付，android 的默认）
-        - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
-        - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
-
-        下单时传的场景要属于所选上架项的渠道，不传时按端选默认的；订单返回下单时解析出的场景。其它渠道没有支付场景，下单
-        不传，订单也不返回。
-
     BillingCatalogOption:
       type: object
       required: [listing_id, channel, price_source]
@@ -2737,10 +2737,6 @@ components:
           description: 客户端能调起的支付渠道，与商品列表的 channels 参数相同，不传时的规则也相同。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,max=20,dive,min=1,max=32"
-        payment_scene:
-          $ref: "#/components/schemas/BillingPaymentScene"
-          x-oapi-codegen-extra-tags:
-            validate: "omitempty,max=32"
         wechat_login_code:
           examples: ["0a3xYz000abcde1Fg2000hIjkl3xYz0q"]
           type: string
@@ -2991,14 +2987,13 @@ components:
           type: string
           enum: [pending, paid, closed]
           description: pending 待支付、paid 已支付（判断通过时会员时长已放进时间线）、closed 已关闭。
-        payment_scene:
-          $ref: "#/components/schemas/BillingPaymentScene"
         client_payload:
           type: object
           additionalProperties: true
           examples: [{"scene": "native", "code_url": "weixin://wxpay/bizpayurl/up?pr=NwY5Mz9"}]
           description: |
-            调起支付的参数，格式因渠道而异；只在待支付、预下单成功且参数没过期时返回。参数过期（如微信 h5_url 5 分钟）而订单
+            调起支付的参数，格式因渠道和支付方式而异（支付方式由服务端按客户端环境选：电脑浏览器、手机浏览器、微信内网页、
+            App、小程序各不相同）；只在待支付、预下单成功且参数没过期时返回。参数过期（如微信 h5_url 5 分钟）而订单
             还能支付时，用同一个 Idempotency-Key 再调一次下单接口获取新的。微信支付都带 scene：native 带 code_url（生成二维码）；
             h5 带 h5_url（5 分钟有效，只能追加 redirect_url 参数）；jsapi 带 appId、timeStamp、nonceStr、package、signType、
             paySign（WeixinJSBridge 的 getBrandWCPayRequest）；app 带 appid、partnerid、prepayid、package、noncestr、

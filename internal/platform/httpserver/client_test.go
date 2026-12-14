@@ -16,12 +16,12 @@ import (
 func TestParseClientInfo_KeepsWellFormedValues(t *testing.T) {
 	h := http.Header{}
 	h.Set(httpserver.HeaderClientPlatform, "wechat-miniprogram")
-	h.Set(httpserver.HeaderClientOS, "ohos")
+	h.Set(httpserver.HeaderClientOS, "harmonyos")
 	h.Set(httpserver.HeaderClientVersion, "1.4.2+1042")
 	h.Set(httpserver.HeaderInstallationID, "0193a6f2-7c1e-7d4a-9b3e-2f6c8d1a5e70")
 	got := httpserver.ParseClientInfo(h)
 	want := httpserver.ClientInfo{
-		Platform: "wechat-miniprogram", OS: "ohos", Version: "1.4.2+1042",
+		Platform: "wechat-miniprogram", OS: "harmonyos", Version: "1.4.2+1042",
 		InstallationID: "0193a6f2-7c1e-7d4a-9b3e-2f6c8d1a5e70",
 	}
 	if got != want {
@@ -31,19 +31,57 @@ func TestParseClientInfo_KeepsWellFormedValues(t *testing.T) {
 
 func TestClientInfo_SanitizedDropsMalformedValues(t *testing.T) {
 	for _, in := range []httpserver.ClientInfo{
-		{Platform: "Android"},                                             // 大写
-		{Platform: strings.Repeat("a", 33)},                               // 超长
-		{Platform: "android\nfake=1"},                                     // 控制字符
-		{OS: "ios 18"},                                                    // 空格
-		{Version: "1.0;drop"},                                             // 非法字符
-		{Version: strings.Repeat("1", 33)},                                // 超长
-		{InstallationID: "not-a-uuid"},                                    // 不是 UUID
-		{InstallationID: "{0193a6f2-7c1e-7d4a-9b3e-2f6c8d1a5e70}"},        // 花括号
+		{Platform: "Android"},                                      // 大写
+		{Platform: strings.Repeat("a", 33)},                        // 超长
+		{Platform: "android\nfake=1"},                              // 控制字符
+		{OS: "ios 18"},                                             // 空格
+		{OS: "symbian"},                                            // 不在词表里
+		{Container: "wechat"},                                      // 没有端时不保留容器
+		{Version: "1.0;drop"},                                      // 非法字符
+		{Version: strings.Repeat("1", 33)},                         // 超长
+		{InstallationID: "not-a-uuid"},                             // 不是 UUID
+		{InstallationID: "{0193a6f2-7c1e-7d4a-9b3e-2f6c8d1a5e70}"}, // 花括号
 		{InstallationID: "urn:uuid:0193a6f2-7c1e-7d4a-9b3e-2f6c8d1a5e70"}, // urn 前缀
 		{InstallationID: "0193a6f27c1e7d4a9b3e2f6c8d1a5e70"},              // 不带连字符
 	} {
 		if got := in.Sanitized(); got != (httpserver.ClientInfo{}) {
 			t.Errorf("Sanitized(%+v) = %+v, want 全部置空", in, got)
+		}
+	}
+}
+
+// App 不发系统，由端决定；发了不一致的也以端为准。网页、小程序取上报的值。
+func TestClientInfo_SanitizedResolvesOS(t *testing.T) {
+	for _, tc := range []struct{ platform, os, want string }{
+		{"android", "", "android"},
+		{"harmonyos", "", "harmonyos"},
+		{"ios", "android", "ios"},
+		{"web", "windows", "windows"},
+		{"web", "", ""},
+		{"wechat-miniprogram", "devtools", "devtools"},
+		{"wechat-miniprogram", "ohos", "harmonyos"}, // 小程序原样上报微信的取值，服务端转换
+		{"wechat-miniprogram", "mac", "macos"},
+	} {
+		if got := (httpserver.ClientInfo{Platform: tc.platform, OS: tc.os}).Sanitized().OS; got != tc.want {
+			t.Errorf("Sanitized(%s, %q).OS = %q, want %q", tc.platform, tc.os, got, tc.want)
+		}
+	}
+}
+
+// 容器从 User-Agent 识别，只对网页端有值。
+func TestParseClientInfo_Container(t *testing.T) {
+	const wechat = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148 MicroMessenger/8.0.50 NetType/WIFI"
+	for _, tc := range []struct{ platform, ua, want string }{
+		{"web", wechat, "wechat"},
+		{"web", wechat + " miniProgram/wx123", "wechat-miniprogram"},
+		{"web", "Mozilla/5.0 (Macintosh) Safari/605.1.15", ""},
+		{"wechat-miniprogram", wechat, ""},
+	} {
+		h := http.Header{}
+		h.Set(httpserver.HeaderClientPlatform, tc.platform)
+		h.Set("User-Agent", tc.ua)
+		if got := httpserver.ParseClientInfo(h).Container; got != tc.want {
+			t.Errorf("Container(%s, %q) = %q, want %q", tc.platform, tc.ua, got, tc.want)
 		}
 	}
 }
@@ -84,8 +122,8 @@ func TestServer_ClientHeadersGoToLogsNotSpan(t *testing.T) {
 			t.Errorf("日志 %s = %v, want %v", key, rec[key], want)
 		}
 	}
-	if _, ok := rec["client_os"]; ok {
-		t.Errorf("不合法的 X-Client-OS 不应进日志：%v", rec)
+	if rec["client_os"] != "android" {
+		t.Errorf("日志 client_os = %v, want android（App 的系统由端决定，不合法的 X-Client-OS 不进日志）", rec["client_os"])
 	}
 
 	serve(s.e, "/v1/widgets/1", header)

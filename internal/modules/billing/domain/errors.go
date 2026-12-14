@@ -26,8 +26,11 @@ var (
 	// ErrPlanChangeUnsupported 是想要的级别低于现在的级别：等当前级别用完（订阅的升降级交给商店）。
 	ErrPlanChangeUnsupported = errs.New(errs.KindConflict, "plan_change_unsupported", "你现在的会员级别更高，请在当前级别用完后再买更低的级别")
 	ErrIdempotencyKeyReused  = errs.New(errs.KindConflict, "idempotency_key_reused", "同一个 Idempotency-Key 不能用于不同的下单参数")
-	// ErrPaymentSceneUnavailable 是渠道不支持客户端声明的支付场景，或这个场景没有配置。
-	ErrPaymentSceneUnavailable = errs.New(errs.KindInvalid, "payment_scene_unavailable", "这个渠道不支持当前的支付场景")
+	// ErrPaymentSceneUnavailable 是渠道在客户端的支付环境里没有可用的支付场景：不支持这个环境、场景没有开通，或沙箱环境
+	// 没有这个场景。
+	ErrPaymentSceneUnavailable = errs.New(errs.KindInvalid, "payment_scene_unavailable", "当前环境不能用这个支付方式")
+	// ErrClientOSRequired 是网页、小程序没有上报系统（X-Client-OS），推不出支付环境：客户端漏报，不按某个系统猜。
+	ErrClientOSRequired = errs.New(errs.KindInvalid, "client_os_required", "请求缺少客户端所在的系统（X-Client-OS）")
 	// ErrPaymentAmountTooLow 是实付单价低于渠道在这个场景的最低支付金额（如 iOS 上的小程序虚拟支付最低 1 元）。
 	ErrPaymentAmountTooLow = errs.New(errs.KindInvalid, "payment_amount_too_low", "支付金额低于当前支付方式的最低金额")
 	// ErrPayerIdentityRequired 是渠道需要付款人在渠道里的身份（如微信 JSAPI 要用户在服务号下的 openid），而用户还没有。

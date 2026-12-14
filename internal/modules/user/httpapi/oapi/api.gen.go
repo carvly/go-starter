@@ -517,7 +517,7 @@ type Session struct {
 	// Client Examples: web
 	Client SessionClient `json:"client"`
 
-	// ClientOs 登录时小程序宿主所在的系统；没有上报时不返回。
+	// ClientOs 登录时客户端所在的系统（App 由端决定，网页、小程序取上报的 X-Client-OS）；没有时不返回。
 	//
 	// Examples: ios
 	ClientOs *string `json:"client_os,omitempty"`
@@ -700,7 +700,9 @@ type NativeLoginParams struct {
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
 	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
 
-	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	// XClientOS 客户端所在的系统：ios、android、harmonyos、windows、macos、linux，小程序开发者工具是 devtools；其它值按没报处理。
+	// 网页、小程序、小游戏发，App 不发（由端决定）。网页按浏览器所在的系统报；小程序原样上报 wx.getDeviceInfo().platform，
+	// 其中的 ohos、mac 由服务端当作 harmonyos、macos。网页和小程序的商品列表、下单没带时返回 400 client_os_required。
 	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
 
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
@@ -732,7 +734,9 @@ type LoginOTPParams struct {
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
 	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
 
-	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	// XClientOS 客户端所在的系统：ios、android、harmonyos、windows、macos、linux，小程序开发者工具是 devtools；其它值按没报处理。
+	// 网页、小程序、小游戏发，App 不发（由端决定）。网页按浏览器所在的系统报；小程序原样上报 wx.getDeviceInfo().platform，
+	// 其中的 ohos、mac 由服务端当作 harmonyos、macos。网页和小程序的商品列表、下单没带时返回 400 client_os_required。
 	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
 
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。

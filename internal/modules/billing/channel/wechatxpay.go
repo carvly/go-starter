@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
 	"time"
 
@@ -28,8 +27,6 @@ const (
 	WeChatXPayIOS   = "miniprogram_ios"
 	WeChatXPayOther = "miniprogram_other"
 )
-
-var weChatXPayScenes = []string{WeChatXPayIOS, WeChatXPayOther}
 
 // weChatXPayMinIOSUnitCents 是 iOS 上道具单价的下限（Apple 支付最低 1 元）。
 const weChatXPayMinIOSUnitCents = 100
@@ -71,8 +68,6 @@ var weChatXPayEnv = []envVar[WeChatXPayConfig]{
 type WeChatXPay struct{}
 
 func (WeChatXPay) Name() string { return WeChatXPayName }
-
-func (WeChatXPay) Scenes() []string { return weChatXPayScenes }
 
 func (WeChatXPay) EnvVars() []string { return envNames(weChatXPayEnv) }
 
@@ -173,19 +168,16 @@ func (*weChatXPay) MinUnitAmountCents(scene, _ string) int64 {
 	return 0
 }
 
-// ResolveScene 只接受小程序端，场景按客户端系统（X-Client-OS）选，渠道应用是小程序的 AppID。沙箱没有 iOS（Apple 支付没有
-// 沙箱）。
-func (c *weChatXPay) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
-	if c.client == nil || client.Platform != "wechat-miniprogram" {
-		return "", "", domain.ErrPaymentSceneUnavailable
-	}
-	if scene == "" {
-		scene = WeChatXPayOther
-		if client.OS == "ios" {
-			scene = WeChatXPayIOS
-		}
-	}
-	if !slices.Contains(weChatXPayScenes, scene) || scene == WeChatXPayIOS && c.client.Sandbox() {
+// weChatXPayEnvScene 是各支付环境用的场景：只在小程序里，按系统区分 iOS（微信转到 Apple 支付）和其它系统。
+var weChatXPayEnvScene = map[domain.PaymentEnv]string{
+	domain.EnvMiniprogramIOS:   WeChatXPayIOS,
+	domain.EnvMiniprogramOther: WeChatXPayOther,
+}
+
+// ResolveScene 返回支付环境用的场景，渠道应用是小程序的 AppID。沙箱没有 iOS（Apple 支付没有沙箱）。
+func (c *weChatXPay) ResolveScene(env domain.PaymentEnv) (string, string, error) {
+	scene, ok := weChatXPayEnvScene[env]
+	if !ok || c.client == nil || scene == WeChatXPayIOS && c.client.Sandbox() {
 		return "", "", domain.ErrPaymentSceneUnavailable
 	}
 	return scene, c.mini.AppID(), nil

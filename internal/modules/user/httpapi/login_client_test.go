@@ -63,8 +63,8 @@ func TestNativeLogin_AppEntryChecksClientBeforeVerifying(t *testing.T) {
 	}
 	sess := onlySession(t, fakes)
 	if sess.Client != domain.ClientIOS || sess.DeviceClass != domain.DeviceClassTablet || sess.ClientVersion != "1.4.2+1042" ||
-		sess.DeviceName != "iPad" || sess.ClientOS != "" {
-		t.Errorf("会话 = %+v, want ios/tablet/1.4.2+1042/iPad，App 不记 client_os", sess)
+		sess.DeviceName != "iPad" || sess.ClientOS != "ios" {
+		t.Errorf("会话 = %+v, want ios/tablet/1.4.2+1042/iPad，App 的 client_os 由端决定", sess)
 	}
 	users := fakes.Users.UsersList()
 	if len(users) != 1 || users[0].SignupClient != domain.ClientIOS {
@@ -77,15 +77,15 @@ func TestNativeLogin_MiniprogramEntryIgnoresPlatformHeader(t *testing.T) {
 	e, _, fakes, _ := newFlowServerWith(t, oauth.Registry{"mini-app": {Native: &stubNative{}}})
 	rec := nativeLoginWith(t, e, "mini-app", map[string]string{"id_token": "T1", "device_class": "tablet"}, map[string]string{
 		httpserver.HeaderClientPlatform: "android",
-		httpserver.HeaderClientOS:       "ohos",
+		httpserver.HeaderClientOS:       "harmonyos",
 		httpserver.HeaderClientVersion:  "3.1.0",
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("登录 = %d %s", rec.Code, rec.Body.String())
 	}
 	sess := onlySession(t, fakes)
-	if sess.Client != domain.ClientWeChatMiniprogram || sess.ClientOS != "ohos" || sess.ClientVersion != "3.1.0" || sess.DeviceClass != "" {
-		t.Errorf("会话 = %+v, want wechat-miniprogram/ohos/3.1.0，不记 device_class", sess)
+	if sess.Client != domain.ClientWeChatMiniprogram || sess.ClientOS != "harmonyos" || sess.ClientVersion != "3.1.0" || sess.DeviceClass != "" {
+		t.Errorf("会话 = %+v, want wechat-miniprogram/harmonyos/3.1.0（系统按小程序取上报的值，不按请求头的端推），不记 device_class", sess)
 	}
 
 	// 什么请求头都不带也能登录。
@@ -167,11 +167,8 @@ func TestSessionReplaced_EndToEnd(t *testing.T) {
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &list)
 	if len(list.Items) != 1 || list.Items[0]["client"] != "android" || list.Items[0]["device_class"] != "phone" ||
-		list.Items[0]["client_version"] != "2.0.0" {
-		t.Errorf("会话列表 = %v", list.Items)
-	}
-	if _, ok := list.Items[0]["client_os"]; ok {
-		t.Errorf("没有上报的 client_os 不应返回：%v", list.Items[0])
+		list.Items[0]["client_version"] != "2.0.0" || list.Items[0]["client_os"] != "android" {
+		t.Errorf("会话列表 = %v（App 的 client_os 由端决定）", list.Items)
 	}
 
 	// refresh token 同样告诉持有者被顶掉了。

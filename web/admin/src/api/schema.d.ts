@@ -1729,8 +1729,8 @@ export interface components {
              */
             client_version?: string;
             /**
-             * 宿主系统
-             * @description 小程序宿主所在的系统；没有上报时不返回
+             * 系统
+             * @description 登录时客户端所在的系统（App 由端决定，网页、小程序取客户端上报的值）；没有时不返回
              */
             client_os?: string;
             /** 设备形态 */
@@ -1773,7 +1773,7 @@ export interface components {
              */
             platforms?: string[];
             /**
-             * 小程序所在系统
+             * 系统
              * @description /billing/definitions 的 os 里的名字。
              */
             os?: string[];
@@ -2023,7 +2023,7 @@ export interface components {
              * @description 上架项可见范围、优惠条件能选的端，名字和客户端上报的 X-Client-Platform 一致。
              */
             platforms: components["schemas"]["BillingDefinition"][];
-            /** 小程序所在系统 */
+            /** 系统 */
             os: components["schemas"]["BillingDefinition"][];
         };
         BillingCapabilityRef: {

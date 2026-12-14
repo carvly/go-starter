@@ -39,8 +39,8 @@ type ConfirmingCheckout struct {
 func (c *ConfirmingCheckout) Name() string  { return c.Inner.Name() }
 func (c *ConfirmingCheckout) Title() string { return c.Inner.Title() }
 
-func (c *ConfirmingCheckout) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
-	return c.Inner.ResolveScene(client, scene)
+func (c *ConfirmingCheckout) ResolveScene(env domain.PaymentEnv) (string, string, error) {
+	return c.Inner.ResolveScene(env)
 }
 
 func (c *ConfirmingCheckout) Currencies() []string { return []string{"CNY"} }
@@ -146,7 +146,7 @@ func (c *ConfirmingCheckout) ProductRefKeys() []domain.RefKey {
 }
 
 func (c *ConfirmingCheckout) MinUnitAmountCents(scene, _ string) int64 {
-	if scene == "ios" {
+	if scene == string(domain.EnvMiniprogramIOS) {
 		return c.MinIOSUnitCents
 	}
 	return 0

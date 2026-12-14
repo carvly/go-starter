@@ -220,42 +220,6 @@ func (e BillingOrderStatus) Valid() bool {
 	}
 }
 
-// Defines values for BillingPaymentScene.
-const (
-	App              BillingPaymentScene = "app"
-	H5               BillingPaymentScene = "h5"
-	Jsapi            BillingPaymentScene = "jsapi"
-	MiniprogramIos   BillingPaymentScene = "miniprogram_ios"
-	MiniprogramOther BillingPaymentScene = "miniprogram_other"
-	Native           BillingPaymentScene = "native"
-	Page             BillingPaymentScene = "page"
-	Wap              BillingPaymentScene = "wap"
-)
-
-// Valid indicates whether the value is a known member of the BillingPaymentScene enum.
-func (e BillingPaymentScene) Valid() bool {
-	switch e {
-	case App:
-		return true
-	case H5:
-		return true
-	case Jsapi:
-		return true
-	case MiniprogramIos:
-		return true
-	case MiniprogramOther:
-		return true
-	case Native:
-		return true
-	case Page:
-		return true
-	case Wap:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for BillingQueuedTermSource.
 const (
 	BillingQueuedTermSourceAward BillingQueuedTermSource = "award"
@@ -618,7 +582,8 @@ type BillingOrder struct {
 	// Examples: wechatpay
 	Channel BillingChannel `json:"channel"`
 
-	// ClientPayload 调起支付的参数，格式因渠道而异；只在待支付、预下单成功且参数没过期时返回。参数过期（如微信 h5_url 5 分钟）而订单
+	// ClientPayload 调起支付的参数，格式因渠道和支付方式而异（支付方式由服务端按客户端环境选：电脑浏览器、手机浏览器、微信内网页、
+	// App、小程序各不相同）；只在待支付、预下单成功且参数没过期时返回。参数过期（如微信 h5_url 5 分钟）而订单
 	// 还能支付时，用同一个 Idempotency-Key 再调一次下单接口获取新的。微信支付都带 scene：native 带 code_url（生成二维码）；
 	// h5 带 h5_url（5 分钟有效，只能追加 redirect_url 参数）；jsapi 带 appId、timeStamp、nonceStr、package、signType、
 	// paySign（WeixinJSBridge 的 getBrandWCPayRequest）；app 带 appid、partnerid、prepayid、package、noncestr、
@@ -678,18 +643,6 @@ type BillingOrder struct {
 	//
 	// Examples: 2026-11-06T08:01:00Z
 	PaidAt *time.Time `json:"paid_at,omitempty"`
-
-	// PaymentScene 支付场景，按渠道（BillingChannel）分：
-	// - wechatpay：`native`（电脑网页扫码，web 的默认）、`h5`（手机浏览器）、`jsapi`（微信内打开的网页，要求用户用服务号登录过）、`app`（App 支付，android 的默认）
-	// - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
-	// - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
-	//
-	// 下单时传的场景要属于所选上架项的渠道，不传时按端选默认的；订单返回下单时解析出的场景。其它渠道没有支付场景，下单
-	// 不传，订单也不返回。
-	//
-	//
-	// Examples: native
-	PaymentScene *BillingPaymentScene `json:"payment_scene,omitempty"`
 
 	// ProductCode Examples: plan_pro_card
 	ProductCode string `json:"product_code"`
@@ -754,17 +707,6 @@ type BillingOrderList struct {
 	// Examples: MTc2MjQxMjQwMDAwMDAwMDAwMHwwMTkzNmYzZS04YTJiLTdjNGQtOWU1Zi0wYTFiMmMzZDRlNWY
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
-
-// BillingPaymentScene 支付场景，按渠道（BillingChannel）分：
-// - wechatpay：`native`（电脑网页扫码，web 的默认）、`h5`（手机浏览器）、`jsapi`（微信内打开的网页，要求用户用服务号登录过）、`app`（App 支付，android 的默认）
-// - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
-// - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
-//
-// 下单时传的场景要属于所选上架项的渠道，不传时按端选默认的；订单返回下单时解析出的场景。其它渠道没有支付场景，下单
-// 不传，订单也不返回。
-//
-// Examples: native
-type BillingPaymentScene string
 
 // BillingPromotionPrice defines model for BillingPromotionPrice.
 type BillingPromotionPrice struct {
@@ -956,18 +898,6 @@ type CreateBillingOrderRequest struct {
 	// ListingId Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	ListingId string `json:"listing_id" validate:"required,uuid"`
 
-	// PaymentScene 支付场景，按渠道（BillingChannel）分：
-	// - wechatpay：`native`（电脑网页扫码，web 的默认）、`h5`（手机浏览器）、`jsapi`（微信内打开的网页，要求用户用服务号登录过）、`app`（App 支付，android 的默认）
-	// - alipay：`page`（电脑网站支付，web 的默认）、`wap`（手机网站支付）、`app`（App 支付，android 的默认）
-	// - wechatxpay：`miniprogram_ios`（iOS，由微信转到 Apple 支付，单价最低 1 元，沙箱没有）、`miniprogram_other`（其它系统）；不传时按 X-Client-OS 选
-	//
-	// 下单时传的场景要属于所选上架项的渠道，不传时按端选默认的；订单返回下单时解析出的场景。其它渠道没有支付场景，下单
-	// 不传，订单也不返回。
-	//
-	//
-	// Examples: native
-	PaymentScene *BillingPaymentScene `json:"payment_scene,omitempty" validate:"omitempty,max=32"`
-
 	// PromotionCode 优惠码，忽略大小写；不填时用自动适用的优惠（商品列表的 promotion_prices）。码不存在、不适用这个商品、
 	// 不满足资格时返回 409 promotion_invalid；用完了返回 409 promotion_exhausted；每人一次的已经用过返回 409
 	// promotion_used。
@@ -1099,7 +1029,9 @@ type GetBillingCatalogParams struct {
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
 	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
 
-	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	// XClientOS 客户端所在的系统：ios、android、harmonyos、windows、macos、linux，小程序开发者工具是 devtools；其它值按没报处理。
+	// 网页、小程序、小游戏发，App 不发（由端决定）。网页按浏览器所在的系统报；小程序原样上报 wx.getDeviceInfo().platform，
+	// 其中的 ohos、mac 由服务端当作 harmonyos、macos。网页和小程序的商品列表、下单没带时返回 400 client_os_required。
 	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
 
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
@@ -1161,7 +1093,9 @@ type CreateBillingOrderParams struct {
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
 	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
 
-	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	// XClientOS 客户端所在的系统：ios、android、harmonyos、windows、macos、linux，小程序开发者工具是 devtools；其它值按没报处理。
+	// 网页、小程序、小游戏发，App 不发（由端决定）。网页按浏览器所在的系统报；小程序原样上报 wx.getDeviceInfo().platform，
+	// 其中的 ohos、mac 由服务端当作 harmonyos、macos。网页和小程序的商品列表、下单没带时返回 400 client_os_required。
 	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
 
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
@@ -1177,7 +1111,9 @@ type RedeemBillingCodeParams struct {
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
 	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
 
-	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	// XClientOS 客户端所在的系统：ios、android、harmonyos、windows、macos、linux，小程序开发者工具是 devtools；其它值按没报处理。
+	// 网页、小程序、小游戏发，App 不发（由端决定）。网页按浏览器所在的系统报；小程序原样上报 wx.getDeviceInfo().platform，
+	// 其中的 ohos、mac 由服务端当作 harmonyos、macos。网页和小程序的商品列表、下单没带时返回 400 client_os_required。
 	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
 
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
@@ -1199,7 +1135,9 @@ type GetBillingTrialParams struct {
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
 	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
 
-	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	// XClientOS 客户端所在的系统：ios、android、harmonyos、windows、macos、linux，小程序开发者工具是 devtools；其它值按没报处理。
+	// 网页、小程序、小游戏发，App 不发（由端决定）。网页按浏览器所在的系统报；小程序原样上报 wx.getDeviceInfo().platform，
+	// 其中的 ohos、mac 由服务端当作 harmonyos、macos。网页和小程序的商品列表、下单没带时返回 400 client_os_required。
 	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
 
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。
@@ -1212,7 +1150,9 @@ type StartBillingTrialParams struct {
 	// 最长 32 个字符。原生登录的 App 入口（wechat-app）必须是 android、ios 或 harmonyos。
 	XClientPlatform *XClientPlatform `json:"X-Client-Platform,omitempty"`
 
-	// XClientOS 小程序、小游戏的宿主所在系统（如 ios、android、ohos、devtools），取宿主 API 返回的 platform。
+	// XClientOS 客户端所在的系统：ios、android、harmonyos、windows、macos、linux，小程序开发者工具是 devtools；其它值按没报处理。
+	// 网页、小程序、小游戏发，App 不发（由端决定）。网页按浏览器所在的系统报；小程序原样上报 wx.getDeviceInfo().platform，
+	// 其中的 ohos、mac 由服务端当作 harmonyos、macos。网页和小程序的商品列表、下单没带时返回 400 client_os_required。
 	XClientOS *XClientOS `json:"X-Client-OS,omitempty"`
 
 	// XClientVersion 客户端版本，App、小程序用 semver（可带 +构建号），Web 用构建的 commit 短 hash；最长 32 个字符。

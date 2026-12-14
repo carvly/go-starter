@@ -124,7 +124,7 @@ func TestBilling_CrossModuleChains(t *testing.T) {
 			t.Fatal(err)
 		}
 		o, err := svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: uuid.NewV7().String(),
-			Client: domain.ClientContext{Platform: "web"}})
+			Client: domain.ClientContext{Platform: "web", OS: "macos"}})
 		if err != nil || o.ClientPayload["code_url"] == nil {
 			t.Fatalf("下单：%+v %v", o, err)
 		}

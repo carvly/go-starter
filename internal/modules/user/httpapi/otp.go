@@ -57,13 +57,11 @@ func otpLoginClient(c *echo.Context, params oapi.LoginOTPParams, deviceClass *st
 		Platform: deref(params.XClientPlatform), OS: deref(params.XClientOS), Version: deref(params.XClientVersion),
 	}.Sanitized()
 	lc := domain.LoginClient{
-		Client: info.Platform, ClientVersion: info.Version, DeviceName: deviceName,
+		Client: info.Platform, ClientVersion: info.Version, ClientOS: info.OS, DeviceName: deviceName,
 		IP: c.RealIP(), UserAgent: c.Request().UserAgent(),
 	}
 	switch {
-	case info.Platform == domain.ClientWeb:
-	case info.Platform == domain.ClientWeChatMiniprogram:
-		lc.ClientOS = info.OS
+	case info.Platform == domain.ClientWeb, info.Platform == domain.ClientWeChatMiniprogram:
 	case domain.IsAppClient(info.Platform):
 		if deviceClass == nil {
 			return domain.LoginClient{}, errDeviceClassInvalid

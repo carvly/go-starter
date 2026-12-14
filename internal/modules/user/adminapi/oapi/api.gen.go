@@ -203,7 +203,7 @@ type UserSession struct {
 	// Client 客户端类型
 	Client UserSessionClient `json:"client"`
 
-	// ClientOs 小程序宿主所在的系统；没有上报时不返回
+	// ClientOs 登录时客户端所在的系统（App 由端决定，网页、小程序取客户端上报的值）；没有时不返回
 	ClientOs *string `json:"client_os,omitempty"`
 
 	// ClientVersion 客户端没有上报时不返回

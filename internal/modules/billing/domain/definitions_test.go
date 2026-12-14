@@ -3,8 +3,10 @@ package domain_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
+	"app.local/internal/kit/clientenv"
 	"app.local/internal/modules/billing/domain"
 )
 
@@ -48,8 +50,12 @@ func TestDefinitions_Registered(t *testing.T) {
 		len(got.EligibilityRules) != 2 || got.EligibilityRules[0].Name != "new_user" || got.EligibilityRules[1].Name != "has_phone" {
 		t.Fatalf("登记过的名字 = %+v", got)
 	}
-	if got.Platforms[0].Name != "android" || len(got.OS) != 3 {
-		t.Fatalf("内置的端、系统：%+v %+v", got.Platforms, got.OS)
+	var oses []string
+	for _, d := range got.OS {
+		oses = append(oses, d.Name)
+	}
+	if got.Platforms[0].Name != "android" || !slices.Equal(oses, clientenv.OSes) {
+		t.Fatalf("内置的端、系统（系统就是 clientenv 的统一词表）：%+v %v", got.Platforms, oses)
 	}
 	if s.LevelTitle(0) != "" || s.LevelTitle(2) != "旗舰版" || s.LevelTitle(3) != "旗舰版" {
 		t.Fatal("级别名称：超过最高登记级别的按最高级别显示")

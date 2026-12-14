@@ -50,8 +50,6 @@ type Apple struct{}
 
 func (Apple) Name() string { return AppleName }
 
-func (Apple) Scenes() []string { return nil }
-
 // Currencies：Apple 按地区定价，订单照实记录 Apple 报告的金额和币种，不参与我方算价。
 func (Apple) Currencies() []string { return nil }
 

@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -150,7 +151,7 @@ func TestCatalog_FiltersAndOrder(t *testing.T) {
 	if len(old) != 3 {
 		t.Errorf("Android 1.1.9 低于最低版本：%+v", old)
 	}
-	none, err := e.svc.Catalog(ctx, user, domain.ClientContext{Platform: "web", Channels: []string{"alipay"}})
+	none, err := e.svc.Catalog(ctx, user, domain.ClientContext{Platform: "web", OS: "macos", Channels: []string{"alipay"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,6 +235,66 @@ func TestOffer_IOSCannotUseMerchantCheckout(t *testing.T) {
 	}
 	_, err = e.svc.CreateOrder(ctx, newUser(), domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k", Client: ios})
 	wantIs(t, err, domain.ErrListingUnavailable)
+}
+
+// 支付环境由端、系统和网页容器推出；网页、小程序没报系统时推不出，不按某个系统猜。
+func TestPaymentEnvOf(t *testing.T) {
+	for _, tc := range []struct {
+		client domain.ClientContext
+		want   domain.PaymentEnv
+		err    error
+	}{
+		{domain.ClientContext{Platform: "web", OS: "windows"}, domain.EnvDesktopWeb, nil},
+		{domain.ClientContext{Platform: "web", OS: "ios"}, domain.EnvMobileWeb, nil},
+		{domain.ClientContext{Platform: "web", OS: "harmonyos"}, domain.EnvMobileWeb, nil},
+		{domain.ClientContext{Platform: "web", OS: "android", Container: "wechat"}, domain.EnvWeChatMobileWeb, nil},
+		{domain.ClientContext{Platform: "web", OS: "macos", Container: "wechat"}, domain.EnvWeChatDesktopWeb, nil},
+		{domain.ClientContext{Platform: "web", OS: "ios", Container: "wechat-miniprogram"}, domain.EnvMiniprogramWebView, nil},
+		{domain.ClientContext{Platform: "web", Container: "wechat-miniprogram"}, domain.EnvMiniprogramWebView, nil},
+		{domain.ClientContext{Platform: "web"}, "", domain.ErrClientOSRequired},
+		{domain.ClientContext{Platform: "web", Container: "wechat"}, "", domain.ErrClientOSRequired},
+		{domain.ClientContext{Platform: "android"}, domain.EnvAndroidApp, nil},
+		{domain.ClientContext{Platform: "harmonyos"}, domain.EnvHarmonyOSApp, nil},
+		{domain.ClientContext{Platform: "ios"}, domain.EnvIOSApp, nil},
+		{domain.ClientContext{Platform: "wechat-miniprogram", OS: "ios"}, domain.EnvMiniprogramIOS, nil},
+		{domain.ClientContext{Platform: "wechat-miniprogram", OS: "android"}, domain.EnvMiniprogramOther, nil},
+		{domain.ClientContext{Platform: "wechat-miniprogram", OS: "devtools"}, domain.EnvMiniprogramOther, nil},
+		{domain.ClientContext{Platform: "wechat-miniprogram"}, "", domain.ErrClientOSRequired},
+		{domain.ClientContext{Platform: "alipay-miniprogram", OS: "ios"}, "", nil},
+		{domain.ClientContext{}, "", nil},
+	} {
+		got, err := domain.PaymentEnvOf(tc.client)
+		if got != tc.want || !errors.Is(err, tc.err) {
+			t.Errorf("PaymentEnvOf(%+v) = %q %v, want %q %v", tc.client, got, err, tc.want, tc.err)
+		}
+	}
+}
+
+// 推不出支付环境时商品列表返回 client_os_required，不返回空列表（上架项不会悄悄消失）。
+func TestCatalog_RequiresClientOS(t *testing.T) {
+	e := newEnv(t)
+	e.listing(e.product(payCard()), 100)
+	for _, c := range []domain.ClientContext{{Platform: "web"}, {Platform: "wechat-miniprogram"}} {
+		_, err := e.svc.Catalog(t.Context(), newUser(), c)
+		wantIs(t, err, domain.ErrClientOSRequired)
+	}
+}
+
+// 渠道在客户端的支付环境里没有场景（不支持这个环境或没有开通）时：商品列表不显示这个上架项，下单返回
+// payment_scene_unavailable。列表和下单是同一个判断。
+func TestOffer_SceneUnavailableHidesListingAndRejectsOrder(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	l := e.listing(e.product(payCard()), 100)
+	e.pay.Unavailable = []string{"mobile_web"}
+	if cat, err := e.svc.Catalog(ctx, newUser(), mobileWebClient); err != nil || len(cat) != 0 {
+		t.Fatalf("手机浏览器没有可用的场景，不显示：%+v %v", cat, err)
+	}
+	_, err := e.svc.CreateOrder(ctx, newUser(), domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k", Client: mobileWebClient})
+	wantIs(t, err, domain.ErrPaymentSceneUnavailable)
+	if cat, err := e.svc.Catalog(ctx, newUser(), webClient); err != nil || len(cat) != 1 {
+		t.Fatalf("电脑浏览器照常显示：%+v %v", cat, err)
+	}
 }
 
 // 上架项的商品和渠道不能改：订单、对账都按它们找回上架项。

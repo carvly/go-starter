@@ -107,13 +107,13 @@ func TestCreateOrder_PayerAndSandboxFromChannel(t *testing.T) {
 	}
 }
 
-// ios 场景单价低于渠道下限时不建订单、不占优惠。
+// 小程序 iOS 的场景单价低于渠道下限时不建订单、不占优惠。
 func TestCreateOrder_BelowChannelFloor(t *testing.T) {
 	e, _ := xpayEnv(t)
 	user := newUser()
 	l := e.xpayListing(e.product(payCard()), 99)
 	_, err := e.svc.CreateOrder(t.Context(), user, domain.CreateOrderInput{ListingID: l.ID, Quantity: 2, IdempotencyKey: "k1",
-		Client: webClient, PaymentScene: "ios", PayerCredential: "code-" + user})
+		Client: domain.ClientContext{Platform: "wechat-miniprogram", OS: "ios"}, PayerCredential: "code-" + user})
 	wantIs(t, err, domain.ErrPaymentAmountTooLow)
 	if orders, _, _ := e.svc.Orders(t.Context(), user, "", 10); len(orders) != 0 {
 		t.Fatalf("没有建订单：%d", len(orders))

@@ -20,10 +20,10 @@ type Channel interface {
 // Checkout 是由我方发起支付的渠道（微信支付、支付宝等）：服务端预下单，客户端用返回的参数调起支付。
 type Checkout interface {
 	Channel
-	// ResolveScene 返回这次下单用的支付场景和这个场景用的渠道应用（如微信 appid）：scene 为空时按端选默认的；渠道不支持、
-	// 没有配置或这个端不能用时返回 ErrPaymentSceneUnavailable。没有场景之分的渠道返回空串。下单前调用，场景和应用都存在
-	// 订单上：场景参与幂等比较，应用用于重新预下单和入账时核对。
-	ResolveScene(client ClientContext, scene string) (resolved, app string, err error)
+	// ResolveScene 返回渠道在这个支付环境里用的支付场景和场景用的渠道应用（如微信 appid）：一个环境最多一个场景；渠道不支持
+	// 这个环境、场景没有开通或当前环境（如沙箱）没有它时返回 ErrPaymentSceneUnavailable。没有场景之分的渠道返回空串。
+	// 商品列表和下单都调用（经 offer），场景和应用存在订单上：场景参与幂等比较，应用用于重新预下单和入账时核对。
+	ResolveScene(env PaymentEnv) (scene, app string, err error)
 	// CreatePayment 在渠道预下单，返回给客户端调起支付的参数和它们的有效期。在事务外调用；订单还能支付、调起参数过期时
 	// 会用同样的订单再调一次，渠道要给出新的参数。请求本身不合适（缺付款人身份、付款人凭据无效或不是这个用户的）时返回
 	// ErrPayerIdentityRequired（原样返回给客户端）；离订单过期太近、或渠道不再接受这个订单号时返回 ErrPaymentWindowClosed；
@@ -283,7 +283,7 @@ type PaymentRequest struct {
 	Currency        string
 	ExpiresAt       time.Time
 	Client          ClientContext
-	// Scene 是 ResolveScene 解析出的支付场景（订单上存的那个）。
+	// Scene 是 ResolveScene 给出的支付场景（订单上存的那个）。
 	Scene string
 	// ClientIP 是用户终端的 IP，部分渠道（如微信 H5）要求上送。
 	ClientIP string
@@ -387,11 +387,6 @@ func (c Channels) enabledChannel(name string) (Channel, bool) {
 	}
 	return c.get(name)
 }
-
-// checkoutBlockedPlatforms 是不能用我方发起的支付（Checkout）卖数字商品的端：iOS App 内必须用 Apple 支付（App Store
-// 规则），对所有我方发起支付的渠道都成立。iOS 上的浏览器是 web 端，不受影响。端由客户端自报，这一道防的是上架项配置
-// 失误，主要靠上架项的可见范围挡住。
-var checkoutBlockedPlatforms = []string{"ios"}
 
 // checkoutFor 返回能卖这类商品的支付能力。我方发起支付的渠道卖一次性的商品；自动续费订阅要渠道托管订阅或商户托管扣款
 // 的能力，随第一个这类渠道接入时加在这里，在那之前订阅商品不能上架。

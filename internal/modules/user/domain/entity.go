@@ -139,7 +139,7 @@ type Session struct {
 	UserID                   string
 	Client                   string
 	ClientVersion            string // 登录时的客户端版本，没有上报时为空
-	ClientOS                 string // 登录时小程序宿主所在的系统，没有上报时为空
+	ClientOS                 string // 登录时客户端所在的系统（App 由端决定，网页、小程序取上报的值），没有时为空
 	DeviceClass              string // App 登录时的设备形态（phone、tablet），其它入口为空
 	AMR                      []string
 	LoginIdentityID          *string

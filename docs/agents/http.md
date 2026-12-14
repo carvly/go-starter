@@ -1,6 +1,6 @@
 # HTTP：spec-first、路由、错误、中间件
 
-事实来源：`api/`、`internal/platform/httpserver/`、`internal/kit/errs/`、`internal/modules/*/httpapi/`、`internal/modules/*/adminapi/`
+事实来源：`api/`、`internal/platform/httpserver/`、`internal/kit/clientenv/`、`internal/kit/errs/`、`internal/modules/*/httpapi/`、`internal/modules/*/adminapi/`
 
 改 `api/openapi.yaml`、`api/admin.yaml`、任何模块的 `httpapi/`、`adminapi/` 或
 `internal/platform/httpserver/` 之前读这篇。
@@ -196,12 +196,13 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 
 ## 客户端请求头
 
-客户端（Android、iOS、鸿蒙 App，Web，小程序、小游戏）随每个请求自报的信息，`internal/platform/httpserver/client.go`：
+客户端（Android、iOS、鸿蒙 App，Web，小程序、小游戏）随每个请求自报的信息，`internal/platform/httpserver/client.go`
+（`ClientInfo`）解析，取值的统一词表在 `internal/kit/clientenv`：
 
 | 请求头 | 谁发 | 取值 |
 |---|---|---|
 | `X-Client-Platform` | 所有端 | `android`、`ios`、`harmonyos`、`web`，或 `<生态>-<形态>`：生态按签发 AppID 的开放平台命名（`wechat`、`douyin`、`alipay`……，不按宿主 App），形态是 `miniprogram`、`minigame` |
-| `X-Client-OS` | 小程序、小游戏 | 宿主所在的系统，取宿主 API 返回的 platform（如 `ios`、`android`、`ohos`、`devtools`） |
+| `X-Client-OS` | Web、小程序、小游戏（App 不发，由端决定） | 所在的系统：`ios`、`android`、`harmonyos`、`windows`、`macos`、`linux`，小程序开发者工具是 `devtools`（`clientenv.OSes`） |
 | `X-Client-Version` | 所有端 | App、小程序用 semver（可带 `+构建号`），Web 用构建的 commit 短 hash |
 | `X-Installation-Id` | App、小程序 | 安装级随机 UUID：卸载即重置，不随备份恢复，生成与存储见下文。Web 不发 |
 
@@ -211,10 +212,17 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 |---|---|---|---|
 | Android | `versionName+versionCode` | 不发（与 platform 重复） | 自定义 UA `<App>/<ver> (Android <os>; <型号>)`，带 `Accept-Language` |
 | iOS | `CFBundleShortVersionString+CFBundleVersion` | 不发 | 自定义 UA `<App>/<ver> (iOS <os>; <机型>)`，带 `Accept-Language` |
-| Web | 构建时注入的 commit 短 hash | 不发 | 跨域请求带 `credentials: 'include'`；不发安装 ID：`localStorage` 里的长期 ID 本质是跨会话跟踪标识，Web 排查靠 `X-Trace-Id` 和 `user_id` 足够 |
-| 微信小程序、小游戏 | `wx.getAccountInfoSync().miniProgram.version`，开发版、体验版为空时发 `0.0.0-develop`、`0.0.0-trial` | `wx.getDeviceInfo().platform` | UA、Referer 由微信设定 |
+| Web | 构建时注入的 commit 短 hash | 浏览器所在的系统（iPad 报 `ios`） | 跨域请求带 `credentials: 'include'`；不发安装 ID：`localStorage` 里的长期 ID 本质是跨会话跟踪标识，Web 排查靠 `X-Trace-Id` 和 `user_id` 足够 |
+| 微信小程序、小游戏 | `wx.getAccountInfoSync().miniProgram.version`，开发版、体验版为空时发 `0.0.0-develop`、`0.0.0-trial` | `wx.getDeviceInfo().platform` 原样上报（`ohos`、`mac` 由服务端转成 `harmonyos`、`macos`） | UA、Referer 由微信设定 |
 
-- **小程序、小游戏为什么要报系统**：iOS 和 Android 的平台规则不同（如小游戏的虚拟支付在 iOS 上受限），排查时要分开看；
+- **为什么 Web、小程序要报系统**：billing 靠它选支付方式（手机浏览器和电脑浏览器、小程序在 iOS 上走 Apple 支付，见
+  [billing.md](../../internal/modules/billing/docs/billing.md) 的"支付渠道"），Web 和小程序的商品列表、下单没带时返回 400
+  `client_os_required`；iOS 和 Android 的平台规则不同，排查时也要分开看。App 的系统由端决定（`clientenv.ResolveOS`），
+  发了也以端为准，同一个事实只有一个来源。宿主的原始取值（微信的 `ohos`、`mac`）在 `ResolveOS` 里一处转成统一词表，客户端
+  原样上报：让客户端转换，漏转时只有鸿蒙、Mac 设备报不上系统，测试很难发现；
+- **网页所在的容器从 User-Agent 识别**（`clientenv.Container`，只对 `web`）：微信内置浏览器带 `MicroMessenger`
+  （微信支付官方按它分流 JSAPI 和 H5），小程序 web-view 另带 `miniProgram`。不新增请求头、不新增端名：微信内网页和普通
+  网页是同一份代码，按 `web` 处理，只有选支付方式时看容器。`ClientInfo.Container` 只在内存里用，不记会话、不进日志；
 - **不解析 Referer**：微信小程序、小游戏的 Referer 是 `https://servicewechat.com/{appid}/{version}/page-frame.html`，但微信
   官方文档（小程序安全网关"接入网关后的请求差异"）说明经网关时 UA 和 Referer 可能不符合预期，不能用来判断来源；
 - **新生态**（抖音、支付宝、小红书……）按命名规则取值，取值来源按该平台的开放文档核对，在业务项目的客户端约定里登记
@@ -229,14 +237,18 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
     UserDefaults（它随备份恢复，不能单独排除）；
   - 不用寿命或范围更大的现成标识：硬件标识（序列号、IMEI、MAC）、广告标识、Android 的 Settings.Secure.ANDROID_ID（卸载后不变）、
     iOS 的 `identifierForVendor`（同一开发商的 App 共用，全部卸载才重置）；
-- **只用于可观测性和展示**：这些值是客户端自报的，任何人都能伪造，只进日志字段（见 [observability.md](observability.md)
-  的"日志"）和会话展示，**不能用于鉴权、限流豁免、风控放行**，refresh token 的交付方式继续只看 `Origin`；
-- **只检查格式，不检查取值**（`ClientInfo.Sanitized`）：platform、os 是 `[a-z0-9-]{1,32}`，version 是 1–32 个
-  `[0-9A-Za-z._+-]`，安装 ID 是带连字符的 36 位 UUID（大小写都收，统一转成小写）；取值不合法的字段置空，不会因此拒绝请求。
-  唯一的例外是同名头出现多次：在 spec 里把它们声明成参数的操作（原生登录、浏览器兑换），生成的绑定代码返回 400。合法的端
-  有哪些由使用方决定，新的生态不需要改 platform 代码；
-- **业务数据不从 ctx 取**：需要落库的（如会话记录的客户端版本）在 spec 里把请求头声明成操作的参数
-  （`api/openapi.yaml` 的 `components/parameters`），handler 从生成的参数读取后经 `Sanitized` 检查，不经 `context.Value`；
+- **只用于可观测性、展示和选择支付方式**：这些值是客户端自报的，任何人都能伪造，只进日志字段（见
+  [observability.md](observability.md) 的"日志"）、会话展示、商品的端过滤和支付方式的选择，**不能用于鉴权、限流豁免、
+  风控放行**，refresh token 的交付方式继续只看 `Origin`；
+- **规整而不拒绝**（`ClientInfo.Sanitized`）：platform 只检查格式 `[a-z0-9-]{1,32}`，合法的端有哪些由使用方决定，新的生态
+  不需要改 platform 代码；os 按统一词表取值（`clientenv.ResolveOS`，App 由端决定，不在词表里的置空）；容器只对 `web`
+  保留；version 是 1–32 个 `[0-9A-Za-z._+-]`，安装 ID 是带连字符的 36 位 UUID（大小写都收，统一转成小写）。不合法的字段
+  置空，不会因此拒绝请求；需要某个值的接口自己返回错误（如 billing 的 `client_os_required`）。同名头出现多次时，在 spec
+  里把它们声明成参数的操作，生成的绑定代码返回 400；
+- **业务数据不从 ctx 取，客户端信息只在 `ClientInfo` 一处推出**：需要的接口在 spec 里把请求头声明成操作的参数
+  （`api/openapi.yaml` 的 `components/parameters`，文档和重复头的检查靠它），handler 用 `httpserver.ParseClientInfo`（要
+  User-Agent 识别的容器时，如 billing）或从生成的参数构造 `ClientInfo` 再 `Sanitized`（如会话记录），不经 `context.Value`，
+  也不各自解析请求头或系统名；
 - 原生登录的 App 入口用 `X-Client-Platform` 区分系统，缺失或不是 `android`、`ios`、`harmonyos` 时返回 400，见
   [user.md](../../internal/modules/user/docs/user.md) 的"会话记录的客户端"。这个值落库后仍然是自报的，只用于展示；
 - 客户端不发 `traceparent`、`X-Trace-Id`、`X-Auth-Assertion`、`X-Auth-Status`、`X-Forwarded-For`（网关清掉或覆盖）；

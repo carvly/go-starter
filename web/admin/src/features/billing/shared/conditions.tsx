@@ -12,7 +12,7 @@ import { selection, toggleSelection } from "@/lib/selection";
 import { type DefinitionsView, missing, noneToChoose, staleLabel, useDefinitions, withCurrent } from "./definitions";
 
 // 上架项的可见范围、免费试用、优惠共用同一种条件（后端 domain.Conditions），各处只允许其中一部分：
-// client 是端、小程序所在系统、版本，level 是最低会员级别，rules 是开发添加的条件。表单、显示都经过这里。
+// client 是端、系统、版本，level 是最低会员级别，rules 是开发添加的条件。表单、显示都经过这里。
 
 type Conditions = components["schemas"]["BillingConditions"];
 export type ConditionPart = "client" | "level" | "rules";
@@ -54,7 +54,7 @@ export function conditionsText(c: Conditions | undefined, defs: DefinitionsView,
 }
 
 const partTips: Record<ConditionPart, string> = {
-  client: "按用户所在的端、小程序所在系统和 App 版本限定，不选不限。端由客户端上报，只决定展示，不是安全限制。",
+  client: "按用户所在的端、系统和 App 版本限定，不选不限。端和系统由用户的设备上报，只决定展示，不是安全限制。",
   level: "只有现在的会员级别不低于这一级的用户满足，更高的级别也满足，例如“会员专享价”。不限时所有用户都满足，包括不是会员的。",
   rules: "由开发添加的条件，例如“注册 7 天内的新用户”。勾选多个时要同时满足，都不勾表示不限。",
 };
@@ -84,8 +84,8 @@ export function ConditionsField({ label, tip, parts }: { label: string; tip?: Re
           />
           <Checks
             id={`${id}-os`}
-            label="小程序所在系统"
-            tip="只对小程序、小游戏有用：它们运行在哪个手机系统上。App 和网页不用选。"
+            label="系统"
+            tip="用户设备的系统，对网页、App、小程序都生效。例如只选 iOS，iPhone 上的 App、浏览器和小程序都满足；只想限定小程序时，同时在“端”里只选微信小程序。在微信开发者工具里调试小程序时系统是“小程序开发者工具”，没选它就看不到。全选等于不限，建议不选。"
             options={defs.osOptions}
             values={v.os}
             onChange={(os) => set({ os })}

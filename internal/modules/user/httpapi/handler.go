@@ -186,21 +186,23 @@ func (h *Handler) NativeLogin(c *echo.Context, provider oapi.NativeProvider, par
 }
 
 // nativeLoginClient 按入口的登记决定会话的客户端：小程序入口取登记的值，App 入口要求 X-Client-Platform 是
-// android、ios、harmonyos，并且请求体带 device_class。其余客户端信息是自报的，格式不对就不记。
+// android、ios、harmonyos，并且请求体带 device_class。系统按决定下来的客户端推出（App 由端决定，小程序取 X-Client-OS）；
+// 其余客户端信息是自报的，格式不对就不记。
 func (h *Handler) nativeLoginClient(c *echo.Context, provider string, params oapi.NativeLoginParams, body oapi.NativeLoginRequest) (domain.LoginClient, error) {
 	fixed, ok := h.nativeClients[provider]
 	if _, enabled := h.oauth.NativeEntry(provider); !ok || !enabled {
 		return domain.LoginClient{}, errUnknownProvider(provider)
 	}
-	info := httpserver.ClientInfo{
-		Platform: deref(params.XClientPlatform), OS: deref(params.XClientOS), Version: deref(params.XClientVersion),
-	}.Sanitized()
+	platform := deref(params.XClientPlatform)
+	if fixed != "" {
+		platform = fixed
+	}
+	info := httpserver.ClientInfo{Platform: platform, OS: deref(params.XClientOS), Version: deref(params.XClientVersion)}.Sanitized()
 	lc := domain.LoginClient{
-		Client: fixed, ClientVersion: info.Version, DeviceName: deref(body.DeviceName),
+		Client: fixed, ClientVersion: info.Version, ClientOS: info.OS, DeviceName: deref(body.DeviceName),
 		IP: c.RealIP(), UserAgent: c.Request().UserAgent(),
 	}
 	if fixed != "" {
-		lc.ClientOS = info.OS
 		return lc, nil
 	}
 	if !domain.IsAppClient(info.Platform) {

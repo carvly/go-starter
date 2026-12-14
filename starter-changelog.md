@@ -3,6 +3,72 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.14.0 — 未发布
+
+客户端环境决定支付方式：下单不再传 `payment_scene`，服务端按客户端自报的端（`X-Client-Platform`）、系统（`X-Client-OS`）和
+浏览器的 User-Agent 推出支付环境（电脑浏览器、手机浏览器、微信内网页、App、小程序），每个渠道按环境选自己的支付场景。
+商品列表和下单用同一个判断：在当前环境付不了的渠道不列出，列表上能买的下单不会因场景失败。系统有了统一词表
+（`internal/kit/clientenv`），网页和小程序必须上报。规则见 `internal/modules/billing/docs/billing.md` 的"支付渠道"、
+`docs/agents/http.md` 的"客户端请求头"。
+
+### 破坏性变更
+
+- 前台接口：下单请求和订单响应删掉 `payment_scene`，`BillingPaymentScene` 从 `api/openapi.yaml` 移除；客户端按
+  `client_payload` 调起支付（微信支付、支付宝的 payload 带 `scene`，小程序虚拟支付带 `mode`）。
+- 网页、小程序的商品列表和下单必须带 `X-Client-OS`，没带或不合法时返回 400 `client_os_required`（以前网页不传时默认按电脑
+  处理，手机浏览器、微信内网页会拿到调不起的参数）。
+- `X-Client-OS` 只收统一词表：`ios`、`android`、`harmonyos`、`windows`、`macos`、`linux`、`devtools`，其它值按没报处理。
+  小程序原样上报微信的 `wx.getDeviceInfo().platform`，其中的 `ohos`、`mac` 由服务端转成 `harmonyos`、`macos`
+  （`clientenv.ResolveOS`）；网页按浏览器所在的系统报。
+  App 不发，系统由端决定（`httpserver.ClientInfo.OS`），会话和日志的 `client_os` 对 App 也有值了。
+- 系统条件（上架项可见范围、优惠的条件）的含义变宽：原来只对小程序生效，现在对网页、App、小程序都生效；后台"小程序所在
+  系统"改名"系统"，取值是上面的词表（`ohos` 改成 `harmonyos`）。
+- billing：`domain.Checkout.ResolveScene` 改成 `ResolveScene(env PaymentEnv)`，`CreateOrderInput.PaymentScene` 删除，
+  `channel.Def.Scenes` 删除；`ClientContext` 加 `Container`。iOS App 不能用我方发起支付的兜底改由 `PaymentEnv` 判断。
+- 鸿蒙 App：微信支付映射到 `app` 场景（以前鸿蒙没有默认场景，不可用）；支付宝在鸿蒙 App 上未核实，仍不可用。
+
+### 新增
+
+- `internal/kit/clientenv`：端、系统、网页容器的统一词表；`httpserver.ClientInfo.Container`（从 User-Agent 识别微信内置浏览器、
+  小程序 web-view，只对网页有值）。
+- billing 的 `PaymentEnv`、`PaymentEnvOf`，错误码 `client_os_required`；各渠道的环境映射表。PC 版微信里的网页按电脑处理（微信
+  支付走 `native`），小程序 web-view 里我方发起支付的渠道都不可用。
+- `BILLING_DEFAULT_CHANNELS` 不再需要用来排除付不了的渠道（如 `wechat-miniprogram:wechatxpay`、`ios:apple`），只用于限定
+  展示。
+
+### 修复
+
+- 文档里的 `BILLING_DEFAULT_CHANNELS=ios=apple` 改为 `ios:apple`（原写法启动失败）。
+
+### 升级说明
+
+#### 合并前
+
+- 确认网页、小程序客户端已经（或将与服务端同时）在每个请求带 `X-Client-OS`，并去掉下单的 `payment_scene`；没带系统的
+  旧客户端在部署后商品列表和下单都会返回 400 `client_os_required`。
+
+#### 合并后迁移前
+
+- 项目代码里构造 `CreateOrderInput` 时删掉 `PaymentScene`；实现了 `domain.Checkout` 的项目渠道把 `ResolveScene` 改成按
+  `PaymentEnv` 映射（见 `internal/modules/billing/channel/wechatpay.go` 的 `weChatPayEnvScene`），删掉 `Scenes()`。
+- 项目测试里网页、小程序的 `ClientContext` 补上 `OS`（如 `{Platform: "web", OS: "macos"}`）。
+
+#### 部署后
+
+- 已存的条件里把 `ohos` 换成 `harmonyos`（上线前不新增 migration，手工执行一次；重复执行无副作用）：
+
+  ```sql
+  UPDATE product_listings SET audience = jsonb_set(audience, '{os}',
+      (SELECT jsonb_agg(CASE WHEN v = 'ohos' THEN 'harmonyos' ELSE v END) FROM jsonb_array_elements_text(audience->'os') AS v))
+  WHERE audience->'os' ? 'ohos';
+  UPDATE promotions SET conditions = jsonb_set(conditions, '{os}',
+      (SELECT jsonb_agg(CASE WHEN v = 'ohos' THEN 'harmonyos' ELSE v END) FROM jsonb_array_elements_text(conditions->'os') AS v))
+  WHERE conditions->'os' ? 'ohos';
+  ```
+
+- 在后台核对上架项、优惠的"系统"条件：只选了 iOS、安卓、鸿蒙的，电脑浏览器的用户现在看不到，在微信开发者工具里调试小程序
+  （系统是"小程序开发者工具"）也看不到；全选的等于不限，清空即可；只想限定小程序的，同时在"端"里只选微信小程序。
+
 ## v0.13.0 — 2026-12-14
 
 接口访问声明：最近验证（† 操作）和会员改为在 `api/openapi.yaml` 的 `security` 里声明，由前台 server 统一检查，模块代码里

@@ -28,8 +28,6 @@ func (d stubDef) Name() string { return d.name }
 
 func (stubDef) EnvVars() []string { return nil }
 
-func (stubDef) Scenes() []string { return nil }
-
 func (stubDef) Currencies() []string { return nil }
 
 func (d stubDef) Load(*config.Source) (Settings, error) {

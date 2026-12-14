@@ -94,22 +94,22 @@ func TestWeChatPaySettings(t *testing.T) {
 	}
 }
 
+// 每个支付环境用的场景：H5 只在微信外的手机浏览器，微信内用 JSAPI，PC 微信按电脑扫码，小程序和 iOS App 不可用。
 func TestWeChatPayResolveScene(t *testing.T) {
 	_, c := newWeChatPay(t)
-	for _, tc := range []struct {
-		platform, scene, want, app string
-		err                        error
-	}{
-		{"web", "", "native", "wxweb", nil},
-		{"android", "", "app", "wxapp", nil},
-		{"web", "h5", "h5", "wxweb", nil},
-		{"web", "jsapi", "jsapi", "wxmp", nil},
-		{"wechat-miniprogram", "", "", "", domain.ErrPaymentSceneUnavailable},
-		{"web", "mini", "", "", domain.ErrPaymentSceneUnavailable},
-	} {
-		got, app, err := c.ResolveScene(domain.ClientContext{Platform: tc.platform}, tc.scene)
-		if got != tc.want || app != tc.app || !errors.Is(err, tc.err) && (err != nil || tc.err != nil) {
-			t.Errorf("ResolveScene(%s, %q) = %q %q %v, want %q %q %v", tc.platform, tc.scene, got, app, err, tc.want, tc.app, tc.err)
+	want := map[domain.PaymentEnv][2]string{
+		domain.EnvDesktopWeb:       {"native", "wxweb"},
+		domain.EnvWeChatDesktopWeb: {"native", "wxweb"},
+		domain.EnvMobileWeb:        {"h5", "wxweb"},
+		domain.EnvWeChatMobileWeb:  {"jsapi", "wxmp"},
+		domain.EnvAndroidApp:       {"app", "wxapp"},
+		domain.EnvHarmonyOSApp:     {"app", "wxapp"},
+	}
+	for _, env := range allEnvs {
+		scene, app, err := c.ResolveScene(env)
+		w, ok := want[env]
+		if ok && (err != nil || scene != w[0] || app != w[1]) || !ok && !errors.Is(err, domain.ErrPaymentSceneUnavailable) {
+			t.Errorf("ResolveScene(%s) = %q %q %v, want %v", env, scene, app, err, w)
 		}
 	}
 	cfg := weChatPayConfig("")
@@ -118,9 +118,15 @@ func TestWeChatPayResolveScene(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.New(Deps{}).(*weChatPay).ResolveScene(domain.ClientContext{Platform: "web"}, ""); !errors.Is(err, domain.ErrPaymentSceneUnavailable) {
-		t.Errorf("默认场景没有配置：%v", err)
+	if _, _, err := s.New(Deps{}).(*weChatPay).ResolveScene(domain.EnvDesktopWeb); !errors.Is(err, domain.ErrPaymentSceneUnavailable) {
+		t.Errorf("场景没有配置 appid 时不可用：%v", err)
 	}
+}
+
+// allEnvs 是全部支付环境，渠道映射的测试逐个核对。
+var allEnvs = []domain.PaymentEnv{
+	domain.EnvDesktopWeb, domain.EnvMobileWeb, domain.EnvWeChatMobileWeb, domain.EnvWeChatDesktopWeb, domain.EnvMiniprogramWebView,
+	domain.EnvAndroidApp, domain.EnvHarmonyOSApp, domain.EnvIOSApp, domain.EnvMiniprogramIOS, domain.EnvMiniprogramOther, "",
 }
 
 func TestWeChatPayCreatePayment(t *testing.T) {
@@ -286,7 +292,7 @@ func TestWeChatPay_EndToEnd(t *testing.T) {
 	}
 	order := func(key string) *domain.Order {
 		o, err := svc.CreateOrder(ctx, "u1", domain.CreateOrderInput{ListingID: l.ID, Quantity: 2, IdempotencyKey: key,
-			Client: domain.ClientContext{Platform: "web"}, PaymentScene: "jsapi"})
+			Client: domain.ClientContext{Platform: "web", OS: "ios", Container: "wechat"}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -30,8 +30,16 @@ const (
 
 var weChatPayScenes = []string{WeChatPayNative, WeChatPayH5, WeChatPayJSAPI, WeChatPayApp}
 
-// weChatPayDefaultScene 是客户端没有声明场景时按端选的：web 是电脑网页扫码，android 是 App。其它端必须声明。
-var weChatPayDefaultScene = map[string]string{"web": WeChatPayNative, "android": WeChatPayApp}
+// weChatPayEnvScene 是各支付环境用的场景：H5 只能在微信外的手机浏览器用，微信内要用 JSAPI；PC 微信能否调起 JSAPI 官方
+// 没有写明，按电脑网页扫码；小程序 web-view 里不能发起支付。鸿蒙 App 用鸿蒙 OpenSDK 的 APP 支付，与其它系统共用移动应用的 appid。
+var weChatPayEnvScene = map[domain.PaymentEnv]string{
+	domain.EnvDesktopWeb:       WeChatPayNative,
+	domain.EnvWeChatDesktopWeb: WeChatPayNative,
+	domain.EnvMobileWeb:        WeChatPayH5,
+	domain.EnvWeChatMobileWeb:  WeChatPayJSAPI,
+	domain.EnvAndroidApp:       WeChatPayApp,
+	domain.EnvHarmonyOSApp:     WeChatPayApp,
+}
 
 // WeChatPayConfig 是微信支付（APIv3 直连商户）的配置，按外部系统命名。
 type WeChatPayConfig struct {
@@ -72,8 +80,6 @@ var weChatPayEnv = []envVar[WeChatPayConfig]{
 type WeChatPay struct{}
 
 func (WeChatPay) Name() string { return WeChatPayName }
-
-func (WeChatPay) Scenes() []string { return weChatPayScenes }
 
 func (WeChatPay) EnvVars() []string { return envNames(weChatPayEnv) }
 
@@ -192,10 +198,11 @@ func truncateUTF8(s string, n int) string {
 // Currencies：微信支付（直连商户）只收人民币。
 func (WeChatPay) Currencies() []string { return []string{"CNY"} }
 
-// ResolveScene 解析支付场景，返回场景和它在 WECHATPAY_APP_IDS 里的 appid（记在订单上）：没声明时按端选默认的。
-func (c *weChatPay) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
-	if scene == "" {
-		scene = weChatPayDefaultScene[client.Platform]
+// ResolveScene 返回支付环境用的场景和它在 WECHATPAY_APP_IDS 里的 appid（记在订单上）；场景没有配 appid 时不可用。
+func (c *weChatPay) ResolveScene(env domain.PaymentEnv) (string, string, error) {
+	scene, ok := weChatPayEnvScene[env]
+	if !ok {
+		return "", "", domain.ErrPaymentSceneUnavailable
 	}
 	appID, ok := c.cfg.AppIDs[scene]
 	if !ok {

@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 	"uuid"
@@ -96,7 +97,7 @@ func TestCreateOrder_DisabledChannel(t *testing.T) {
 	if err := e.svc.CreateListing(ctx, l); err != nil {
 		t.Fatal(err)
 	}
-	_, err := e.svc.CreateOrder(ctx, newUser(), domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k", Client: domain.ClientContext{Platform: "web", Channels: []string{"alipay"}}})
+	_, err := e.svc.CreateOrder(ctx, newUser(), domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k", Client: domain.ClientContext{Platform: "web", OS: "macos", Channels: []string{"alipay"}}})
 	wantIs(t, err, domain.ErrChannelUnavailable)
 }
 
@@ -161,43 +162,63 @@ func TestOrders_Pagination(t *testing.T) {
 	wantIs(t, err, domain.ErrInvalidCursor)
 }
 
-// 支付场景在建订单之前解析：不支持时直接返回，不留下 pending 订单。缺付款人身份原样返回给客户端，不当作渠道暂时不可用；
-// 场景和客户端 IP 传给渠道。
+// 支付场景在建订单之前由支付环境推出：渠道在这个环境没有场景时直接返回，不留下 pending 订单。缺付款人身份原样返回给
+// 客户端，不当作渠道暂时不可用；场景和客户端 IP 传给渠道。
 func TestCreateOrder_ChannelRejectsRequest(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
 	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
-	_, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k0", Client: webClient, PaymentScene: "unsupported"})
+	e.pay.Unavailable = []string{"desktop_web"}
+	_, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k0", Client: webClient})
 	wantIs(t, err, domain.ErrPaymentSceneUnavailable)
 	if orders, _, _ := e.svc.Orders(ctx, user, "", 10); len(orders) != 0 || len(e.pay.Requests) != 0 {
-		t.Fatalf("场景不支持时不建订单：%d", len(orders))
+		t.Fatalf("场景不可用时不建订单：%d", len(orders))
 	}
+	e.pay.Unavailable = nil
 	e.pay.Err = domain.ErrPayerIdentityRequired
-	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient, PaymentScene: "jsapi", ClientIP: "203.0.113.7"})
+	inWeChat := domain.ClientContext{Platform: "web", OS: "android", Container: "wechat"}
+	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: inWeChat, ClientIP: "203.0.113.7"})
 	wantIs(t, err, domain.ErrPayerIdentityRequired)
-	if req := e.pay.Requests[0]; req.Scene != "jsapi" || req.ClientIP != "203.0.113.7" || req.UserID != user {
+	if req := e.pay.Requests[0]; req.Scene != "wechat_mobile_web" || req.ClientIP != "203.0.113.7" || req.UserID != user {
 		t.Errorf("预下单参数 = %+v", req)
 	}
 }
 
-// 解析后的支付场景存在订单上并参与幂等比较：同一个 Key 换了场景不会拿到另一个场景的调起参数。
+// 网页、小程序没报系统时推不出支付环境：下单返回 client_os_required，不按某个系统猜，也不建订单。
+func TestCreateOrder_RequiresClientOS(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	l := e.listing(e.product(payCard()), 100)
+	user := newUser()
+	for i, c := range []domain.ClientContext{{Platform: "web"}, {Platform: "wechat-miniprogram"}} {
+		_, err := e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: fmt.Sprint("k", i), Client: c})
+		wantIs(t, err, domain.ErrClientOSRequired)
+	}
+	if orders, _, _ := e.svc.Orders(ctx, user, "", 10); len(orders) != 0 {
+		t.Fatalf("没有建订单：%d", len(orders))
+	}
+}
+
+// 推出的支付场景存在订单上并参与幂等比较：同一个 Key 换了环境（如电脑换成手机）不会拿到另一个场景的调起参数；
+// 漏报系统时返回 client_os_required。
 func TestCreateOrder_SceneIsPartOfIdempotency(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
 	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
-	in := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient, PaymentScene: "native"}
+	in := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient}
 	first, err := e.svc.CreateOrder(ctx, user, in)
-	if err != nil || first.PaymentScene != "native" {
+	if err != nil || first.PaymentScene != "desktop_web" {
 		t.Fatalf("场景存在订单上：%+v %v", first, err)
 	}
-	for _, scene := range []string{"jsapi", ""} {
-		in.PaymentScene = scene
-		_, err := e.svc.CreateOrder(ctx, user, in)
-		wantIs(t, err, domain.ErrIdempotencyKeyReused)
-	}
-	in.PaymentScene = "native"
+	in.Client = mobileWebClient
+	_, err = e.svc.CreateOrder(ctx, user, in)
+	wantIs(t, err, domain.ErrIdempotencyKeyReused)
+	in.Client = domain.ClientContext{Platform: "web"}
+	_, err = e.svc.CreateOrder(ctx, user, in)
+	wantIs(t, err, domain.ErrClientOSRequired)
+	in.Client = webClient
 	again, err := e.svc.CreateOrder(ctx, user, in)
 	if err != nil || again.ID != first.ID || len(e.pay.Requests) != 1 {
 		t.Fatalf("同样的场景原样返回：%v %v", again, err)
@@ -211,8 +232,8 @@ func TestCreateOrder_ReplayWhenSceneRemoved(t *testing.T) {
 	ctx := t.Context()
 	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
-	pending := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient, PaymentScene: "h5"}
-	paid := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k2", Client: webClient, PaymentScene: "h5"}
+	pending := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: mobileWebClient}
+	paid := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k2", Client: mobileWebClient}
 	if _, err := e.svc.CreateOrder(ctx, user, pending); err != nil {
 		t.Fatal(err)
 	}
@@ -223,14 +244,14 @@ func TestCreateOrder_ReplayWhenSceneRemoved(t *testing.T) {
 	if err := e.svc.ConfirmPayment(ctx, "wechatpay", o.ID, domain.PaymentResult{ChannelTxnID: "t1", AmountCents: 100, Currency: "CNY", PaidAt: e.clock}); err != nil {
 		t.Fatal(err)
 	}
-	e.pay.Unavailable = []string{"h5"}
+	e.pay.Unavailable = []string{"mobile_web"}
 	_, err = e.svc.CreateOrder(ctx, user, pending)
 	wantIs(t, err, domain.ErrPaymentSceneUnavailable)
 	if got, err := e.svc.CreateOrder(ctx, user, paid); err != nil || got.ID != o.ID || got.Status != domain.OrderPaid {
 		t.Fatalf("已支付的订单原样返回：%v %v", got, err)
 	}
-	// 换了一个还支持的场景仍然是参数不同。
-	paid.PaymentScene = "native"
+	// 换了一个还支持的环境仍然是参数不同。
+	paid.Client = webClient
 	_, err = e.svc.CreateOrder(ctx, user, paid)
 	wantIs(t, err, domain.ErrIdempotencyKeyReused)
 }
@@ -242,7 +263,7 @@ func TestCreateOrder_RefreshesExpiredInvocation(t *testing.T) {
 	e.pay.InvocationTTL, e.pay.Now = 5*time.Minute, e.now
 	l := e.listing(e.product(payCard()), 100)
 	user := newUser()
-	in := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: webClient, PaymentScene: "h5", ClientIP: "203.0.113.7"}
+	in := domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k1", Client: mobileWebClient, ClientIP: "203.0.113.7"}
 	first, err := e.svc.CreateOrder(ctx, user, in)
 	if err != nil || first.ClientPayloadExpiresAt == nil || !first.ClientPayloadExpiresAt.Equal(e.clock.Add(5*time.Minute)) {
 		t.Fatalf("存下调起参数的有效期：%+v %v", first, err)
@@ -253,7 +274,7 @@ func TestCreateOrder_RefreshesExpiredInvocation(t *testing.T) {
 		t.Fatalf("过期的调起参数不返回：%v %v", got.ClientPayload, err)
 	}
 	again, err := e.svc.CreateOrder(ctx, user, in)
-	if err != nil || again.ID != first.ID || len(e.pay.Requests) != 2 || e.pay.Requests[1].Scene != "h5" ||
+	if err != nil || again.ID != first.ID || len(e.pay.Requests) != 2 || e.pay.Requests[1].Scene != "mobile_web" ||
 		again.ClientPayload["prepay_id"] == first.ClientPayload["prepay_id"] {
 		t.Fatalf("重新预下单：%+v %v", again, err)
 	}
@@ -286,13 +307,13 @@ func TestConfirmPayment_ChecksChannelApp(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
 	l := e.listing(e.product(payCard()), 100)
-	o, err := e.svc.CreateOrder(ctx, newUser(), domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k", Client: webClient, PaymentScene: "h5"})
-	if err != nil || o.ChannelApp != "app-h5" || e.pay.Requests[0].ChannelApp != "app-h5" {
+	o, err := e.svc.CreateOrder(ctx, newUser(), domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: "k", Client: mobileWebClient})
+	if err != nil || o.ChannelApp != "app-mobile_web" || e.pay.Requests[0].ChannelApp != "app-mobile_web" {
 		t.Fatalf("订单记下应用：%+v %v", o, err)
 	}
 	r := domain.PaymentResult{ChannelApp: "app-other", ChannelTxnID: "t1", AmountCents: 100, Currency: "CNY", PaidAt: e.clock}
 	wantIs(t, e.svc.ConfirmPayment(ctx, "wechatpay", o.ID, r), domain.ErrPaymentMismatch)
-	r.ChannelApp = "app-h5"
+	r.ChannelApp = "app-mobile_web"
 	if err := e.svc.ConfirmPayment(ctx, "wechatpay", o.ID, r); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +331,7 @@ func TestCreateOrder_Rejections(t *testing.T) {
 	wantIs(t, err, domain.ErrListingUnavailable)
 	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: card.ID, Quantity: 101, IdempotencyKey: key(), Client: webClient})
 	wantIs(t, err, domain.ErrQuantityInvalid)
-	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: card.ID, IdempotencyKey: key(), Client: domain.ClientContext{Platform: "web", Channels: []string{"alipay"}}})
+	_, err = e.svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: card.ID, IdempotencyKey: key(), Client: domain.ClientContext{Platform: "web", OS: "macos", Channels: []string{"alipay"}}})
 	wantIs(t, err, domain.ErrListingUnavailable)
 
 	e.buy(user, pro, 1)

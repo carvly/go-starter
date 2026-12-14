@@ -236,8 +236,14 @@ type PromotionPrice struct {
 }
 
 // Catalog 返回这个客户端能看到的会员卡和订阅，按级别、编码排序：上架项 active、在上架时间窗内、平台/系统/版本匹配、
-// 渠道已启用并且在客户端声明（或平台默认）的渠道里，商品已发布。客户端自报的信息只决定展示，下单时再校验一次。
+// 渠道已启用并且在客户端声明（或平台默认）的渠道里、我方发起支付的渠道在客户端的支付环境里有可用的场景，商品已发布。
+// 推不出支付环境（网页、小程序没报系统）时返回 ErrClientOSRequired，不返回空列表。客户端自报的信息只决定展示，下单时
+// 再校验一次（同一个 offer）。
 func (s *Service) Catalog(ctx context.Context, userID string, client ClientContext) ([]CatalogItem, error) {
+	env, err := PaymentEnvOf(client)
+	if err != nil {
+		return nil, err
+	}
 	listings, err := s.catalog.ActiveListings(ctx)
 	if err != nil {
 		return nil, err
@@ -275,7 +281,7 @@ func (s *Service) Catalog(ctx context.Context, userID string, client ClientConte
 	for _, p := range products {
 		var item *CatalogItem
 		for _, l := range byProduct[p.ID] {
-			o, err := s.offer(ctx, userID, l, p, client, held, now)
+			o, err := s.offer(ctx, userID, l, p, client, env, held, now)
 			if err != nil {
 				return nil, err
 			}

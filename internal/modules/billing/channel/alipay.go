@@ -31,8 +31,12 @@ const (
 
 var alipayScenes = []string{AlipayPage, AlipayWap, AlipayApp}
 
-// alipayDefaultScene 是客户端没有声明场景时按端选的：web 是电脑网站支付，android 是 App 支付。其它端必须声明。
-var alipayDefaultScene = map[string]string{"web": AlipayPage, "android": AlipayApp}
+// alipayEnvScene 是各支付环境用的场景。微信里付不了支付宝；鸿蒙 App 的支付宝支付未核实，核实前不可用。
+var alipayEnvScene = map[domain.PaymentEnv]string{
+	domain.EnvDesktopWeb: AlipayPage,
+	domain.EnvMobileWeb:  AlipayWap,
+	domain.EnvAndroidApp: AlipayApp,
+}
 
 const (
 	// alipayInvocationTTL 是跳转地址和 orderStr 存多久：它们只是本地签名、不请求支付宝，过期后同样的参数重新签一次即可，
@@ -80,8 +84,6 @@ var alipayEnv = []envVar[AlipayConfig]{
 type Alipay struct{}
 
 func (Alipay) Name() string { return AlipayName }
-
-func (Alipay) Scenes() []string { return alipayScenes }
 
 func (Alipay) EnvVars() []string { return envNames(alipayEnv) }
 
@@ -175,12 +177,10 @@ func (c *alipayChannel) clock() time.Time {
 // Currencies：支付宝（国内）只收人民币。
 func (Alipay) Currencies() []string { return []string{"CNY"} }
 
-// ResolveScene 解析支付场景：没声明时按端选默认的，场景要在 ALIPAY_SCENES 里开通；应用是 ALIPAY_APP_ID（三种场景共用）。
-func (c *alipayChannel) ResolveScene(client domain.ClientContext, scene string) (string, string, error) {
-	if scene == "" {
-		scene = alipayDefaultScene[client.Platform]
-	}
-	if !slices.Contains(c.cfg.Scenes, scene) {
+// ResolveScene 返回支付环境用的场景，场景要在 ALIPAY_SCENES 里开通；三种场景共用一个应用（ALIPAY_APP_ID）。
+func (c *alipayChannel) ResolveScene(env domain.PaymentEnv) (string, string, error) {
+	scene, ok := alipayEnvScene[env]
+	if !ok || !slices.Contains(c.cfg.Scenes, scene) {
 		return "", "", domain.ErrPaymentSceneUnavailable
 	}
 	return scene, c.cfg.AppID, nil

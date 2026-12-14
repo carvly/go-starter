@@ -8,7 +8,7 @@ import (
 )
 
 func (s *Service) createStoreOrder(ctx context.Context, userID string, store Store, listing *Listing, product *Product, in CreateOrderInput, now time.Time) (*Order, error) {
-	if in.Quantity != 1 || in.PaymentScene != "" || in.PromotionCode != "" {
+	if in.Quantity != 1 || in.PromotionCode != "" {
 		return nil, ErrPurchaseInvalid
 	}
 	o := &Order{
@@ -37,7 +37,7 @@ func (s *Service) createStoreOrder(ctx context.Context, userID string, store Sto
 }
 
 func (s *Service) replayStoreOrder(ctx context.Context, o *Order, store Store, in CreateOrderInput) (*Order, error) {
-	if o.ListingID != in.ListingID || in.Quantity != 0 && in.Quantity != 1 || in.PaymentScene != "" || in.PromotionCode != "" {
+	if o.ListingID != in.ListingID || in.Quantity != 0 && in.Quantity != 1 || in.PromotionCode != "" {
 		return nil, ErrIdempotencyKeyReused
 	}
 	if o.Status != OrderPending {

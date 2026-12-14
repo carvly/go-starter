@@ -9,7 +9,7 @@ import (
 
 // Conditions 是“谁能看到、用到”的条件，上架项的可见范围、免费试用、优惠共用这一种写法，各处只允许其中一部分
 // （ConditionFields）。空的项不限，写了的都要满足：
-//   - 客户端：端、小程序所在系统、版本范围，由客户端自报，只决定展示，不是安全边界；
+//   - 客户端：端、系统、版本范围，由客户端自报，只决定展示，不是安全边界；系统对网页、App、小程序都生效；
 //   - 会员级别：用户的当前级别不低于 MinLevel（“会员专享价”）；
 //   - 规则：业务登记的资格规则（新用户、老用户召回等，Service.AddEligibilityRule），依次判断。
 //
@@ -89,7 +89,7 @@ func (s *Service) requireConditions(c Conditions) error {
 		what   string
 		values []string
 		list   []Definition
-	}{{"端", c.Platforms, audiencePlatforms}, {"小程序所在系统", c.OS, audienceOS}} {
+	}{{"端", c.Platforms, audiencePlatforms}, {"系统", c.OS, audienceOS}} {
 		for _, v := range l.values {
 			if _, ok := findDef(l.list, v); !ok {
 				return fmt.Errorf("%s %s 不在可选范围内，请重新选择", l.what, v)

@@ -50,7 +50,7 @@
 | `method`、`route` | 属于哪个接口；`route` 是路由模板，没匹配上路由时不输出；`method` 的非标准方法归成 `_OTHER`，与指标标签同值 | 请求入口中间件（`internal/platform/httpserver/trace.go`） |
 | `user_id` / `staff_id` | 前台用户 / 后台员工 | `httpserver.SetUserSession` / `SetStaffSession`：两种鉴权都只经它们写入身份。前台身份按需识别：只有读了身份的请求才写 `user_id`，带了令牌但没读身份的请求（如刷新、通用内容）没有；登录可选的 handler 先读身份再取 ctx（见 [auth.md](auth.md) 的"前台鉴权：按需识别"）。没有登录态、但处理的是某个用户的路径（刷新令牌、注销任务）用 `logctx.WithUserID` 写进 ctx |
 | `job_kind`、`job_id`、`attempt` | 哪个任务、第几次执行；`job_kind` 与 river 自己日志里的键相同 | 队列执行中间件；孤儿任务告警只带 `job_kind` |
-| `client_platform`、`client_os`、`client_version`、`installation_id` | 客户端自报的端、宿主系统、版本和安装 ID，按"某版本的 Android"筛选日志用；格式不合法或没带时不输出，后台请求一般没有。客户端自报、可伪造，只用于排查 | 请求入口中间件（`httpserver.ParseClientInfo`，约定见 [http.md](http.md) 的"客户端请求头"） |
+| `client_platform`、`client_os`、`client_version`、`installation_id` | 客户端自报的端、系统（App 由端决定）、版本和安装 ID，按"某版本的 Android"筛选日志用；不合法或没有时不输出，后台请求一般没有。客户端自报、可伪造，只用于排查 | 请求入口中间件（`httpserver.ParseClientInfo`，约定见 [http.md](http.md) 的"客户端请求头"） |
 
 这些字段由入口经 `logctx` 的 `With*` 函数（`WithRoute`、`WithUserID`、`WithStaffID`、`WithJob`、`WithJobKind`、
 `WithLinkTraceID`、`WithClient`）写入 ctx（`trace_id`、`span_id` 由根 Handler 从 span 取），**业务代码不手写**。键名常量在 `logctx`、`process` 里都不导出，其它包引用不到；slog 自己的

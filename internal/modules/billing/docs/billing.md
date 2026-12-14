@@ -47,7 +47,7 @@ Apple 自动续费订阅（见下文"支付渠道"）。后台覆盖商品与上
 |---|---|---|---|
 | 商品 | `Product` | 卖的东西，渠道无关：会员卡或订阅，带级别（会员卡还带时长）；只用于售卖 | SKU |
 | 上架项 | `Listing` | 商品在一个渠道、对某些端的售卖方式：价格、可见范围、上下架时间；商店渠道里对应一个渠道商品（`external_ref`） | |
-| 条件 | `Conditions` | 谁能看到、用到：端、小程序所在系统、版本、最低会员级别、业务登记的资格规则；空的项不限 | 受众 |
+| 条件 | `Conditions` | 谁能看到、用到：端、系统、版本、最低会员级别、业务登记的资格规则；空的项不限 | 受众 |
 | 资格规则 | `EligibilityRule` | 业务按名字登记的判断（新用户、注册多久以内等），免费试用和优惠按名字引用；谁有资格是业务策略 | 白名单 |
 | 免费试用 | `Trial`（`trials`） | 全项目一份设置：给哪一级、多长、资格规则、启用与否；每人一次 | 体验会员 |
 | 优惠 | `Promotion` | 我方算价时的减价：按百分比或每件减多少 | 折扣活动、促销 |
@@ -60,7 +60,8 @@ Apple 自动续费订阅（见下文"支付渠道"）。后台覆盖商品与上
 | 术语 | 代码 | 含义 | 不说成 |
 |---|---|---|---|
 | 渠道 | `Channel` | 收钱的一方（微信支付、支付宝等），按能力实现接口 | 支付方式 |
-| 支付场景 | `payment_scene` | 同一渠道里不同的调起方式（扫码、H5、JSAPI、App） | 支付渠道 |
+| 支付环境 | `PaymentEnv` | 客户端调起支付的环境（电脑浏览器、手机浏览器、微信内网页、App、小程序……），由客户端自报的端、系统和网页容器推出 | 支付场景 |
+| 支付场景 | `payment_scene` | 渠道在某个支付环境里用的调起方式（扫码、H5、JSAPI、App），由服务端选，客户端不声明 | 支付渠道 |
 | 订单 | `Order` | 一个用户在一个渠道买一个商品；`kind` 是购买（`purchase`，含订阅首购和级别变化）或订阅续费（`renewal`） | 交易 |
 | 订单号 | `OrderNumber` | 订单 ID 的对外写法，也是渠道的商户订单号 | 流水号 |
 | 渠道交易号 | `channel_txn_id` | 渠道给一笔支付的编号，只能入账到一笔订单 | 支付单号 |
@@ -307,7 +308,7 @@ Apple 报告的金额和币种（`amount_known` 规则见"Apple 自动续费订�
 ## 订单与支付
 
 - **上架项**（`product_listings`）是"商品在某渠道、对某些端"：价格来源（`merchant` 我方定价 / `channel` 渠道定价）、项目币种的
-  一个价格（我方定价时必填，渠道定价时是参考价，0 表示没有）、可见范围（条件里的端、小程序所在系统、版本）、上下架时间。
+  一个价格（我方定价时必填，渠道定价时是参考价，0 表示没有）、可见范围（条件里的端、系统、版本）、上下架时间。
   同一渠道商品只有一个上架项。
 - **订单**（`orders`）一单一渠道一个商品，金额只来自服务端（上架价 × 件数 − 优惠）；按 `(user_id, Idempotency-Key)` 幂等。对外
   订单号是订单 ID 的 Crockford Base32（`domain.OrderNumber`，26 位），也是渠道的商户订单号。`domain.Service.ConfirmPayment`
@@ -454,8 +455,8 @@ Apple 报告的金额和币种（`amount_known` 规则见"Apple 自动续费订�
 
 文件名符合模块删除工具的规则（`*_billing.go`），删除 billing 时随之删除。登记之后：
 
-- **后台只能选**：`GET /admin/v1/billing/definitions`（`Service.Definitions`）返回级别、资格规则，以及 billing 内置的端、小程序所在
-  系统（固定清单，和客户端上报的 `X-Client-Platform`、`X-Client-OS` 一致），商品、授予、试用、兑换码批次的级别和各处的条件都从中
+- **后台只能选**：`GET /admin/v1/billing/definitions`（`Service.Definitions`）返回级别、资格规则，以及 billing 内置的端、系统
+  （固定清单，和客户端上报的 `X-Client-Platform`、`X-Client-OS` 一致，系统就是 `clientenv.OSes`），商品、授予、试用、兑换码批次的级别和各处的条件都从中
   选择，页面把名字显示成名称。条件里不选就是不限；需要开发改清单时，后台「系统 › 业务能力」页有"复制给开发的说明"。
 - **保存时校验**：级别（`requireLevel`）和条件（`requireConditions`）引用的名字都必须已登记，否则返回 `billing_*_invalid`。
 - **后来不再登记**：已经发放的时长照常生效，按最高登记级别对待（见"级别"）；资格规则不再登记时按没有资格处理并记日志，可以
@@ -469,8 +470,9 @@ Apple 报告的金额和币种（`amount_known` 规则见"Apple 自动续费订�
 "谁能看到、用到"只有一种写法 `Conditions`（`internal/modules/billing/domain/conditions.go`），空的项不限，写了的都要满足，按
 客户端、会员级别、规则的顺序判断（`satisfied`）：
 
-- **客户端**：端、小程序所在系统、版本范围，由客户端自报，只决定展示，不是安全边界。限定了版本而客户端没报数字版本
-  （网页）时不满足。
+- **客户端**：端、系统、版本范围，由客户端自报，只决定展示，不是安全边界。限定了版本而客户端没报数字版本
+  （网页）时不满足。系统对网页、App、小程序都生效（App 由端决定，见 `docs/agents/http.md` 的"客户端请求头"）：只限 `ios`
+  的条件也匹配 iOS App 和 iPhone 浏览器，只想限定小程序时同时写端；小程序开发者工具报 `devtools`。
 - **会员级别**：`min_level`，用户现在的级别不低于它（"会员专享价"）。
 - **规则**：业务登记的资格规则（新用户、注册多久以内、绑过手机号、老用户召回等业务策略，billing 不内置）。业务实现
   `billing.EligibilityRule`（`func(ctx, EligibilityQuery) (bool, error)`，只读），在业务能力清单里用一行
@@ -522,6 +524,8 @@ worker（kind `billing_membership_changed`）逐个调用，任一失败整体�
 
 ## 支付渠道
 
+各渠道在外部平台、环境变量、后台和客户端要配什么，以及怎么验收，见 [channels-setup.md](channels-setup.md)。
+
 - **接入方式**：`channel.Defs`（`internal/modules/billing/channel/channel.go`）是已实现渠道的唯一清单，配置校验和运行时的
   注册表都从它推导。每个渠道两步：`Load` 在启动时读并校验自己的配置（环境变量按外部系统命名），`Settings.New` 在
   `billing.New` 里用运行期依赖（`channel.Deps`）构造。每个渠道都有编码 `Name` 和后台显示名 `Title`，再按能力实现 `domain.Checkout`
@@ -530,15 +534,19 @@ worker（kind `billing_membership_changed`）逐个调用，任一失败整体�
   说明）、`AmountFloor`（场景的最低单价，建订单前校验）、`DeliveryConfirmer`（要求确认发货）、`EndpointVerifier`（通知地址的 GET
   校验）、`ChannelRefundReporter`（通知渠道里发起的退款）、`RefundGuide`（不能在后台退款时给管理员的说明）
   （`internal/modules/billing/domain/channel.go`）。新能力都由渠道声明才生效，不声明的渠道行为不变；
-  外部协议放在 `internal/platform/payment/<渠道>`，只做协议、不认识订单。`Def.Scenes` 是渠道支持的全部支付场景，
-  `ResolveScene` 和配置校验都从同一份清单判断。接入或删除渠道时同步改 `api/openapi.yaml` 的 `BillingChannel`（enum 和每个
-  渠道的说明）和 `BillingPaymentScene`（enum 是各渠道场景按 `Defs` 顺序去重，描述里每个渠道一行列出自己的场景），前台
-  接口里的渠道、支付场景字段都引用它们；`channel/spec_test.go` 核对 enum 与 `Defs` 一致、每个字段都列出了取值。
+  外部协议放在 `internal/platform/payment/<渠道>`，只做协议、不认识订单。接入或删除渠道时同步改 `api/openapi.yaml` 的
+  `BillingChannel`（enum 和每个渠道的说明），前台接口里的渠道字段都引用它；`channel/spec_test.go` 核对 enum 与 `Defs`
+  一致、每个字段都列出了取值。支付场景不在前台接口里（见下一条）。
 - **能卖什么**：我方发起支付（`Checkout`）的渠道只卖会员卡；订阅只由商店渠道（`domain.Store`，目前是 Apple）卖
   （`checkoutFor`、`Channels.Options`）。
-- **支付场景**：下单时在建订单之前由 `Checkout.ResolveScene` 解析（客户端没声明时渠道按端选默认的），不支持返回
-  `payment_scene_unavailable`、不建订单。解析结果存在订单的 `payment_scene` 上，参与幂等比较：同一个 Idempotency-Key 换了
-  场景返回 `idempotency_key_reused`，重新预下单时用订单上的场景。
+- **支付环境与支付场景**：客户端不声明支付场景，只自报端、系统（`X-Client-OS`）和浏览器的 User-Agent。`PaymentEnvOf`
+  （`domain/payenv.go`）一处推出支付环境：网页按系统分手机、电脑，按容器（`httpserver.ClientInfo.Container`）分微信内、
+  小程序 web-view；App 按端；小程序按系统分 iOS 和其它。网页、小程序没报系统时返回 `client_os_required`（商品列表和下单
+  都是，不返回空列表，也不按某个系统猜）；不认识的端推出空环境，我方发起支付的渠道都不可用。每个渠道在 `ResolveScene`
+  里用一张表把环境映射到自己的场景（一个环境最多一个），场景没开通或当前环境没有它（如沙箱的 iOS）时返回
+  `payment_scene_unavailable`。商品列表和下单都经 `offer` 调用它：不可用的上架项不出现在列表里，下单返回同一个错误码，
+  在建订单之前，不建订单。场景和应用存在订单的 `payment_scene`、`channel_app` 上，参与幂等比较：同一个
+  Idempotency-Key 换了环境（推出的场景不同）返回 `idempotency_key_reused`，重新预下单时用订单上的场景。
 - **调起参数的有效期**：`CreatePayment` 返回参数和有效期（渠道扣掉余量），截到订单的有效期后存在订单的
   `client_payload_expires_at` 上。交出的参数在真正写入时至少还能用 1 分钟（`minInvocationWindow`）：保存限定在 5 秒内
   （`invocationWriteTimeout`，超时取消语句、不交出参数），同一条 UPDATE 要求订单和参数的有效期都晚于"开始保存 + 5 秒 +
@@ -554,19 +562,22 @@ worker（kind `billing_membership_changed`）逐个调用，任一失败整体�
   渠道暂时不可用（`payment_unavailable`）处理，用同一个 Key 重试。单价低于渠道在这个场景的下限（`AmountFloor`）时在建订单
   之前返回 `payment_amount_too_low`，不建订单、不占优惠。
 - **iOS App 内不能用我方发起的支付卖数字商品**（App Store 规则，对所有 `Checkout` 渠道都成立）：iOS 的上架项不要配这类
-  渠道，用上架项的可见范围挡住；`offer` 对 `ios` 端也一律按不可购买处理，作为配置失误的兜底（iOS 上的浏览器是 `web` 端，
-  不受影响）。
+  渠道，用上架项的可见范围挡住；`offer` 对 iOS App 的支付环境一律按不可购买处理（`PaymentEnv.checkoutAllowed`），作为配置
+  失误的兜底，由 domain 判断、不交给各渠道（iOS 上的浏览器、小程序是别的环境，不受影响）。
 - **查单与关单**：`QueryPayment` 返回渠道里的状态（不存在、待支付、已关闭、已支付）；关单扫描先查单，只对待支付的调
   `Closer`，渠道里没有这笔订单或已关闭的只关本地订单。用户付款前查单查不到是正常流程，出站指标里 `error_type` 是渠道的
   错误码（`ORDER_NOT_EXIST`、`ACQ.TRADE_NOT_EXIST`），按渠道的错误率告警要排除它们（见 `docs/agents/observability.md`）。
 - **微信支付**（`wechatpay`，`internal/modules/billing/channel/wechatpay.go`，协议在 `internal/platform/payment/wechatpay`）：
-  APIv3 直连商户，验签只支持微信支付公钥模式，只收人民币。下单请求的 `payment_scene` 选支付场景，每个场景用
-  `WECHATPAY_APP_IDS` 里自己的 appid：
-  - `native`：电脑网页扫码，返回 `code_url`；`web` 不传场景时的默认；
-  - `h5`：手机浏览器，返回 `h5_url`（5 分钟有效），上送客户端 IP；
-  - `jsapi`：微信内打开的网页，appid 是服务号，经 `internal/app/adapters_billing_user.go` 查用户在服务号下的 openid，
+  APIv3 直连商户，验签只支持微信支付公钥模式，只收人民币。每个场景用 `WECHATPAY_APP_IDS` 里自己的 appid，没配 appid 的
+  场景不可用（`weChatPayEnvScene`）：
+  - `native`：电脑浏览器，以及 PC 版微信里的网页（PC 微信能否调起 JSAPI 官方没有写明，扫码在任何情况下都能付），返回
+    `code_url`；
+  - `h5`：微信外的手机浏览器，返回 `h5_url`（5 分钟有效），上送客户端 IP；H5 支付在微信内调不起；
+  - `jsapi`：手机微信里打开的网页，appid 是服务号，经 `internal/app/adapters_billing_user.go` 查用户在服务号下的 openid，
     没有时返回 `payer_identity_required`；返回 WeixinJSBridge 的调起参数；
-  - `app`：App 支付，返回 OpenSDK PayReq 的参数；`android` 不传场景时的默认。
+  - `app`：Android、鸿蒙 App（鸿蒙用鸿蒙 OpenSDK），返回 OpenSDK PayReq 的参数。
+
+  小程序 web-view 里不能发起支付，小程序和 iOS App 都不可用。
 
   `h5_url` 有效 5 分钟，`prepay_id`、`code_url` 有效 2 小时，存下的有效期再扣 1 分钟；离订单过期不到 1 分钟时不再预下单。
   解析出的 appid 记在订单的 `channel_app` 上：重新预下单用它（与第一次参数一致），入账时渠道确认的 appid 必须与它一致；
@@ -579,10 +590,12 @@ worker（kind `billing_membership_changed`）逐个调用，任一失败整体�
   测试用 `internal/platform/payment/wechatpay/wechatpaytest` 的假服务器。
 - **支付宝**（`alipay`，`internal/modules/billing/channel/alipay.go`，协议在 `internal/platform/payment/alipay`）：开放平台
   老网关（`gateway.do`，三个支付接口只有老网关，查单、关单也走它，签名和验签只有一套），公钥模式 RSA2，只收人民币。
-  三种场景共用一个应用（`ALIPAY_APP_ID`，记在订单的 `channel_app` 上），在 `ALIPAY_SCENES` 里开通：
-  - `page`：电脑网站支付，返回收银台的跳转地址 `url`；`web` 不传场景时的默认；
-  - `wap`：手机网站支付，返回跳转地址 `url`；
-  - `app`：App 支付，返回给支付宝 SDK 的 `order_string`；`android` 不传场景时的默认。
+  三种场景共用一个应用（`ALIPAY_APP_ID`，记在订单的 `channel_app` 上），在 `ALIPAY_SCENES` 里开通（`alipayEnvScene`）：
+  - `page`：电脑浏览器，返回收银台的跳转地址 `url`；
+  - `wap`：微信外的手机浏览器，返回跳转地址 `url`；
+  - `app`：Android App，返回给支付宝 SDK 的 `order_string`。
+
+  微信里（含 PC 微信）付不了支付宝；鸿蒙 App 的支付宝支付未核实，核实前不可用。
 
   支付串只在本地签名、不请求支付宝，存 10 分钟，过期后用同样的参数重新签。支付宝在用户输入支付密码后才创建交易，所以
   查单的 `ACQ.TRADE_NOT_EXIST` 按"渠道里没有这笔订单"处理（关单扫描只关本地）。`time_expire` 离现在至少 1 分钟（App 支付
@@ -605,8 +618,8 @@ worker（kind `billing_membership_changed`）逐个调用，任一失败整体�
   一个上架项。
   - 小程序与登录共用 `WECHAT_MINI_APP_ID` / `WECHAT_MINI_SECRET`：组合根（`internal/app/adapters_billing_user.go`）用它构造
     `channel.WeChatMini`（code2session + `stable_token`），不另读一份；配了 `WECHATXPAY_*` 却没配小程序时拒绝启动。
-  - 只接受小程序端（`X-Client-Platform: wechat-miniprogram`），场景按 `X-Client-OS` 选：`miniprogram_ios`（Apple 支付，单价
-    最低 1 元，沙箱没有）、`miniprogram_other`；渠道应用是小程序 AppID。
+  - 只在小程序的支付环境里可用（`weChatXPayEnvScene`）：小程序在 iOS 上是 `miniprogram_ios`（Apple 支付，单价最低 1 元，
+    沙箱没有），其它系统（含开发者工具）是 `miniprogram_other`；渠道应用是小程序 AppID。
   - 下单：客户端先 `wx.login`，把 code 作为 `wechat_login_code` 随下单提交；渠道用它换出 openid 和 session_key，核对 openid 是
     这个用户在本小程序下的（登录时记下的），算 `paySig` 和用户态签名，session_key 不保存。`goodsPrice` 是原价单价，有优惠时
     带 `activitySellingPrice`；`outTradeNo` 是对外订单号（只能用一次），所以调起参数的有效期就是订单的有效期，同一个
@@ -628,7 +641,8 @@ worker（kind `billing_membership_changed`）逐个调用，任一失败整体�
     推送收回；换策略只改 `iosRefundAnswer`。
   - 消息推送：小程序后台的推送 URL 填 `/v1/billing/notify/wechatxpay`，**只支持安全模式 + JSON**（明文模式和 XML 拒绝），
     解密后校验明文末尾的 AppID 是本小程序；应答始终 HTTP 200，成功和失败都按安全模式加密（回填请求的 nonce），不处理的事件
-    回 `success`。一个小程序只有一个推送 URL，所以一个小程序只对应一个部署：测试环境用测试小程序（沙箱），生产用正式小程序。
+    回 `success`。一个小程序只有一个推送 URL，所以一个小程序同一时间只对应一个部署；沙箱只能在开发者工具里测，真机联调用现网
+    （见 [channels-setup.md](channels-setup.md)）。
   - 配置：`WECHATXPAY_OFFER_ID`、`WECHATXPAY_APP_KEY`（本部署所用环境的 AppKey）、`WECHATXPAY_SANDBOX`（`true` / `false`）、
     `WECHATXPAY_PUSH_TOKEN`、`WECHATXPAY_PUSH_AES_KEY`（消息推送的 Token、EncodingAESKey）；全不配时只登记不启用，配一项就要
     配齐。订单的环境与本部署不一致（不该出现）时查单、确认发货直接报错。
@@ -719,7 +733,7 @@ Status、History、通知）和 `storejws`（x5c 证书链、ES256、签名时�
 
 | 接口 | 内容 |
 |---|---|
-| `GET /v1/billing/catalog` | 当前客户端可见的会员卡和订阅（按端、客户端声明的渠道过滤），按级别从低到高；每项带级别和名称、时长（会员卡）、各渠道的上架项和价格、自动适用的优惠价、能不能买和不能买的原因（错误码与下单相同），订阅商品带当前订阅摘要；附项目币种。不含免费试用 |
+| `GET /v1/billing/catalog` | 当前客户端可见的会员卡和订阅（按端、系统、客户端声明的渠道和渠道在支付环境里的场景过滤），按级别从低到高；每项带级别和名称、时长（会员卡）、各渠道的上架项和价格、自动适用的优惠价、能不能买和不能买的原因（错误码与下单相同），订阅商品带当前订阅摘要；附项目币种。不含免费试用 |
 | `GET /v1/billing/membership` | 现在的级别（0 表示没有会员）和它保持到什么时候、正在生效的时段、排队的时长（级别、位置、在等订阅还是前面的会员）、有效的订阅 |
 | `GET /v1/billing/trial`、`POST /v1/billing/trial` | 免费试用给哪一级、多长、现在能不能领；领取。不带参数，与商品列表无关，入口可以单独放 |
 | `POST /v1/billing/orders` | 下单，必须带 `Idempotency-Key`，可以带 `promotion_code`；订单的 `kind` 是 `purchase` 或 `renewal`，`refunded_cents` 是已退款金额 |
@@ -733,6 +747,7 @@ Status、History、通知）和 `storejws`（x5c 证书链、ES256、签名时�
 用户发起的事被判断拒绝时返回 409，错误码见"判断"：`subscription_active`、`subscription_on_hold`、`subscription_family_shared`、
 `plan_change_unsupported`、`trial_used`、`trial_unavailable`。其它前台错误码：下单的 `listing_unavailable`、`channel_unavailable`、
 `quantity_invalid`、`idempotency_key_reused`、`payment_scene_unavailable`、`payment_amount_too_low`、`payer_identity_required`、
+`client_os_required`（商品列表也会返回）、
 `order_expired`、`payment_unavailable`；优惠的 `promotion_invalid`、`promotion_exhausted`、`promotion_used`；兑换的
 `redeem_code_invalid`、`redeem_code_used`、`redeem_limit_reached`、`redeem_unavailable`；商店购买的 `purchase_invalid`、
 `purchase_owned_by_other_account`、`purchase_product_unmapped`、`store_unavailable`。全部定义在
@@ -801,8 +816,8 @@ Status、History、通知）和 `storejws`（x5c 证书链、ES256、签名时�
 （对齐一个商店订阅，30 秒内只入队一次）、`billing_grant_requested`（业务发放）、`billing_membership_changed`（调用级别变化的监听方）。
 
 配置：`BILLING_TIMEZONE`（默认 `Asia/Shanghai`，会员时长按它的日历算；上线后改它，已开始的时长按新时区的日历重算原始长度，跨月末的可能差几小时）、`BILLING_ORDER_TTL`（默认 30 分钟，5 分钟到 24 小时）、
-`BILLING_DEFAULT_CHANNELS`（各平台的默认支付渠道，只能写已实现的渠道）、`BILLING_REDEEM_PLATFORMS`（能用兑换码的端，默认
+`BILLING_DEFAULT_CHANNELS`（各平台展示哪些渠道，只能写已实现的渠道；在支付环境里付不了的渠道本来就不展示，不需要用它排除）、`BILLING_REDEEM_PLATFORMS`（能用兑换码的端，默认
 `web`）、`BILLING_CURRENCY`（项目的币种，默认 `CNY`，见"币种"）；微信支付的 `WECHATPAY_*`、支付宝的 `ALIPAY_*` 见
 `configs/.env.example`（各渠道一张环境变量表驱动读取和脱敏，见 `internal/modules/billing/channel/env.go`），全部不配时渠道不启用，
-只配了一部分或格式不对时启动失败。Apple 的 `APPLE_IAP_*`、iOS 默认渠道 `ios=apple` 和 App Store Server Notifications V2
+只配了一部分或格式不对时启动失败。Apple 的 `APPLE_IAP_*` 和 App Store Server Notifications V2
 入口 `/v1/billing/notify/apple` 见上文"Apple 自动续费订阅"。

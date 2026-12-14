@@ -2574,9 +2574,9 @@ components:
           type: string
           description: "客户端没有上报时不返回"
         client_os:
-          title: "宿主系统"
+          title: "系统"
           type: string
-          description: "小程序宿主所在的系统；没有上报时不返回"
+          description: "登录时客户端所在的系统（App 由端决定，网页、小程序取客户端上报的值）；没有时不返回"
         device_class:
           title: "设备形态"
           $ref: "#/components/schemas/UserSessionDeviceClass"
@@ -2629,7 +2629,7 @@ components:
         谁能看到、用到。空的项不限，写了的都要满足。上架项的可见范围只能写端、系统、版本；免费试用只能写条件规则；优惠都能写。
       properties:
         platforms: { title: 端, description: "/billing/definitions 的 platforms 里的名字。", type: array, items: { type: string } }
-        os: { title: 小程序所在系统, description: "/billing/definitions 的 os 里的名字。", type: array, items: { type: string } }
+        os: { title: 系统, description: "/billing/definitions 的 os 里的名字。", type: array, items: { type: string } }
         min_version: { title: 最低版本, type: string, examples: ["2.0.0"] }
         max_version: { title: 最高版本, type: string }
         min_level:
@@ -2888,7 +2888,7 @@ components:
         levels: { title: 会员级别, description: 从低到高，最多 3 级。, type: array, items: { $ref: "#/components/schemas/BillingLevelDefinition" } }
         eligibility_rules: { title: 资格条件, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
         platforms: { title: 端, description: 上架项可见范围、优惠条件能选的端，名字和客户端上报的 X-Client-Platform 一致。, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
-        os: { title: 小程序所在系统, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
+        os: { title: 系统, type: array, items: { $ref: "#/components/schemas/BillingDefinition" } }
 
     BillingCapabilityRef:
       type: object

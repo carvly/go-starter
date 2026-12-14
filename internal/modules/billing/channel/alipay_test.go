@@ -88,19 +88,25 @@ func TestAlipaySettings(t *testing.T) {
 	}
 }
 
+// 每个支付环境用的场景：微信里（含 PC 微信）付不了支付宝，鸿蒙 App 未核实前不可用；场景要在 ALIPAY_SCENES 里开通。
 func TestAlipayResolveScene(t *testing.T) {
 	_, c := newAlipay(t)
-	for _, tc := range []struct {
-		platform, scene, want string
-		err                   error
-	}{
-		{"web", "", "page", nil}, {"android", "", "app", nil}, {"web", "wap", "wap", nil},
-		{"wechat-miniprogram", "", "", domain.ErrPaymentSceneUnavailable}, {"web", "qr", "", domain.ErrPaymentSceneUnavailable},
-	} {
-		got, app, err := c.ResolveScene(domain.ClientContext{Platform: tc.platform}, tc.scene)
-		if got != tc.want || tc.err == nil && app != alipaytest.AppID || !errors.Is(err, tc.err) && (err != nil || tc.err != nil) {
-			t.Errorf("ResolveScene(%s, %q) = %q %q %v", tc.platform, tc.scene, got, app, err)
+	want := map[domain.PaymentEnv]string{domain.EnvDesktopWeb: "page", domain.EnvMobileWeb: "wap", domain.EnvAndroidApp: "app"}
+	for _, env := range allEnvs {
+		scene, app, err := c.ResolveScene(env)
+		w, ok := want[env]
+		if ok && (err != nil || scene != w || app != alipaytest.AppID) || !ok && !errors.Is(err, domain.ErrPaymentSceneUnavailable) {
+			t.Errorf("ResolveScene(%s) = %q %q %v, want %q", env, scene, app, err, w)
 		}
+	}
+	cfg := alipayConfig("")
+	cfg.Scenes = []string{"page"}
+	s, err := Alipay{}.Settings(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.New(Deps{}).(*alipayChannel).ResolveScene(domain.EnvMobileWeb); !errors.Is(err, domain.ErrPaymentSceneUnavailable) {
+		t.Errorf("没有开通的场景不可用：%v", err)
 	}
 	if got := (Alipay{}).Currencies(); len(got) != 1 || got[0] != "CNY" {
 		t.Errorf("只收人民币：%v", got)
@@ -258,7 +264,7 @@ func TestAlipay_EndToEnd(t *testing.T) {
 	}
 	order := func(key string) *domain.Order {
 		o, err := svc.CreateOrder(ctx, "u1", domain.CreateOrderInput{ListingID: l.ID, Quantity: 2, IdempotencyKey: key,
-			Client: domain.ClientContext{Platform: "web"}})
+			Client: domain.ClientContext{Platform: "web", OS: "macos"}})
 		if err != nil {
 			t.Fatal(err)
 		}

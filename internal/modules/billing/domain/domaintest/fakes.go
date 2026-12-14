@@ -884,7 +884,7 @@ func (u Users) LiveUsers(_ context.Context, ids []string) (map[string]bool, erro
 }
 
 // Checkout 是我方发起支付的渠道替身，实现场景解析、预下单、查单、关单和通知：
-//   - 场景原样接受，空串按 "default"，应用是 "app-"+场景；"unsupported" 和 Unavailable 里的场景返回
+//   - 场景是支付环境的名字（如 desktop_web），应用是 "app-"+场景；环境为空和 Unavailable 里的场景返回
 //     ErrPaymentSceneUnavailable；
 //   - 预下单记录请求，Err 不为空时失败；调起参数的有效期是 InvocationTTL（为 0 时 2 小时）；
 //   - Pay 模拟用户在渠道付款，之后查单返回已支付；预下单过的订单查单是待支付（HideUnpaid 时是不存在），关过的是已关闭，
@@ -893,7 +893,7 @@ func (u Users) LiveUsers(_ context.Context, ids []string) (map[string]bool, erro
 type Checkout struct {
 	ChannelName string
 	Err         error
-	// Unavailable 是不再支持的场景（模拟运维从配置里删掉了某个场景）。
+	// Unavailable 是不可用的场景（模拟渠道不支持某个环境，或运维从配置里删掉了某个场景）。
 	Unavailable []string
 	// InvocationTTL 是调起参数从预下单起的有效期。
 	InvocationTTL time.Duration
@@ -979,11 +979,11 @@ func (c *Checkout) SetRefund(refundNumber string, r domain.ChannelRefund) {
 func (c *Checkout) Name() string  { return c.ChannelName }
 func (c *Checkout) Title() string { return c.ChannelName }
 
-func (c *Checkout) ResolveScene(_ domain.ClientContext, scene string) (string, string, error) {
-	if scene == "" {
-		scene = "default"
-	}
-	if scene == "unsupported" || slices.Contains(c.Unavailable, scene) {
+// ResolveScene 用支付环境的名字作场景（如 desktop_web），应用是 "app-" + 场景；不认识的端（环境为空）和 Unavailable 里的
+// 场景不可用。
+func (c *Checkout) ResolveScene(env domain.PaymentEnv) (string, string, error) {
+	scene := string(env)
+	if scene == "" || slices.Contains(c.Unavailable, scene) {
 		return "", "", domain.ErrPaymentSceneUnavailable
 	}
 	return scene, "app-" + scene, nil

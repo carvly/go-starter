@@ -113,12 +113,15 @@ func (h *harness) buy(t *testing.T, l *domain.Listing, key string) map[string]an
 	return order
 }
 
+// do 发一个请求，默认是电脑浏览器（X-Client-Platform: web、X-Client-OS: macos），headers 覆盖默认值。
 func (h *harness) do(t *testing.T, method, path, body string, headers ...string) (int, map[string]any) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	if body != "" {
 		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	}
+	req.Header.Set("X-Client-Platform", "web")
+	req.Header.Set("X-Client-OS", "macos")
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
@@ -196,6 +199,31 @@ func TestCreateOrder_Validation(t *testing.T) {
 				t.Errorf("= %d %v, want %d %s", code, resp, c.code, c.errCode)
 			}
 		})
+	}
+}
+
+// 支付环境从请求头推出：系统取 X-Client-OS，网页在不在微信里看 User-Agent；网页没带系统时商品列表和下单都返回 400
+// client_os_required。
+func TestPaymentEnvFromHeaders(t *testing.T) {
+	h := newServer(t)
+	const wechatUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148 MicroMessenger/8.0.50 NetType/WIFI"
+	code, _ := h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+h.listing.ID+`"}`, "Idempotency-Key", "k1",
+		"X-Client-OS", "ios", "User-Agent", wechatUA)
+	if code != http.StatusCreated || h.pay.Requests[0].Scene != string(domain.EnvWeChatMobileWeb) {
+		t.Fatalf("手机微信里的网页：%d %+v", code, h.pay.Requests)
+	}
+	code, _ = h.do(t, http.MethodPost, "/v1/billing/orders", `{"listing_id":"`+h.listing.ID+`"}`, "Idempotency-Key", "k2", "X-Client-OS", "android")
+	if code != http.StatusCreated || h.pay.Requests[1].Scene != string(domain.EnvMobileWeb) {
+		t.Fatalf("手机浏览器：%d %+v", code, h.pay.Requests)
+	}
+	for _, path := range []string{"/v1/billing/catalog", "/v1/billing/orders"} {
+		method, body := http.MethodGet, ""
+		if path == "/v1/billing/orders" {
+			method, body = http.MethodPost, `{"listing_id":"`+h.listing.ID+`"}`
+		}
+		if code, resp := h.do(t, method, path, body, "Idempotency-Key", "k3", "X-Client-OS", "symbian"); code != http.StatusBadRequest || resp["code"] != "client_os_required" {
+			t.Errorf("%s 系统不在词表里 = %d %v", path, code, resp)
+		}
 	}
 }
 

@@ -167,7 +167,7 @@ func (h *billingAdminHarness) order(user string, p *billing.Product, amount int6
 		h.t.Fatal(err)
 	}
 	o, err := h.mods.Billing.Service.CreateOrder(h.ctx, user, billing.CreateOrderInput{ListingID: l.ID, Quantity: 1,
-		IdempotencyKey: uuid.NewV7().String(), Client: billing.ClientContext{Platform: "web"}})
+		IdempotencyKey: uuid.NewV7().String(), Client: billing.ClientContext{Platform: "web", OS: "macos"}})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestBillingAdmin_AcceptanceFlow(t *testing.T) {
 	}
 	redeemCode := batch["codes"].([]any)[0].(string)
 	batchID := batch["batch"].(map[string]any)["id"].(string)
-	if _, err := svc.Redeem(h.ctx, user, redeemCode, billing.ClientContext{Platform: "web"}); err != nil {
+	if _, err := svc.Redeem(h.ctx, user, redeemCode, billing.ClientContext{Platform: "web", OS: "macos"}); err != nil {
 		t.Fatal(err)
 	}
 	if code, body := h.call(http.MethodPost, "/admin/v1/billing/redeem-batches/"+batchID+"/void", operator,
@@ -372,7 +372,7 @@ func TestBillingAdmin_TrialFlow(t *testing.T) {
 	}
 
 	user := h.user()
-	web := billing.ClientContext{Platform: "web"}
+	web := billing.ClientContext{Platform: "web", OS: "macos"}
 	offer, err := svc.AvailableTrial(h.ctx, user, web)
 	if err != nil || offer.Unavailable != nil || offer.Trial.Level != 2 {
 		t.Fatalf("没有会员的用户能领：%+v %v", offer, err)
