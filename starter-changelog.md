@@ -3,7 +3,7 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
-## v0.14.0 — 未发布
+## v0.14.0 — 2026-12-15
 
 客户端环境决定支付方式：下单不再传 `payment_scene`，服务端按客户端自报的端（`X-Client-Platform`）、系统（`X-Client-OS`）和
 浏览器的 User-Agent 推出支付环境（电脑浏览器、手机浏览器、微信内网页、App、小程序），每个渠道按环境选自己的支付场景。
