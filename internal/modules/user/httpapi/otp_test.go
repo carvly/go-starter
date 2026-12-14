@@ -12,7 +12,6 @@ import (
 
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/modules/user/domain/domaintest"
-	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/oauth"
 )
@@ -23,7 +22,7 @@ type otpServer struct {
 	e      *echo.Echo
 	svc    *domain.Service
 	fakes  *domaintest.Fakes
-	issuer *crypto.TokenIssuer
+	issuer testTokens
 	sender *domaintest.CodeSender
 }
 
@@ -58,7 +57,7 @@ func (s *otpServer) sendLoginCode(t *testing.T, phone string) string {
 	return s.sender.Last(t).Code
 }
 
-// wechatSession 用微信建一个账号和会话，返回 access token。recent 为 false 时 auth_time 在重新验证窗口之外。
+// wechatSession 用微信建一个账号和会话，返回会话令牌。recent 为 false 时 auth_time 在重新验证窗口之外。
 func (s *otpServer) wechatSession(t *testing.T, subject string, recent bool) (*domain.Session, string) {
 	t.Helper()
 	tokens, err := s.svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeb}, domain.ExternalIdentity{Provider: domain.ProviderWeChat, Subject: subject})
@@ -87,7 +86,7 @@ func TestOTPLogin_WebEndToEnd(t *testing.T) {
 	code := s.sendLoginCode(t, otpPhone)
 	rec := s.post(t, http.MethodPost, "/v1/auth/otp/login", map[string]string{"channel": "sms", "target": otpPhone, "code": code},
 		map[string]string{"Origin": "https://app.example.com", httpserver.HeaderClientPlatform: "web"})
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"refresh_delivery":"cookie"`) || strings.Contains(rec.Body.String(), "refresh_token") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"delivery":"cookie"`) || strings.Contains(rec.Body.String(), `"token"`) {
 		t.Fatalf("login = %d %s, want cookie 交付", rec.Code, rec.Body.String())
 	}
 	sess := onlySession(t, s.fakes)
@@ -112,7 +111,7 @@ func TestOTPLogin_ChecksClientBeforeConsumingCode(t *testing.T) {
 	}
 	body["device_class"] = "phone"
 	rec := s.post(t, http.MethodPost, "/v1/auth/otp/login", body, map[string]string{httpserver.HeaderClientPlatform: "ios"})
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"refresh_delivery":"body"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"delivery":"body"`) {
 		t.Fatalf("修正后用同一个码 = %d %s", rec.Code, rec.Body.String())
 	}
 	if sess := onlySession(t, s.fakes); sess.Client != domain.ClientIOS || sess.DeviceClass != domain.DeviceClassPhone {

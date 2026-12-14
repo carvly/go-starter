@@ -86,9 +86,7 @@ func TestRunnerAndAPICommand(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		"DB_DSN="+dsn,
 		"CONFIG_FILE=",
-		"JWT_SIGNING_KEY=",
-		"JWT_KEY_ID=",
-		"USER_PUBLIC_BASE_URL=",
+		"HTTP_PUBLIC_BASE_URL=",
 		"CORS_ALLOW_ORIGINS=",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {

@@ -26,6 +26,7 @@
 | 创建业务项目、开发业务模块、需要改 starter | [`docs/agents/project.md`](docs/agents/project.md) |
 | starter 发版与业务项目升级 | [`docs/agents/upgrade.md`](docs/agents/upgrade.md) |
 | 检查失败怎么办、改完跑什么、任务结束时的摩擦回顾、文档和提交规范 | [`docs/agents/workflow.md`](docs/agents/workflow.md) |
+| 写提案、审核提案或代码（只报阻塞项，复审只核对上一轮） | [`docs/agents/workflow.md`](docs/agents/workflow.md) 的"提案的写法与审核" |
 | 遇到环境、工具或检查的问题（按需读） | [`docs/agents/known-friction.md`](docs/agents/known-friction.md) |
 
 选型及理由见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 的"技术选型"；规划写在本地的 `docs/proposals/`

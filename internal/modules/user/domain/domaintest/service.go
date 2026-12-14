@@ -5,7 +5,6 @@ package domaintest
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"app.local/internal/modules/user/domain"
@@ -37,7 +36,7 @@ func NewFakes() *Fakes {
 	}
 }
 
-// Deps 把 fakes 转成 domain.Deps（UoW/Issuer/Config 由调用方补）。
+// Deps 把 fakes 转成 domain.Deps（UoW/Config 由调用方补）。
 func (f *Fakes) Deps() domain.Deps {
 	return domain.Deps{
 		Users:      f.Users,
@@ -56,17 +55,8 @@ func TestConfig() domain.Config {
 	return domain.Config{
 		SessionMaxAge:      30 * 24 * time.Hour,
 		SessionIdleTimeout: 7 * 24 * time.Hour,
-		AccessTokenTTL:     15 * time.Minute,
-		RefreshGracePeriod: 10 * time.Second,
 		ReauthWindow:       10 * time.Minute,
 	}
-}
-
-// Issuer 是 AccessTokenIssuer 的内存实现：不签真 JWT，值里带 userID/sid 便于断言。
-type Issuer struct{}
-
-func (Issuer) Issue(userID, sid string, _ time.Time) (string, error) {
-	return fmt.Sprintf("token.%s.%s", userID, sid), nil
 }
 
 // Publisher 记录发布的事件，测试断言用。

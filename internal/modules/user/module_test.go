@@ -73,11 +73,11 @@ func TestModule_IdentifierFollowsAuthMode(t *testing.T) {
 		req.Header.Set(httpserver.HeaderAuthAssertion, assertion)
 		return id(echo.New().NewContext(req, httptest.NewRecorder()))
 	}
-	gateway := New(Deps{Config: Config{JWTKeyID: "kid", JWTSigningKey: "secret", AuthMode: AuthModeGateway}, AssertionVerifier: verifier})
+	gateway := New(Deps{Config: Config{AuthMode: AuthModeGateway}, AssertionVerifier: verifier})
 	if s, ok, err := identify(gateway.Identifier()); err != nil || !ok || s.UserID != "u-1" {
 		t.Errorf("gateway 模式带断言 = %+v %v %v, want u-1", s, ok, err)
 	}
-	session := New(Deps{Config: Config{JWTKeyID: "kid", JWTSigningKey: "secret", AuthMode: AuthModeSession}, AssertionVerifier: verifier})
+	session := New(Deps{Config: Config{AuthMode: AuthModeSession}, AssertionVerifier: verifier})
 	if _, ok, err := identify(session.Identifier()); ok || !errors.Is(err, authn.ErrInvalidToken) {
 		t.Errorf("session 模式只认 bearer token，带断言 = %v %v, want invalid_token", ok, err)
 	}
@@ -104,7 +104,7 @@ func TestNativeClients_CoverEveryNativeEntry(t *testing.T) {
 
 // 配置启用了内置策略时，再登记自定义策略必须在启动时失败，不能悄悄覆盖。
 func TestSetSessionPolicy_ConflictsWithConfiguredPolicy(t *testing.T) {
-	m := New(Deps{Config: Config{JWTSigningKey: "k", JWTKeyID: "kid", SessionSlotLimit: 1}})
+	m := New(Deps{Config: Config{SessionSlotLimit: 1}})
 	defer func() {
 		if recover() == nil {
 			t.Error("配置启用内置策略后 SetSessionPolicy 应 panic")
@@ -119,7 +119,7 @@ func (nopCaptcha) Verify(context.Context, string, string) (bool, error) { return
 
 func otpModule(t *testing.T, enabled bool) *Module {
 	t.Helper()
-	cfg := Config{JWTSigningKey: "k", JWTKeyID: "kid"}
+	cfg := Config{}
 	if enabled {
 		cfg.OTPHMACKey, cfg.SMSDailyBudget = strings.Repeat("k", 32), 10
 		cfg.AliyunSMS = AliyunSMSConfig{AccessKeyID: "ak", AccessKeySecret: "s", SignName: "签名", TemplateCode: "SMS_1"}

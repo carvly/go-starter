@@ -20,31 +20,22 @@
   "能力和启用分开"）：启动校验只拦"配错"（一个入口的凭据只配一半），不拦"没配"，也不要求
   "至少启用一个"，启用哪些由项目的真实业务决定。只有所有部署都离不开的配置才是必需项；
   需要填占位值才能启动，说明必需项定错了；
-- secrets 不进 git：JWT 签名密钥、轮换用的旧密钥和微信各应用的 AppID / Secret 只能来自环境变量
+- secrets 不进 git：断言签名私钥、验证码 HMAC 密钥和微信各应用的 AppID / Secret 只能来自环境变量
   （字段是 `yaml:"-"`）；
 - **明文 HTTP 的测试环境**（`HTTP_INSECURE_ORIGINS`）：会话 cookie 是否带 `Secure` 跟下发它的 origin 走，不设开关。
-  `USER_PUBLIC_BASE_URL`（前台的 refresh、绑定 cookie）、`HTTP_ADMIN_ORIGIN`（后台会话 cookie）是 `https://` 或本机地址
-  （localhost、127.0.0.1、::1，浏览器当安全上下文）时一律 `Secure`，后台用 `__Host-admin_session`；是其它 `http://`
-  时（`internal/config` 的 `IsInsecureOrigin`）不带 `Secure`——浏览器不保存明文下发的 Secure cookie——后台 cookie 名换成
-  `admin_session`（`__Host-` 要求 Secure），前台的绑定 cookie 从 `SameSite=None` 退到 `Lax`（None 要求 Secure；微信的
-  顶层跳回照常，Apple 本来只接受 https 回调）。防止生产误用：
+  `HTTP_PUBLIC_BASE_URL`（前台的会话 cookie、绑定 cookie）、`HTTP_ADMIN_ORIGIN`（后台会话 cookie）是 `https://` 或本机地址
+  （localhost、127.0.0.1、::1，浏览器当安全上下文）时一律 `Secure`，前台用 `__Host-session`、后台用 `__Host-admin_session`；
+  是其它 `http://` 时（`internal/config` 的 `IsInsecureOrigin`）不带 `Secure`——浏览器不保存明文下发的 Secure cookie——
+  cookie 名换成 `session`、`admin_session`（`__Host-` 要求 Secure），前台的绑定 cookie 从 `SameSite=None` 退到 `Lax`（None
+  要求 Secure；微信的顶层跳回照常，Apple 本来只接受 https 回调）。没有 `__Host-` 前缀，同一个可注册域名下的兄弟子域名就能
+  写入同名 cookie（把受害者的浏览器换成攻击者的会话，或塞进第二个同名 cookie 让请求按 `invalid_token` 处理），所以明文环境
+  不要和不受信任的子域名共用可注册域名。防止生产误用：
   - 明文 origin 必须逐个登记在 `HTTP_INSECURE_ORIGINS`（只能写 `http://` 的非本机 origin），没登记的启动失败；
   - 登记了却没有配置用到的项也启动失败（`config.Source.Finish`）：测试环境的 app.env 复制到 origin 是 https 的环境时
     拦下来。生产要误用，得同时把 origin 配成 `http://` 并把它写进名单；
   - 名单不为空时 api 启动日志有一条 WARN。`APP_ENV` 不参与判断（它不允许做代码分支）；
   - `render.sh --no-tls` 在 app.env 里写好这一项，见下文"裸机发布"；
-- **JWT 签名密钥**（`JWT_SIGNING_KEY`、`JWT_KEY_ID`、`JWT_ADDITIONAL_KEYS`）：密钥至少 32 字节（`openssl rand -base64 32`），
-  `JWT_ADDITIONAL_KEYS` 是 `kid:密钥` 列表，只用于校验、不用于签发；不满足、格式不对或含有当前 `kid` 时拒绝启动
-  （`internal/modules/user/config.go` 的 `validateJWTKeys`）。只有 access token 受密钥影响，refresh token 存在库里，
-  换密钥不会让会话失效。
-  - **计划内轮换分三次发布**：滚动发布时两个实例轮流重启，先换签名密钥的实例签出的 token 会被还没重启的实例拒绝，
-    所以不能一步换完：
-    1. 新密钥加进 `JWT_ADDITIONAL_KEYS`，签名密钥不变，发布：所有实例先认识新 `kid`；
-    2. `JWT_SIGNING_KEY`、`JWT_KEY_ID` 换成新的，旧密钥挪进 `JWT_ADDITIONAL_KEYS`，发布；
-    3. 过了一个 `USER_ACCESS_TOKEN_TTL`（默认 15 分钟）再留些余量，从 `JWT_ADDITIONAL_KEYS` 删掉旧密钥，发布。
-  - **密钥泄露时一步换掉**，不保留旧密钥：已签发的 access token 立即失效，客户端按 [http.md](http.md) 的"客户端约定"
-    用 refresh token 换新的，用户不会被登出；
-  数据库 DSN 和 Redis 密码技术上也能写进 `CONFIG_FILE`，但含密码的配置文件不能提交，
+- 数据库 DSN 和 Redis 密码技术上也能写进 `CONFIG_FILE`，但含密码的配置文件不能提交，
   生产环境用环境变量注入。`configs/.env.example` 只放占位符，本地用 `.env`（godotenv
   加载，不提交）；
 - `APP_ENV` 只出现在启动日志的配置快照里，不允许拿它做代码分支；日志和指标的环境标签由采集端加（见
@@ -98,17 +89,19 @@
   首个超级管理员
   用 `docker compose run --rm api staff create -username root` 创建（见 `internal/modules/staff/docs/staff.md`），
   会话和日志参数是 `STAFF_*` 环境变量。前台用户的登录会话和微信凭据是 `USER_*` /
-  `WECHAT_*` 环境变量（见 `internal/modules/user/docs/user.md` 和 `configs/.env.example`）。其中
-  `USER_PUBLIC_BASE_URL` 是必需项，缺了 api 和 worker 都起不来；`WECHAT_*` 四个入口按产品
-  需要组合，每个入口的 `_APP_ID` / `_SECRET` 成对配置才启用，只配一半启动失败；其余 `USER_*`
-  时长有默认值，`USER_COOKIE_DELIVERY_ORIGINS`、`USER_AUTH_MODE` 与断言密钥（网关鉴权，见下文"网关鉴权"）、`USER_SESSION_SLOT_LIMIT`（按设备类别互踢，默认不启用，见 user.md 的"会话策略"）可选；`USER_OTP_HMAC_KEY`、`USER_SMS_DAILY_BUDGET` 和一个短信服务商（`ALIYUN_SMS_*`）启用手机号验证码（默认不启用）：三者要么都配、要么都不配，阿里云凭证只配一部分也启动失败；启用后组合根没有用 `SetCaptchaVerifier` 登记人机验证时 api 启动失败（见 user.md 的"手机号验证码"）。`HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、`HTTP_REQUEST_TIMEOUT`、
+  `WECHAT_*` 环境变量（见 `internal/modules/user/docs/user.md` 和 `configs/.env.example`），前台 server 的公开地址和会话
+  cookie 来源名单是基础设施配置 `HTTP_PUBLIC_BASE_URL`、`HTTP_SESSION_COOKIE_ORIGINS`（`internal/config`）。其中
+  `HTTP_PUBLIC_BASE_URL` 在有前台登录时是必需项（前台 server 有用户识别器时缺了它 api 起不来）；`WECHAT_*` 四个入口按产品
+  需要组合，每个入口的 `_APP_ID` / `_SECRET` 成对配置才启用，只配一半启动失败；`USER_SESSION_MAX_AGE`（默认 30 天，绝对过期）、
+  `USER_SESSION_IDLE_TIMEOUT`（默认 7 天）、`USER_REAUTH_WINDOW`（默认 10 分钟）有默认值，`HTTP_SESSION_COOKIE_ORIGINS`
+  （没有 Web 端时留空）、`USER_AUTH_MODE` 与断言密钥（网关鉴权，见下文"网关鉴权"）、`USER_SESSION_SLOT_LIMIT`（按设备类别互踢，默认不启用，见 user.md 的"会话策略"）可选；`USER_OTP_HMAC_KEY`、`USER_SMS_DAILY_BUDGET` 和一个短信服务商（`ALIYUN_SMS_*`）启用手机号验证码（默认不启用）：三者要么都配、要么都不配，阿里云凭证只配一部分也启动失败；启用后组合根没有用 `SetCaptchaVerifier` 登记人机验证时 api 启动失败（见 user.md 的"手机号验证码"）。`HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、`HTTP_REQUEST_TIMEOUT`、
   `HTTP_BODY_LIMIT_BYTES` 必须为正数，否则启动失败；默认值只在 `internal/config` 一处。计费的 `BILLING_*` 都有默认值
   （见 `internal/modules/billing/docs/billing.md`），`BILLING_TIMEZONE` 不是合法时区、`BILLING_DEFAULT_CHANNELS` 写了没有实现的渠道、
   `BILLING_CURRENCY`（项目唯一的币种，默认 `CNY`）不是三位大写币种代码或有启用的我方定价渠道收不了它（微信支付、支付宝、
   小程序虚拟支付只收人民币）时启动失败。改币种只影响之后的新订单，上线后要改时同时改全部上架价格和优惠金额。支付渠道的凭证按外部系统
   命名（如 `WECHATPAY_*`，见 `configs/.env.example`）：全部不配时渠道不启用，只配了一部分或格式不对时启动失败。各渠道在外部
   平台、环境变量、后台要配什么见 `internal/modules/billing/docs/channels-setup.md`。
-  `USER_PUBLIC_BASE_URL` 和 `USER_COOKIE_DELIVERY_ORIGINS` 里的每一项都必须是规范的 origin
+  `HTTP_PUBLIC_BASE_URL` 和 `HTTP_SESSION_COOKIE_ORIGINS` 里的每一项都必须是规范的 origin
   （小写 `scheme://host[:port]`，不带默认端口和路径），否则启动失败。compose 在 `x-user-env` 里给了开发默认值（微信各入口默认不启用，
   要用的入口在 compose 文件同级的 `.env` 里配上凭据），新增必需配置时同样要在 compose 里补默认值。compose 里
   后台监听 8081（页面和接口都在这个端口，
@@ -153,17 +146,20 @@
 
 ### 前台登录的部署约束
 
-- **web 前端和 API 必须同站**（同一个可注册域名），推荐反代成同源：refresh cookie 是
-  SameSite=Strict，浏览器授权流程的绑定 cookie 是 SameSite=None，跨站时会被浏览器的第三方 cookie
-  限制拦掉；
+- **web 前端和 API 必须同站**（同一个可注册域名），推荐反代成同源：前台会话 cookie 是
+  SameSite=Strict，跨站请求浏览器不带它，web 就始终是未登录；浏览器授权流程的绑定 cookie 是 SameSite=None，跨站时会被
+  浏览器的第三方 cookie 限制拦掉。不同源（同站的不同子域名）时前端每个请求都要带浏览器凭据（`credentials: 'include'`）；
 - **两张来源名单分开配**：`CORS_ALLOW_ORIGINS` 列 web 和混合 App 的 origin；
-  `USER_COOKIE_DELIVERY_ORIGINS` 只列 web（名单内的请求 refresh token 只进 cookie）；
+  `HTTP_SESSION_COOKIE_ORIGINS` 只列 web：名单内的登录请求令牌只进 httpOnly cookie（不进响应体），cookie 凭据的写请求也只
+  接受这些 Origin，漏配的 web 写请求返回 403 `cross_site_request`（见 [auth.md](auth.md) 的"前台鉴权：按需识别"）；
+- **明文环境的前台 cookie 没有 `__Host-` 保护**：`--no-tls` 时 cookie 名是 `session`，同一个可注册域名下的兄弟子域名能写入
+  同名 cookie，明文环境不要和不受信任的子域名共用可注册域名（见上文"配置"的"明文 HTTP 的测试环境"）；
 - **微信 API 的 IP 白名单**：各类微信应用开启 API IP 白名单后，服务端的出口 IP 要逐个登记，否则
   报 40164；部署时固定出口 IP（NAT）；
 - **平台侧的回调配置都指向 API 域名**：服务号"网页授权域名"填全域名、不带协议，域名需要备案并在根
   目录放校验文件；开放平台网站应用填授权回调域；网站应用的"业务域名"校验文件和授权回调域是两回事；
 - **网关的职责**：网关只做 TLS 终止、同源反代、`X-Forwarded-For`（配合 `HTTP_TRUSTED_PROXY=true`）、
-  粗粒度限流。不在网关里做登录和 JWT 校验：那样吊销要等 token 过期才生效。开了网关鉴权时网关调 user 服务的校验端点
+  粗粒度限流。不在网关里做登录和会话校验：网关直接查会话表会把会话判断写成第二份。开了网关鉴权时网关调 user 服务的校验端点
   换身份断言，会话是否有效仍由 user 服务判断（见下文"网关鉴权"和 [auth.md](auth.md) 的"网关鉴权"）。
 
 ### 裸机发布
@@ -183,9 +179,9 @@ deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --wor
     # 生成到 ./rendered-myshop：渲染出的文件、install.sh、deploy.env（项目参数）
 ```
 
-`--no-tls` 给没有证书的测试环境用：网关只开 80，没有 443、跳转 https 和 HSTS，`USER_PUBLIC_BASE_URL`、`HTTP_ADMIN_ORIGIN` 是
-`http://`，app.env 里写好 `HTTP_INSECURE_ORIGINS`（登记这两个明文 origin，会话 cookie 不带 `Secure`，后台和 web 前端照常登录，
-见上文"配置"的"明文 HTTP 的测试环境"），`install.sh` 不检查证书。生产环境不要用 `--no-tls`。模板里以 `@tls`、`@notls`
+`--no-tls` 给没有证书的测试环境用：网关只开 80，没有 443、跳转 https 和 HSTS，`HTTP_PUBLIC_BASE_URL`、`HTTP_ADMIN_ORIGIN` 是
+`http://`，app.env 里写好 `HTTP_INSECURE_ORIGINS`（登记这两个明文 origin，会话 cookie 不带 `Secure`、名字不带 `__Host-` 前缀，
+后台和 web 前端照常登录；网关 Lua 里的前台会话 cookie 名同样渲染成 `session`，见上文"配置"的"明文 HTTP 的测试环境"），`install.sh` 不检查证书。生产环境不要用 `--no-tls`。模板里以 `@tls`、`@notls`
 开头的行分别只在有、没有 TLS 时保留。
 
 渲染结果不提交（含项目的域名和端口，按需在业务项目里管理）；首次部署和之后的发布见下文"发布脚本"。
@@ -214,7 +210,7 @@ deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --wor
   （比如网关自带的默认站点）时不装它：每个 listen 地址只能有一个 `default_server`，而且共用网关的默认行为归网关的维护方决定；
 - 端口：渲染时看不到同机其它项目，`install.sh` 先用 `ss` 检查这组端口是否已被占用（本项目已在监听的跳过）；
 - 密钥：每个项目单独生成，不从别的项目复制。断言的 `iss`/`aud` 不区分项目、后端只验签名不查会话，共用断言密钥时 A 项目
-  签发的断言 B 项目也认（见下文"网关鉴权"）；`JWT_SIGNING_KEY` 共用不会被冒用（会话按 `sid` 查本项目的库），也单独生成；
+  签发的断言 B 项目也认（见下文"网关鉴权"）；
 - 所有项目共用一个 OpenResty：一个项目的配置写错，`openresty -t` 失败，所有项目都 reload 不了。`install.sh` 改网关文件后先
   `openresty -t`，失败时恢复原文件再退出，通过了才 reload。
   某个项目的实例全挂时请求挂到 `proxy_read_timeout`（30s），连接会累积，项目多时按总量规划 `worker_connections`；
@@ -233,8 +229,8 @@ deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --wor
 `project` 标签与 `INSTANCE_ID`（`<主机>-<项目>-api-<n>`）区分。
 
 `/data/<项目>/app.env` 放全部配置（属主 `root:<项目>`、权限 640）：业务配置（`DB_DSN`、`REDIS_ADDR`、密钥、`CORS_ALLOW_ORIGINS`
-和 `USER_COOKIE_DELIVERY_ORIGINS` 列 web 前端、`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`），以及渲染时填好的
-`HTTP_ADDR`、`HTTP_ADMIN_ADDR`、`HTTP_ADMIN_ORIGIN`、`USER_PUBLIC_BASE_URL`。格式：每行 `KEY=VALUE`，`#` 开头为注释，
+和 `HTTP_SESSION_COOKIE_ORIGINS` 列 web 前端、`OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`），以及渲染时填好的
+`HTTP_ADDR`、`HTTP_ADMIN_ADDR`、`HTTP_ADMIN_ORIGIN`、`HTTP_PUBLIC_BASE_URL`。格式：每行 `KEY=VALUE`，`#` 开头为注释，
 值不加引号、不含反斜杠、行首行尾没有空白、不续行：这个范围内 systemd 的 `EnvironmentFile=` 和 `app-cmd` 读到的值相同
 （`&`、`$`、`;` 原样保留），超出范围的行 `app-cmd` 直接报错。**单元里用 `Environment=` 设定的键不能写进 app.env**
 （`APP_ENV`、`HTTP_TRUSTED_PROXY`、`HTTP_SOCKET_ACTIVATION`、`HTTP_SHUTDOWN_DRAIN`、`INSTANCE_ID`、`HTTP_INTERNAL_ADDR`）：
@@ -359,7 +355,14 @@ Alloy 在 CentOS 7 上读 systemd 219 的 journald 未验证，部署前单独�
 - **渲染**：`render.sh --internal-port <端口>` 生成 api 的内部端口（socket 的 `ListenStream=`、`app.env` 的
   `HTTP_API_INTERNAL_ADDR`，两个实例共享，和前台端口一样按地址认领）、网关的 `/_auth` 子请求和 `access_by_lua`、带
   `auth` 字段的访问日志格式（`<项目>_trace_json_auth`，前台用它）。渲染出的
-  `openresty/lua/<项目>_auth.lua` 装到 `/data/apigateway/lua/`；
+  `openresty/lua/<项目>_auth.lua` 装到 `/data/apigateway/lua/`，前台会话 cookie 的名字按是否 TLS 渲染进去（`__Host-session`
+  或 `session`）；
+- **Lua 做什么**：凭据取 `Authorization`，没有时取会话 cookie（Lua 自己按 net/http 的规则解析 `Cookie` 头），都没有就匿名
+  放行；多个 `Authorization` 或多个同名非空 cookie 直接按 `invalid_token` 转给后端。cookie 的令牌经子请求变量
+  `auth_authorization` 以 `Authorization: Bearer <令牌>` 发给校验端点，不改主请求的请求头，`Authorization`、`Cookie` 原样转给
+  后端；校验端点的契约不变、不读 cookie。CSRF 检查和失效时清 cookie 由后端做，Lua 不做（见 [auth.md](auth.md) 的"网关鉴权"）；
+- **拆出去的服务**（没有 user 模块，只有 platform 的网关识别器）也要配 `HTTP_PUBLIC_BASE_URL`（有前台识别器时必填，漏配启动
+  失败）和与 user 服务相同的 `HTTP_SESSION_COOKIE_ORIGINS`：它自己识别会话 cookie、做 CSRF 检查和清 cookie；
 - **密钥**（ES256/P-256）：`openssl ecparam -name prime256v1 -genkey -noout -out k.pem`，私钥
   `openssl pkcs8 -topk8 -nocrypt -in k.pem -outform DER | base64 | tr -d '\n'` 配到 user 服务的
   `USER_ASSERTION_SIGNING_KEY`（`kid` 配 `USER_ASSERTION_SIGNING_KID`），公钥
@@ -373,7 +376,7 @@ Alloy 在 CentOS 7 上读 systemd 219 的 journald 未验证，部署前单独�
 
   做反了的后果：先开网关、没配密钥，带令牌的请求全部 503 `auth_unavailable`；先切后端模式、网关没开，读身份的接口收到带令牌
   的请求全部 503 `auth_unavailable`（后端看到 `Authorization` 却没有断言和状态头，判定网关没处理），不会把用户登出；
-- **密钥轮换**分三次发布，和 `JWT_*` 一样先让所有验证方认识新密钥：
+- **密钥轮换**分三次发布，先让所有验证方认识新密钥：
   1. 所有服务的 `GATEWAY_ASSERTION_PUBLIC_KEYS` 加上新 `kid`，全部发布完成；
   2. user 服务换签名私钥和 `kid`，发布；
   3. 等"断言有效期 30 秒 + 时钟偏差 5 秒 + 最长请求耗时"（一两分钟）后，从所有服务删掉旧 `kid`。

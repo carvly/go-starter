@@ -29,7 +29,6 @@ func newPostgresService(handle *dbtx.Handle, policy domain.SessionPolicy) *domai
 		Codes:         postgres.NewVerificationCodeRepository(handle),
 		Counters:      postgres.NewVerificationCounterRepository(handle),
 		Publisher:     &domaintest.Publisher{},
-		Issuer:        domaintest.Issuer{},
 		UoW:           handle,
 		Config:        cfg,
 		SessionPolicy: policy,
@@ -49,7 +48,7 @@ func TestService_DisableAfterConcurrentLoginRevokesItsSession(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var second *domain.IssuedTokens
+	var second *domain.IssuedSession
 	disabled := make(chan error, 1)
 	// 外层事务让登录停在提交之前：登录已锁住用户行，停用在等它。
 	err = handle.Run(t.Context(), func(ctx context.Context) error {

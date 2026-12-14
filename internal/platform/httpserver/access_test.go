@@ -82,7 +82,7 @@ func newGateServer(t *testing.T, membership httpserver.Membership) gateServer {
 	e, err := httpserver.New(httpserver.Deps{
 		Tracer: tracing.Disabled(),
 		Logger: discardLogger(),
-		HTTP:   config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+		HTTP:   config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000, PublicBaseURL: testPublicBaseURL, SessionCookieOrigins: []string{testWebOrigin}},
 		CORS:   config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Routes: []func(*echo.Group){func(g *echo.Group) {
 			// /pro 故意不挂 NewRequireUser：门槛检查不靠模块挂载。
@@ -178,7 +178,7 @@ func TestNew_RejectsUndeclaredRoutesAndMissingProvider(t *testing.T) {
 	build := func(ops []apispec.APIOperation, routes func(*echo.Group), membership ...httpserver.Membership) error {
 		_, err := httpserver.New(httpserver.Deps{
 			Tracer: tracing.Disabled(), Logger: discardLogger(),
-			HTTP:       config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+			HTTP:       config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000, PublicBaseURL: testPublicBaseURL, SessionCookieOrigins: []string{testWebOrigin}},
 			CORS:       config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 			Routes:     []func(*echo.Group){routes},
 			Operations: ops,

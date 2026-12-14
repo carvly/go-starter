@@ -4,12 +4,13 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/labstack/echo/v5"
 
+	"app.local/internal/kit/authn"
 	"app.local/internal/kit/secrand"
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/modules/user/httpapi/oapi"
@@ -22,7 +23,7 @@ type Handler struct {
 	oauth         oauth.Registry
 	nativeClients map[string]string
 	publicBaseURL string
-	cookieOrigins map[string]bool
+	session       httpserver.SessionCookie
 	cookies       cookieJar
 }
 
@@ -32,20 +33,17 @@ type Deps struct {
 	OAuth oauth.Registry
 	// NativeClients 登记每个原生入口建立的会话属于哪个客户端：小程序、小游戏由入口（AppID）决定，值就是客户端；
 	// 值为空表示 App 入口（同一个移动应用的多个系统共用），客户端取请求头 X-Client-Platform。
-	NativeClients         map[string]string
-	PublicBaseURL         string
-	CookieDeliveryOrigins []string
-	// PlainHTTP：PublicBaseURL 是明文 origin（config.IsInsecureOrigin），cookie 不带 Secure。零值是带 Secure。
-	PlainHTTP bool
+	NativeClients map[string]string
+	// PublicBaseURL 是前台 API 的公开地址（HTTP_PUBLIC_BASE_URL），拼出浏览器登录的回调地址。
+	PublicBaseURL string
+	// SessionCookie 是前台会话 cookie（httpserver.SessionCookieFrom），登录按它交付令牌、登出按它清除；它不带 Secure 时
+	// （明文 origin）绑定 cookie 也不带。
+	SessionCookie httpserver.SessionCookie
 }
 
 func NewHandler(d Deps) *Handler {
-	origins := make(map[string]bool, len(d.CookieDeliveryOrigins))
-	for _, o := range d.CookieDeliveryOrigins {
-		origins[o] = true
-	}
-	return &Handler{service: d.Service, oauth: d.OAuth, nativeClients: d.NativeClients, publicBaseURL: d.PublicBaseURL, cookieOrigins: origins,
-		cookies: cookieJar{plainHTTP: d.PlainHTTP}}
+	return &Handler{service: d.Service, oauth: d.OAuth, nativeClients: d.NativeClients, publicBaseURL: d.PublicBaseURL,
+		session: d.SessionCookie, cookies: cookieJar{plainHTTP: !d.SessionCookie.Secure}}
 }
 
 // toExternalIdentity 把 oauth.Identity 转换成 domain 的中立类型。
@@ -157,7 +155,7 @@ func (h *Handler) ExchangeOAuth(c *echo.Context, params oapi.ExchangeOAuthParams
 	if tokens.ReturnTo == "" {
 		tokens.ReturnTo = st.ReturnTo
 	}
-	return h.respondWithTokens(c, tokens)
+	return h.respondWithSession(c, tokens)
 }
 
 // NativeLogin 是小程序 wx.login / App SDK 授权后的服务端校验登录。客户端信息在校验凭证之前检查：
@@ -182,7 +180,7 @@ func (h *Handler) NativeLogin(c *echo.Context, provider oapi.NativeProvider, par
 	if err != nil {
 		return err
 	}
-	return h.respondWithTokens(c, tokens)
+	return h.respondWithSession(c, tokens)
 }
 
 // nativeLoginClient 按入口的登记决定会话的客户端：小程序入口取登记的值，App 入口要求 X-Client-Platform 是
@@ -215,39 +213,22 @@ func (h *Handler) nativeLoginClient(c *echo.Context, provider string, params oap
 	return lc, nil
 }
 
-func (h *Handler) refreshTokenFrom(c *echo.Context, bodyToken *string) string {
-	if v, ok := refreshCookieValue(c); ok {
-		return v
-	}
-	if bodyToken != nil {
-		return *bodyToken
-	}
-	return ""
-}
-
-// RefreshSession 轮换 refresh token。Origin 在名单内时同时更新 httpOnly cookie。
-func (h *Handler) RefreshSession(c *echo.Context) error {
-	var body oapi.RefreshRequest
-	if err := c.Bind(&body); err != nil {
-		return err
-	}
-	tokens, err := h.service.Refresh(c.Request().Context(), h.refreshTokenFrom(c, body.RefreshToken))
-	if err != nil {
-		return err
-	}
-	return h.respondWithTokens(c, tokens)
-}
-
-// Logout 只认 refresh token：吊销会话并清除 cookie。
+// Logout 吊销本次请求凭据对应的会话。凭据经 httpserver.RequestCredential 取（cookie 凭据同样做 CSRF 检查，跨站请求不能
+// 把用户强制登出）；不经 OptionalUserSessionFrom：登出要幂等，令牌失效也返回 204。凭据来自 Authorization 时不清 cookie：
+// 吊销的不是 cookie 里的会话，清掉它只会让那个会话在服务端一直有效、没人能再登出。
 func (h *Handler) Logout(c *echo.Context) error {
-	var body oapi.LogoutRequest
-	if err := c.Bind(&body); err != nil {
+	cred, err := httpserver.RequestCredential(c)
+	if errors.Is(err, authn.ErrCrossSiteRequest) {
 		return err
 	}
-	if err := h.service.Logout(c.Request().Context(), h.refreshTokenFrom(c, body.RefreshToken)); err != nil {
-		return err
+	if err == nil && cred.Source != httpserver.CredentialNone {
+		if err := h.service.Logout(c.Request().Context(), sessionToken(cred)); err != nil {
+			return err
+		}
 	}
-	h.cookies.clearRefresh(c)
+	if h.session.Name != "" && cred.Source != httpserver.CredentialHeader {
+		c.SetCookie(h.session.Clear())
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -456,25 +437,19 @@ func (h *Handler) checkBindingCookie(c *echo.Context, statePrefix8 string, want 
 	return nil
 }
 
-// respondWithTokens 按请求来源交付 refresh token（见 internal/modules/user/docs/user.md 的"会话"）：Origin
-// 在 cookie 交付名单内 → 只进 httpOnly cookie，响应体不含；否则放响应体，客户端
-// 存进系统安全存储。
-func (h *Handler) respondWithTokens(c *echo.Context, tokens *domain.IssuedTokens) error {
-	expiresIn := int64(time.Until(tokens.AccessExpiresAt).Seconds())
-	resp := oapi.TokenResponse{
-		AccessToken:     tokens.AccessToken,
-		ExpiresIn:       expiresIn,
-		RefreshDelivery: oapi.Body,
+// respondWithSession 按请求来源交付会话令牌（见 internal/modules/user/docs/user.md 的"会话"）：Origin 在
+// HTTP_SESSION_COOKIE_ORIGINS 里 → 只进 httpOnly cookie，响应体不含；否则放响应体，客户端存进系统安全存储。
+func (h *Handler) respondWithSession(c *echo.Context, issued *domain.IssuedSession) error {
+	resp := oapi.SessionResponse{Delivery: oapi.Body, ExpiresAt: issued.Session.ExpiresAt}
+	if issued.ReturnTo != "" {
+		resp.ReturnTo = &issued.ReturnTo
 	}
-	if tokens.ReturnTo != "" {
-		resp.ReturnTo = &tokens.ReturnTo
-	}
-	if h.cookieOrigins[c.Request().Header.Get("Origin")] {
-		h.cookies.setRefresh(c, tokens.RefreshToken, tokens.Session.ExpiresAt)
-		resp.RefreshDelivery = oapi.Cookie
+	if h.session.Name != "" && h.session.Delivers(c.Request().Header.Get(echo.HeaderOrigin)) {
+		c.SetCookie(h.session.Cookie(issued.Token, issued.Session.ExpiresAt))
+		resp.Delivery = oapi.Cookie
 	} else {
-		rt := tokens.RefreshToken
-		resp.RefreshToken = &rt
+		token := issued.Token
+		resp.Token = &token
 	}
 	return c.JSON(http.StatusOK, resp)
 }

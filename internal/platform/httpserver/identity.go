@@ -32,12 +32,12 @@ type UserSession struct {
 	ReauthUntil time.Time
 }
 
-// UserIdentifier 识别本次请求的前台用户：没带令牌（Authorization 不存在或为空）返回 ok=false；带了令牌但识别失败
-// 返回错误，不降级成匿名。规则见 docs/agents/auth.md 的"前台鉴权"。
+// UserIdentifier 识别本次请求的前台用户：凭据经 RequestCredential 取得，没带凭据（既没有 Authorization 也没有会话
+// cookie）返回 ok=false；带了凭据但识别失败返回错误，不降级成匿名。规则见 docs/agents/auth.md 的"前台鉴权"。
 type UserIdentifier func(c *echo.Context) (s UserSession, ok bool, err error)
 
-// Authorization 是"没带令牌"的唯一定义，两种识别器都经它判断：Authorization 头不存在、或每一个值都是空串时
-// present 为 false（与网关 gateway_auth.lua 的匿名判断一致）。其余都算带了令牌；有多个 Authorization 头时 value 为空，
+// Authorization 判断请求有没有带 Authorization（RequestCredential 的第一步）：Authorization 头不存在、或每一个值都是空串时
+// present 为 false（与网关 gateway_auth.lua 的判断一致）。其余都算带了令牌；有多个 Authorization 头时 value 为空，
 // 按格式不对的令牌处理（返回 invalid_token），不能只看第一个值——第一个为空、第二个有令牌的请求会被当成匿名。
 func Authorization(r *http.Request) (value string, present bool) {
 	values := r.Header.Values(echo.HeaderAuthorization)
@@ -59,12 +59,13 @@ type identityResult struct {
 	err     error
 }
 
-// newUserIdentityMiddleware 只把识别器登记进请求上下文，不读令牌、不查会话：令牌在第一次读身份时才校验，
-// 不读身份的操作（登录、刷新、回调、通用内容）不受令牌好坏影响。
-func newUserIdentityMiddleware(id UserIdentifier) echo.MiddlewareFunc {
+// newUserIdentityMiddleware 只把识别器和会话 cookie 的定义登记进请求上下文，不读令牌、不查会话：令牌在第一次读身份时
+// 才校验，不读身份的操作（登录、回调、通用内容）不受令牌好坏影响。
+func newUserIdentityMiddleware(id UserIdentifier, cookie SessionCookie) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			c.Set(userIdentifierKey, id)
+			c.Set(sessionCookieKey, cookie)
 			return next(c)
 		}
 	}
@@ -88,9 +89,20 @@ func identifyUser(c *echo.Context) identityResult {
 		return r
 	}
 	keepResponsePrivate(c)
-	s, ok, err := id(c)
+	cred, err := RequestCredential(c)
+	if err == nil && cred.Source == CredentialNone {
+		r := identityResult{}
+		c.Set(userIdentityKey, r)
+		return r
+	}
+	var s UserSession
+	var ok bool
+	if err == nil {
+		s, ok, err = id(c)
+	}
 	switch {
 	case err != nil:
+		clearInvalidSessionCookie(c, cred, err)
 		r := identityResult{err: err}
 		c.Set(userIdentityKey, r)
 		return r
@@ -106,6 +118,18 @@ func identifyUser(c *echo.Context) identityResult {
 		c.Set(userIdentityKey, r)
 		return r
 	}
+}
+
+// clearInvalidSessionCookie 在 cookie 凭据失效时清掉它：httpOnly cookie 前端 JS 删不掉，服务端不清的话，失效的 cookie 会让
+// 之后每个读身份的请求都 401。清掉之后浏览器的下一个请求就是匿名请求，和 App 端"清令牌"效果相同。识别结果被缓存，同一
+// 请求只下发一次；凭据来自 Authorization 时不下发。
+func clearInvalidSessionCookie(c *echo.Context, cred Credential, err error) {
+	sessionGone := errors.Is(err, authn.ErrInvalidToken) || errors.Is(err, authn.ErrSessionReplaced)
+	if cred.Source != CredentialCookie || !sessionGone {
+		return
+	}
+	sc, _ := c.Get(sessionCookieKey).(SessionCookie)
+	c.SetCookie(sc.Clear())
 }
 
 // OptionalUserSessionFrom 用于登录可选的操作：没带令牌时 ok 为 false；带了令牌但识别失败返回错误，handler 必须原样
@@ -129,8 +153,8 @@ func UserSessionFrom(c *echo.Context) (UserSession, error) {
 	return r.session, nil
 }
 
-// keepResponsePrivate 让读了身份的响应不进共享缓存：同一个地址的响应因人而异。很多 CDN 不处理 Vary，真正的防线是
-// private；handler 设了 no-store 时保留，设了 public 时换成 private。
+// keepResponsePrivate 让读了身份的响应不进共享缓存：同一个地址的响应因人而异（凭据在 Authorization 或会话 cookie 里，
+// 两者都进 Vary）。很多 CDN 不处理 Vary，真正的防线是 private；handler 设了 no-store 时保留，设了 public 时换成 private。
 func keepResponsePrivate(c *echo.Context) {
 	resp, err := echo.UnwrapResponse(c.Response())
 	if err != nil {
@@ -138,12 +162,14 @@ func keepResponsePrivate(c *echo.Context) {
 	}
 	resp.Before(func() {
 		h := resp.Header()
-		if !slices.ContainsFunc(h.Values(echo.HeaderVary), func(v string) bool {
-			return slices.ContainsFunc(strings.Split(v, ","), func(f string) bool {
-				return strings.EqualFold(strings.TrimSpace(f), echo.HeaderAuthorization)
-			})
-		}) {
-			h.Add(echo.HeaderVary, echo.HeaderAuthorization)
+		for _, field := range []string{echo.HeaderAuthorization, echo.HeaderCookie} {
+			if !slices.ContainsFunc(h.Values(echo.HeaderVary), func(v string) bool {
+				return slices.ContainsFunc(strings.Split(v, ","), func(f string) bool {
+					return strings.EqualFold(strings.TrimSpace(f), field)
+				})
+			}) {
+				h.Add(echo.HeaderVary, field)
+			}
 		}
 		h.Set(echo.HeaderCacheControl, privateCacheControl(strings.Join(h.Values(echo.HeaderCacheControl), ",")))
 	})

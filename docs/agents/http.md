@@ -74,7 +74,7 @@
 不含业务规则。`routes.go` 的 `Register` 按 operationId 声明操作级中间件（如鉴权），
 模块的 `RegisterHTTP` 调它。需要当前用户时用 `httpserver.UserSessionFrom(c)`（必须登录）或
 `httpserver.OptionalUserSessionFrom(c)`（登录可选，错误原样返回）取出，把需要的字段作为显式参数传给 Service，不把
-Echo/JWT 类型带进 domain；两者的选择见 [auth.md](auth.md) 的"前台鉴权：按需识别"。
+Echo 类型带进 domain；两者的选择见 [auth.md](auth.md) 的"前台鉴权：按需识别"。
 
 ## 错误
 
@@ -178,7 +178,7 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
   goroutine 并截断到 4KB，出问题的那段常被挤掉）。Timeout 用的是 `ContextTimeout`，不另起
   goroutine，handler 里的 panic 仍在 Recover 的调用栈上；
 - CORS 必须在限流前面，否则预检请求会被拦。前台 CORS 开了 `AllowCredentials: true`
-  （refresh token 按 Origin 经 cookie 交付，见 [user.md](../../internal/modules/user/docs/user.md) 的"会话"），所以 `AllowOrigins`
+  （Web 的会话令牌在 cookie 里，同站跨源部署时每个请求都带它，见 [user.md](../../internal/modules/user/docs/user.md) 的"会话"），所以 `AllowOrigins`
   必须显式列出，不能用 `*`；`AllowHeaders` 只放行 `Authorization`、`Content-Type`、客户端请求头和 `Idempotency-Key`（不能重复执行的写接口要求它，如下单，在 spec 里声明为操作参数 `#/components/parameters/IdempotencyKey`），
   新增自定义请求头要同时加进这个白名单（`server.go` 的 `New`）；`ExposeHeaders` 放行 `X-Trace-Id`，跨域的前端才能读到它。
   客户端每个请求都带自定义头，跨域时连公开的 GET 也要预检，所以预检结果缓存 `corsPreflightMaxAge`（600 秒）：改了白名单后，
@@ -239,7 +239,7 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
     iOS 的 `identifierForVendor`（同一开发商的 App 共用，全部卸载才重置）；
 - **只用于可观测性、展示和选择支付方式**：这些值是客户端自报的，任何人都能伪造，只进日志字段（见
   [observability.md](observability.md) 的"日志"）、会话展示、商品的端过滤和支付方式的选择，**不能用于鉴权、限流豁免、
-  风控放行**，refresh token 的交付方式继续只看 `Origin`；
+  风控放行**，会话令牌的交付方式继续只看 `Origin`；
 - **规整而不拒绝**（`ClientInfo.Sanitized`）：platform 只检查格式 `[a-z0-9-]{1,32}`，合法的端有哪些由使用方决定，新的生态
   不需要改 platform 代码；os 按统一词表取值（`clientenv.ResolveOS`，App 由端决定，不在词表里的置空）；容器只对 `web`
   保留；version 是 1–32 个 `[0-9A-Za-z._+-]`，安装 ID 是带连字符的 36 位 UUID（大小写都收，统一转成小写）。不合法的字段

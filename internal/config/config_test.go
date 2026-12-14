@@ -488,21 +488,60 @@ func TestInsecureOrigins(t *testing.T) {
 			t.Fatalf("Finish() = %v, want unused insecure origin rejected", err)
 		}
 	})
+	t.Run("前台公开地址：明文要登记，地址和 cookie 来源名单都要是规范的 origin", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("HTTP_PUBLIC_BASE_URL", "http://api.test.example.com")
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "HTTP_PUBLIC_BASE_URL") {
+			t.Fatalf("Load() error = %v, want plain-HTTP HTTP_PUBLIC_BASE_URL rejected", err)
+		}
+		t.Setenv("HTTP_INSECURE_ORIGINS", "http://api.test.example.com")
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.Source.Finish(); err != nil {
+			t.Fatalf("登记的项已被 HTTP_PUBLIC_BASE_URL 用到，Finish 应通过：%v", err)
+		}
+		for env, bad := range map[string]string{
+			"HTTP_PUBLIC_BASE_URL":        "https://api.example.com/",
+			"HTTP_SESSION_COOKIE_ORIGINS": "https://app.example.com,https://App.example.com",
+		} {
+			setRequiredEnv(t)
+			t.Setenv("HTTP_INSECURE_ORIGINS", "")
+			t.Setenv("HTTP_PUBLIC_BASE_URL", "https://api.example.com")
+			t.Setenv(env, bad)
+			if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), env) {
+				t.Errorf("%s=%q error = %v, want rejected", env, bad, err)
+			}
+		}
+	})
+	t.Run("cookie 来源名单的每一项都要在 CORS_ALLOW_ORIGINS 里", func(t *testing.T) {
+		setRequiredEnv(t)
+		t.Setenv("HTTP_PUBLIC_BASE_URL", "https://api.example.com")
+		t.Setenv("HTTP_SESSION_COOKIE_ORIGINS", "https://app.example.com")
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "CORS_ALLOW_ORIGINS") {
+			t.Fatalf("Load() error = %v, want cookie origin missing from CORS rejected", err)
+		}
+		t.Setenv("CORS_ALLOW_ORIGINS", "https://example.com,https://app.example.com")
+		if _, err := config.Load(); err != nil {
+			t.Fatalf("Load() = %v", err)
+		}
+	})
 	t.Run("模块的 origin 经 Source 检查，同样计入用到", func(t *testing.T) {
 		src := config.NewSourceWithInsecureOrigins("http://api.test.example.com")
-		if err := src.CheckInsecureOrigin("USER_PUBLIC_BASE_URL", "http://other.test.example.com"); err == nil {
+		if err := src.CheckInsecureOrigin("EXAMPLE_PUBLIC_BASE_URL", "http://other.test.example.com"); err == nil {
 			t.Error("未登记的明文 origin 应被拒绝")
 		}
 		if err := src.Finish(); err == nil {
 			t.Error("登记的项还没用到，Finish 应失败")
 		}
-		if err := src.CheckInsecureOrigin("USER_PUBLIC_BASE_URL", "http://api.test.example.com"); err != nil {
+		if err := src.CheckInsecureOrigin("EXAMPLE_PUBLIC_BASE_URL", "http://api.test.example.com"); err != nil {
 			t.Fatal(err)
 		}
 		if err := src.Finish(); err != nil {
 			t.Fatalf("Finish() = %v", err)
 		}
-		if err := config.NewSource().CheckInsecureOrigin("USER_PUBLIC_BASE_URL", "https://api.example.com"); err != nil {
+		if err := config.NewSource().CheckInsecureOrigin("EXAMPLE_PUBLIC_BASE_URL", "https://api.example.com"); err != nil {
 			t.Fatalf("https 不需要登记：%v", err)
 		}
 	})

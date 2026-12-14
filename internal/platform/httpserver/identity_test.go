@@ -96,7 +96,7 @@ func newIdentityServer(t *testing.T, ids ...httpserver.UserIdentifier) *echo.Ech
 	e, err := httpserver.New(declared(httpserver.Deps{
 		Tracer:          tracing.Disabled(),
 		Logger:          discardLogger(),
-		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000, PublicBaseURL: testPublicBaseURL, SessionCookieOrigins: []string{testWebOrigin}},
 		CORS:            config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Routes:          []func(*echo.Group){identityRoutes},
 		UserIdentifiers: ids,
@@ -190,7 +190,7 @@ func TestIdentity_RejectsMoreThanOneIdentifier(t *testing.T) {
 	_, err := httpserver.New(declared(httpserver.Deps{
 		Tracer:          tracing.Disabled(),
 		Logger:          discardLogger(),
-		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000, PublicBaseURL: testPublicBaseURL, SessionCookieOrigins: []string{testWebOrigin}},
 		CORS:            config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		UserIdentifiers: []httpserver.UserIdentifier{f.identify, f.identify},
 	}))
@@ -306,7 +306,7 @@ func TestIdentity_CacheControlMergesAllLines(t *testing.T) {
 		e, err := httpserver.New(declared(httpserver.Deps{
 			Tracer:          tracing.Disabled(),
 			Logger:          discardLogger(),
-			HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+			HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000, PublicBaseURL: testPublicBaseURL, SessionCookieOrigins: []string{testWebOrigin}},
 			CORS:            config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 			Routes:          []func(*echo.Group){route(values...)},
 			UserIdentifiers: []httpserver.UserIdentifier{(&fakeIdentifier{}).identify},

@@ -91,15 +91,17 @@ type SessionRepository interface {
 	ListActiveByUser(ctx context.Context, userID string) ([]*Session, error)
 	// RevokeReplaced 吊销该账号的这些会话并标记为被新登录顶掉；不属于该账号或已吊销的 ID 不受影响。
 	RevokeReplaced(ctx context.Context, userID string, ids []string) error
-	GetByFamily(ctx context.Context, family string) (*Session, error)
+	// GetValidByTokenHash 按令牌摘要查会话，有效条件与 GetValid 相同（带回 last_used_at，供 touch 节流判断）。
+	GetValidByTokenHash(ctx context.Context, tokenHash string) (*Session, error)
+	// GetByTokenHash 按令牌摘要查原始行（不校验有效性）：区分被顶掉和普通失效、登出。
+	GetByTokenHash(ctx context.Context, tokenHash string) (*Session, error)
+	// Touch 把 last_used_at 更新为现在，只在它早于 interval 之前时写（并发的请求不重复写）。
+	Touch(ctx context.Context, sid string, interval time.Duration) error
 	// Get 按 sid 查原始行（不校验有效性），用于踢下线时的归属检查。本仓库的方法查不到会话时一律返回
 	// ErrSessionNotFound（不是表示用户不存在的 ErrNotFound）。
 	Get(ctx context.Context, sid string) (*Session, error)
 	// UpdateAuthTime 是成功的重新验证：更新 auth_time 并把本次验证方式追加进 amr。
 	UpdateAuthTime(ctx context.Context, sid string, authTime time.Time, method string) error
-	// TryRotateRefresh 是刷新时的条件 UPDATE：命中的话更新为新一代 token 并返回会话；
-	// 未命中返回 (nil, nil)。竞态敏感的判断全在这条 SQL 里。
-	TryRotateRefresh(ctx context.Context, family, presentedHash, newHash string, grace, idleTimeout time.Duration, now time.Time) (*Session, error)
 	Revoke(ctx context.Context, sid string) error
 	RevokeAllByUser(ctx context.Context, userID string) error
 	// RevokeByLoginIdentity 吊销用该登录方式建立的会话（换绑/解绑时用）；
@@ -168,12 +170,6 @@ type Publisher interface {
 	PublishUserDeleted(ctx context.Context, evt events.UserDeleted) error
 }
 
-// AccessTokenIssuer 签发前台用户 access token；实现是 platform/crypto 的 TokenIssuer。
-// domain 不依赖 JWT 库，签名密钥不进 domain。
-type AccessTokenIssuer interface {
-	Issue(userID, sid string, expiresAt time.Time) (string, error)
-}
-
 // Deps 是 Service 的全部依赖，由 module.go 组装。
 type Deps struct {
 	Users      Repository
@@ -184,7 +180,6 @@ type Deps struct {
 	Codes      VerificationCodeRepository
 	Counters   VerificationCounterRepository
 	Publisher  Publisher
-	Issuer     AccessTokenIssuer
 	UoW        uow.UnitOfWork
 	Logger     *slog.Logger
 	Config     Config
@@ -196,7 +191,5 @@ type Deps struct {
 type Config struct {
 	SessionMaxAge      time.Duration
 	SessionIdleTimeout time.Duration
-	AccessTokenTTL     time.Duration
-	RefreshGracePeriod time.Duration
 	ReauthWindow       time.Duration
 }

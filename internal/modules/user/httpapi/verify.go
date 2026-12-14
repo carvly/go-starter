@@ -25,7 +25,8 @@ var (
 	verifyInvalid  = authn.ErrInvalidToken.Code
 )
 
-// NewVerifyHandler 返回会话校验端点：网关拿客户端的 Authorization 来换身份断言。
+// NewVerifyHandler 返回会话校验端点：网关拿 Authorization 来换身份断言（Web 的会话 cookie 由网关取出令牌，同样放在
+// Authorization 里转来，端点不读 cookie）。
 //
 //   - 会话有效：200，X-Auth-Assertion 是签发的断言；
 //   - 令牌或会话失效：200，X-Auth-Status 是 invalid_token / session_replaced（是网关与 user 服务之间的约定，
@@ -52,7 +53,7 @@ func NewVerifyHandler(cfg SessionAuthConfig, signer *crypto.AssertionSigner, reg
 			return errors.New("user: gateway verify: USER_ASSERTION_SIGNING_KEY is not configured")
 		}
 		authorization, _ := httpserver.Authorization(c.Request())
-		s, err := auth.authenticate(c.Request().Context(), authorization)
+		s, err := auth.authenticate(c.Request().Context(), httpserver.Credential{Value: authorization, Source: httpserver.CredentialHeader})
 		switch {
 		case errors.Is(err, authn.ErrSessionReplaced):
 			results.WithLabelValues(verifyReplaced).Inc()

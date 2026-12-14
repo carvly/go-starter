@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/labstack/echo/v5"
 
@@ -121,44 +120,30 @@ func TestExchange_ClientIsAlwaysWeb(t *testing.T) {
 
 // 被同类设备顶掉的会话：带鉴权的接口返回 401 session_replaced，会话列表返回客户端信息。
 func TestSessionReplaced_EndToEnd(t *testing.T) {
-	e, svc, fakes, issuer := newFlowServerWith(t, oauth.Registry{"oidc-app": {Native: &stubNative{}}})
+	e, svc, fakes, _ := newFlowServerWith(t, oauth.Registry{"oidc-app": {Native: &stubNative{}}})
 	svc.SetSessionPolicy(domain.NewSlotLimit(1))
-	login := func() map[string]any {
+	login := func() string {
 		rec := nativeLoginWith(t, e, "oidc-app", map[string]string{"id_token": "T1", "device_class": "phone"}, map[string]string{
 			httpserver.HeaderClientPlatform: "android", httpserver.HeaderClientVersion: "2.0.0",
 		})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("登录 = %d %s", rec.Code, rec.Body.String())
 		}
-		var tokens map[string]any
-		_ = json.Unmarshal(rec.Body.Bytes(), &tokens)
-		return tokens
+		_, token := sessionOfResponse(t, fakes, rec)
+		return token
 	}
-	// 测试的 Service 用假签发器，access token 由真签发器按会话重签。
-	listSessions := func(sess *domain.Session) *httptest.ResponseRecorder {
-		access, err := issuer.Issue(sess.UserID, sess.ID, time.Now().Add(time.Hour))
-		if err != nil {
-			t.Fatal(err)
-		}
+	listSessions := func(access string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, "/v1/me/sessions", nil)
 		req.Header.Set(echo.HeaderAuthorization, "Bearer "+access)
 		return doRequest(t, e, req)
 	}
-	sessionByFamily := func(tokens map[string]any) *domain.Session {
-		family, _, _ := strings.Cut(tokens["refresh_token"].(string), ".")
-		v, err := fakes.Sessions.GetByFamily(t.Context(), family)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
 
 	first := login()
 	second := login()
-	if rec := listSessions(sessionByFamily(first)); !hasCode(rec, http.StatusUnauthorized, "session_replaced") {
+	if rec := listSessions(first); !hasCode(rec, http.StatusUnauthorized, "session_replaced") {
 		t.Errorf("被顶掉的会话 = %d %s, want 401 session_replaced", rec.Code, rec.Body.String())
 	}
-	rec := listSessions(sessionByFamily(second))
+	rec := listSessions(second)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("新会话 = %d %s", rec.Code, rec.Body.String())
 	}
@@ -169,13 +154,5 @@ func TestSessionReplaced_EndToEnd(t *testing.T) {
 	if len(list.Items) != 1 || list.Items[0]["client"] != "android" || list.Items[0]["device_class"] != "phone" ||
 		list.Items[0]["client_version"] != "2.0.0" || list.Items[0]["client_os"] != "android" {
 		t.Errorf("会话列表 = %v（App 的 client_os 由端决定）", list.Items)
-	}
-
-	// refresh token 同样告诉持有者被顶掉了。
-	body, _ := json.Marshal(map[string]string{"refresh_token": first["refresh_token"].(string)})
-	req := httptest.NewRequest(http.MethodPost, "/v1/auth/session/refresh", strings.NewReader(string(body)))
-	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-	if rec := doRequest(t, e, req); !hasCode(rec, http.StatusUnauthorized, "session_replaced") {
-		t.Errorf("刷新被顶掉的会话 = %d %s, want 401 session_replaced", rec.Code, rec.Body.String())
 	}
 }

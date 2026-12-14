@@ -52,7 +52,7 @@ internal/modules/<m>/
 | spec tag | 资源名，经模块 `oapi/config.yaml` 的 `include-tags` 归属模块 | 前台 `user`、后台 `users` | 后台 `staff` |
 
 例外：HTTP 路径按能力或资源命名（前台登录在 `/v1/auth/*`，员工登录在 `/admin/v1/auth/login`）；
-外部系统的凭证按外部系统命名（`JWT_*`、`WECHAT_*` 由 `user.LoadConfig` 认领）；事件 kind 按事件命名
+外部系统的凭证按外部系统命名（`WECHAT_*`、`ALIYUN_SMS_*` 由 `user.LoadConfig` 认领）；事件 kind 按事件命名
 （`user_deleted`）。
 
 为什么拆子包而不是一个模块一个包：Go 的包边界由编译器免费强制（domain 无法访问
@@ -281,7 +281,7 @@ Repository 不是任何公开字段。
 |---|---|---|
 | 同步调用由组合根用对方的 Service 适配 | 远程客户端（oapi-codegen 按 tag 生成 client）：超时、只重试幂等请求、传播 trace（traceparent）、把远端错误翻译成消费方的错误；跑消费方已有的窄接口契约用例（见上面"跨模块协作"） | `internal/app/adapters_*.go` |
 | river 只在同一个库里投递 | river 继续做本服务的 outbox，新增 relay worker 转发到外部 MQ | [queue.md](queue.md) 的“外部消息队列” |
-| JWT 用 HS256 共享密钥 | 拆出去的服务不验 access token：用网关鉴权（`USER_AUTH_MODE=gateway`），只验 ES256 的身份断言 | [auth.md](auth.md) 的"网关鉴权" |
+| 会话令牌只有 user 服务能校验（按摘要查会话表） | 拆出去的服务不查会话：用网关鉴权（`USER_AUTH_MODE=gateway`），只验 ES256 的身份断言；凭据识别、cookie 的 CSRF 检查和失效清除在 platform，拆出去的服务同样执行 | [auth.md](auth.md) 的"网关鉴权" |
 | 一个组合根装配全部模块 | 每个服务一个显式的组合根（`modules.go`），不在运行时自动判断对方在本进程还是远程 | `internal/app/modules.go` |
 | 前台会话校验每个请求查 `user_sessions` | 已实现网关鉴权：网关子请求 user 服务内部端口的校验端点，换成断言转给各服务，结果不缓存，user 服务不可用时带令牌的请求 503。拆分时把网关 `/_auth` 的 upstream 指向 user 服务的内部地址；拆出去的服务在自己的组合根里把 `httpserver.NewGatewayIdentifier` 交给 `httpserver.Deps.UserIdentifiers`，把 `apispec.ParseAPIOperations` 的结果交给 `httpserver.Deps.Operations`，必须登录的操作挂 `httpserver.NewRequireUser`（† 操作和会员操作的门槛由前台 server 按声明检查，注册了会员操作的服务另需远程的 `httpserver.Membership`），生成器和 archtest"恰好一个模块提供前台登录"的规则随之重新设计 | [auth.md](auth.md) 的"网关鉴权"、[deploy-ci.md](deploy-ci.md) 的"网关鉴权" |
 

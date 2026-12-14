@@ -11,7 +11,6 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/riverqueue/river"
 
-	"app.local/internal/config"
 	"app.local/internal/modules/user/adminapi"
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/modules/user/httpapi"
@@ -41,25 +40,30 @@ type Deps struct {
 	Metrics prometheus.Registerer
 	// HTTPClientMetrics 是出站调用（微信登录）的指标，进程里一份，由组合根构造；为 nil 时不记。
 	HTTPClientMetrics *httpclient.Metrics
+	// PublicBaseURL 是前台 API 的公开地址（基础设施配置 HTTP_PUBLIC_BASE_URL），浏览器登录的回调地址由它拼出。
+	PublicBaseURL string
+	// SessionCookie 是前台会话 cookie（httpserver.SessionCookieFrom），登录按它交付令牌，和前台 server 识别的是同一个定义。
+	SessionCookie httpserver.SessionCookie
 }
 
 type Module struct {
-	Service      *domain.Service
-	cfg          Config
-	oauth        oauth.Registry
-	redis        *goredis.Client
-	logger       *slog.Logger
-	dataCleaners []DataCleaner
-	verifier     *crypto.AssertionVerifier
-	signer       *crypto.AssertionSigner
-	metrics      prometheus.Registerer
+	Service       *domain.Service
+	cfg           Config
+	publicBaseURL string
+	sessionCookie httpserver.SessionCookie
+	oauth         oauth.Registry
+	redis         *goredis.Client
+	logger        *slog.Logger
+	dataCleaners  []DataCleaner
+	verifier      *crypto.AssertionVerifier
+	signer        *crypto.AssertionSigner
+	metrics       prometheus.Registerer
 	// smsSender 是按配置装配的短信服务商，验证码没启用时为 nil；captchaSet 报告组合根是否已用 SetCaptchaVerifier 登记。
 	smsSender  domain.CodeSender
 	captchaSet bool
 }
 
 func New(d Deps) *Module {
-	issuer := crypto.NewTokenIssuer(d.Config.JWTSigningKey, d.Config.JWTKeyID)
 	svc := domain.NewService(domain.Deps{
 		Users:      postgres.NewRepository(d.DB),
 		Identities: postgres.NewIdentityRepository(d.DB),
@@ -69,27 +73,26 @@ func New(d Deps) *Module {
 		Codes:      postgres.NewVerificationCodeRepository(d.DB),
 		Counters:   postgres.NewVerificationCounterRepository(d.DB),
 		Publisher:  publisher{q: d.Queue},
-		Issuer:     issuer,
 		UoW:        d.DB,
 		Logger:     d.Logger,
 		Config: domain.Config{
 			SessionMaxAge:      d.Config.SessionMaxAge,
 			SessionIdleTimeout: d.Config.SessionIdleTimeout,
-			AccessTokenTTL:     d.Config.AccessTokenTTL,
-			RefreshGracePeriod: d.Config.RefreshGracePeriod,
 			ReauthWindow:       d.Config.ReauthWindow,
 		},
 		SessionPolicy: configuredSessionPolicy(d.Config),
 	})
 	m := &Module{
-		Service:   svc,
-		cfg:       d.Config,
-		oauth:     wechatRegistry(d.Config.WeChat, oauth.WeChatOptions{Metrics: d.HTTPClientMetrics}),
-		redis:     d.Redis,
-		logger:    d.Logger,
-		verifier:  d.AssertionVerifier,
-		metrics:   d.Metrics,
-		smsSender: configuredSMSSender(d.Config, d),
+		Service:       svc,
+		cfg:           d.Config,
+		publicBaseURL: d.PublicBaseURL,
+		sessionCookie: d.SessionCookie,
+		oauth:         wechatRegistry(d.Config.WeChat, oauth.WeChatOptions{Metrics: d.HTTPClientMetrics}),
+		redis:         d.Redis,
+		logger:        d.Logger,
+		verifier:      d.AssertionVerifier,
+		metrics:       d.Metrics,
+		smsSender:     configuredSMSSender(d.Config, d),
 	}
 	if m.metrics == nil {
 		m.metrics = prometheus.NewRegistry()
@@ -105,7 +108,7 @@ func New(d Deps) *Module {
 }
 
 // Identifier 返回前台用户识别器，由组合根交给前台 server（httpserver.Deps.UserIdentifiers）。USER_AUTH_MODE=session
-// （默认）时验签 → 按 sid 查会话，吊销立即生效；gateway 时验证网关转来的身份断言（会话由网关调本模块的校验端点实时
+// （默认）时按会话令牌查会话，吊销立即生效；gateway 时验证网关转来的身份断言（会话由网关调本模块的校验端点实时
 // 查过，见 docs/agents/auth.md）。
 func (m *Module) Identifier() httpserver.UserIdentifier {
 	if m.cfg.AuthMode == AuthModeGateway {
@@ -121,13 +124,7 @@ func (m *Module) Middleware() echo.MiddlewareFunc {
 }
 
 func (m *Module) sessionAuthConfig() httpapi.SessionAuthConfig {
-	return httpapi.SessionAuthConfig{
-		Sessions:       m.Service,
-		KeyID:          m.cfg.JWTKeyID,
-		Key:            []byte(m.cfg.JWTSigningKey),
-		AdditionalKeys: m.cfg.JWTAdditionalKeys,
-		ReauthWindow:   m.cfg.ReauthWindow,
-	}
+	return httpapi.SessionAuthConfig{Sessions: m.Service, ReauthWindow: m.cfg.ReauthWindow}
 }
 
 // RegisterInternalHTTP 挂载 user 在 api 内部端口上的接口：网关的会话校验端点。没配签名私钥时端点照样注册、
@@ -145,12 +142,11 @@ func (m *Module) RegisterInternalHTTP(g *echo.Group) {
 func (m *Module) RegisterHTTP(g *echo.Group) {
 	m.checkOTP()
 	httpapi.Register(g, httpapi.NewHandler(httpapi.Deps{
-		Service:               m.Service,
-		OAuth:                 m.oauth,
-		NativeClients:         nativeClients,
-		PublicBaseURL:         m.cfg.PublicBaseURL,
-		CookieDeliveryOrigins: m.cfg.CookieDeliveryOrigin,
-		PlainHTTP:             config.IsInsecureOrigin(m.cfg.PublicBaseURL),
+		Service:       m.Service,
+		OAuth:         m.oauth,
+		NativeClients: nativeClients,
+		PublicBaseURL: m.publicBaseURL,
+		SessionCookie: m.sessionCookie,
 	}), httpapi.Middlewares{
 		Auth:      m.Middleware(),
 		RateLimit: ratelimit.Middleware(ratelimit.New(m.redis, "auth", ratelimit.PerSecond(authRatePerSecond), m.logger), ratelimit.Config{}),

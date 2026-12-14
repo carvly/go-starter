@@ -25,7 +25,7 @@ func NewSessionRepository(handle *dbtx.Handle, idleTimeout time.Duration) *Sessi
 	return &SessionRepository{handle: handle, idleTimeout: idleTimeout}
 }
 
-const sessionColumns = "id, user_id, client, client_version, client_os, device_class, amr, login_identity_id, auth_time, refresh_family, refresh_token_hash, previous_refresh_token_hash, rotated_at, device_name, ip, user_agent, created_at, updated_at, last_used_at, expires_at, revoked_at, replaced"
+const sessionColumns = "id, user_id, client, client_version, client_os, device_class, amr, login_identity_id, auth_time, token_hash, device_name, ip, user_agent, created_at, updated_at, last_used_at, expires_at, revoked_at, replaced"
 
 // validSessionCond 是"会话有效"的条件（未吊销、未绝对过期、未空闲超时），GetValid、ListActiveByUser 和 PageByUser 共用；
 // 表别名是 s，空闲超时是参数 $2。
@@ -38,8 +38,7 @@ var sessionJoinedColumns = "s." + strings.ReplaceAll(sessionColumns, ", ", ", s.
 func scanSession(row pgx.CollectableRow) (*domain.Session, error) {
 	var v domain.Session
 	err := row.Scan(&v.ID, &v.UserID, &v.Client, &v.ClientVersion, &v.ClientOS, &v.DeviceClass, &v.AMR,
-		&v.LoginIdentityID, &v.AuthTime, &v.RefreshFamily, &v.RefreshTokenHash, &v.PreviousRefreshTokenHash,
-		&v.RotatedAt, &v.DeviceName, &v.IP, &v.UserAgent, &v.CreatedAt, &v.UpdatedAt, &v.LastUsedAt,
+		&v.LoginIdentityID, &v.AuthTime, &v.TokenHash, &v.DeviceName, &v.IP, &v.UserAgent, &v.CreatedAt, &v.UpdatedAt, &v.LastUsedAt,
 		&v.ExpiresAt, &v.RevokedAt, &v.Replaced)
 	return &v, err
 }
@@ -47,11 +46,11 @@ func scanSession(row pgx.CollectableRow) (*domain.Session, error) {
 func (r *SessionRepository) Create(ctx context.Context, v *domain.Session) error {
 	_, err := r.handle.Resolve(ctx).Exec(ctx, `
 		INSERT INTO user_sessions (id, user_id, client, client_version, client_os, device_class, amr,
-			login_identity_id, auth_time, refresh_family, refresh_token_hash, device_name, ip, user_agent,
+			login_identity_id, auth_time, token_hash, device_name, ip, user_agent,
 			created_at, updated_at, last_used_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), now(), $15, $16)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, now(), now(), $14, $15)`,
 		v.ID, v.UserID, v.Client, v.ClientVersion, v.ClientOS, v.DeviceClass, v.AMR,
-		v.LoginIdentityID, v.AuthTime, v.RefreshFamily, v.RefreshTokenHash, v.DeviceName, v.IP, v.UserAgent,
+		v.LoginIdentityID, v.AuthTime, v.TokenHash, v.DeviceName, v.IP, v.UserAgent,
 		v.LastUsedAt, v.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("postgres: create session: %w", err)
@@ -104,20 +103,50 @@ func (r *SessionRepository) RevokeReplaced(ctx context.Context, userID string, i
 	return nil
 }
 
-func (r *SessionRepository) GetByFamily(ctx context.Context, family string) (*domain.Session, error) {
+// GetValidByTokenHash 与 GetValid 同一条件，按令牌摘要定位。
+func (r *SessionRepository) GetValidByTokenHash(ctx context.Context, tokenHash string) (*domain.Session, error) {
 	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		SELECT `+sessionColumns+` FROM user_sessions WHERE refresh_family = $1`, family)
+		SELECT `+sessionJoinedColumns+`
+		FROM user_sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1 AND `+validSessionCond+` AND u.status = $3`, tokenHash, r.idleTimeout, domain.UserStatusActive)
 	if err != nil {
-		return nil, fmt.Errorf("postgres: get session by family: %w", err)
+		return nil, fmt.Errorf("postgres: get valid session by token: %w", err)
 	}
 	v, err := pgx.CollectExactlyOneRow(rows, scanSession)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, domain.ErrSessionNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("postgres: get session by family: %w", err)
+		return nil, fmt.Errorf("postgres: get valid session by token: %w", err)
 	}
 	return v, nil
+}
+
+func (r *SessionRepository) GetByTokenHash(ctx context.Context, tokenHash string) (*domain.Session, error) {
+	rows, err := r.handle.Resolve(ctx).Query(ctx, `
+		SELECT `+sessionColumns+` FROM user_sessions WHERE token_hash = $1`, tokenHash)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: get session by token: %w", err)
+	}
+	v, err := pgx.CollectExactlyOneRow(rows, scanSession)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrSessionNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("postgres: get session by token: %w", err)
+	}
+	return v, nil
+}
+
+// Touch 的条件和更新在同一条 SQL 里：并发的请求只有一个真正写入。
+func (r *SessionRepository) Touch(ctx context.Context, sid string, interval time.Duration) error {
+	_, err := r.handle.Resolve(ctx).Exec(ctx, `
+		UPDATE user_sessions SET last_used_at = now()
+		WHERE id = $1 AND last_used_at < now() - $2::interval`, sid, interval)
+	if err != nil {
+		return fmt.Errorf("postgres: touch session: %w", err)
+	}
+	return nil
 }
 
 func (r *SessionRepository) Get(ctx context.Context, sid string) (*domain.Session, error) {
@@ -132,36 +161,6 @@ func (r *SessionRepository) Get(ctx context.Context, sid string) (*domain.Sessio
 	}
 	if err != nil {
 		return nil, fmt.Errorf("postgres: get session: %w", err)
-	}
-	return v, nil
-}
-
-// TryRotateRefresh 是刷新时的条件 UPDATE：命中的话轮换为新一代 token 并返回
-// 会话；未命中返回 (nil, nil)，由调用方区分"普通无效"和"泄露复用"。竞态敏感的
-// 判断全在这条 SQL 里，外层 WHERE 重复全部条件（Postgres 行锁后只重查外层条件）。
-func (r *SessionRepository) TryRotateRefresh(ctx context.Context, family, presentedHash, newHash string, grace, idleTimeout time.Duration, now time.Time) (*domain.Session, error) {
-	rows, err := r.handle.Resolve(ctx).Query(ctx, `
-		UPDATE user_sessions
-		   SET previous_refresh_token_hash = refresh_token_hash,
-		       refresh_token_hash = $2,
-		       rotated_at = now(),
-		       last_used_at = now(),
-		       updated_at = now()
-		 WHERE refresh_family = $1 AND revoked_at IS NULL
-		   AND expires_at > $6 AND last_used_at > $6 - $3::interval
-		   AND (refresh_token_hash = $4
-		        OR (previous_refresh_token_hash = $4 AND rotated_at > $6 - $5::interval))
-		RETURNING `+sessionColumns,
-		family, newHash, idleTimeout, presentedHash, grace, now)
-	if err != nil {
-		return nil, fmt.Errorf("postgres: rotate refresh: %w", err)
-	}
-	v, err := pgx.CollectOneRow(rows, scanSession)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("postgres: rotate refresh: %w", err)
 	}
 	return v, nil
 }

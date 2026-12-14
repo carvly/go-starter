@@ -2,6 +2,8 @@
 //
 //   - 内部端口（:8082）：会话校验端点的桩，按令牌返回约定里的每一种结果（Go 端真实的校验端点另有单元测试）；
 //   - 前台端口（:8080）：真实的 httpserver（网关后部署：信任 X-Trace-Id）、真实的 NewGatewayIdentifier 和 NewRequireUser。
+//     HTTP_PUBLIC_BASE_URL 是 https，会话 cookie 名是 __Host-session，与网关按 TLS 渲染的一致；Web 前端的 origin 是
+//     https://app.test（cookie 凭据的写请求只接受它）。
 //
 // 它验证的是 OpenResty 配置和 gateway_auth.lua 与 Go 端之间的约定，不是会话逻辑本身。
 package main
@@ -88,6 +90,7 @@ func main() {
 paths:
   /whoami: {get: {}}
   /upload: {post: {}}
+  /write: {post: {}}
   /optional: {get: {}}
   /echo-authorization: {get: {}}
   /public: {get: {}}
@@ -101,6 +104,7 @@ paths:
 		Logger:     slog.New(slog.NewJSONHandler(os.Stderr, nil)),
 		HTTP: config.HTTPConfig{
 			BodyLimitBytes: 4 << 20, RequestTimeout: 60 * time.Second, GlobalRateLimitPerSecond: 1000, TrustedProxy: true,
+			PublicBaseURL: "https://api.test", SessionCookieOrigins: []string{"https://app.test"},
 		},
 		CORS:            config.CORSConfig{AllowOrigins: []string{"https://app.test"}},
 		Tracer:          tracing.Disabled(),
@@ -116,6 +120,11 @@ paths:
 					return err
 				}
 				return c.JSON(http.StatusOK, map[string]any{"bytes": n})
+			}, auth)
+			// 读身份的写请求：cookie 凭据要过后端的 CSRF 检查。
+			g.POST("/write", func(c *echo.Context) error {
+				s, _ := httpserver.UserSessionFrom(c)
+				return c.JSON(http.StatusOK, map[string]any{"user_id": s.UserID})
 			}, auth)
 			// 登录可选：没带令牌匿名，带了令牌按网关的结果识别，识别失败原样返回。
 			g.GET("/optional", func(c *echo.Context) error {

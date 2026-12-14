@@ -11,6 +11,10 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
 （`internal/kit/clientenv`），网页和小程序必须上报。规则见 `internal/modules/billing/docs/billing.md` 的"支付渠道"、
 `docs/agents/http.md` 的"客户端请求头"。
 
+前台会话去掉 refresh token：登录只发一个不透明的会话令牌（库里只存摘要），有效期就是会话的有效期（默认绝对 30 天、空闲
+7 天），没有 access token、刷新、轮换和客户端的串行刷新。App、小程序带 `Authorization: Bearer <令牌>`；Web 的令牌只在
+httpOnly cookie 里，前端不接触。规则见 `docs/agents/auth.md`、`internal/modules/user/docs/user.md` 的"会话"。
+
 ### 破坏性变更
 
 - 前台接口：下单请求和订单响应删掉 `payment_scene`，`BillingPaymentScene` 从 `api/openapi.yaml` 移除；客户端按
@@ -27,6 +31,24 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
   `channel.Def.Scenes` 删除；`ClientContext` 加 `Container`。iOS App 不能用我方发起支付的兜底改由 `PaymentEnv` 判断。
 - 鸿蒙 App：微信支付映射到 `app` 场景（以前鸿蒙没有默认场景，不可用）；支付宝在鸿蒙 App 上未核实，仍不可用。
 
+- 前台登录（`feat(user)!`）：删除 `POST /v1/auth/session/refresh` 和 `RefreshRequest`；`TokenResponse` 改名
+  `SessionResponse`，字段是 `token`（只在 body 交付时出现）、`delivery`（`cookie` | `body`）、`expires_at`、`return_to`；
+  `logout` 不再有请求体，按本次请求的凭据（`Authorization` 或会话 cookie）吊销。客户端去掉刷新逻辑：401 `invalid_token`
+  时 App、小程序清令牌，Web 不用清（服务端在这次响应里清掉 cookie），GET 不带令牌重试一次，其余引导登录。
+- Web：令牌在会话 cookie 里（https 为 `__Host-session`，明文测试环境为 `session`，`Path=/`），前端和 API 不同源（同站）时
+  **每个** `/v1` 请求都要带浏览器凭据（`credentials: "include"`）。凭据来自 cookie 的写请求要求 `Origin` 在
+  `HTTP_SESSION_COOKIE_ORIGINS` 里，否则 403 `cross_site_request`。
+- 配置：`USER_PUBLIC_BASE_URL`、`USER_COOKIE_DELIVERY_ORIGINS` 改名为 `HTTP_PUBLIC_BASE_URL`、`HTTP_SESSION_COOKIE_ORIGINS`
+  （由 `internal/config` 读取，拆出去的服务也要配）；删除 `JWT_SIGNING_KEY`、`JWT_KEY_ID`、`JWT_ADDITIONAL_KEYS`、
+  `USER_ACCESS_TOKEN_TTL`、`USER_REFRESH_GRACE_PERIOD`。前台 server 有识别器却没配 `HTTP_PUBLIC_BASE_URL` 时启动失败；
+  `HTTP_SESSION_COOKIE_ORIGINS` 的每一项不在 `CORS_ALLOW_ORIGINS` 里时启动失败。
+- 代码：删除 `internal/platform/crypto/jwt.go`（`crypto.Issuer` 移到 `crypto/assertion.go`）；user 的 `domain.IssuedTokens` →
+  `domain.IssuedSession`，`Service.Refresh` 删除，`Authenticate`、`Logout` 改为接收会话令牌；`SessionRepository` 删
+  `GetByFamily`、`TryRotateRefresh`，加 `GetValidByTokenHash`、`GetByTokenHash`、`Touch`；`httpapi.SessionAuthConfig` 只剩
+  `Sessions`、`ReauthWindow`；`user.Deps` 加 `PublicBaseURL`、`SessionCookie`。
+- 数据库：`user_sessions` 删 `refresh_family`、`refresh_token_hash`、`previous_refresh_token_hash`、`rotated_at`，加 `token_hash`；
+  migration 先删除全部会话，部署后所有用户重新登录。
+
 ### 新增
 
 - `internal/kit/clientenv`：端、系统、网页容器的统一词表；`httpserver.ClientInfo.Container`（从 User-Agent 识别微信内置浏览器、
@@ -35,6 +57,12 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
   支付走 `native`），小程序 web-view 里我方发起支付的渠道都不可用。
 - `BILLING_DEFAULT_CHANNELS` 不再需要用来排除付不了的渠道（如 `wechat-miniprogram:wechatxpay`、`ios:apple`），只用于限定
   展示。
+- `httpserver.RequestCredential`、`httpserver.SessionCookie`、`httpserver.SessionCookieFrom`：本请求凭据的唯一定义，两种识别器和
+  登出共用；cookie 凭据失效时前台 server 清除 cookie，读了身份的响应加 `Vary: Cookie`。错误码 `cross_site_request`
+  （`authn.ErrCrossSiteRequest`）。
+- 网关鉴权：`gateway_auth.lua` 认会话 cookie，取出令牌经子请求变量转给校验端点（主请求不加 `Authorization`）；`render.sh`
+  按 TLS 渲染 cookie 名。
+- 会话的 `last_used_at` 在鉴权时更新（每分钟最多一次），空闲超时按实际使用计算。
 
 ### 修复
 
@@ -44,17 +72,28 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
 
 #### 合并前
 
+- 所有客户端（Web、小程序、App）准备好与服务端同时发布：去掉刷新逻辑、改读 `SessionResponse`、登出不带请求体；Web 改为
+  不接触令牌，前端与 API 不同源时每个请求带 `credentials: "include"`。旧客户端在部署后无法登录。
 - 确认网页、小程序客户端已经（或将与服务端同时）在每个请求带 `X-Client-OS`，并去掉下单的 `payment_scene`；没带系统的
   旧客户端在部署后商品列表和下单都会返回 400 `client_os_required`。
 
 #### 合并后迁移前
 
+- 环境变量 `USER_PUBLIC_BASE_URL`、`USER_COOKIE_DELIVERY_ORIGINS` 改名为 `HTTP_PUBLIC_BASE_URL`、`HTTP_SESSION_COOKIE_ORIGINS`
+  （所有环境的 env、`deploy/docker-compose.yml` 的覆盖、拆出去的服务）；删掉 `JWT_*`、`USER_ACCESS_TOKEN_TTL`、
+  `USER_REFRESH_GRACE_PERIOD`（环境变量残留不报错）。用 `CONFIG_FILE` 的项目：`user` 段里的 `public_base_url`、
+  `cookie_delivery_origins`、`jwt_key_id`、`access_token_ttl`、`refresh_grace_period` 必须删掉（严格解析，残留会启动失败），
+  前两项改写到 `http` 段的 `public_base_url`、`session_cookie_origins`。
+- 开了网关鉴权的部署：用新的 `render.sh` 重新生成 `<项目>.conf` 和 `<项目>_auth.lua` 并替换。
+- 项目代码里用到 `domain.IssuedTokens`、`Service.Refresh`、`crypto.NewTokenIssuer`、`httpapi.SessionAuthConfig` 的 JWT 字段的，
+  按"破坏性变更"改；项目测试里构造 `httpserver.Deps` 带识别器的，`HTTP` 配置补上 `PublicBaseURL`。
 - 项目代码里构造 `CreateOrderInput` 时删掉 `PaymentScene`；实现了 `domain.Checkout` 的项目渠道把 `ResolveScene` 改成按
   `PaymentEnv` 映射（见 `internal/modules/billing/channel/wechatpay.go` 的 `weChatPayEnvScene`），删掉 `Scenes()`。
 - 项目测试里网页、小程序的 `ClientContext` 补上 `OS`（如 `{Platform: "web", OS: "macos"}`）。
 
 #### 部署后
 
+- 所有用户需要重新登录（migration 删除了全部会话）；确认 Web 登录后刷新页面仍是已登录（会话 cookie 生效）。
 - 已存的条件里把 `ohos` 换成 `harmonyos`（上线前不新增 migration，手工执行一次；重复执行无副作用）：
 
   ```sql

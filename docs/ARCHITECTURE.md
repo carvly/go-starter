@@ -142,7 +142,7 @@ internal/
     cache/                 RedisCache[T] / NoopCache[T]
     redis/                 Redis 客户端与探活
     ratelimit/             Echo 限流的计数存储（Redis GCRA / 内存）
-    crypto/                Argon2id、JWT 签发与校验、网关鉴权的 ES256 身份断言、配置里 RSA 密钥（base64 DER）的解析
+    crypto/                Argon2id、网关鉴权的 ES256 身份断言、配置里 RSA 密钥（base64 DER）的解析
     httpclient/            调用外部 HTTP 服务的统一出口：client span 和出站指标只记低基数属性、错误不带 URL、应答体上限、
                            默认不跟随重定向、不传播 traceparent
     oauth/                 第三方登录：浏览器 OAuth 流程与原生 code 换身份（目前只有微信），小程序 code2session
@@ -224,8 +224,12 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
   只用 systemd 219 的功能（见 [`docs/agents/deploy-ci.md`](agents/deploy-ci.md) 的"裸机发布"）。不用两个端口加网关
   主动健康检查：摘除要等探测间隔、依赖 Lua 健康检查模块，时序不确定；不用 SO_REUSEPORT：关闭时队列里已握手的连接被
   RST，CentOS 7 的内核不能迁移；
+- 前台会话是一个不透明的会话令牌（库里只存摘要），不用 JWT access token + refresh token：每个请求本来就按会话查库
+  （吊销、顶号、停用、注销立即生效），JWT 的自包含用不上，两层令牌只剩轮换、串行刷新和签名密钥轮换的成本。代价是没有
+  refresh 的重放检测，被盗的令牌要靠踢下线、停用补救。Web 的令牌只放 httpOnly cookie，cookie 凭据的识别、写请求的来源检查和
+  失效清除在 platform（`httpserver.RequestCredential`），拆出去的服务同样执行；
 - 拆服务时的前台鉴权用网关调 user 服务的校验端点、换 ES256 身份断言（见 [`docs/agents/auth.md`](agents/auth.md) 的
-  "网关鉴权"），不在网关里自己校验：只验 JWT 签名做不到立即吊销，网关直接查会话表违反表归属、把会话判断写成第二份；
+  "网关鉴权"），不在网关里自己校验：网关直接查会话表违反表归属、把会话判断写成第二份；
   断言用 ES256 而不是共享密钥：只有 user 服务能签，拆出去的服务被攻破也伪造不了别人的身份；
 - 前台接口的门槛（最近验证、会员）写在 spec 的 `security` 角色里（`recent_auth`、`member`），由前台 server 在注册
   路由时统一装上检查（见 [`docs/agents/auth.md`](agents/auth.md) 的"给操作加鉴权"）；身份（必须登录、登录可选）仍由读身份
@@ -243,8 +247,8 @@ testcontainers-go。显式构造函数注入，不用 wire/fx。
 | 能力 | 状态 |
 |---|---|
 | 模块化结构、架构测试、注册完整性测试、删除演练 | 已实现 |
-| 前台身份按需识别（必须登录、登录可选、不读身份三类接口）与 spec 声明的门槛（最近验证、会员）：会话识别器（JWT 验签 + 按 sid 查会话）/ 网关鉴权（OpenResty 调校验端点换 ES256 身份断言）、Argon2id（后台员工密码） | 已实现 |
-| 前台登录与会话：微信四个入口、手机号验证码（登录、换绑、重新验证）、服务端会话、refresh 轮换、重新验证、绑定/解绑、注销 | 已实现；短信服务商内置阿里云、按配置启用，人机验证由业务项目经 `SetCaptchaVerifier` 接入；第三方登录的通用链路（PKCE、nonce、表单回调、原生 id_token）已就绪，邮箱、密码和 GitHub/Google/Apple 等 provider 未实现 |
+| 前台身份按需识别（必须登录、登录可选、不读身份三类接口）与 spec 声明的门槛（最近验证、会员）：会话识别器（按会话令牌摘要查会话，令牌在 Authorization 或 httpOnly cookie 里）/ 网关鉴权（OpenResty 调校验端点换 ES256 身份断言）、Argon2id（后台员工密码） | 已实现 |
+| 前台登录与会话：微信四个入口、手机号验证码（登录、换绑、重新验证）、服务端会话（不透明会话令牌，没有 refresh）、重新验证、绑定/解绑、注销 | 已实现；短信服务商内置阿里云、按配置启用，人机验证由业务项目经 `SetCaptchaVerifier` 接入；第三方登录的通用链路（PKCE、nonce、表单回调、原生 id_token）已就绪，邮箱、密码和 GitHub/Google/Apple 等 provider 未实现 |
 | 缓存工具（`RedisCache[T]` / `NoopCache[T]`，事务提交后删缓存） | 已提供，模块按需接入；singleflight 防击穿未实现，有热点时再加 |
 | 全局限流（Redis 共享 / 内存） | 已实现 |
 | river 队列、事务内入队、幂等消费、永久失败收口 | 已实现 |

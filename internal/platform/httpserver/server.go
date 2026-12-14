@@ -77,6 +77,12 @@ func New(deps Deps) (*echo.Echo, error) {
 	if len(deps.UserIdentifiers) > 1 {
 		return nil, fmt.Errorf("configure server: %d user identifiers, want at most one", len(deps.UserIdentifiers))
 	}
+	sessionCookie := SessionCookieFrom(deps.HTTP)
+	// 不认 cookie 的前台 server 会把只带 cookie 的已登录请求当成匿名（网关模式下网关已经为它换到了断言）。
+	if len(deps.UserIdentifiers) == 1 && sessionCookie.Name == "" {
+		return nil, errors.New("configure server: HTTP_PUBLIC_BASE_URL is required when a user identifier is configured " +
+			"(it names the session cookie the server must recognize)")
+	}
 	if len(deps.Membership) > 1 {
 		return nil, fmt.Errorf("configure server: %d membership providers, want at most one", len(deps.Membership))
 	}
@@ -98,7 +104,7 @@ func New(deps Deps) (*echo.Echo, error) {
 		ExposeHeaders: []string{HeaderTraceID},
 		// 客户端每个请求都带 X-Client-* 自定义头，跨域时都要预检；不设时浏览器只缓存预检结果约 5 秒。
 		MaxAge: corsPreflightMaxAge,
-		// refresh token 按 Origin 交付名单经 cookie 交付（SameSite=Strict），
+		// Web 的会话令牌经 cookie 交付（SameSite=Strict），同站跨源部署时每个请求都带 cookie，
 		// 跨域请求必须允许携带凭据；AllowOrigins 保持精确匹配，不用 "*"。
 		AllowCredentials: true,
 	}).ToMiddleware()
@@ -122,7 +128,7 @@ func New(deps Deps) (*echo.Echo, error) {
 	// 只挂在前台：后台和内部端口没有识别器，误调 UserSessionFrom 一律 authentication_required，不会按 Authorization
 	// 识别出一个前台用户。用 e.Use 而不是 /v1 分组的 Use：分组中间件只对之后添加的路由生效，还会注册兜底路由。
 	if len(deps.UserIdentifiers) == 1 {
-		e.Use(newUserIdentityMiddleware(deps.UserIdentifiers[0]))
+		e.Use(newUserIdentityMiddleware(deps.UserIdentifiers[0], sessionCookie))
 	}
 
 	v1 := e.Group(APIPrefix)

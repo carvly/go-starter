@@ -220,55 +220,75 @@ func RunSessionRepositoryContract(t *testing.T, newRepo func(t *testing.T) (doma
 		}
 	})
 
-	t.Run("TryRotateRefresh：当前值命中、宽限期内上一代命中、其它不命中", func(t *testing.T) {
+	t.Run("按令牌摘要定位：GetValidByTokenHash 与 GetValid 同条件，GetByTokenHash 含已吊销的行", func(t *testing.T) {
 		repo, createUser := newRepo(t)
 		v := ValidSession()
 		createUser(t, v.UserID)
 		if err := repo.Create(ctx, v); err != nil {
 			t.Fatal(err)
 		}
-		const idle = 7 * 24 * time.Hour
-
-		// 当前值：轮换成功，旧 hash 变成 previous。
-		got, err := repo.TryRotateRefresh(ctx, v.RefreshFamily, v.RefreshTokenHash, "new-hash-1", 10*time.Second, idle, time.Now())
-		if err != nil || got == nil {
-			t.Fatalf("轮换当前值 = %v, %v", got, err)
+		got, err := repo.GetValidByTokenHash(ctx, v.TokenHash)
+		if err != nil || got.ID != v.ID || got.TokenHash != v.TokenHash {
+			t.Fatalf("GetValidByTokenHash = %+v, %v", got, err)
 		}
-		if got.RefreshTokenHash != "new-hash-1" || got.PreviousRefreshTokenHash == nil || *got.PreviousRefreshTokenHash != v.RefreshTokenHash {
-			t.Errorf("轮换后的哈希不对：%+v", got)
+		if err := repo.Revoke(ctx, v.ID); err != nil {
+			t.Fatal(err)
 		}
-
-		// 上一代在 10 秒宽限期内：允许，再轮换一代。
-		got2, err := repo.TryRotateRefresh(ctx, v.RefreshFamily, v.RefreshTokenHash, "new-hash-2", 10*time.Second, idle, time.Now())
-		if err != nil || got2 == nil {
-			t.Fatalf("宽限期内轮换上一代 = %v, %v", got2, err)
+		if _, err := repo.GetValidByTokenHash(ctx, v.TokenHash); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Errorf("已吊销 GetValidByTokenHash error = %v, want ErrSessionNotFound", err)
+		}
+		raw, err := repo.GetByTokenHash(ctx, v.TokenHash)
+		if err != nil || raw.ID != v.ID || raw.RevokedAt == nil {
+			t.Errorf("已吊销 GetByTokenHash = %+v, %v，want 带 revoked_at 的原始行", raw, err)
 		}
 
-		// 上上代（已不在宽限期）：不命中，行也不再变化。
-		miss, err := repo.TryRotateRefresh(ctx, v.RefreshFamily, v.RefreshTokenHash, "new-hash-3", 10*time.Second, idle, time.Now())
-		if err != nil || miss != nil {
-			t.Errorf("上上代应该不命中：%v, %v", miss, err)
+		idle := ValidSession()
+		idle.UserID = v.UserID
+		idle.LastUsedAt = time.Now().Add(-8 * 24 * time.Hour)
+		if err := repo.Create(ctx, idle); err != nil {
+			t.Fatal(err)
 		}
-		cur, err := repo.GetByFamily(ctx, v.RefreshFamily)
+		if _, err := repo.GetValidByTokenHash(ctx, idle.TokenHash); !errors.Is(err, domain.ErrSessionNotFound) {
+			t.Errorf("空闲超时 error = %v, want ErrSessionNotFound", err)
+		}
+		for _, h := range []string{"no-such-hash"} {
+			if _, err := repo.GetValidByTokenHash(ctx, h); !errors.Is(err, domain.ErrSessionNotFound) {
+				t.Errorf("不存在 GetValidByTokenHash error = %v", err)
+			}
+			if _, err := repo.GetByTokenHash(ctx, h); !errors.Is(err, domain.ErrSessionNotFound) {
+				t.Errorf("不存在 GetByTokenHash error = %v", err)
+			}
+		}
+	})
+
+	t.Run("Touch 只在 last_used_at 早于 interval 之前时写", func(t *testing.T) {
+		repo, createUser := newRepo(t)
+		v := ValidSession()
+		before := time.Now().Add(-2 * time.Minute).Truncate(time.Microsecond)
+		v.LastUsedAt = before
+		createUser(t, v.UserID)
+		if err := repo.Create(ctx, v); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Touch(ctx, v.ID, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		touched, err := repo.Get(ctx, v.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cur.RefreshTokenHash != "new-hash-2" {
-			t.Errorf("未命中的轮换改动了行：%v", cur.RefreshTokenHash)
+		if !touched.LastUsedAt.After(before) {
+			t.Fatalf("Touch 后 last_used_at = %v，want 晚于 %v", touched.LastUsedAt, before)
 		}
-
-		// 宽限期外 presenting 上一代：不命中。
-		old := ValidSession()
-		createUser(t, old.UserID)
-		if err := repo.Create(ctx, old); err != nil {
+		if err := repo.Touch(ctx, v.ID, time.Minute); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := repo.TryRotateRefresh(ctx, old.RefreshFamily, old.RefreshTokenHash, "h", 10*time.Second, idle, time.Now()); err != nil {
+		again, err := repo.Get(ctx, v.ID)
+		if err != nil {
 			t.Fatal(err)
 		}
-		later := time.Now().Add(11 * time.Second)
-		if miss, err := repo.TryRotateRefresh(ctx, old.RefreshFamily, old.RefreshTokenHash, "h2", 10*time.Second, idle, later); err != nil || miss != nil {
-			t.Errorf("宽限期外的上一代应该不命中：%v, %v", miss, err)
+		if !again.LastUsedAt.Equal(touched.LastUsedAt) {
+			t.Errorf("一分钟内再次 Touch 改了 last_used_at：%v -> %v", touched.LastUsedAt, again.LastUsedAt)
 		}
 	})
 

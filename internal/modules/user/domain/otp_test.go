@@ -42,7 +42,7 @@ func (e *otpEnv) loginCode(t *testing.T, phone string) string {
 	return e.sender.Last(t).Code
 }
 
-func (e *otpEnv) login(t *testing.T, phone string) *domain.IssuedTokens {
+func (e *otpEnv) login(t *testing.T, phone string) *domain.IssuedSession {
 	t.Helper()
 	code := e.loginCode(t, phone)
 	e.advance(time.Minute)

@@ -15,7 +15,6 @@ func TestCookieJar(t *testing.T) {
 	set := func(j cookieJar) map[string]*http.Cookie {
 		rec := httptest.NewRecorder()
 		c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		j.setRefresh(c, "r", time.Now().Add(time.Hour))
 		j.setBinding(c, "abcdefgh", "b", time.Minute)
 		out := map[string]*http.Cookie{}
 		for _, ck := range rec.Result().Cookies() {
@@ -25,18 +24,12 @@ func TestCookieJar(t *testing.T) {
 	}
 	t.Run("零值：Secure，绑定 cookie SameSite=None", func(t *testing.T) {
 		got := set(cookieJar{})
-		if r := got[refreshCookieName]; r == nil || !r.Secure || r.SameSite != http.SameSiteStrictMode || !r.HttpOnly {
-			t.Errorf("refresh = %+v", r)
-		}
 		if b := got[bindingCookieName("abcdefgh")]; b == nil || !b.Secure || b.SameSite != http.SameSiteNoneMode || !b.HttpOnly {
 			t.Errorf("binding = %+v", b)
 		}
 	})
 	t.Run("明文 origin：不带 Secure，绑定 cookie SameSite=Lax", func(t *testing.T) {
 		got := set(cookieJar{plainHTTP: true})
-		if r := got[refreshCookieName]; r == nil || r.Secure || r.SameSite != http.SameSiteStrictMode || !r.HttpOnly {
-			t.Errorf("refresh = %+v", r)
-		}
 		if b := got[bindingCookieName("abcdefgh")]; b == nil || b.Secure || b.SameSite != http.SameSiteLaxMode || !b.HttpOnly {
 			t.Errorf("binding = %+v", b)
 		}

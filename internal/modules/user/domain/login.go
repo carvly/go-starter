@@ -70,15 +70,15 @@ func (s *Service) resolveLogin(ctx context.Context, ext ExternalIdentity, client
 	return user, idn, true, nil
 }
 
-// Login 在同一个事务里解析账号和建会话，access token 在事务外签发。登记了会话策略时，事务前先准备策略，
+// Login 在同一个事务里解析账号和建会话。登记了会话策略时，事务前先准备策略，
 // 事务里按策略顶掉旧会话（admitSession）。
-func (s *Service) Login(ctx context.Context, lc LoginClient, ext ExternalIdentity) (*IssuedTokens, error) {
+func (s *Service) Login(ctx context.Context, lc LoginClient, ext ExternalIdentity) (*IssuedSession, error) {
 	prep, err := s.prepareSessionPolicy(ctx, lc, ext)
 	if err != nil {
 		return nil, err
 	}
 	var sess *Session
-	var refreshRandom string
+	var token string
 	err = s.uow.Run(ctx, func(ctx context.Context) error {
 		user, idn, created, err := s.resolveLogin(ctx, ext, lc.Client)
 		if err != nil {
@@ -87,13 +87,13 @@ func (s *Service) Login(ctx context.Context, lc LoginClient, ext ExternalIdentit
 		if err := s.admitSession(ctx, prep, user.ID, created, lc); err != nil {
 			return err
 		}
-		sess, refreshRandom, err = s.newSession(ctx, user.ID, &idn.ID, lc, ext.method())
+		sess, token, err = s.newSession(ctx, user.ID, &idn.ID, lc, ext.method())
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return s.issueTokens(sess, refreshRandom, "")
+	return &IssuedSession{Token: token, Session: *sess}, nil
 }
 
 // preparedPolicy 是事务前准备好的会话策略。userID 为空表示准备时账号还不存在（首次登录）。

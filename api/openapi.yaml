@@ -37,32 +37,36 @@ info:
     - **需要登录**（`bearerAuth`）：没带令牌返回 401 `authentication_required`；
     - **登录可选**（标注为"无"或 `bearerAuth`，都是查询接口）：没带令牌时按未登录返回，带了有效令牌按当前用户返回，接口说明
       里写明两种情况各返回什么；
-    - **不需要登录**（没有 Authorizations）：不看令牌（登录、刷新、支付回调等）。
+    - **不需要登录**（没有 Authorizations）：不看令牌（登录、登出、支付回调等）。
 
     需要登录的接口还可能在 Authorizations 里标出门槛（"Required scopes"），要同时满足：
 
     - `recent_auth`：要求最近 10 分钟内重新验证过身份（文档里称 † 操作，如注销、绑定和换绑登录方式），不满足返回 403
       `recent_auth_required`，按 [重新验证身份](#/user/重新验证身份) 处理后重试；
     - `member`：要求现在是会员（任一级别都算，见 [当前会员](#/billing/getbillingmembership)），不是会员返回 403
-      `membership_required`：打开购买页，购买成功后重试原请求。不刷新令牌、不清令牌。两种门槛都标出且都不满足时先返回
+      `membership_required`：打开购买页，购买成功后重试原请求。不清令牌。两种门槛都标出且都不满足时先返回
       `membership_required`。
 
-    客户端不需要按接口区分，统一这样处理：
+    登录只发一个凭据：**会话令牌**，有效期就是会话的有效期（从登录起最长 30 天，超过 7 天没有使用也会失效），没有刷新。
+    App、小程序把它放在请求头里；Web 拿不到令牌，它只在浏览器的 HttpOnly Cookie 里。客户端不需要按接口区分，统一这样处理：
 
-    - **持有令牌时，所有请求都带 `Authorization: Bearer <access_token>`**。只给需要登录的接口带令牌，登录可选的接口会一直按
-      未登录返回；
+    - **App、小程序持有令牌时，所有请求都带 `Authorization: Bearer <令牌>`**。只给需要登录的接口带令牌，登录可选的接口会一直
+      按未登录返回；
+    - **Web 不带 `Authorization`**，浏览器自动带上 Cookie。前端和 API 不同源（同站的不同子域名）时，每个请求都要带浏览器凭据
+      （fetch 用 `credentials: "include"`，axios 用 `withCredentials: true`）。是否已登录以 [当前账号](#/user/getme) 的结果为准；
     - **没有令牌时不要为了调用登录可选的接口而先登录**：未登录是正常状态，只在用户主动登录或进入需要登录的功能时登录；
     - 返回 401 `authentication_required`：这个接口需要登录，引导用户登录；
-    - 返回 401 `invalid_token`：刷新一次令牌，成功后重试原请求；同时收到多个 401 时只发一次刷新，其余请求等它的结果；
-    - 刷新失败（刷新接口返回 401）：清掉令牌。原请求是 GET 时不带令牌重试一次，页面按未登录显示（需要登录的接口会返回
-      `authentication_required`，按上一条处理）；**不是 GET 时不重试**，提示登录状态已失效、引导用户登录——用户想以自己的
-      身份做的操作不能改成匿名重做；
-    - 返回 401 `session_replaced`：账号已在其它设备登录。清掉令牌，提示用户，由用户确认后再登录；不刷新，也不自动登录。原请求
-      是 GET 时可以不带令牌重试一次，让页面照常显示；不是 GET 时不重试；
+    - 返回 401 `invalid_token`：登录状态已失效。App、小程序清掉本地令牌；Web 什么也不用清（服务端已在这次响应里清掉 Cookie）。
+      原请求是 GET 时不带令牌重试一次（Web 直接重发），页面按未登录显示；**不是 GET 时不重试**，提示登录状态已失效、引导用户
+      登录——用户想以自己的身份做的操作不能改成匿名重做；
+    - 返回 401 `session_replaced`：账号已在其它设备登录。像 `invalid_token` 一样清掉令牌，提示用户，由用户确认后再登录，不自动
+      登录。原请求是 GET 时可以不带令牌重试一次，让页面照常显示；不是 GET 时不重试；
+    - 返回 403 `cross_site_request`：只会出现在 Web，前端的来源没有登记在服务端的 Cookie 来源名单里，是部署问题，不是登录问题：
+      不清令牌、不引导登录。与具体操作无关，不逐个声明；
     - 503 `auth_unavailable`：网关鉴权部署下登录状态暂时无法校验，与具体操作无关，不逐个声明；保留令牌，稍后重试；
     - 其它 5xx 和网络错误：保留令牌，稍后重试。
 
-    登录、刷新和登出的完整流程见 [用户：登录与会话](#/user)。
+    登录和登出的完整流程见 [用户：登录与会话](#/user)。
 
     ## 错误与排查
 
@@ -117,7 +121,7 @@ tags:
           API-->>C: 200 expires_in + resend_after
           SMS-->>C: 用户收到 6 位验证码
           C->>API: POST /auth/otp/login
-          API-->>C: 200 access_token + refresh_token
+          API-->>C: 200 会话令牌
       ```
 
       **调用步骤**
@@ -127,12 +131,12 @@ tags:
          按响应的 `resend_after` 显示重新发送的倒计时；
       3. 用户输入验证码后调用 [手机号验证码登录](#/user/loginotp)，请求体带 `channel`、`target`、`code`，App 另带
          `device_class`、可选 `device_name`；
-      4. 令牌的保存方式和微信登录相同：Web 预期 `refresh_delivery=cookie`，App、小程序预期 `body`。
+      4. 令牌的保存方式和微信登录相同：Web 预期 `delivery=cookie`，App、小程序预期 `body`。
 
       **客户端状态**
 
       - 验证码 5 分钟有效、只能用一次，重新发送后旧码作废；
-      - 令牌按各端的约定保存，见 [冷启动与刷新会话](#/user/冷启动与刷新会话)。
+      - 令牌按各端的约定保存，见 [冷启动与会话失效](#/user/冷启动与会话失效)。
 
       **异常与恢复**
 
@@ -230,7 +234,7 @@ tags:
 
       ## 微信小程序登录
 
-      小程序首次登录，以及本地没有可用 refresh token 时重新登录。只需要 `wx.login` 返回的 code，不调用 nonce 接口，
+      小程序首次登录，以及本地没有可用令牌时重新登录。只需要 `wx.login` 返回的 code，不调用 nonce 接口，
       也不要求用户先填昵称头像。
 
       **前置条件**
@@ -250,21 +254,19 @@ tags:
           MP->>API: POST /auth/native/wechat-miniprogram/login
           API->>WX: code2session
           WX-->>API: openid / unionid
-          API-->>MP: 200 access_token + refresh_token
+          API-->>MP: 200 会话令牌
       ```
 
       **调用步骤**
 
       1. 调用 `wx.login()` 取一次性 code；
       2. 调用 [原生 SDK 登录](#/user/nativelogin)，provider 为 `wechat-miniprogram`，请求体只需 `{"code":"<code>"}`；
-      3. 响应的 `refresh_delivery` 为 `body`：access token 放运行时变量，refresh token 用 `wx.setStorageSync` 存入本地缓存；
-      4. 之后持有令牌时所有请求都带 `Authorization: Bearer <access_token>`（顶部"登录与令牌"）；access token 失效时按
-         [冷启动与刷新会话](#/user/冷启动与刷新会话) 刷新，不直接重新登录。
+      3. 响应的 `delivery` 为 `body`：令牌用 `wx.setStorageSync` 存入本地缓存；
+      4. 之后所有请求都带 `Authorization: Bearer <令牌>`（顶部"登录与令牌"）。
 
       **客户端状态**
 
-      - access token 只放运行时变量，不持久化；
-      - refresh token 放当前小程序隔离的本地缓存，不写代码包、页面参数、日志、埋点或 WebView 的 Web 存储；每次刷新后用返回值替换。
+      - 令牌放当前小程序隔离的本地缓存，不写代码包、页面参数、日志、埋点或 WebView 的 Web 存储。
 
       **异常与恢复**
 
@@ -295,7 +297,7 @@ tags:
           App->>API: POST /auth/native/wechat-app/login
           API->>WX: 用 code 换取用户身份
           WX-->>API: unionid
-          API-->>App: 200 access_token + refresh_token
+          API-->>App: 200 会话令牌
       ```
 
       **调用步骤**
@@ -303,12 +305,12 @@ tags:
       1. 用微信移动应用 SDK 完成授权，取得 code；
       2. 调用 [原生 SDK 登录](#/user/nativelogin)，provider 为 `wechat-app`，请求体带 `code`、`device_class`（`phone` 或
          `tablet`），可选 `device_name`；
-      3. 响应的 `refresh_delivery` 为 `body`：access token 只留内存，refresh token 立即写入系统安全存储；
-      4. 冷启动按 [冷启动与刷新会话](#/user/冷启动与刷新会话) 恢复，没有本地 refresh token 时才重新登录。
+      3. 响应的 `delivery` 为 `body`：令牌立即写入系统安全存储；
+      4. 冷启动按 [冷启动与会话失效](#/user/冷启动与会话失效) 恢复，没有本地令牌时才重新登录。
 
       **客户端状态**
 
-      - refresh token：iOS 用 Keychain，Android 用 Keystore 保护的应用私有存储，鸿蒙用关键资产存储（Asset Store），排除云备份和
+      - 令牌：iOS 用 Keychain，Android 用 Keystore 保护的应用私有存储，鸿蒙用关键资产存储（Asset Store），排除云备份和
         换机恢复；不明文放进 UserDefaults、SharedPreferences、DataStore 或普通文件；
       - 令牌不写进崩溃报告、事件埋点和调试日志。
 
@@ -345,7 +347,7 @@ tags:
           WX-->>API: unionid
           API-->>B: 302 /auth/complete?intent=login&code=兑换码
           B->>API: POST /auth/oauth/exchange
-          API-->>B: 200 access_token，refresh token 写入 HttpOnly Cookie
+          API-->>B: 200，会话令牌写入 HttpOnly Cookie
       ```
 
       **调用步骤**
@@ -355,13 +357,12 @@ tags:
          `/auth/complete?intent=login&code=<兑换码>`；授权失败时带 `result` 而不是 `code`（取值见第三方授权回调）；
       3. 该页面立即调用 [兑换浏览器登录结果](#/user/exchangeoauth)，请求体为 `{"code":"<兑换码>"}`，带浏览器凭据（fetch 用
          `credentials: "include"`）；成功后从 URL 移除兑换码，再按 `return_to` 跳转；
-      4. 响应的 `refresh_delivery` 为 `cookie`：只在内存保存 access token，refresh token 由浏览器管理。
+      4. 响应的 `delivery` 为 `cookie`：令牌由浏览器管理，前端不接触。之后所有请求都带浏览器凭据（顶部"登录与令牌"）。
 
       **客户端状态**
 
-      - access token 只放页面运行时内存，刷新页面后按 [冷启动与刷新会话](#/user/冷启动与刷新会话) 重新获取；
       - 兑换码 60 秒有效、只能用一次，不保存、不重复使用；
-      - 收到 `refresh_delivery=body` 说明 Origin 配置或请求方式不符合预期：修正配置，不要把 refresh token 写进 Web 存储。
+      - 收到 `delivery=body` 说明 Origin 配置或请求方式不符合预期：修正配置，不要把令牌写进 Web 存储。
 
       **异常与恢复**
 
@@ -372,11 +373,10 @@ tags:
       - 兑换返回 403 `account_unavailable`：账号已被停用，提示联系客服；
       - 429：按顶部"错误与排查"的约定等待后重试。
 
-      ## 冷启动与刷新会话
+      ## 冷启动与会话失效
 
-      access token 默认 15 分钟有效（以响应的 `expires_in` 为准），不持久化。App、小程序冷启动，Web 页面刷新，以及业务接口
-      返回 401 `invalid_token` 时，用 refresh token 换新的 access token。会话默认从登录起最长 30 天，刷新不会延长；超过 7 天
-      没有刷新也会失效，之后刷新返回 401 `invalid_token`，需要重新登录。
+      会话从登录起最长 30 天（不随使用延长），超过 7 天没有使用也会失效。会话有效期间令牌一直可用，没有刷新；失效后任何
+      读身份的接口返回 401 `invalid_token`，需要重新登录。
 
       **调用时序**
 
@@ -385,15 +385,12 @@ tags:
           autonumber
           participant C as 客户端
           participant API as API
-          C->>API: 业务请求（Bearer access_token）
-          API-->>C: 401 invalid_token
-          C->>API: POST /auth/session/refresh
-          alt 刷新成功
-              API-->>C: 200 新 access_token + 新 refresh_token
-              C->>API: 重试原请求
-          else 刷新返回 401 invalid_token
-              API-->>C: 401 invalid_token
-              C->>C: 清除令牌
+          C->>API: 业务请求（App、小程序带 Bearer 令牌，Web 带 Cookie）
+          alt 会话有效
+              API-->>C: 200
+          else 会话已失效
+              API-->>C: 401 invalid_token（Web 的响应同时清掉 Cookie）
+              C->>C: 清除本地令牌（Web 不需要）
               alt 原请求是 GET
                   C->>API: 不带令牌重试原请求（按未登录显示）
               else 不是 GET
@@ -404,42 +401,27 @@ tags:
 
       **调用步骤**
 
-      1. 冷启动或页面刷新时读取本地 refresh token，有才刷新；没有时按未登录使用，只在用户主动登录或进入需要登录的功能时登录
+      1. App、小程序冷启动时读取本地令牌，有就直接使用；没有时按未登录使用，只在用户主动登录或进入需要登录的功能时登录
          （[微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)、
          [手机号验证码登录](#/user/手机号验证码登录)）；
-      2. 调用 [轮换 refresh token](#/user/refreshsession)：App、小程序的请求体为 `{"refresh_token":"<当前值>"}`；Web 的请求体为
-         `{}`，带 `credentials: "include"`，refresh token 随 Cookie 发送；
-      3. 成功后立即替换 access token；App、小程序同时持久化新的 refresh token，旧值作废；
-      4. 业务接口返回 401 `invalid_token` 时刷新一次，成功后重试原请求。
-
-      **客户端状态**
-
-      refresh token 每次刷新都轮换，必须用返回值替换旧值；Web 的 refresh token 只在 HttpOnly Cookie 里，前端不读取。
+      2. Web 页面加载时调用 [当前账号](#/user/getme)：200 是已登录，401 `authentication_required` 是未登录；
+      3. 接口返回 401 `invalid_token` 时按上图处理。
 
       **异常与恢复**
 
-      - 刷新接口返回 401 `invalid_token`：清除本地令牌；原请求是 GET 时不带令牌重试一次，不是 GET 时引导用户登录（顶部
-        "登录与令牌"）。只有不支持未登录使用的产品才在这里静默登录；
-      - 任何接口返回 401 `session_replaced`：会话被新登录按登录策略顶掉。清除令牌，提示"账号已在其它设备登录"，由用户确认后再登录；
-        不刷新，也不自动静默登录，否则同一类设备会互相顶掉；
+      - 任何接口返回 401 `session_replaced`：会话被新登录按登录策略顶掉。清除令牌，提示"账号已在其它设备登录"，由用户确认后再
+        登录；不自动静默登录，否则同一类设备会互相顶掉；
       - 503 `auth_unavailable`、其它 5xx 和网络错误：保留令牌，稍后重试，服务端故障不会把用户登出；
       - 429：按顶部"错误与排查"的约定等待后重试。
-
-      **并发与幂等**
-
-      - 必须串行刷新：多个请求同时遇到 401 时只发一次刷新，其余等待同一个结果。App、小程序在进程内 single-flight；Web 的多个
-        标签页用 Web Locks API 串行，并共享刷新后的 access token；
-      - 出示的 refresh token 既不是当前值、也不是宽限期内的上一代时，服务端判定为泄露并吊销整个会话；宽限期不是允许并发刷新的理由。
 
       ## 登出
 
       **调用步骤**
 
-      1. 调用 [登出](#/user/logout)：App、小程序的请求体带当前 refresh token；Web 用 `{}` 并带浏览器凭据；
-      2. 收到 204 后清除本地 access token 和 refresh token。
+      1. 调用 [登出](#/user/logout)，不带请求体：App、小程序带 `Authorization: Bearer <令牌>`；Web 带浏览器凭据；
+      2. 收到 204 后 App、小程序清除本地令牌（Web 的 Cookie 由这次响应清除）。
 
-      登出只认 refresh token，access token 已过期也能登出。登出是幂等的：refresh token 无效、会话已失效时也返回 204，失败重试
-      是安全的。
+      登出是幂等的：令牌无效、会话已失效时也返回 204，失败重试是安全的。
   - name: billing
     summary: 计费：会员、订单与支付
     description: |
@@ -620,7 +602,7 @@ tags:
       - 409：按文案提示，再按刷新后的 `available` 处理入口（同步骤 1）。可能的错误码：`trial_used` 已经领过；
         `trial_unavailable` 试用没有开放、现在已有会员或不满足业务设定的资格；`subscription_active`、`subscription_on_hold`、
         `subscription_family_shared` 有订阅（含家庭共享）；
-      - 401：登录失效，按顶部"登录与令牌"的约定刷新令牌或重新登录后再试；
+      - 401：登录失效，按顶部"登录与令牌"的约定处理（重新登录）后再试；
       - 网络错误或超时：领取可能已经成功，先调用 [免费试用](#/billing/getbillingtrial) 确认：`unavailable_reason` 为
         `trial_used` 说明已经领到，刷新 [当前会员](#/billing/getbillingmembership)；仍是 `available` 为 true 再重试领取。
 
@@ -808,7 +790,7 @@ paths:
       summary: 兑换浏览器登录结果
       description: |
         浏览器登录的最后一步：前端用回调带回的一次性兑换码发同站请求，服务端校验浏览器绑定 cookie 后完成登录并交付会话。
-        响应的 `refresh_delivery` 为 cookie 时 refresh token 只在 HttpOnly cookie 里，响应体不含。兑换码过期（60 秒）、已用过
+        响应的 `delivery` 为 cookie 时会话令牌只在 HttpOnly cookie 里，响应体不含。兑换码过期（60 秒）、已用过
         或不是同一个浏览器时返回 400；账号已被停用返回 403 `account_unavailable`；登录冲突返回 401 `login_failed`，重新发起登录。
       security: []
       parameters:
@@ -825,7 +807,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TokenResponse"
+                $ref: "#/components/schemas/SessionResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -894,7 +876,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TokenResponse"
+                $ref: "#/components/schemas/SessionResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -962,7 +944,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TokenResponse"
+                $ref: "#/components/schemas/SessionResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -974,54 +956,21 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
-  /auth/session/refresh:
-    post:
-      operationId: refreshSession
-      tags: [user]
-      summary: 轮换 refresh token 并签发新 access token
-      description: |
-        出示的 refresh token 既不是当前值、也不是宽限期内的上一代时，判定为
-        泄露并吊销整个会话。客户端必须串行刷新（web 用 Web Locks，App/小程序
-        进程内 single-flight）。接入步骤见 [冷启动与刷新会话](#/user/冷启动与刷新会话)。
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RefreshRequest"
-      responses:
-        "200":
-          description: 轮换成功
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/TokenResponse"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "429":
-          $ref: "#/components/responses/TooManyRequests"
-
   /auth/session/logout:
     post:
       operationId: logout
       tags: [user]
       summary: 登出（吊销会话）
       description: |
-        access token 过期了也能登出：只认 refresh token。幂等：refresh token 缺失、无效或会话已失效时也返回 204，收到 204 就
-        清除本地令牌。
+        吊销本次请求凭据对应的会话，并清除 Web 的会话 Cookie。不带请求体：App、小程序带 `Authorization: Bearer <令牌>`，Web 带
+        浏览器凭据。幂等：令牌缺失、无效或会话已失效时也返回 204，收到 204 就清除本地令牌。凭据来自 Cookie 而请求来自不受信任的
+        来源时返回 403 `cross_site_request`，会话不被吊销。
       security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/LogoutRequest"
       responses:
         "204":
           description: 已登出
-        "400":
-          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "429":
           $ref: "#/components/responses/TooManyRequests"
 
@@ -1170,7 +1119,7 @@ paths:
       description: |
         用 SDK 凭证把微信绑定到当前账号，同步完成；账号已有微信时换成新的微信，用旧微信登录
         的其它会话被登出，当前会话保留。这个微信已绑定其它账号返回 409 `identity_bound`；凭证无效返回 401 `login_failed`
-        （与当前会话无关，不要刷新令牌）；账号已被停用返回 403 `account_unavailable`。
+        （与当前会话无关，不要清令牌）；账号已被停用返回 403 `account_unavailable`。
       parameters:
         - name: provider
           in: path
@@ -1381,7 +1330,7 @@ paths:
       summary: 原生 SDK 重新验证
       description: |
         提交 SDK 凭证重新验证，成功后 10 分钟内可以做 † 操作。授权的微信不是当前账号绑定的返回 401 `reauth_wrong_account`，
-        凭证无效返回 401 `login_failed`，两者都与当前会话无关，不要刷新令牌；账号绑定了手机号时返回 403
+        凭证无效返回 401 `login_failed`，两者都与当前会话无关，不要清令牌；账号绑定了手机号时返回 403
         `reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/reauthenticateotp)。
       parameters:
         - name: provider
@@ -1918,7 +1867,9 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      bearerFormat: JWT
+      description: |
+        会话令牌（不透明字符串）。App、小程序放在 `Authorization: Bearer <令牌>`；Web 的令牌在 HttpOnly Cookie 里，由浏览器
+        自动带上，不使用这个请求头。
 
   parameters:
     NotifyChannel:
@@ -2026,11 +1977,11 @@ components:
     Unauthorized:
       description: |
         没带令牌，或令牌、会话已失效。按 code 处理，完整规则见顶部"登录与令牌"：`authentication_required` 是接口需要
-        登录而请求没带令牌，引导用户登录；`invalid_token` 是带了令牌但已失效（access token 到期也是这个错误），先用
-        refresh token 刷新一次再重试，刷新接口返回的则清掉令牌；`session_replaced` 是会话已被新登录按登录策略顶掉，清掉
-        令牌，提示"账号已在其它设备登录"，由用户确认后再登录，不刷新、不要自动重新登录。
+        登录而请求没带令牌，引导用户登录；`invalid_token` 是带了令牌但会话已失效，清掉令牌（Web 的 Cookie 已由这次响应清除），
+        GET 不带令牌重试一次，其余引导登录；`session_replaced` 是会话已被新登录按登录策略顶掉，清掉令牌，提示"账号已在其它
+        设备登录"，由用户确认后再登录，不要自动重新登录。
         登录、绑定和重新验证接口的 401（`login_failed`、`reauth_wrong_account`）是提交的凭证没通过校验，与当前会话无关：
-        不刷新、不清令牌，按接口说明处理。
+        不清令牌，按接口说明处理。
       content:
         application/json:
           schema:
@@ -2039,7 +1990,7 @@ components:
       description: |
         权限不足，按 code 处理：`recent_auth_required` 是 † 操作（Authorizations 标 `recent_auth`）要求的最近重新验证未满足，
         重新验证后重试；`membership_required` 是接口只给会员（Authorizations 标 `member`）而当前用户
-        不是会员，打开购买页，购买成功后重试原请求，不刷新、不清令牌。见顶部"登录与令牌"。
+        不是会员，打开购买页，购买成功后重试原请求，不清令牌。见顶部"登录与令牌"。
       content:
         application/json:
           schema:
@@ -2379,44 +2330,24 @@ components:
       x-oapi-codegen-extra-tags:
         validate: "required,max=4096"
 
-    RefreshRequest:
+    SessionResponse:
       type: object
+      required: [delivery, expires_at]
       properties:
-        refresh_token:
-          examples: ["f4m1ly.r4nd0m"]
+        token:
+          examples: ["3q2-7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
           type: string
-          description: Origin 不在 cookie 交付名单内的客户端（App、小程序）从请求体出示 refresh token。
-
-    LogoutRequest:
-      type: object
-      properties:
-        refresh_token:
-          examples: ["f4m1ly.r4nd0m"]
-          type: string
-          description: Origin 不在 cookie 交付名单内的客户端（App、小程序）从请求体出示 refresh token。
-
-    TokenResponse:
-      type: object
-      required: [access_token, expires_in, refresh_delivery]
-      properties:
-        access_token:
-          examples: ["eyJhbGciOi..."]
-          type: string
-          description: 短期访问令牌，默认 15 分钟有效，以 `expires_in` 为准。
-        expires_in:
-          examples: [900]
-          type: integer
-          format: int64
-          description: access token 的有效秒数。
-        refresh_token:
-          examples: ["f4m1ly.r4nd0m"]
-          type: string
-          description: "`refresh_delivery` 为 body 时出现；为 cookie 时只在 HttpOnly cookie 里，响应体不含。"
-        refresh_delivery:
+          description: 会话令牌，`delivery` 为 body 时出现；为 cookie 时只在 HttpOnly cookie 里，响应体不含。
+        delivery:
           examples: ["cookie"]
           type: string
           enum: [cookie, body]
-          description: 本次会话的 refresh token 交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
+          description: 本次会话令牌的交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
+        expires_at:
+          examples: ["2026-01-31T08:00:00Z"]
+          type: string
+          format: date-time
+          description: 会话的绝对过期时间，只用于展示；会话也可能因空闲超时、踢下线等提前失效，客户端不据此判断登录状态。
         return_to:
           examples: ["/orders"]
           type: string
@@ -2560,12 +2491,12 @@ components:
           examples: ["2026-11-06T08:00:00Z"]
           type: string
           format: date-time
-          description: 最近一次刷新令牌的时间（不是每次请求都更新）。
+          description: 最近一次使用的时间（每分钟最多更新一次）。
         expires_at:
           examples: ["2026-12-06T08:00:00Z"]
           type: string
           format: date-time
-          description: 会话的最长有效期截止，默认登录后 30 天，刷新不延长；期间超过 7 天没有刷新也会提前失效。
+          description: 会话的最长有效期截止，默认登录后 30 天，使用不延长；期间超过 7 天没有使用也会提前失效。
         current:
           examples: [true]
           type: boolean

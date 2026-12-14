@@ -16,6 +16,9 @@ type SessionRepository struct {
 	byID        map[string]*domain.Session
 	nextID      int
 	idleTimeout time.Duration
+	// Touches 是 Touch 被调用的次数；TouchErr 非 nil 时 Touch 返回它。测试断言节流和失败处理用。
+	Touches  int
+	TouchErr error
 }
 
 func NewSessionRepository() *SessionRepository {
@@ -81,15 +84,44 @@ func (f *SessionRepository) RevokeReplaced(_ context.Context, userID string, ids
 	return nil
 }
 
-func (f *SessionRepository) GetByFamily(_ context.Context, family string) (*domain.Session, error) {
+func (f *SessionRepository) GetValidByTokenHash(_ context.Context, tokenHash string) (*domain.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, v := range f.byID {
-		if v.RefreshFamily == family {
+		if v.TokenHash == tokenHash && v.ValidAt(time.Now(), f.idleTimeout) {
 			return new(*v), nil
 		}
 	}
 	return nil, domain.ErrSessionNotFound
+}
+
+func (f *SessionRepository) GetByTokenHash(_ context.Context, tokenHash string) (*domain.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, v := range f.byID {
+		if v.TokenHash == tokenHash {
+			return new(*v), nil
+		}
+	}
+	return nil, domain.ErrSessionNotFound
+}
+
+func (f *SessionRepository) Touch(_ context.Context, sid string, interval time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.Touches++
+	if f.TouchErr != nil {
+		return f.TouchErr
+	}
+	v, ok := f.byID[sid]
+	now := time.Now()
+	if !ok || now.Sub(v.LastUsedAt) <= interval {
+		return nil
+	}
+	next := *v
+	next.LastUsedAt = now
+	f.byID[sid] = &next
+	return nil
 }
 
 func (f *SessionRepository) Get(_ context.Context, sid string) (*domain.Session, error) {
@@ -100,34 +132,6 @@ func (f *SessionRepository) Get(_ context.Context, sid string) (*domain.Session,
 		return nil, domain.ErrSessionNotFound
 	}
 	return new(*v), nil
-}
-
-// TryRotateRefresh 复刻 Postgres 条件 UPDATE 的语义，含 10 秒宽限期内允许上一代。
-func (f *SessionRepository) TryRotateRefresh(_ context.Context, family, presentedHash, newHash string, grace, idleTimeout time.Duration, now time.Time) (*domain.Session, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, v := range f.byID {
-		if v.RefreshFamily != family || v.RevokedAt != nil || !v.ValidAt(now, idleTimeout) {
-			continue
-		}
-		matchCurrent := v.RefreshTokenHash == presentedHash
-		matchPrevious := v.PreviousRefreshTokenHash != nil && *v.PreviousRefreshTokenHash == presentedHash &&
-			v.RotatedAt != nil && now.Sub(*v.RotatedAt) <= grace
-		if !matchCurrent && !matchPrevious {
-			continue
-		}
-		next := *v
-		prev := v.RefreshTokenHash
-		next.PreviousRefreshTokenHash = &prev
-		next.RefreshTokenHash = newHash
-		t := now
-		next.RotatedAt = &t
-		next.LastUsedAt = now
-		next.UpdatedAt = now
-		f.byID[v.ID] = &next
-		return new(next), nil
-	}
-	return nil, nil
 }
 
 func (f *SessionRepository) UpdateAuthTime(_ context.Context, sid string, authTime time.Time, method string) error {

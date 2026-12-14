@@ -13,7 +13,6 @@ func newService() (*domain.Service, *domaintest.Fakes) {
 	fakes := domaintest.NewFakes()
 	deps := fakes.Deps()
 	deps.UoW = uowtest.Immediate{}
-	deps.Issuer = domaintest.Issuer{}
 	deps.Config = domaintest.TestConfig()
 	return domain.NewService(deps), fakes
 }

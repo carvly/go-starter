@@ -35,7 +35,7 @@ type ActiveSession struct {
 	DeviceClass string
 	DeviceName  string
 	CreatedAt   time.Time
-	// LastUsedAt 是最近一次刷新令牌的时间，精度约等于 access token 的有效期。
+	// LastUsedAt 是会话最近一次被使用的时间，精度约 1 分钟（鉴权时节流更新）。
 	LastUsedAt time.Time
 }
 

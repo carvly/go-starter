@@ -17,7 +17,6 @@ func TestFileUsers_OwnerDirectoryContract(t *testing.T) {
 		fakes := usertest.NewFakes()
 		deps := fakes.Deps()
 		deps.UoW = uowtest.Immediate{}
-		deps.Issuer = usertest.Issuer{}
 		deps.Config = usertest.TestConfig()
 		active, deleted := usertest.ValidUser(), usertest.ValidUser()
 		active.Status, deleted.Status = userdomain.UserStatusActive, userdomain.UserStatusDeleted

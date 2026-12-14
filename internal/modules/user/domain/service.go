@@ -15,7 +15,6 @@ type Service struct {
 	codes      VerificationCodeRepository
 	counters   VerificationCounterRepository
 	publisher  Publisher
-	issuer     AccessTokenIssuer
 	uow        uow.UnitOfWork
 	logger     *slog.Logger
 	cfg        Config
@@ -41,7 +40,6 @@ func NewService(d Deps) *Service {
 		codes:      d.Codes,
 		counters:   d.Counters,
 		publisher:  d.Publisher,
-		issuer:     d.Issuer,
 		uow:        d.UoW,
 		logger:     d.Logger,
 		cfg:        d.Config,

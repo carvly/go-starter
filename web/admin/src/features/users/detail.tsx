@@ -128,7 +128,7 @@ export function UserProfileTab({ id }: { id: string }) {
       <Card>
         <CardHeader>
           <CardTitle>登录会话</CardTitle>
-          <CardDescription>踢下线后对方的 access token 立即失效。</CardDescription>
+          <CardDescription>踢下线后，对方在该设备上立即需要重新登录。</CardDescription>
         </CardHeader>
         <CardContent>
           <Table>

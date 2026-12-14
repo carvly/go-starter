@@ -163,8 +163,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      JWT_SIGNING_KEY: ci-test-signing-key-not-for-production
-      JWT_KEY_ID: ci-test-kid
       CORS_ALLOW_ORIGINS: http://localhost:5173
     steps:
       - uses: actions/checkout@v7

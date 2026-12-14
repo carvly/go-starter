@@ -3,6 +3,7 @@ package domain_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,6 @@ func newAccountService() (*domain.Service, *domaintest.Fakes) {
 	fakes := domaintest.NewFakes()
 	deps := fakes.Deps()
 	deps.UoW = uowtest.Immediate{}
-	deps.Issuer = domaintest.Issuer{}
 	deps.Config = domaintest.TestConfig()
 	return domain.NewService(deps), fakes
 }
@@ -39,7 +39,7 @@ func TestResolveLogin_NewIdentityCreatesUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tokens.AccessToken == "" || tokens.RefreshToken == "" {
+	if tokens.Token == "" {
 		t.Fatalf("tokens = %+v", tokens)
 	}
 	user, err := fakes.Users.GetByID(t.Context(), tokens.Session.UserID)
@@ -290,50 +290,100 @@ func TestDeleteMe(t *testing.T) {
 	}
 }
 
-func TestRefresh_Logout(t *testing.T) {
+func TestLogout_RevokesByToken(t *testing.T) {
 	svc, fakes := newAccountService()
-	tokens, err := svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeb, IP: "127.0.0.1"}, wechatIdentity("rf-1"))
+	tokens, err := svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeb, IP: "127.0.0.1"}, wechatIdentity("lo-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	// 正常轮换：拿到新一代 token。
-	next, err := svc.Refresh(t.Context(), tokens.RefreshToken)
-	if err != nil {
+	if _, err := svc.Authenticate(t.Context(), tokens.Token); err != nil {
+		t.Fatalf("登录后的令牌 error = %v", err)
+	}
+	if err := svc.Logout(t.Context(), tokens.Token); err != nil {
 		t.Fatal(err)
 	}
-	if next.RefreshToken == tokens.RefreshToken || next.AccessToken == "" {
-		t.Errorf("next = %+v", next)
-	}
-	// 宽限期内上一代还能用（10 秒）。
-	if _, err := svc.Refresh(t.Context(), tokens.RefreshToken); err != nil {
-		t.Errorf("宽限期内上一代 error = %v", err)
-	}
-	// 上上代已不在宽限期：视为泄露，会话被吊销。
-	if _, err := svc.Refresh(t.Context(), tokens.RefreshToken); !errors.Is(err, domain.ErrInvalidToken) {
-		t.Errorf("上上代 error = %v, want ErrInvalidToken", err)
-	}
-	sess, err := fakes.Sessions.Get(t.Context(), tokens.Session.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sess.RevokedAt == nil {
-		t.Error("泄露复用后会话应被吊销")
-	}
-
-	// 登出示意：摘要匹配当前值才吊销。
-	tokens2, err := svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeb, IP: "127.0.0.1"}, wechatIdentity("rf-2"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.Logout(t.Context(), tokens2.RefreshToken); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fakes.Sessions.GetValid(t.Context(), tokens2.Session.ID); !errors.Is(err, domain.ErrSessionNotFound) {
+	if _, err := fakes.Sessions.GetValid(t.Context(), tokens.Session.ID); !errors.Is(err, domain.ErrSessionNotFound) {
 		t.Errorf("登出后会话应失效：%v", err)
 	}
-	if err := svc.Logout(t.Context(), "garbage"); err != nil {
-		t.Errorf("乱码登出应幂等：%v", err)
+	if _, err := svc.Authenticate(t.Context(), tokens.Token); !errors.Is(err, domain.ErrInvalidToken) {
+		t.Errorf("登出后的令牌 error = %v, want ErrInvalidToken", err)
+	}
+	for _, token := range []string{"", "garbage", tokens.Token, strings.Repeat("A", 43)} {
+		if err := svc.Logout(t.Context(), token); err != nil {
+			t.Errorf("登出 %q 应幂等：%v", token, err)
+		}
+	}
+}
+
+// 库里只有令牌摘要：登录响应里的令牌明文不出现在会话行的任何字段里。
+func TestLogin_StoresOnlyTokenHash(t *testing.T) {
+	svc, fakes := newAccountService()
+	tokens, err := svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeb, IP: "127.0.0.1"}, wechatIdentity("th-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range fakes.Sessions.ListAll() {
+		if strings.Contains(fmt.Sprintf("%+v", *v), tokens.Token) {
+			t.Fatalf("会话行里出现了令牌明文：%+v", *v)
+		}
+	}
+}
+
+// 空闲超时按 last_used_at 算：持续使用的会话由 touch 续上，一分钟内不重复写；touch 失败不拒绝请求。
+func TestAuthenticate_TouchThrottledAndKeepsSessionAlive(t *testing.T) {
+	svc, fakes := newAccountService()
+	tokens, err := svc.Login(t.Context(), domain.LoginClient{Client: domain.ClientWeb, IP: "127.0.0.1"}, wechatIdentity("tc-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Authenticate(t.Context(), tokens.Token); err != nil {
+		t.Fatal(err)
+	}
+	if fakes.Sessions.Touches != 0 {
+		t.Errorf("刚登录（last_used_at 在一分钟内）不应写库，Touch 调用了 %d 次", fakes.Sessions.Touches)
+	}
+
+	// 接近空闲超时的会话：鉴权一次后 last_used_at 被续上。
+	setLastUsed(t, fakes, tokens.Session.ID, time.Now().Add(-domaintest.TestConfig().SessionIdleTimeout+time.Hour))
+	if _, err := svc.Authenticate(t.Context(), tokens.Token); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := fakes.Sessions.Get(t.Context(), tokens.Session.ID); time.Since(v.LastUsedAt) > time.Minute {
+		t.Errorf("touch 后 last_used_at = %v，应接近现在", v.LastUsedAt)
+	}
+
+	// 空闲超时的会话失效。
+	setLastUsed(t, fakes, tokens.Session.ID, time.Now().Add(-domaintest.TestConfig().SessionIdleTimeout-time.Minute))
+	if _, err := svc.Authenticate(t.Context(), tokens.Token); !errors.Is(err, domain.ErrInvalidToken) {
+		t.Errorf("空闲超时 error = %v, want ErrInvalidToken", err)
+	}
+
+	// touch 失败只影响空闲判断的精度，请求照常成功。
+	setLastUsed(t, fakes, tokens.Session.ID, time.Now().Add(-time.Hour))
+	fakes.Sessions.TouchErr = errors.New("connection reset")
+	if _, err := svc.Authenticate(t.Context(), tokens.Token); err != nil {
+		t.Errorf("touch 失败时 Authenticate error = %v, want nil", err)
+	}
+}
+
+func setLastUsed(t *testing.T, fakes *domaintest.Fakes, sid string, at time.Time) {
+	t.Helper()
+	v, err := fakes.Sessions.Get(t.Context(), sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.LastUsedAt = at
+	if err := fakes.Sessions.Create(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAuthenticate_MalformedTokenNotQueried(t *testing.T) {
+	svc, _ := newAccountService()
+	for _, token := range []string{"", "short", strings.Repeat("A", 42), strings.Repeat("A", 44), strings.Repeat("A", 42) + "=", strings.Repeat("A", 42) + "."} {
+		if _, err := svc.Authenticate(t.Context(), token); !errors.Is(err, domain.ErrInvalidToken) {
+			t.Errorf("Authenticate(%q) error = %v, want ErrInvalidToken", token, err)
+		}
 	}
 }
 

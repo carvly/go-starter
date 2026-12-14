@@ -47,7 +47,7 @@ func (h *Handler) LoginOTP(c *echo.Context, params oapi.LoginOTPParams) error {
 	if err != nil {
 		return err
 	}
-	return h.respondWithTokens(c, tokens)
+	return h.respondWithSession(c, tokens)
 }
 
 // otpLoginClient 按 X-Client-Platform 决定会话的客户端：验证码登录不像第三方入口那样由 AppID 决定端，只能取客户端

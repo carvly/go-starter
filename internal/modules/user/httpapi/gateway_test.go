@@ -15,6 +15,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"app.local/internal/config"
+	"app.local/internal/kit/secrand"
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/modules/user/domain/domaintest"
 	"app.local/internal/modules/user/httpapi"
@@ -25,12 +26,13 @@ import (
 )
 
 // gatewayEnv 是网关鉴权模式的测试环境：前台用网关识别器，内部端口挂校验端点；gateway 模拟 OpenResty 的
-// gateway_auth.lua（清头 → 有令牌时调校验端点 → 转发断言或失效原因 → 校验不可用时 503）。
+// gateway_auth.lua（清头 → 有 Authorization 或会话 cookie 时拿令牌调校验端点 → 转发断言或失效原因 → 校验不可用时 503；
+// 不改主请求的 Authorization）。
 type gatewayEnv struct {
 	front, internal *echo.Echo
 	svc             *domain.Service
 	fakes           *domaintest.Fakes
-	issuer          *crypto.TokenIssuer
+	issuer          testTokens
 	reg             *prometheus.Registry
 }
 
@@ -62,7 +64,11 @@ func (g gatewayEnv) do(t *testing.T, req *http.Request) *httptest.ResponseRecord
 	t.Helper()
 	req.Header.Del(httpserver.HeaderAuthAssertion)
 	req.Header.Del(httpserver.HeaderAuthStatus)
-	if authz := req.Header.Get(echo.HeaderAuthorization); authz != "" {
+	authz := req.Header.Get(echo.HeaderAuthorization)
+	if c, err := req.Cookie(httpserver.SessionCookieName); authz == "" && err == nil && c.Value != "" {
+		authz = "Bearer " + c.Value
+	}
+	if authz != "" {
 		sub := httptest.NewRequest(http.MethodGet, httpserver.InternalPrefix+httpapi.VerifyPath, nil)
 		sub.Header.Set(echo.HeaderAuthorization, authz)
 		res := httptest.NewRecorder()
@@ -81,25 +87,30 @@ func (g gatewayEnv) do(t *testing.T, req *http.Request) *httptest.ResponseRecord
 	return doRequest(t, g.front, req)
 }
 
-// login 走前台登录（公开接口不需要身份），返回会话和真签发器重签的 access token。
+// login 走前台登录（公开接口不需要身份），返回会话和登录响应里的会话令牌。
 func (g gatewayEnv) login(t *testing.T, idToken string) (*domain.Session, string) {
 	t.Helper()
 	rec := nativeLoginWith(t, g.front, "mini-app", map[string]string{"id_token": idToken}, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("登录 = %d %s", rec.Code, rec.Body.String())
 	}
-	var tokens map[string]any
-	_ = json.Unmarshal(rec.Body.Bytes(), &tokens)
-	family, _, _ := strings.Cut(tokens["refresh_token"].(string), ".")
-	sess, err := g.fakes.Sessions.GetByFamily(t.Context(), family)
+	return sessionOfResponse(t, g.fakes, rec)
+}
+
+// sessionOfResponse 从响应体交付的登录响应取出令牌和它对应的会话。
+func sessionOfResponse(t *testing.T, fakes *domaintest.Fakes, rec *httptest.ResponseRecorder) (*domain.Session, string) {
+	t.Helper()
+	var resp struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Token == "" {
+		t.Fatalf("登录响应没有 token：%s", rec.Body.String())
+	}
+	sess, err := fakes.Sessions.GetByTokenHash(t.Context(), secrand.Hash(resp.Token))
 	if err != nil {
 		t.Fatal(err)
 	}
-	access, err := g.issuer.Issue(sess.UserID, sess.ID, time.Now().Add(time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return sess, access
+	return sess, resp.Token
 }
 
 func newAssertionKeys(t *testing.T) (*crypto.AssertionSigner, *crypto.AssertionVerifier) {
@@ -151,7 +162,7 @@ func TestGatewayMode_EndToEnd(t *testing.T) {
 		t.Errorf("被顶掉的会话 = %d %s, want 401 session_replaced", rec.Code, rec.Body.String())
 	}
 	// 吊销后下一次请求就失效（网关不缓存）。
-	sess2, err := g.fakes.Sessions.GetByFamily(t.Context(), onlyActiveFamily(t, g, sess.UserID))
+	sess2, err := g.fakes.Sessions.Get(t.Context(), onlyActiveSession(t, g, sess.UserID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,11 +174,11 @@ func TestGatewayMode_EndToEnd(t *testing.T) {
 	}
 }
 
-func onlyActiveFamily(t *testing.T, g gatewayEnv, userID string) string {
+func onlyActiveSession(t *testing.T, g gatewayEnv, userID string) string {
 	t.Helper()
 	for _, s := range g.fakes.Sessions.ListAll() {
 		if s.UserID == userID && s.RevokedAt == nil {
-			return s.RefreshFamily
+			return s.ID
 		}
 	}
 	t.Fatal("没有有效会话")
@@ -216,7 +227,7 @@ func TestVerifyEndpoint_Responses(t *testing.T) {
 	if a, err := verifier.Verify(assertion); err != nil || a.ReauthUntil.IsZero() || a.SessionID == "" {
 		t.Errorf("断言 = %+v, %v", a, err)
 	}
-	for name, authz := range map[string]string{"没带": "", "不是 Bearer": "Basic x", "签名不对": "Bearer " + access + "x"} {
+	for name, authz := range map[string]string{"没带": "", "不是 Bearer": "Basic x", "令牌不对": "Bearer " + access + "x"} {
 		rec := call(g.internal, authz)
 		if rec.Code != http.StatusOK || rec.Header().Get(httpserver.HeaderAuthStatus) != "invalid_token" || rec.Header().Get(httpserver.HeaderAuthAssertion) != "" {
 			t.Errorf("%s = %d %v, want 200 + X-Auth-Status: invalid_token", name, rec.Code, rec.Header())
@@ -227,7 +238,7 @@ func TestVerifyEndpoint_Responses(t *testing.T) {
 	}
 
 	// 会话被同类设备顶掉：200 + X-Auth-Status: session_replaced。
-	replaced, _ := httpapi.NewVerifyHandler(httpapi.SessionAuthConfig{Sessions: authenticator{err: domain.ErrSessionReplaced}, KeyID: "flow-kid", Key: []byte("flow-secret")},
+	replaced, _ := httpapi.NewVerifyHandler(httpapi.SessionAuthConfig{Sessions: authenticator{err: domain.ErrSessionReplaced}},
 		signer, prometheus.NewRegistry())
 	if rec := call(internalWith(t, replaced), "Bearer "+access); rec.Code != http.StatusOK ||
 		rec.Header().Get(httpserver.HeaderAuthStatus) != "session_replaced" || rec.Header().Get(httpserver.HeaderAuthAssertion) != "" {
@@ -235,7 +246,7 @@ func TestVerifyEndpoint_Responses(t *testing.T) {
 	}
 	// 查会话失败：500（网关据此返回 503，不让客户端清令牌）。
 	dbDown := errors.New("db down")
-	failing, _ := httpapi.NewVerifyHandler(httpapi.SessionAuthConfig{Sessions: authenticator{err: dbDown}, KeyID: "flow-kid", Key: []byte("flow-secret")},
+	failing, _ := httpapi.NewVerifyHandler(httpapi.SessionAuthConfig{Sessions: authenticator{err: dbDown}},
 		signer, prometheus.NewRegistry())
 	if rec := call(internalWith(t, failing), "Bearer "+access); rec.Code != http.StatusInternalServerError {
 		t.Errorf("查会话失败 = %d, want 500", rec.Code)

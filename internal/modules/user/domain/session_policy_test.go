@@ -3,6 +3,7 @@ package domain_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"app.local/internal/kit/errs"
@@ -11,12 +12,13 @@ import (
 	"app.local/internal/modules/user/domain/domaintest"
 )
 
-// countingSessions 记录 ListActiveByUser 的调用次数，可以让 GetValid、Get 返回注入的错误。
+// countingSessions 记录 ListActiveByUser 的调用次数，可以让 GetValid、GetValidByTokenHash、GetByTokenHash 返回注入的错误。
 type countingSessions struct {
 	*domaintest.SessionRepository
-	listActive int
-	getValid   error
-	get        error
+	listActive   int
+	getValid     error
+	getByToken   error
+	validByToken error
 }
 
 func (s *countingSessions) ListActiveByUser(ctx context.Context, userID string) ([]*domain.Session, error) {
@@ -31,11 +33,18 @@ func (s *countingSessions) GetValid(ctx context.Context, sid string) (*domain.Se
 	return s.SessionRepository.GetValid(ctx, sid)
 }
 
-func (s *countingSessions) Get(ctx context.Context, sid string) (*domain.Session, error) {
-	if s.get != nil {
-		return nil, s.get
+func (s *countingSessions) GetValidByTokenHash(ctx context.Context, tokenHash string) (*domain.Session, error) {
+	if s.validByToken != nil {
+		return nil, s.validByToken
 	}
-	return s.SessionRepository.Get(ctx, sid)
+	return s.SessionRepository.GetValidByTokenHash(ctx, tokenHash)
+}
+
+func (s *countingSessions) GetByTokenHash(ctx context.Context, tokenHash string) (*domain.Session, error) {
+	if s.getByToken != nil {
+		return nil, s.getByToken
+	}
+	return s.SessionRepository.GetByTokenHash(ctx, tokenHash)
 }
 
 func newPolicyService(policy domain.SessionPolicy) (*domain.Service, *domaintest.Fakes, *countingSessions) {
@@ -44,7 +53,6 @@ func newPolicyService(policy domain.SessionPolicy) (*domain.Service, *domaintest
 	deps := fakes.Deps()
 	deps.Sessions = sessions
 	deps.UoW = uowtest.Immediate{}
-	deps.Issuer = domaintest.Issuer{}
 	deps.Config = domaintest.TestConfig()
 	deps.SessionPolicy = policy
 	return domain.NewService(deps), fakes, sessions
@@ -54,7 +62,7 @@ func appLogin(class string) domain.LoginClient {
 	return domain.LoginClient{Client: domain.ClientIOS, DeviceClass: class, IP: "127.0.0.1"}
 }
 
-func mustLogin(t *testing.T, svc *domain.Service, lc domain.LoginClient, subject string) *domain.IssuedTokens {
+func mustLogin(t *testing.T, svc *domain.Service, lc domain.LoginClient, subject string) *domain.IssuedSession {
 	t.Helper()
 	tokens, err := svc.Login(t.Context(), lc, wechatIdentity(subject))
 	if err != nil {
@@ -90,7 +98,7 @@ func TestSlotLimit_ReplacesSameSlotOnly(t *testing.T) {
 	tablet := mustLogin(t, svc, appLogin(domain.DeviceClassTablet), "sl-1")
 	web := mustLogin(t, svc, domain.LoginClient{Client: domain.ClientWeb}, "sl-1")
 	mini := mustLogin(t, svc, domain.LoginClient{Client: domain.ClientWeChatMiniprogram}, "sl-1")
-	for _, tk := range []*domain.IssuedTokens{phone, tablet, web, mini} {
+	for _, tk := range []*domain.IssuedSession{phone, tablet, web, mini} {
 		if sessionOf(t, fakes, tk.Session.ID).RevokedAt != nil {
 			t.Fatalf("不同类别之间不应互踢：%s 被吊销", tk.Session.Client+"/"+tk.Session.DeviceClass)
 		}
@@ -130,59 +138,36 @@ func TestAuthenticate_ReplacedInvalidAndQueryFailure(t *testing.T) {
 	svc, _, sessions := newPolicyService(domain.NewSlotLimit(1))
 	old := mustLogin(t, svc, appLogin(domain.DeviceClassPhone), "au-1")
 	mustLogin(t, svc, appLogin(domain.DeviceClassPhone), "au-1")
-	if _, err := svc.Authenticate(t.Context(), old.Session.ID); !errors.Is(err, domain.ErrSessionReplaced) {
+	if _, err := svc.Authenticate(t.Context(), old.Token); !errors.Is(err, domain.ErrSessionReplaced) {
 		t.Errorf("被顶掉的会话 error = %v, want ErrSessionReplaced", err)
 	}
 
 	loggedOut := mustLogin(t, svc, domain.LoginClient{Client: domain.ClientWeb}, "au-2")
-	if err := svc.Logout(t.Context(), loggedOut.RefreshToken); err != nil {
+	if err := svc.Logout(t.Context(), loggedOut.Token); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Authenticate(t.Context(), loggedOut.Session.ID); !errors.Is(err, domain.ErrInvalidToken) {
+	if _, err := svc.Authenticate(t.Context(), loggedOut.Token); !errors.Is(err, domain.ErrInvalidToken) {
 		t.Errorf("登出的会话 error = %v, want ErrInvalidToken", err)
 	}
-	if _, err := svc.Authenticate(t.Context(), "no-such-sid"); !errors.Is(err, domain.ErrInvalidToken) {
+	if _, err := svc.Authenticate(t.Context(), strings.Repeat("A", 43)); !errors.Is(err, domain.ErrInvalidToken) {
 		t.Errorf("不存在的会话 error = %v, want ErrInvalidToken", err)
 	}
 
 	// 查询失败不是"登录失效"：不能翻译成 401，否则数据库故障时客户端会清掉令牌。
 	dbDown := errors.New("connection refused")
-	sessions.getValid = dbDown
-	if _, err := svc.Authenticate(t.Context(), old.Session.ID); !errors.Is(err, dbDown) || isUnauthorized(err) {
-		t.Errorf("GetValid 失败 error = %v, want 原样返回的查询错误", err)
+	sessions.validByToken = dbDown
+	if _, err := svc.Authenticate(t.Context(), old.Token); !errors.Is(err, dbDown) || isUnauthorized(err) {
+		t.Errorf("GetValidByTokenHash 失败 error = %v, want 原样返回的查询错误", err)
 	}
-	sessions.getValid, sessions.get = nil, dbDown
-	if _, err := svc.Authenticate(t.Context(), old.Session.ID); !errors.Is(err, dbDown) || isUnauthorized(err) {
-		t.Errorf("Get 失败 error = %v, want 原样返回的查询错误", err)
+	sessions.validByToken, sessions.getByToken = nil, dbDown
+	if _, err := svc.Authenticate(t.Context(), old.Token); !errors.Is(err, dbDown) || isUnauthorized(err) {
+		t.Errorf("GetByTokenHash 失败 error = %v, want 原样返回的查询错误", err)
 	}
 }
 
 func isUnauthorized(err error) bool {
 	be, ok := errs.As(err)
 	return ok && be.Kind == errs.KindUnauthorized
-}
-
-func TestRefresh_ReplacedSessionOnlyToldToHolder(t *testing.T) {
-	svc, fakes, _ := newPolicyService(domain.NewSlotLimit(1))
-	old := mustLogin(t, svc, appLogin(domain.DeviceClassPhone), "rp-1")
-	rotated, err := svc.Refresh(t.Context(), old.RefreshToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustLogin(t, svc, appLogin(domain.DeviceClassPhone), "rp-1")
-
-	for name, token := range map[string]string{"当前值": rotated.RefreshToken, "上一代": old.RefreshToken} {
-		if _, err := svc.Refresh(t.Context(), token); !errors.Is(err, domain.ErrSessionReplaced) {
-			t.Errorf("%s error = %v, want ErrSessionReplaced", name, err)
-		}
-	}
-	family := old.Session.RefreshFamily
-	if _, err := svc.Refresh(t.Context(), family+".forged-random"); !errors.Is(err, domain.ErrInvalidToken) {
-		t.Errorf("只知道 family error = %v, want ErrInvalidToken", err)
-	}
-	if v := sessionOf(t, fakes, old.Session.ID); !v.Replaced {
-		t.Error("刷新不应改掉 replaced 标记")
-	}
 }
 
 // policyFunc 把函数适配成 SessionPolicy。
@@ -293,7 +278,6 @@ func TestLogin_ConcurrentlyDisabledAccountRejected(t *testing.T) {
 	deps := fakes.Deps()
 	deps.Users = staleUsers{fakes.Users}
 	deps.UoW = uowtest.Immediate{}
-	deps.Issuer = domaintest.Issuer{}
 	deps.Config = domaintest.TestConfig()
 	svc := domain.NewService(deps)
 	tokens := mustLogin(t, svc, domain.LoginClient{Client: domain.ClientWeb}, "cd-1")

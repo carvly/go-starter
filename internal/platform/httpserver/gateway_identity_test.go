@@ -87,7 +87,6 @@ func TestGatewayIdentifier_Rejections(t *testing.T) {
 		tok, _ := s.Sign(crypto.Assertion{UserID: "u", SessionID: "s"})
 		return tok
 	}
-	access, _ := crypto.NewTokenIssuer("hs256-secret-0123456789abcdef-0123", "k1").Issue("u", "s", time.Now().Add(time.Minute))
 	for name, tc := range map[string]struct {
 		header map[string]string
 		want   error
@@ -97,7 +96,6 @@ func TestGatewayIdentifier_Rejections(t *testing.T) {
 		"X-Auth-Status 被顶掉":   {map[string]string{httpserver.HeaderAuthStatus: "session_replaced"}, authn.ErrSessionReplaced},
 		"X-Auth-Status 不认识的值": {map[string]string{httpserver.HeaderAuthStatus: "ok"}, authn.ErrInvalidToken},
 		"签名不对（公钥贴错或伪造）":       {map[string]string{httpserver.HeaderAuthAssertion: sign(forger)}, authn.ErrAuthUnavailable},
-		"access token 冒充断言":   {map[string]string{httpserver.HeaderAuthAssertion: access}, authn.ErrAuthUnavailable},
 		"kid 不认识（轮换漏配）":       {map[string]string{httpserver.HeaderAuthAssertion: sign(stranger)}, authn.ErrAuthUnavailable},
 		"断言优先于 X-Auth-Status": {map[string]string{httpserver.HeaderAuthAssertion: sign(forger), httpserver.HeaderAuthStatus: "session_replaced"}, authn.ErrAuthUnavailable},
 	} {

@@ -18,7 +18,9 @@ import (
 // 身份断言是 user 服务校验会话后签发、只在网关到后端的内网里流转的短期凭证（docs/agents/auth.md 的"网关鉴权"）。
 // 用 ES256：只有签发方持有私钥，验证方拿到的公钥不能签名，拆出去的服务被攻破也伪造不了断言。
 const (
-	// AssertionAudience 与 access token 的 Audience 不同，两种令牌不能互相冒用。
+	// Issuer 是断言的 iss：代码常量，不做成配置。
+	Issuer = "go-starter"
+	// AssertionAudience 是断言的 aud。
 	AssertionAudience = "gateway-assertion"
 	// AssertionTTL 只限制断言泄露后的重放窗口，不是缓存：每个请求都重新签发。
 	AssertionTTL = 30 * time.Second

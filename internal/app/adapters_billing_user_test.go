@@ -17,7 +17,6 @@ func TestBillingUsers_UserDirectoryContract(t *testing.T) {
 		fakes := usertest.NewFakes()
 		deps := fakes.Deps()
 		deps.UoW = uowtest.Immediate{}
-		deps.Issuer = usertest.Issuer{}
 		deps.Config = usertest.TestConfig()
 		active, deleted := usertest.ValidUser(), usertest.ValidUser()
 		active.Status, deleted.Status = userdomain.UserStatusActive, userdomain.UserStatusDeleted
@@ -35,7 +34,6 @@ func TestBillingUsers_WeChatOpenID(t *testing.T) {
 	fakes := usertest.NewFakes()
 	deps := fakes.Deps()
 	deps.UoW = uowtest.Immediate{}
-	deps.Issuer = usertest.Issuer{}
 	deps.Config = usertest.TestConfig()
 	u := usertest.ValidUser()
 	if err := fakes.Users.Create(t.Context(), u); err != nil {

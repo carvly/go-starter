@@ -45,6 +45,8 @@ const (
 	plainDomain = "api2.test"
 	// gatewayDir 是 render.sh --gateway-dir 的默认值：测试按默认值渲染，配置里的绝对路径都在它下面。
 	gatewayDir = "/data/apigateway"
+	// sessionCookie 是 TLS 部署的前台会话 cookie 名（render.sh 渲染进 Lua，stub 的 HTTP_PUBLIC_BASE_URL 是 https）。
+	sessionCookie = "__Host-session"
 )
 
 type gateway struct {
@@ -173,14 +175,22 @@ func (g *gateway) do(method, path string, header map[string]string, body io.Read
 
 func (g *gateway) doAt(base, method, path string, header map[string]string, body io.Reader) (*http.Response, []byte) {
 	g.t.Helper()
+	h := http.Header{}
+	for k, v := range header {
+		h.Set(k, v)
+	}
+	return g.doHeader(base, method, path, h, body)
+}
+
+// doHeader 用于同名请求头不止一个的请求（如多个 Cookie 头）。
+func (g *gateway) doHeader(base, method, path string, header http.Header, body io.Reader) (*http.Response, []byte) {
+	g.t.Helper()
 	req, err := http.NewRequestWithContext(g.t.Context(), method, base+path, body)
 	if err != nil {
 		g.t.Fatal(err)
 	}
 	req.Host = domain
-	for k, v := range header {
-		req.Header.Set(k, v)
-	}
+	req.Header = header
 	resp, err := g.client.Do(req)
 	if err != nil {
 		g.t.Fatalf("%s %s: %v", method, path, err)
@@ -215,6 +225,16 @@ func (g *gateway) accessLog() string {
 	return string(data)
 }
 
+// clearsSessionCookie 报告响应是否带了清除会话 cookie 的 Set-Cookie。
+func clearsSessionCookie(resp *http.Response) bool {
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie && c.Value == "" && c.MaxAge < 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func hasCode(resp *http.Response, body []byte, status int, code string) bool {
 	return resp.StatusCode == status && bytes.Contains(body, []byte(`"code":"`+code+`"`))
 }
@@ -239,7 +259,7 @@ func TestGateway(t *testing.T) {
 
 	t.Run("有效令牌：后端拿到断言里的身份，校验和业务同一个 trace_id", func(t *testing.T) {
 		resp, body := g.do(http.MethodGet, "/v1/whoami", map[string]string{
-			"Authorization": "Bearer valid", "Cookie": "refresh=secret", "Origin": "https://app.test", "X-Client-Platform": "ios",
+			"Authorization": "Bearer valid", "Cookie": "theme=dark", "Origin": "https://app.test", "X-Client-Platform": "ios",
 		}, nil)
 		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"user_id":"u-1"`)) {
 			t.Fatalf("= %d %s", resp.StatusCode, body)
@@ -302,11 +322,111 @@ func TestGateway(t *testing.T) {
 		}
 	})
 
+	t.Run("只带会话 cookie：子请求以 Bearer 令牌校验、不带 Cookie，后端拿到断言、收不到 Authorization", func(t *testing.T) {
+		before := len(g.verifyCalls())
+		resp, body := g.do(http.MethodGet, "/v1/whoami", map[string]string{"Cookie": "theme=dark; " + sessionCookie + "=valid"}, nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"user_id":"u-1"`)) {
+			t.Fatalf("= %d %s, want 200 u-1", resp.StatusCode, body)
+		}
+		calls := g.verifyCalls()[before:]
+		if len(calls) != 1 {
+			t.Fatalf("子请求 %d 次，want 1", len(calls))
+		}
+		if h := calls[0].Header; h.Get("Authorization") != "Bearer valid" || h.Get("Cookie") != "" {
+			t.Errorf("子请求的请求头 = %v，want Authorization: Bearer valid 且没有 Cookie", h)
+		}
+		resp, body = g.do(http.MethodGet, "/v1/echo-authorization", map[string]string{"Cookie": sessionCookie + "=valid"}, nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"authorization":""`)) {
+			t.Errorf("= %d %s, want 后端收不到 Authorization（网关不改主请求的请求头）", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("会话 cookie 的解析与 net/http 一致", func(t *testing.T) {
+		valid := func(name string, h http.Header) {
+			t.Helper()
+			resp, body := g.doHeader(g.base, http.MethodGet, "/v1/whoami", h, nil)
+			if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"user_id":"u-1"`)) {
+				t.Errorf("%s = %d %s, want 200 u-1", name, resp.StatusCode, body)
+			}
+		}
+		valid("带引号的值", http.Header{"Cookie": {sessionCookie + `="valid"`}})
+		valid("多个 Cookie 头", http.Header{"Cookie": {"theme=dark", sessionCookie + "=valid"}})
+		valid("同名的空值不算", http.Header{"Cookie": {sessionCookie + "=; " + sessionCookie + "=valid"}})
+		valid("Authorization 优先于 cookie", http.Header{"Authorization": {"Bearer valid"}, "Cookie": {sessionCookie + "=invalid"}})
+
+		for name, cookie := range map[string]string{
+			"空值":     sessionCookie + "=",
+			"引号里是空值": sessionCookie + `=""`,
+			"只有名字":   sessionCookie,
+			"不带前缀的名字（TLS 部署不认）":      "session=valid",
+			"值里有不合法的字节（net/http 忽略）": sessionCookie + `=va\lid`,
+		} {
+			before := len(g.verifyCalls())
+			resp, body := g.do(http.MethodGet, "/v1/optional", map[string]string{"Cookie": cookie}, nil)
+			if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"anonymous":true`)) {
+				t.Errorf("%s = %d %s, want 匿名", name, resp.StatusCode, body)
+			}
+			if after := len(g.verifyCalls()); after != before {
+				t.Errorf("%s 发了 %d 次子请求，want 匿名不发", name, after-before)
+			}
+		}
+
+		for name, h := range map[string]http.Header{
+			"同一个头里重复": {"Cookie": {sessionCookie + "=valid; " + sessionCookie + "=other"}},
+			"分在两个头里":  {"Cookie": {sessionCookie + "=valid", sessionCookie + "=other"}},
+		} {
+			before := len(g.verifyCalls())
+			resp, body := g.doHeader(g.base, http.MethodGet, "/v1/whoami", h, nil)
+			if !hasCode(resp, body, http.StatusUnauthorized, "invalid_token") || !clearsSessionCookie(resp) {
+				t.Errorf("%s = %d %v %s, want 401 invalid_token 并清除 cookie", name, resp.StatusCode, resp.Header, body)
+			}
+			if after := len(g.verifyCalls()); after != before {
+				t.Errorf("%s 发了 %d 次子请求，want 不调校验端点", name, after-before)
+			}
+		}
+	})
+
+	t.Run("cookie 凭据的写请求：Origin 不在名单里经网关后被后端 403 cross_site_request", func(t *testing.T) {
+		for name, origin := range map[string]string{"别的站点": "https://evil.test", "不带 Origin": ""} {
+			h := map[string]string{"Cookie": sessionCookie + "=valid"}
+			if origin != "" {
+				h["Origin"] = origin
+			}
+			if resp, body := g.do(http.MethodPost, "/v1/write", h, nil); !hasCode(resp, body, http.StatusForbidden, "cross_site_request") {
+				t.Errorf("%s = %d %s, want 403 cross_site_request", name, resp.StatusCode, body)
+			}
+		}
+		resp, body := g.do(http.MethodPost, "/v1/write", map[string]string{"Cookie": sessionCookie + "=valid", "Origin": "https://app.test"}, nil)
+		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"user_id":"u-1"`)) {
+			t.Errorf("名单里的 Origin = %d %s, want 200 u-1", resp.StatusCode, body)
+		}
+		// Authorization 凭据不受 Origin 限制。
+		resp, body = g.do(http.MethodPost, "/v1/write", map[string]string{"Authorization": "Bearer valid", "Origin": "https://evil.test"}, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("Authorization 凭据 = %d %s, want 200", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("cookie 失效：后端 401 并清除 cookie；Authorization 失效不下发 Set-Cookie", func(t *testing.T) {
+		for token, code := range map[string]string{"invalid": "invalid_token", "replaced": "session_replaced"} {
+			resp, body := g.do(http.MethodGet, "/v1/whoami", map[string]string{"Cookie": sessionCookie + "=" + token}, nil)
+			if !hasCode(resp, body, http.StatusUnauthorized, code) || !clearsSessionCookie(resp) {
+				t.Errorf("cookie %s = %d %v %s, want 401 %s 并清除 cookie", token, resp.StatusCode, resp.Header, body, code)
+			}
+			resp, body = g.do(http.MethodGet, "/v1/whoami", map[string]string{"Authorization": "Bearer " + token}, nil)
+			if !hasCode(resp, body, http.StatusUnauthorized, code) || resp.Header.Get("Set-Cookie") != "" {
+				t.Errorf("Authorization %s = %d %v %s, want 401 %s 且没有 Set-Cookie", token, resp.StatusCode, resp.Header, body, code)
+			}
+		}
+	})
+
 	t.Run("漏挂 Lua 的 location：带令牌 503（不是 401，不把用户登出），不带令牌照常匿名", func(t *testing.T) {
 		for _, path := range []string{"/v1/whoami", "/v1/optional"} {
-			resp, body := g.doAt(g.noLuaBase, http.MethodGet, path, map[string]string{"Authorization": "Bearer valid"}, nil)
-			if !hasCode(resp, body, http.StatusServiceUnavailable, "auth_unavailable") {
-				t.Errorf("%s 带令牌 = %d %s, want 503 auth_unavailable", path, resp.StatusCode, body)
+			for _, h := range []map[string]string{{"Authorization": "Bearer valid"}, {"Cookie": sessionCookie + "=valid"}} {
+				resp, body := g.doAt(g.noLuaBase, http.MethodGet, path, h, nil)
+				if !hasCode(resp, body, http.StatusServiceUnavailable, "auth_unavailable") {
+					t.Errorf("%s 带令牌 %v = %d %s, want 503 auth_unavailable", path, h, resp.StatusCode, body)
+				}
 			}
 		}
 		if resp, body := g.doAt(g.noLuaBase, http.MethodGet, "/v1/optional", nil, nil); resp.StatusCode != http.StatusOK ||

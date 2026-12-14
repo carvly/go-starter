@@ -85,8 +85,8 @@ func TestService_DisableRevokesSessions(t *testing.T) {
 		if revoked {
 			revokedAt = "'2026-01-01T00:00:00Z'"
 		}
-		if _, err := db.Exec(ctx, `INSERT INTO user_sessions (id, user_id, client, amr, auth_time, refresh_family, refresh_token_hash, ip, user_agent, expires_at, revoked_at)
-			VALUES ($1, $2, 'web', '{wechat}', now(), $3, 'h', '127.0.0.1', 'test', now() + interval '1 day', `+revokedAt+`)`, id, userID, "family-"+id); err != nil {
+		if _, err := db.Exec(ctx, `INSERT INTO user_sessions (id, user_id, client, amr, auth_time, token_hash, ip, user_agent, expires_at, revoked_at)
+			VALUES ($1, $2, 'web', '{wechat}', now(), $3, '127.0.0.1', 'test', now() + interval '1 day', `+revokedAt+`)`, id, userID, "hash-"+id); err != nil {
 			t.Fatal(err)
 		}
 	}

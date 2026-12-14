@@ -52,17 +52,33 @@
   （`WeChatAppCredentials.Enabled`），都留空就不启用，只配一半启动失败。`providers.go` 的
   `wechatRegistry` 只登记启用的入口；请求未启用的入口（登录、绑定、重新验证）和未知入口
   一样返回 400。注册表的装配在 `providers.go`。
-- **会话**：每次登录建一行 `user_sessions`。access token 是 HS256 的 JWT，header 带
-  `kid`，claims 只有 iss/aud/sub/sid/iat/exp，有效期 `USER_ACCESS_TOKEN_TTL`（默认
-  15 分钟）；**每个请求按 `sid` 查会话行**（带 `users.status`）：吊销、过期、空闲超时、
-  账号停用立即生效，不加缓存；查询失败也拒绝，但返回 500（见下文"必须保持的安全性质"）。
-  refresh token 按 `refresh_family` 定位，
-  轮换后上一代在 `USER_REFRESH_GRACE_PERIOD`（默认 10 秒）内仍可用；`refresh_family`
-  对得上、随机串既不是当前值也不是宽限期内的上一代，而会话仍然有效时，视为泄露、吊销
-  整个会话（`domain/session.go` 的 `Refresh`）；客户端必须串行刷新。refresh token 按
-  请求 `Origin` 交付：名单内（`USER_COOKIE_DELIVERY_ORIGINS`）只进 httpOnly +
-  SameSite=Strict cookie（Path `/v1/auth/session`），名单外（App、小程序）走响应体。
-- **两种前台鉴权**（`USER_AUTH_MODE`）：默认按 access token 查会话；网关鉴权时网关调本模块的校验端点
+- **会话**：每次登录建一行 `user_sessions`，只发一个凭据——**不透明的会话令牌**：`secrand.URL(32)`（43 位 base64url），
+  不带 sid 和任何声明；库里只存摘要 `secrand.Hash(token)`（`user_sessions.token_hash`，唯一约束），明文只出现在登录
+  响应里（`domain.IssuedSession`）。没有刷新：会话从登录起最长 `USER_SESSION_MAX_AGE`（默认 30 天，绝对过期，不随使用
+  延长），超过 `USER_SESSION_IDLE_TIMEOUT`（默认 7 天）没有使用也失效，期间令牌一直可用。
+  - **每个请求按令牌摘要查会话行**（`domain/session.go` 的 `Authenticate`，带 `users.status`）：先检查令牌格式（长度和
+    字符集不符的不查库），再 `GetValidByTokenHash`；吊销、过期、空闲超时、账号停用立即生效，不加缓存；查询失败也拒绝，
+    但返回 500（见下文"必须保持的安全性质"）。查不到有效会话时再 `GetByTokenHash` 查一次原始行，被登录策略顶掉的返回
+    `session_replaced`，其余一律 `invalid_token`；
+  - **`last_used_at` 节流更新**（`touch`）：距上次更新超过 `touchInterval`（1 分钟）才写库，大多数请求只有一条查询；空闲
+    判断因此有约 1 分钟的误差。更新失败只记 Warn、不拒绝请求；
+  - **交付按请求 `Origin`**（`httpapi` 的 `respondWithSession`）：Origin 在 `HTTP_SESSION_COOKIE_ORIGINS` 里 → 令牌只进
+    会话 cookie，响应体 `delivery=cookie`、不含 `token`；否则（App、小程序）`delivery=body`，令牌在响应体的 `token`；
+  - **Web 的会话 cookie** 由 platform 定义（`httpserver.SessionCookie`，模块经 `user.Deps.SessionCookie` 拿到，和前台 server
+    识别的是同一个定义）：`HTTP_PUBLIC_BASE_URL` 是 https 或本机地址时名字是 `__Host-session`，明文 origin 是 `session`；
+    httpOnly、SameSite=Strict、Path=/，Max-Age 到会话的绝对过期时间。前台 server 识别凭据时 `Authorization` 优先，没有才取
+    会话 cookie（`httpserver.RequestCredential`）；同名非空 cookie 多于一个按 `invalid_token` 处理，不猜取哪个；
+  - **CSRF**：凭据来自 cookie 的写请求（GET、HEAD、OPTIONS 之外），Origin 必须在 `HTTP_SESSION_COOKIE_ORIGINS` 里，且
+    `Sec-Fetch-Site` 为空、`same-origin` 或 `same-site`，否则 403 `cross_site_request`（`authn.ErrCrossSiteRequest`）。
+    SameSite=Strict 代替不了它：同站的其它子域名发出的请求也算 same-site。检查在 `RequestCredential` 里，任何取用 cookie
+    凭据的地方都绕不过，不取凭据的操作（支付回调、表单回调）不受影响；
+  - **失效清 cookie**：识别结果是 `invalid_token` 或 `session_replaced` 且凭据来自 cookie 时，前台 server 在这次响应里下发
+    清除 cookie 的 Set-Cookie（httpOnly cookie 前端删不掉），浏览器的下一个请求就是匿名请求；
+  - **登出**（`POST /v1/auth/session/logout`，不带请求体，`security: []`）：经 `RequestCredential` 取令牌（cookie 凭据同样
+    做 CSRF 检查，跨站请求不能把用户强制登出），`Service.Logout` 按摘要吊销；幂等，令牌缺失、格式不对、查不到或会话已
+    失效都返回 204；凭据不来自 `Authorization` 时响应同时清除会话 cookie（来自 `Authorization` 时吊销的不是 cookie 里的
+    会话，cookie 留着，由它自己登出）。
+- **两种前台鉴权**（`USER_AUTH_MODE`）：默认按会话令牌查会话；网关鉴权时网关调本模块的校验端点
   （`httpapi/verify.go`，经 `RegisterInternalHTTP` 挂在 api 内部端口上）换身份断言。机制见 `docs/agents/auth.md` 的
   "前台鉴权：两种模式，二选一"。
 - **会话记录的客户端**：`user_sessions.client` 和 `users.signup_client` 的宿主和形态由**登录入口**决定：浏览器兑换
@@ -75,23 +91,26 @@
   直接重试。入口与客户端的对应登记在 `providers.go` 的 `nativeClients`（`TestNativeClients_CoverEveryNativeEntry`
   检查每个原生入口都登记了）。`client_version`、`client_os`（客户端所在的系统，按 `httpserver.ClientInfo` 推出：App 由端决定，小程序入口按
   入口决定的客户端取 `X-Client-OS`，不按请求头里的端推）取自请求头，不合法就不记，
-  只用于展示（"我的会话"、后台会话列表）；和 `user_agent`、`ip` 一样只记登录那一刻，refresh 不更新。安装 ID 不落库：
+  只用于展示（"我的会话"、后台会话列表）；和 `user_agent`、`ip` 一样只记登录那一刻，之后不更新。安装 ID 不落库：
   一串 UUID 在会话列表里没有展示价值，有按设备管理会话的需求时再加。客户端判断 `device_class`：iOS 用
   `userInterfaceIdiom == .pad`，Android 按屏幕最短边 ≥ 600dp。接入微信小游戏后，只要绑定在同一个开放平台账号下，
   它与小程序、App 是同一个 unionid、同一个账号；抖音是另一套身份体系，接入时是新的 provider，不并进 `wechat`。
 - **登录与停用、注销并发**：`ResolveLogin` 以 `Repository.TouchLogin` 的条件 UPDATE（`status = 'active'`）判断
   账号状态，不先读再判断；这条 UPDATE 同时锁住用户行，同一账号的并发登录在登录事务里排队。
-- **登录接口的防护**：`/v1/auth/*` 的操作（发起授权、回调、兑换、原生登录、签发原生 nonce、验证码发送与登录、刷新、登出）
+- **登录接口的防护**：`/v1/auth/*` 的操作（发起授权、回调、兑换、原生登录、签发原生 nonce、验证码发送与登录、登出）
   和已登录的验证码操作（绑定、重新验证的发码与提交）在全局限流之外再按 IP 限流，每秒 5 次（`module.go` 的常量 `authRatePerSecond`，不可配置），配了
   Redis 时多实例共享计数；带请求体的操作只接受 `application/json`，表单等其它类型返回
   415（`httpapi/json_only.go`，挂在哪些操作上见 `httpapi/routes.go`），跨站页面不触发
-  预检的表单请求到不了 handler。唯一的例外是表单 POST 回调（`oauthCallbackForm`）：第三方本来就用跨站
+  预检的表单请求到不了 handler（登出没有请求体，不挂它，跨站请求由会话 cookie 的 CSRF 检查拦下）。唯一的例外是表单 POST 回调（`oauthCallbackForm`）：第三方本来就用跨站
   表单回调，防护由一次性 state 和绑定 cookie 承担——绑定 cookie 是 `SameSite=None; Secure`，只在发起
-  授权的浏览器里有，跨站表单带不来别人的。`USER_PUBLIC_BASE_URL` 是明文 HTTP 的测试环境里 cookie 不带 Secure、绑定 cookie
-  退到 `SameSite=Lax`（见 [deploy-ci.md](../../../../docs/agents/deploy-ci.md) 的"配置"）。
-- **必需配置**：`USER_PUBLIC_BASE_URL` 是浏览器 OAuth 流程 redirect_uri 的 origin，必须是
-  浏览器会发出的规范 origin（小写 `scheme://host[:port]`，不带默认端口、路径和用户信息），
-  `USER_COOKIE_DELIVERY_ORIGINS` 的每一项同样要求，不规范时启动失败。`WECHAT_*` 不是
+  授权的浏览器里有，跨站表单带不来别人的。`HTTP_PUBLIC_BASE_URL` 是明文 HTTP 的测试环境里 cookie 不带 Secure、绑定 cookie
+  退到 `SameSite=Lax`、会话 cookie 名是不带 `__Host-` 前缀的 `session`（见 [deploy-ci.md](../../../../docs/agents/deploy-ci.md) 的"配置"）。
+- **前台 server 的配置**：`HTTP_PUBLIC_BASE_URL`（浏览器 OAuth 流程 redirect_uri 的 origin，也决定会话 cookie 的名字）和
+  `HTTP_SESSION_COOKIE_ORIGINS`（Web 前端的 origin）描述的是前台 server，属于基础设施配置，由 `internal/config` 读取和
+  校验（`HTTPConfig.PublicBaseURL`、`HTTPConfig.SessionCookieOrigins`），组合根经 `user.Deps.PublicBaseURL`、
+  `user.Deps.SessionCookie` 交给模块。每一项都必须是浏览器会发出的规范 origin（小写 `scheme://host[:port]`，不带默认端口、
+  路径和用户信息），不规范时启动失败；`HTTP_PUBLIC_BASE_URL` 是明文 origin 时要登记在 `HTTP_INSECURE_ORIGINS`。前台 server
+  有识别器时没配 `HTTP_PUBLIC_BASE_URL` 拒绝启动；来源名单可以为空（没有 Web 端）。`WECHAT_*` 不是
   必需项，见上面的"入口按需启用"（校验在 `internal/modules/user/config.go` 的 `LoadConfig`）。
 - **当前账号**：`GET /v1/me` 返回昵称和头像（`Service.Get`），客户端冷启动、登录后取一次。
 - **我的会话、我的登录方式**：`GET /v1/me/sessions`（只列有效会话：已吊销、过期、空闲超时的都不列）和
@@ -134,12 +153,12 @@
   头像超过 1024 不存；原始值照常进 `profile`。
 - **`return_to` 和 `redirect_uri`**：`return_to` 只接受以单个 `/` 开头的站内路径，整串不能有
   反斜杠和控制字符，解析后不能有 scheme 和 host（`ValidReturnTo`；浏览器会去掉制表符、把 `\` 当 `/`，只看前缀
-  挡不住 `/<制表符>/evil.com`）；`redirect_uri` 由 `USER_PUBLIC_BASE_URL` 加固定路径拼出，和平台侧登记的值精确
+  挡不住 `/<制表符>/evil.com`）；`redirect_uri` 由 `HTTP_PUBLIC_BASE_URL` 加固定路径拼出，和平台侧登记的值精确
   匹配。
-- **为什么每个请求查库还保留 JWT + refresh 两层**：web 的长期凭据只在 httpOnly cookie 里；refresh
-  轮换能发现盗用；签名先挡掉伪造的 token，不必为它们查库。泄露检测按 `refresh_family` 定位，因为
-  `sid` 在 access token 里可读，按 `sid` 定位就能被用来踢别人下线。
-- **客户端串行刷新**：web 用 Web Locks API，App、小程序在进程内做 single-flight。
+- **为什么是一个不透明令牌**：每个请求本来就按会话查库（吊销、顶号、停用、注销立即生效），自包含的签名令牌用不上；
+  令牌里不带 sid，按摘要定位，只知道会话 ID 的人吊销不了、探测不了别人的会话。**代价**：没有刷新令牌轮换那样的重放检测，被盗的
+  令牌能一直用到会话结束（绝对过期或空闲超时）或被踢下线，补救是用户在"我的会话"里踢下线、后台踢下线或停用账号。令牌随
+  每个请求发送，日志和 trace 不得记录 `Authorization`、`Cookie` 请求头。
 - **不做的事**：不按邮箱自动合并账号，第三方声明的邮箱永远不成为 email 登录方式（攻击者可以用
   别人的邮箱抢先建号）；不做新设备登录通知；不保存第三方的 token；不做 App 内的网页授权。
 
@@ -153,20 +172,24 @@
 没有独立的注册接口，客户端也不要先查询账号是否存在。同一个微信身份或手机号第一次登录成功时服务端自动建号，之后登录同一账号；
 客户端始终走下面各端的登录流程。服务端只保存自己的会话，不下发也不要求客户端保存微信的 access token、session_key 等凭据。
 
-登录和刷新成功都返回 `TokenResponse`：
+登录成功都返回 `SessionResponse`：
 
-- `access_token`：短期 JWT，默认 15 分钟有效。持有令牌时所有请求都放在 `Authorization: Bearer <access_token>`（登录可选
-  的接口靠它返回个性化内容，规则见 `api/openapi.yaml` 开头的"登录与令牌"），不要拼进 URL；`expires_in` 是它的有效秒数；
-- `refresh_token`：长期凭据，只在 `refresh_delivery=body` 时出现在响应体；每次刷新都会轮换，必须用返回值替换旧值；
-- `refresh_delivery=cookie`：refresh token 只在 HttpOnly Cookie 中，响应体没有 `refresh_token`，页面 JS 不能也不应读取它。
+- `delivery`：令牌的交付方式。`cookie`：令牌只在服务端设置的 HttpOnly 会话 Cookie 中，响应体没有 `token`，页面 JS 不能也
+  不应读取它；`body`：令牌在响应体的 `token` 里；
+- `token`：会话令牌，只在 `delivery=body` 时出现。持有令牌时所有请求都放在 `Authorization: Bearer <令牌>`（登录可选的接口
+  靠它返回个性化内容，规则见 `api/openapi.yaml` 开头的"登录与令牌"），不要拼进 URL；
+- `expires_at`：会话的绝对过期时间（超过 7 天没有使用会更早失效）；
+- `return_to`：浏览器登录时带回的站内路径。
 
-| 端 | access token | refresh token |
-|---|---|---|
-| Web | 只放页面运行时内存，刷新页面后通过 refresh 重新获取 | 只放服务端设置的 HttpOnly + Secure + SameSite=Strict Cookie；不写 `localStorage`、`sessionStorage` 或 JS 可读 Cookie |
-| App | 只放进程内存，冷启动时通过 refresh 重新获取 | iOS 用 Keychain；Android 用 Keystore 保护的应用私有存储；鸿蒙用系统关键资产存储（Asset Store）。排除云备份和换机恢复 |
-| 微信小程序 | 只放运行时变量，冷启动时通过 refresh 重新获取 | 放当前小程序隔离的本地缓存，如 `wx.setStorageSync`；不写代码包、页面参数、日志、埋点或 WebView 的 Web 存储 |
+令牌在会话有效期间一直可用，没有刷新。各端的保存方式：
 
-App 不要把 refresh token 明文放进 UserDefaults、SharedPreferences、DataStore 或普通文件，也不要把令牌写进崩溃报告、事件埋点和调试日志。
+| 端 | 会话令牌 |
+|---|---|
+| Web | 拿不到令牌，只在服务端设置的 HttpOnly + SameSite=Strict 会话 Cookie 里（https 下是 `__Host-` 前缀、带 Secure），浏览器自动管理；不写 `localStorage`、`sessionStorage` 或 JS 可读 Cookie |
+| App | iOS 用 Keychain；Android 用 Keystore 保护的应用私有存储；鸿蒙用系统关键资产存储（Asset Store）。排除云备份和换机恢复 |
+| 微信小程序 | 放当前小程序隔离的本地缓存，如 `wx.setStorageSync`；不写代码包、页面参数、日志、埋点或 WebView 的 Web 存储 |
+
+App 不要把令牌明文放进 UserDefaults、SharedPreferences、DataStore 或普通文件，也不要把令牌写进崩溃报告、事件埋点和调试日志。
 
 ### Web：浏览器 OAuth
 
@@ -178,14 +201,15 @@ App 不要把 refresh token 明文放进 UserDefaults、SharedPreferences、Data
    `/auth/complete?intent=login&code=<一次性兑换码>`。兑换码 60 秒有效、只能用一次，不要保存或重复使用；
 3. 该页面立即发同站请求 `POST /v1/auth/oauth/exchange`，JSON 请求体为 `{"code":"<兑换码>"}`。
    请求必须带浏览器凭据，例如 fetch 使用 `credentials: "include"`；成功后从 URL 移除兑换码，再按 `return_to` 跳转；
-4. 预期 `refresh_delivery=cookie`。只在内存保存 access token，浏览器自动管理 refresh Cookie，前端不需要知道它的值。
+4. 预期 `delivery=cookie`。令牌由浏览器管理，前端不需要也拿不到它的值。
 
-Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 `USER_COOKIE_DELIVERY_ORIGINS`，生产环境使用 HTTPS。
-如果 Web 收到 `refresh_delivery=body`，说明 Origin 配置或请求方式不符合预期；修正配置，不能退化成把 refresh token 写进 Web 存储。
+Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 `HTTP_SESSION_COOKIE_ORIGINS`（只配后者启动失败），生产环境使用 HTTPS。
+如果 Web 收到 `delivery=body`，说明 Origin 配置或请求方式不符合预期；修正配置，不能退化成把令牌写进 Web 存储。
 
-页面 reload、access token 丢失或失效时，发 `POST /v1/auth/session/refresh`，请求体为 `{}`，同样带
-`credentials: "include"`。refresh Cookie 的 Path 是 `/v1/auth/session`，只会随刷新和登出请求发送，不会随业务 API 发送。
-同一浏览器的多个标签页用 Web Locks API 串行刷新，并共享刷新后的 access token，避免各自轮换 refresh token。
+之后 Web 不带 `Authorization`，浏览器自动带上会话 Cookie（Path=/，随所有 API 请求发送）；前端和 API 不同源（同站的不同
+子域名）时，每个请求都要带浏览器凭据（fetch 用 `credentials: "include"`）。页面加载时调用 `GET /v1/me` 判断是否已登录：
+200 是已登录，401 `authentication_required` 是未登录。写请求返回 403 `cross_site_request` 说明前端的 Origin 没登记在
+`HTTP_SESSION_COOKIE_ORIGINS` 里，是部署问题，不是登录问题。
 
 ### App：微信移动应用 SDK
 
@@ -202,9 +226,9 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 
 - `X-Client-Platform` 必填，取 `android`、`ios` 或 `harmonyos`；`device_class` 必填，取 `phone` 或 `tablet`；
   `device_name` 可省略。`X-Client-Version`、`X-Installation-Id` 按 `docs/agents/http.md` 的通用约定发送；
-- 预期 `refresh_delivery=body`。access token 只留内存，立即把 refresh token 写入上表所列的系统安全存储；
-- 冷启动不持久化恢复 access token：读取 refresh token，调用刷新接口获取新的 access token。没有本地 refresh token 时，支持
-  未登录使用的产品按未登录使用，只在用户主动登录或进入需要登录的功能时登录；不支持的产品才在这时发起登录。
+- 预期 `delivery=body`。立即把 `token` 写入上表所列的系统安全存储；
+- 冷启动读取本地令牌，有就直接使用。没有本地令牌时，支持未登录使用的产品按未登录使用，只在用户主动登录或进入需要登录的
+  功能时登录；不支持的产品才在这时发起登录。
 
 当前微信入口只需要 `code`，不要调用 nonce 接口。以后接入要求 OIDC `id_token` 的 provider 时，先调用
 `POST /v1/auth/native/{provider}/nonce`，把取得的一次性 nonce 交给 SDK，并将 SDK 返回的 `id_token` 和这个 nonce
@@ -216,10 +240,10 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 `{"code":"<wx.login 返回的 code>"}`。该入口不需要 `device_class`，登录也不要求用户先填昵称头像。
 
 请求头按通用约定发送 `X-Client-Platform: wechat-miniprogram`、`X-Client-OS`、`X-Client-Version` 和
-`X-Installation-Id`。预期响应为 `refresh_delivery=body`：access token 放运行时变量，refresh token 用
-`wx.setStorageSync` 等 API 存入当前小程序的本地缓存；冷启动读取 refresh token 并刷新，不依赖微信是否自动携带 Cookie。
+`X-Installation-Id`。预期响应为 `delivery=body`：令牌用 `wx.setStorageSync` 等 API 存入当前小程序的本地缓存，请求时放进
+`Authorization` 头；不依赖微信是否自动携带 Cookie。
 
-支持未登录浏览的小程序不在启动时 `wx.login`：冷启动只在本地有 refresh token 时刷新，没有时按未登录使用，用户主动登录或
+支持未登录浏览的小程序不在启动时 `wx.login`：冷启动只在本地有令牌时使用它，没有时按未登录使用，用户主动登录或
 进入需要登录的功能时才登录。启动时静默登录会给每个打开的用户自动建号，未登录状态就不存在了。
 
 ### 手机号验证码
@@ -233,17 +257,13 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
   令牌的交付和保存与微信登录相同（按 Origin 决定 cookie 还是响应体）；
 - 账号有手机号后，† 操作前的重新验证只能用短信验证码。
 
-### 刷新、登出和失效
+### 登出和失效
 
-- App、小程序刷新：`POST /v1/auth/session/refresh`，请求体为 `{"refresh_token":"<当前值>"}`；
-  Web 的对应请求体为 `{}`。刷新成功后立即替换 access token，App、小程序还要持久化新的 refresh token；
-- 多个业务请求同时遇到 access token 失效时只刷新一次，其它请求等待同一个结果。App、小程序在进程内实现
-  single-flight，Web 使用 Web Locks；宽限期不是允许并发刷新的理由；
-- 登出：`POST /v1/auth/session/logout`。App、小程序的请求体带当前 refresh token，Web 用 `{}` 并携带浏览器凭据；
-  204 后清除本地 access token 和 refresh token。登出只认 refresh token，access token 已过期也能登出；
-- 401 的处理以 `api/openapi.yaml` 开头的"登录与令牌"为准：刷新接口返回 401 `invalid_token` 时清除本地授权信息，原请求是
-  GET 时不带令牌重试一次、不是 GET 时引导用户登录；任何接口返回 401 `session_replaced` 时清除授权信息、提示账号已在其它
-  设备登录，等用户确认后再登录，不能自动刷新或静默登录；网络错误和 5xx 保留本地令牌，稍后重试。
+- 登出：`POST /v1/auth/session/logout`，不带请求体。App、小程序带 `Authorization: Bearer <令牌>`，Web 带浏览器凭据；
+  204 后 App、小程序清除本地令牌（Web 的 Cookie 由这次响应清除）。登出是幂等的，令牌无效、会话已失效时也返回 204；
+- 401 的处理以 `api/openapi.yaml` 开头的"登录与令牌"为准：`invalid_token` 时 App、小程序清除本地令牌，Web 什么也不用清
+  （服务端已在这次响应里清掉 Cookie），原请求是 GET 时不带令牌重试一次、不是 GET 时引导用户登录；`session_replaced` 时
+  同样清除令牌、提示账号已在其它设备登录，等用户确认后再登录，不能静默登录；网络错误和 5xx 保留本地令牌，稍后重试。
 
 ## 微信平台要点
 
@@ -287,7 +307,7 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 ## 会话策略（按设备类别互踢）
 
 登录时可以按策略顶掉同一账号的旧会话，如"每类设备只能登录一个"。默认不启用：不启用时登录不多查询；启用后登录多两到三次查询（事务前预查登录方式，事务里列有效会话，需要顶掉时再吊销）。
-不论是否启用，鉴权遇到失效的会话时都多查一次原始行，用来区分 `session_replaced` 和 `invalid_token`（只有验签通过的令牌
+不论是否启用，鉴权遇到失效的会话时都多查一次原始行，用来区分 `session_replaced` 和 `invalid_token`（只有格式合法的令牌
 才会走到这一步）。
 
 - **内置策略** `domain.SlotLimit`：配置 `USER_SESSION_SLOT_LIMIT=N`（正整数）启用，同一设备类别最多保留 N 个
@@ -305,8 +325,8 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
   列出的有效会话（`ListActiveByUser`，和 `GetValid` 共用会话的有效条件，账号状态已由 `TouchLogin` 保证）包含先
   提交的那次登录；`Decide` 返回的 ID 必须都在其中，否则整次登录回滚、返回 500（策略的程序错误）；然后一条 SQL 吊销并标记 `replaced`。准备之后登录方式换了账号（并发的首次登录或换绑）
   时返回 `login_failed`，客户端重试即可。
-- **被顶掉的设备**：鉴权返回 401 `session_replaced`；refresh 只在出示的令牌确实是这个会话的当前值或上一代时
-  返回 `session_replaced`，只知道 family 的人拿到的是 `invalid_token`，探测不出"账号在别处登录了"。被吊销的行
+- **被顶掉的设备**：鉴权返回 401 `session_replaced`。会话按令牌摘要定位，只有持有这个令牌的人才能看到
+  `session_replaced`，只知道会话 ID 的人探测不出"账号在别处登录了"。被吊销的行
   最多保留 7 天（快到绝对过期的会更早被清理），之后只返回 `invalid_token`。会话被顶掉后账号又被停用，鉴权仍返回
   `session_replaced`，客户端同样是重新登录，登录时才会看到账号已停用。
 - **被顶掉时的客户端处理**（令牌处理的完整约定见 `api/openapi.yaml` 开头的"登录与令牌"）：收到 `session_replaced` 清掉令牌，提示"账号已在其它设备登录"，由用户确认后再登录，**不能自动
@@ -316,7 +336,7 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 - **为什么这样设计**：
   - 不建"设备类别"列：`web`、`wechat-miniprogram` 与 `client` 是同一个事实，按什么分组是策略自己的规则（业务策略可能
     用别的维度），由 `DeviceSlot` 现场计算；
-  - 只有策略的吊销写 `replaced`：其它吊销路径（登出、自撤、后台踢、停用、注销、换绑、泄露检测）现在没有消费方，不记
+  - 只有策略的吊销写 `replaced`：其它吊销路径（登出、自撤、后台踢、停用、注销、换绑）现在没有消费方，不记
     原因；后台要展示吊销原因时，连同"列表展示已吊销会话"一起设计；
   - 锁的顺序是 users → user_sessions，和停用、注销一致，不会死锁；
 - **拒绝新登录**：starter 不自带这种策略，自定义策略的 `Decide` 返回错误即可（错误按 errs 的规则返回给客户端）；
@@ -417,11 +437,11 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 ## 必须保持的安全性质（前台）
 
 - 停用前台用户必须同时吊销会话，并且两者原子完成；注销、踢下线同理；
-- **吊销立即生效**：前台鉴权每个请求按 `sid` 查 `user_sessions`，不做 access token 主动
-  吊销，也不缓存会话查询结果（缓存的"写后删"窗口会让吊销不成立）；查询失败必须拒绝
-  （fail closed），返回 500；
-- refresh token 只存随机串部分的摘要；family 对得上而随机串不对、会话仍有效时视为泄露，吊销
-  整个会话；按 `refresh_family` 定位，只知道 `sid` 吊销不了别人的会话；
+- **吊销立即生效**：前台鉴权每个请求按令牌摘要查 `user_sessions`，不缓存会话查询结果（缓存的"写后删"窗口会让吊销
+  不成立）；查询失败必须拒绝（fail closed），返回 500；
+- 会话令牌库里只存摘要，令牌里不带 sid：只知道会话 ID 吊销不了、探测不了别人的会话；
+- 凭据来自会话 cookie 的写请求必须通过来源检查（Origin 在 `HTTP_SESSION_COOKIE_ORIGINS`、`Sec-Fetch-Site` 同源或同站），
+  登出也不例外；日志和 trace 不记录 `Authorization`、`Cookie`；
 - 浏览器授权流程的一次性 state + 绑定 cookie 防登录 CSRF：没有绑定 cookie、或 cookie 摘要
   和流程行里登记的不一致，直接拒绝；
 - 第三方登录失败（unionid 缺失、快照页、40226 等）对客户端统一返回"登录失败"，细节只进日志；

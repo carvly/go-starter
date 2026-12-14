@@ -1,6 +1,6 @@
 # 鉴权
 
-事实来源：`internal/platform/httpserver/identity.go`、`internal/platform/httpserver/access.go`、`internal/platform/apispec/`、`internal/platform/httpserver/gateway_identity.go`、`internal/archtest/user_identity_test.go`、`internal/platform/crypto/`、`internal/platform/oauth/`、`internal/kit/authn/`、`internal/modules/user/module.go`、`internal/modules/user/httpapi/`、`internal/modules/staff/adminapi/guard.go`、`deploy/baremetal/openresty/`
+事实来源：`internal/platform/httpserver/identity.go`、`internal/platform/httpserver/credential.go`、`internal/platform/httpserver/access.go`、`internal/platform/apispec/`、`internal/platform/httpserver/gateway_identity.go`、`internal/archtest/user_identity_test.go`、`internal/platform/crypto/`、`internal/platform/oauth/`、`internal/kit/authn/`、`internal/modules/user/module.go`、`internal/modules/user/httpapi/`、`internal/modules/staff/adminapi/guard.go`、`deploy/baremetal/openresty/`
 
 给接口加鉴权、改身份类型或密码与令牌的实现之前读这篇。各模块自己的规则跟模块放在一起，随模块一起删除：
 
@@ -11,28 +11,50 @@
 
 ## 两套身份体系
 
-前台用户（user 模块：第三方登录、手机号验证码、JWT + refresh，面向 web、App、小程序）和后台员工（staff 模块：用户名 + 密码、
-服务端会话 cookie，只有同源的后台 web）是两套独立的体系。
+前台用户（user 模块：第三方登录、手机号验证码，面向 web、App、小程序）和后台员工（staff 模块：用户名 + 密码，只有同源的
+后台 web）是两套独立的体系。两者的会话形式相同：都是服务端会话，凭据是不透明的随机令牌，库里只存摘要，每个请求查库，
+吊销立即生效；不用自包含的签名令牌，也没有刷新。
+
+| | 前台（user） | 后台（staff） |
+|---|---|---|
+| 登录方式 | 微信各入口、手机号验证码 | 用户名 + 密码 |
+| 凭据的携带 | App、小程序：`Authorization: Bearer <令牌>`；Web：会话 cookie `__Host-session`（明文测试环境 `session`） | 会话 cookie `__Host-admin_session`（明文测试环境 `admin_session`） |
+| cookie 的来源检查 | cookie 凭据的写请求，Origin 必须在 `HTTP_SESSION_COOKIE_ORIGINS` 里 | 写请求带了 Origin 时必须等于 `HTTP_ADMIN_ORIGIN`，`Sec-Fetch-Site` 是 `same-origin` 或 `none`（不带 Origin 的放行） |
+| 规则在哪 | [user.md](../../internal/modules/user/docs/user.md) 的"会话" | [staff.md](../../internal/modules/staff/docs/staff.md) |
 
 为什么后台不复用前台的登录体系：后台可能只有一两个人使用，不能依赖邮件、短信、企业 IdP 或第三方登录
-（邮箱被盗就等于后台被盗）；后台只有一个同源的 web 客户端，用服务端会话 cookie 即可，不需要为 App
-和小程序设计的 JWT + refresh。
+（邮箱被盗就等于后台被盗）；后台只有一个同源的 web 客户端，不需要前台为 App、小程序准备的 Bearer 凭据和按 Origin 交付。
 
-两套体系的会话 cookie 都按下发它的 origin 的协议决定带不带 `Secure`：https 和本机地址带，登记在
-`HTTP_INSECURE_ORIGINS` 的明文测试环境不带，见 [deploy-ci.md](deploy-ci.md) 的"配置"。
+两套体系的会话 cookie 都按下发它的 origin 的协议决定带不带 `Secure`：https 和本机地址带（名字带 `__Host-` 前缀），登记在
+`HTTP_INSECURE_ORIGINS` 的明文测试环境不带（名字不带前缀），见 [deploy-ci.md](deploy-ci.md) 的"配置"。
 
 请求上下文里的身份按主体分类型（`internal/platform/httpserver/identity.go`：前台用户 `UserSession`，后台员工
 `StaffSession`），一个 handler 读错了类型只会得到 401，不会把另一类主体的 ID 当成用户 ID。
 
 ## 前台鉴权：按需识别
 
-> **只有"请求根本没带令牌"才是匿名。** 带了令牌，handler 要用身份时，要么鉴权成功，要么返回错误（401 或 5xx），绝不
-> 降级成匿名。
+> **只有"请求根本没带令牌"才是匿名。** 带了令牌，handler 要用身份时，要么鉴权成功，要么返回错误（401、403 或 5xx），
+> 绝不降级成匿名。
 
-"没带令牌"的唯一定义：后端收到的 `Authorization` 头不存在或每个值都是空串，与网关 `gateway_auth.lua` 的匿名判断一致，
-两种识别器都经 `httpserver.Authorization` 判断。其余都算"带了令牌"，有多个 `Authorization` 头时按格式不对的令牌处理（不能只
-看第一个值：第一个为空、第二个有令牌的请求会被当成匿名）；认证方案按 RFC 9110 不区分大小写（`Bearer`、`bearer` 都接受）；方案不是 Bearer、`Bearer` 后面为空、格式
-不对都是"带了无效令牌"。
+"本请求带了什么凭据"只有一个定义：`internal/platform/httpserver/credential.go` 的 `httpserver.RequestCredential`，两种识别器
+和登出都经它，同一个请求只算一次，与网关 `gateway_auth.lua` 的判断一致：
+
+1. 有 `Authorization`（`httpserver.Authorization`：头存在且有非空值）：凭据来自它，两者都有时以它为准。有多个
+   `Authorization` 头时按格式不对的令牌处理（不能只看第一个值：第一个为空、第二个有令牌的请求会被当成匿名）；认证方案按
+   RFC 9110 不区分大小写（`Bearer`、`bearer` 都接受）；方案不是 Bearer、`Bearer` 后面为空、格式不对都是"带了无效令牌"；
+2. 否则有值非空的会话 cookie（名字由 `httpserver.SessionCookie` 定义，见 user.md 的"会话"）：凭据来自 cookie。同名非空
+   cookie 多于一个按 `invalid_token` 处理，不猜取哪个；
+3. 两者都没有："没带令牌"，匿名。
+
+**cookie 凭据由 platform 处理**，拆出去的服务同样执行：
+
+- **CSRF**：来源是 cookie 的写请求（GET、HEAD、OPTIONS 之外），Origin 必须在 `HTTP_SESSION_COOKIE_ORIGINS` 里，且
+  `Sec-Fetch-Site` 为空、`same-origin` 或 `same-site`，否则 403 `cross_site_request`（`authn.ErrCrossSiteRequest`）。比后台
+  严（后台允许不带 Origin）：浏览器的写请求都带 Origin，不带的是非浏览器客户端，它们应该用 `Authorization`；
+- **清除**：识别结果是 `invalid_token` 或 `session_replaced` 且凭据来自 cookie 时，响应里下发清除会话 cookie 的
+  Set-Cookie（httpOnly cookie 前端 JS 删不掉，不清会让之后每个读身份的请求都 401）；凭据来自 `Authorization` 时不下发；
+- **启动检查**：前台 server 有识别器却没配 `HTTP_PUBLIC_BASE_URL`（它决定 cookie 的名字）时 `httpserver.New` 拒绝启动；
+  `HTTP_SESSION_COOKIE_ORIGINS` 可以为空（没有 Web 端），不为空时每一项都要在 `CORS_ALLOW_ORIGINS` 里，否则 `config.Load` 失败。
 
 **身份按需识别**：前台 server（`httpserver.New`）只把识别器（`httpserver.UserIdentifier`）登记进请求上下文，不读令牌、
 不查会话；令牌在第一次读身份时才校验，结果缓存在本次请求里。读身份只有两个入口（`internal/platform/httpserver/identity.go`）：
@@ -42,13 +64,13 @@
 | `UserSessionFrom(c)` | 必须登录的操作 | 401 `authentication_required` | 原样返回错误 |
 | `OptionalUserSessionFrom(c)` | 登录可选的操作 | `ok=false`（匿名） | 原样返回错误，handler 必须原样返回 |
 
-于是：不读身份的操作（登录、刷新、回调、通用内容）不受令牌好坏影响（网关模式下有例外，见"网关鉴权"）；读身份的操作一定
+于是：不读身份的操作（登录、回调、通用内容）不受令牌好坏影响（网关模式下有例外，见"网关鉴权"）；读身份的操作一定
 拿到"有身份 / 匿名 / 错误"三者之一，没有"忘了挂中间件"这种失败方式——必须登录的操作即使漏挂 `Middleware()`，handler
 里的 `UserSessionFrom` 照样拒绝匿名和无效令牌。识别器只登记在前台 server 上：后台和内部端口调用 `UserSessionFrom` 一律
-`authentication_required`，不会按 `Authorization` 识别出一个前台用户。没有提供前台登录的模块时所有请求都是匿名。
+`authentication_required`，不会按 `Authorization` 或 cookie 识别出一个前台用户。没有提供前台登录的模块时所有请求都是匿名。
 
 识别成功时 `SetUserSession` 记下身份并把 `user_id` 写进日志关联字段（它换掉请求的 ctx）：登录可选的 handler **先读身份，
-再取 `c.Request().Context()`**。识别器执行过的响应（不论结果）带 `Vary: Authorization` 和 `Cache-Control: private`
+再取 `c.Request().Context()`**。识别器执行过的响应（不论结果）带 `Vary: Authorization`、`Vary: Cookie` 和 `Cache-Control: private`
 （多行 `Cache-Control` 先合并；handler 设的 `no-store` 保留，`public` 换成 `private`；`private="Set-Cookie"` 这种只限制个别
 字段的不算，照样追加 `private`）：同一个地址的响应因人而异，很多 CDN 不处理 `Vary`，真正的
 防线是 `private`。
@@ -58,8 +80,8 @@
 （`UserID`、`SessionID`、`AuthTime`、`AMR`、`ReauthUntil`），handler 不需要知道当前是哪一种：
 
 - **`session`（默认）：会话识别器**（`internal/modules/user/httpapi/middleware.go` 的 `NewSessionIdentifier`）：
-  验签（HS256 + `kid` 轮换，旧密钥放 `JWT_ADDITIONAL_KEYS`，轮换步骤见 [deploy-ci.md](deploy-ci.md) 的"配置"）
-  → 校验 iss/aud/exp → 按 `sid` 查会话。吊销立即生效。验签失败、会话失效返回 401 `invalid_token`，会话被
+  经 `RequestCredential` 取令牌 → 检查格式 → 按令牌摘要查会话（`domain.Service.Authenticate`，见 user.md 的"会话"）。
+  吊销立即生效。令牌格式不对、会话失效返回 401 `invalid_token`，会话被
   登录策略顶掉（内置策略按设备类别）返回 401 `session_replaced`（见 user.md 的"会话策略"）；查会话的数据库查询失败也拒绝，但返回
   500：客户端只在 401 时清令牌（处理顺序见 `api/openapi.yaml` 开头的"登录与令牌"），服务端故障不会把用户登出；
 - **`gateway`：网关识别器**（见下一节）：OpenResty 调 user 服务的校验端点实时查会话，换成签名的身份断言转给后端；后端用
@@ -67,21 +89,31 @@
   的服务、或网关后面有其它语言的后端时才需要；单体部署用 `session`。
 
 前台鉴权的错误（`authentication_required`、`invalid_token`、`session_replaced`、`recent_auth_required`、`auth_unavailable`）
-定义在 `internal/kit/authn`：两种识别器返回同一个值，user 的 `domain/errors.go` 引用它们。两种 401 分开：没带令牌是
-`authentication_required`（客户端去登录），带了令牌但无效、过期、会话失效是 `invalid_token`（客户端刷新一次）。
+定义在 `internal/kit/authn`：两种识别器返回同一个值，user 的 `domain/errors.go` 引用它们；cookie 凭据的来源检查失败是
+403 `cross_site_request`（`authn.ErrCrossSiteRequest`，部署问题，客户端不清令牌）。两种 401 分开：没带令牌是
+`authentication_required`（客户端去登录），带了令牌但无效、过期、会话失效是 `invalid_token`（客户端清令牌，GET 不带令牌
+重试一次，非 GET 引导登录）。
 
 ## 网关鉴权
 
 ```
-客户端 ──Authorization──> OpenResty（location /v1/，access_by_lua：<项目>_auth.lua，由 openresty/lua/gateway_auth.lua 渲染）
-  清掉客户端带来的 X-Auth-*；没带令牌 → 匿名放行（不发子请求）
-  读完请求体 → 子请求 /_auth ──> api 内部端口 GET /internal/auth/verify（只转发 Authorization、Host、X-Trace-Id、X-Forwarded-For）
+客户端 ──Authorization 或会话 cookie──> OpenResty（location /v1/，access_by_lua：<项目>_auth.lua，由 openresty/lua/gateway_auth.lua 渲染）
+  清掉客户端带来的 X-Auth-*；取凭据：Authorization，没有时取会话 cookie；都没有 → 匿名放行（不发子请求）
+  多个 Authorization 或多个同名非空 cookie → 直接 X-Auth-Status: invalid_token 转给后端（不发子请求）
+  读完请求体 → 子请求 /_auth ──> api 内部端口 GET /internal/auth/verify
+    （只转发 Authorization、Host、X-Trace-Id、X-Forwarded-For；cookie 的令牌拼成 Authorization: Bearer <令牌>）
     200 + X-Auth-Assertion → 转给后端
     200 + X-Auth-Status    → 转给后端（不读身份的操作照常处理；读身份的操作——必须登录和登录可选——返回对应的 401）
     429（校验端点限流）    → 原样回给客户端
     其它（5xx、连不上）    → 网关直接 503 auth_unavailable
-后端：读身份时 NewGatewayIdentifier 验证断言（有没有带令牌以后端收到的 Authorization 为准）
+后端：读身份时 NewGatewayIdentifier 验证断言（有没有带令牌以后端收到的 Authorization 和 cookie 为准）
 ```
+
+**网关怎么取凭据**：与后端 `RequestCredential` 一致（两边判断不同时，后端会把请求当成漏挂 Lua 返回 503，或按别的凭据的
+校验结果处理）。会话 cookie 的名字由 `render.sh` 按是否 TLS 渲染（`__Host-session` 或 `session`）；Lua 自己按 net/http 的
+规则解析 `Cookie` 头（空值等同没有，值里有不合法字节的 cookie 忽略）。cookie 的令牌经子请求变量 `auth_authorization` 以
+`Authorization: Bearer <令牌>` 发给校验端点，**不改主请求的请求头**：主请求原样转给后端，后端要靠"凭据来源是 cookie"做
+CSRF 检查、在失效时清除 cookie——这两件事只在后端做，Lua 不做。校验端点的契约不变，不读 cookie。
 
 **会话是否有效只由 `domain.Service.Authenticate` 判断**：会话识别器和校验端点共用 `httpapi/middleware.go` 的同一段代码，
 网关不持有任何密钥（为什么不在网关里自己校验，见 [ARCHITECTURE.md](../ARCHITECTURE.md) 的"技术选型"）。
@@ -92,12 +124,11 @@
 `proxy_set_header`，会让 server 级的转发设置（`proxy_set_header`）全部失效，Lua 用 `ngx.req.set_header` 直接改请求头。
 
 **身份断言**（`internal/platform/crypto/assertion.go`）：ES256（P-256）JWT，header 带 `kid`，`aud` 为
-`gateway-assertion`（与 access token 不同，两种令牌不能互相冒用），30 秒有效，每个请求重新签发（不是缓存）。claims
+`gateway-assertion`，30 秒有效，每个请求重新签发（不是缓存）。claims
 带 `sub`、`sid`、`auth_time`、`amr` 和 `reauth_until`（`auth_time + USER_REAUTH_WINDOW`，由签发方算好，验证方不需要
 知道窗口长度）。用 ES256：只有 user 服务持有私钥，验证方拿到的公钥不能签名，拆出去的服务被攻破也伪造不了断言。
 
 - 要签名而不是信任明文头：明文头的安全性完全依赖"客户端连不到后端""每个 location 都清头"，任何一个配错就是任意冒充；
-- 不复用 `JWT_*`：持有 `JWT_SIGNING_KEY` 就能签发登录令牌，验证方不该有这个能力；
 - 不绑定具体请求（不签 method、path）：断言只在网关到后端的内网里出现，绑定要网关参与签名，收益不抵复杂度。代价是在内网
   截获的断言 30 秒内可以重放，只能冒充同一个人，靠内网隔离；
 - 验证允许签发方与验证方 5 秒的时钟偏差，超过时按服务端问题返回 503；
@@ -111,33 +142,35 @@
 | 情况 | 响应 |
 |---|---|
 | 会话有效 | 200，`X-Auth-Assertion: <断言>`，`Cache-Control: no-store` |
-| 没带令牌、令牌无效、会话失效 | 200，`X-Auth-Status: invalid_token` |
+| 没带 `Authorization`、令牌无效、会话失效 | 200，`X-Auth-Status: invalid_token` |
 | 会话被登录策略顶掉 | 200，`X-Auth-Status: session_replaced` |
 | 同一个客户端 IP 超过限流额度 | 429（网关原样回给客户端）。内部端口按客户端 IP 限流，额度同 `HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、与前台分开计数；IP 取自网关转来的 `X-Forwarded-For`，前提是 `HTTP_TRUSTED_PROXY=true`，否则所有客户端共用网关这一个 IP 的额度 |
 | 查会话失败、没有配置签名私钥 | 500（网关返回 503） |
 
-**后端识别器的结果**：有没有带令牌以后端自己收到的 `Authorization` 判断，**不以"有没有断言"判断**。网关把
-`Authorization` 原样转给后端（`deploy/baremetal/openresty/project.conf` 没有清它）；某个 location 漏挂 Lua 时，带有效令牌的
-请求到达后端同样没有断言，以"没有断言"判匿名会把已登录用户悄悄当成匿名。
+**后端识别器的结果**：有没有带令牌以后端自己收到的请求经 `RequestCredential` 判断（`Authorization` 或会话 cookie），**不以
+"有没有断言"判断**。网关把 `Authorization` 和 `Cookie` 原样转给后端（`deploy/baremetal/openresty/project.conf` 没有清它们）；
+某个 location 漏挂 Lua 时，带有效令牌的请求到达后端同样没有断言，以"没有断言"判匿名会把已登录用户悄悄当成匿名。cookie
+凭据的 CSRF 检查和失效时清 cookie 也在这一步，与会话识别器相同。
 
-| `Authorization` | 断言 / 状态头 | 结果 |
+| 凭据（`RequestCredential`） | 断言 / 状态头 | 结果 |
 |---|---|---|
 | 没有 | （不看） | 匿名 |
+| 来自 cookie 的写请求，来源检查不通过 | （不看） | 403 `cross_site_request` |
 | 有 | 断言有效 | 有身份 |
 | 有 | 断言验不过（`kid` 不认识、签名不对、过期、格式不符） | 503 `auth_unavailable` |
 | 有 | 没有断言，`X-Auth-Status: session_replaced` | 401 `session_replaced` |
 | 有 | 没有断言，`X-Auth-Status` 为其它值 | 401 `invalid_token` |
 | 有 | 既没有断言也没有 `X-Auth-Status` | 503 `auth_unavailable`：网关没处理这个请求（漏挂 Lua 或绕过网关直连），是部署配置错误，错误日志写明"gateway did not authenticate this request" |
 
-由此网关模式有一条契约：**网关必须把 `Authorization` 原样转给后端**（`deploy/baremetal/gatewaytest` 断言）。换用会在验证后
-剥掉 `Authorization` 的网关时，所有已登录用户都会被当成匿名。
+由此网关模式有一条契约：**网关必须把 `Authorization` 和 `Cookie` 原样转给后端**（`deploy/baremetal/gatewaytest` 断言）。
+换用会在验证后剥掉凭据的网关时，所有已登录用户都会被当成匿名。
 
 网关模式下"不读身份的操作不受令牌好坏影响"只对令牌本身成立：Lua 对 `/v1/` 下所有带令牌的请求都先调 `/_auth`，校验端点
-被限流（429）或不可用（503）时，带令牌的请求都受影响，包括登录和刷新；令牌无效则不受影响（网关只转发 `X-Auth-Status`，
+被限流（429）或不可用（503）时，带令牌的请求都受影响，包括登录和登出；令牌无效则不受影响（网关只转发 `X-Auth-Status`，
 不读身份的操作忽略它）。客户端持有令牌时所有请求都带它，接受这个代价，不在客户端区分路径。
 
 网关先清掉客户端带来的断言，经网关到达的断言一定是 user 服务签的，验不过只能是服务端的问题（密钥轮换漏配、公钥贴错、
-时钟偏差）：返回 401 会让客户端刷新令牌、再失败就清令牌，把用户登出。错误日志里区分两类原因（`crypto.ErrAssertionInvalid`
+时钟偏差）：返回 401 会让客户端清令牌，把用户登出。错误日志里区分两类原因（`crypto.ErrAssertionInvalid`
 多半是公钥贴错或伪造，`ErrAssertionUnavailable` 多半是轮换漏配或时钟偏差）。`X-Auth-Status` 不签名：伪造它只能让
 自己被拒绝。客户端直连后端时自带的断言验不过签名，所以"客户端连不到后端""每个 location 都清头"只是纵深防御，配错
 不会变成任意冒充；但能直连的人可以制造 503 和错误日志，后端端口（前台、内部端口）都只能让网关连到。
@@ -150,6 +183,8 @@
 | `USER_ASSERTION_SIGNING_KEY`、`USER_ASSERTION_SIGNING_KID` | user 模块（只在 user 服务上） | 签名私钥（PKCS#8 DER 的 base64）和 `kid`，成对配置；P-256，且公钥清单里必须有它对应的公钥，否则启动失败 |
 | `GATEWAY_ASSERTION_PUBLIC_KEYS` | 基础设施（`internal/config`，只读环境变量） | `kid:公钥` 列表（SPKI DER 的 base64），所有验证方用同一份；拆出去、没有 user 模块的服务也能加载 |
 | `HTTP_API_INTERNAL_ADDR` | 基础设施 | api 内部端口的地址，为空时不启动 |
+| `HTTP_PUBLIC_BASE_URL` | 基础设施（`internal/config`） | 前台 API 的公开 origin，决定会话 cookie 的名字；前台 server 有识别器（两种模式都算）时必填，漏配启动失败 |
+| `HTTP_SESSION_COOKIE_ORIGINS` | 基础设施（`internal/config`） | Web 前端的 origin：登录经 cookie 交付令牌、cookie 凭据的写请求只接受这些 Origin；没有 Web 端时留空 |
 
 签发方不把"由私钥推出的公钥"自动加进自己的验证集合：那样签发方自己验得过，清单里漏了这把公钥的其它服务却全部失败。
 所以 user 模块加载配置时读同一个 `GATEWAY_ASSERTION_PUBLIC_KEYS`，检查清单里有自己正在用的公钥。部署、切换顺序和
@@ -158,7 +193,8 @@
 **排查**：校验结果、已加载的公钥和网关访问日志的 `auth` 字段见 [observability.md](observability.md) 的"指标"。
 
 **拆出去的服务**：没有 user 模块的代码，在自己的组合根里把 `httpserver.NewGatewayIdentifier(Infra 的验证器)` 交给
-`httpserver.Deps.UserIdentifiers`，把 `apispec.ParseAPIOperations(api.OpenAPISpec)` 交给 `httpserver.Deps.Operations`，
+`httpserver.Deps.UserIdentifiers`（有了识别器就必须配 `HTTP_PUBLIC_BASE_URL`，漏配启动失败；Web 经 cookie 访问它时还要配
+同一份 `HTTP_SESSION_COOKIE_ORIGINS`，否则 cookie 凭据的写请求都是 403 `cross_site_request`），把 `apispec.ParseAPIOperations(api.OpenAPISpec)` 交给 `httpserver.Deps.Operations`，
 必须登录的操作挂 `httpserver.NewRequireUser()`。† 操作和会员操作的门槛由前台 server 按声明检查，不需要另外接线（断言带
 `reauth_until`，网关模式下照样能判断最近验证）；注册了会员操作的服务还要一个 `httpserver.Membership`，没有 billing 的
 服务需要远程实现。生成器和 archtest"恰好一个模块提供前台登录"的规则在拆分时随各服务的组合根

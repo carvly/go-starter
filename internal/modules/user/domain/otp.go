@@ -271,7 +271,7 @@ func (s *Service) consumeCode(ctx context.Context, c CodeChallenge, code string)
 }
 
 // LoginWithCode 是验证码登录：码通过后按 (phone, 号码) 走 Login，第一次登录时建号。码不对一律是登录失败。
-func (s *Service) LoginWithCode(ctx context.Context, lc LoginClient, channel, target, code string) (*IssuedTokens, error) {
+func (s *Service) LoginWithCode(ctx context.Context, lc LoginClient, channel, target, code string) (*IssuedSession, error) {
 	if s.otp == nil {
 		return nil, ErrOTPUnavailable
 	}

@@ -28,7 +28,6 @@ func newServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Fakes) {
 	fakes := domaintest.NewFakes()
 	deps := fakes.Deps()
 	deps.UoW = uowtest.Immediate{}
-	deps.Issuer = domaintest.Issuer{}
 	deps.Config = domaintest.TestConfig()
 	svc := domain.NewService(deps)
 	pass := func(next echo.HandlerFunc) echo.HandlerFunc { return next }

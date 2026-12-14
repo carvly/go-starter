@@ -485,7 +485,7 @@ export interface paths {
         };
         /**
          * 用户的登录会话（设备列表）
-         * @description 手写的只读接口。不返回 refresh_family 和任何 token 摘要。
+         * @description 手写的只读接口。不返回令牌摘要。
          */
         get: operations["listUserSessions"];
         put?: never;

@@ -83,9 +83,6 @@ func TestAssertion_VerifyClassifiesFailures(t *testing.T) {
 	none := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{"sub": "u", "sid": "s"})
 	none.Header["kid"] = "k1"
 	noneStr, _ := none.SignedString(jwt.UnsafeAllowNoneSignatureType)
-	// access token（aud=user）不能当断言用。
-	issuer := crypto.NewTokenIssuer("some-hs256-secret-0123456789abcdef", "k1")
-	access, _ := issuer.Issue("u", "s", time.Now().Add(time.Minute))
 
 	for name, tc := range map[string]struct {
 		token string
@@ -95,7 +92,6 @@ func TestAssertion_VerifyClassifiesFailures(t *testing.T) {
 		"篡改过":          {good[:len(good)-4] + "AAAA", crypto.ErrAssertionInvalid},
 		"HS256":        {hs, crypto.ErrAssertionInvalid},
 		"alg=none":     {noneStr, crypto.ErrAssertionInvalid},
-		"access token": {access, crypto.ErrAssertionInvalid},
 		"不是 JWT":       {"garbage", crypto.ErrAssertionInvalid},
 		"kid 不认识":      {sign(stranger), crypto.ErrAssertionUnavailable},
 	} {

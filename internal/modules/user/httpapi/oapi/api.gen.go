@@ -164,14 +164,14 @@ func (e SessionDeviceClass) Valid() bool {
 	}
 }
 
-// Defines values for TokenResponseRefreshDelivery.
+// Defines values for SessionResponseDelivery.
 const (
-	Body   TokenResponseRefreshDelivery = "body"
-	Cookie TokenResponseRefreshDelivery = "cookie"
+	Body   SessionResponseDelivery = "body"
+	Cookie SessionResponseDelivery = "cookie"
 )
 
-// Valid indicates whether the value is a known member of the TokenResponseRefreshDelivery enum.
-func (e TokenResponseRefreshDelivery) Valid() bool {
+// Valid indicates whether the value is a known member of the SessionResponseDelivery enum.
+func (e SessionResponseDelivery) Valid() bool {
 	switch e {
 	case Body:
 		return true
@@ -295,14 +295,6 @@ type IdentityList struct {
 //
 // Examples: wechat
 type IdentityProvider string
-
-// LogoutRequest defines model for LogoutRequest.
-type LogoutRequest struct {
-	// RefreshToken Origin 不在 cookie 交付名单内的客户端（App、小程序）从请求体出示 refresh token。
-	//
-	// Examples: f4m1ly.r4nd0m
-	RefreshToken *string `json:"refresh_token,omitempty"`
-}
 
 // NativeBindRequest defines model for NativeBindRequest.
 type NativeBindRequest struct {
@@ -460,14 +452,6 @@ type ReauthenticateOTPRequest struct {
 	Code OTPCode `json:"code" validate:"required,len=6,numeric"`
 }
 
-// RefreshRequest defines model for RefreshRequest.
-type RefreshRequest struct {
-	// RefreshToken Origin 不在 cookie 交付名单内的客户端（App、小程序）从请求体出示 refresh token。
-	//
-	// Examples: f4m1ly.r4nd0m
-	RefreshToken *string `json:"refresh_token,omitempty"`
-}
-
 // SendBindOTPRequest defines model for SendBindOTPRequest.
 type SendBindOTPRequest struct {
 	// CaptchaToken 人机验证组件返回的凭证，只能用一次；每次发送验证码都要重新做一次人机验证。
@@ -543,7 +527,7 @@ type Session struct {
 	// DeviceName Examples: iPhone 16
 	DeviceName string `json:"device_name"`
 
-	// ExpiresAt 会话的最长有效期截止，默认登录后 30 天，刷新不延长；期间超过 7 天没有刷新也会提前失效。
+	// ExpiresAt 会话的最长有效期截止，默认登录后 30 天，使用不延长；期间超过 7 天没有使用也会提前失效。
 	//
 	// Examples: 2026-12-06T08:00:00Z
 	ExpiresAt time.Time `json:"expires_at"`
@@ -554,7 +538,7 @@ type Session struct {
 	// Ip Examples: 203.0.113.10
 	Ip *string `json:"ip,omitempty"`
 
-	// LastUsedAt 最近一次刷新令牌的时间（不是每次请求都更新）。
+	// LastUsedAt 最近一次使用的时间（每分钟最多更新一次）。
 	//
 	// Examples: 2026-11-06T08:00:00Z
 	LastUsedAt time.Time `json:"last_used_at"`
@@ -581,38 +565,33 @@ type SessionList struct {
 	NextCursor *string `json:"next_cursor,omitempty"`
 }
 
-// TokenResponse defines model for TokenResponse.
-type TokenResponse struct {
-	// AccessToken 短期访问令牌，默认 15 分钟有效，以 `expires_in` 为准。
-	//
-	// Examples: eyJhbGciOi...
-	AccessToken string `json:"access_token"`
-
-	// ExpiresIn access token 的有效秒数。
-	//
-	// Examples: 900
-	ExpiresIn int64 `json:"expires_in"`
-
-	// RefreshDelivery 本次会话的 refresh token 交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
+// SessionResponse defines model for SessionResponse.
+type SessionResponse struct {
+	// Delivery 本次会话令牌的交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
 	//
 	// Examples: cookie
-	RefreshDelivery TokenResponseRefreshDelivery `json:"refresh_delivery"`
+	Delivery SessionResponseDelivery `json:"delivery"`
 
-	// RefreshToken `refresh_delivery` 为 body 时出现；为 cookie 时只在 HttpOnly cookie 里，响应体不含。
+	// ExpiresAt 会话的绝对过期时间，只用于展示；会话也可能因空闲超时、踢下线等提前失效，客户端不据此判断登录状态。
 	//
-	// Examples: f4m1ly.r4nd0m
-	RefreshToken *string `json:"refresh_token,omitempty"`
+	// Examples: 2026-01-31T08:00:00Z
+	ExpiresAt time.Time `json:"expires_at"`
 
 	// ReturnTo 只在浏览器登录兑换时返回，是发起授权时传入的站内跳转路径。
 	//
 	// Examples: /orders
 	ReturnTo *string `json:"return_to,omitempty"`
+
+	// Token 会话令牌，`delivery` 为 body 时出现；为 cookie 时只在 HttpOnly cookie 里，响应体不含。
+	//
+	// Examples: 3q2-7wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+	Token *string `json:"token,omitempty"`
 }
 
-// TokenResponseRefreshDelivery 本次会话的 refresh token 交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
+// SessionResponseDelivery 本次会话令牌的交付方式：App、小程序是 body；浏览器从服务端允许的网页来源登录时是 cookie。
 //
 // Examples: cookie
-type TokenResponseRefreshDelivery string
+type SessionResponseDelivery string
 
 // UpdateMeRequest defines model for UpdateMeRequest.
 type UpdateMeRequest struct {
@@ -782,12 +761,6 @@ type LoginOTPJSONRequestBody = OTPLoginRequest
 // SendLoginOTPJSONRequestBody defines body for SendLoginOTP for application/json ContentType.
 type SendLoginOTPJSONRequestBody = SendLoginOTPRequest
 
-// LogoutJSONRequestBody defines body for Logout for application/json ContentType.
-type LogoutJSONRequestBody = LogoutRequest
-
-// RefreshSessionJSONRequestBody defines body for RefreshSession for application/json ContentType.
-type RefreshSessionJSONRequestBody = RefreshRequest
-
 // UpdateMeJSONRequestBody defines body for UpdateMe for application/json ContentType.
 type UpdateMeJSONRequestBody = UpdateMeRequest
 
@@ -919,9 +892,6 @@ type ServerInterface interface {
 	// Logout 登出（吊销会话）
 	// (POST /auth/session/logout)
 	Logout(ctx *echo.Context) error
-	// RefreshSession 轮换 refresh token 并签发新 access token
-	// (POST /auth/session/refresh)
-	RefreshSession(ctx *echo.Context) error
 	// DeleteMe 注销账号
 	// (DELETE /me)
 	DeleteMe(ctx *echo.Context, params DeleteMeParams) error
@@ -1245,15 +1215,6 @@ func (w *ServerInterfaceWrapper) Logout(ctx *echo.Context) error {
 	return err
 }
 
-// RefreshSession converts echo context to params.
-func (w *ServerInterfaceWrapper) RefreshSession(ctx *echo.Context) error {
-	var err error
-
-	// Invoke the callback with all the unmarshaled arguments
-	err = w.Handler.RefreshSession(ctx)
-	return err
-}
-
 // DeleteMe converts echo context to params.
 func (w *ServerInterfaceWrapper) DeleteMe(ctx *echo.Context) error {
 	var err error
@@ -1536,7 +1497,6 @@ func RegisterHandlersWithOptions(router EchoRouter, si ServerInterface, options 
 	router.POST(options.BaseURL+"/auth/native/:provider/login", wrapper.NativeLogin, options.OperationMiddlewares["nativeLogin"]...)
 	router.POST(options.BaseURL+"/auth/otp/send", wrapper.SendLoginOTP, options.OperationMiddlewares["sendLoginOTP"]...)
 	router.POST(options.BaseURL+"/auth/otp/login", wrapper.LoginOTP, options.OperationMiddlewares["loginOTP"]...)
-	router.POST(options.BaseURL+"/auth/session/refresh", wrapper.RefreshSession, options.OperationMiddlewares["refreshSession"]...)
 	router.POST(options.BaseURL+"/auth/session/logout", wrapper.Logout, options.OperationMiddlewares["logout"]...)
 	router.DELETE(options.BaseURL+"/me", wrapper.DeleteMe, options.OperationMiddlewares["deleteMe"]...)
 	router.GET(options.BaseURL+"/me", wrapper.GetMe, options.OperationMiddlewares["getMe"]...)

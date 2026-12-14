@@ -132,30 +132,26 @@ func (v *Identity) Display() string {
 	}
 }
 
-// Session 是登录会话。RefreshTokenHash/PreviousRefreshTokenHash 只存 refresh
-// token 随机串部分的摘要，明文只出现在签发响应和 cookie/请求体里。
+// Session 是登录会话。TokenHash 是会话令牌的摘要，令牌明文只出现在登录响应（响应体或 cookie）和客户端的请求里。
 type Session struct {
-	ID                       string
-	UserID                   string
-	Client                   string
-	ClientVersion            string // 登录时的客户端版本，没有上报时为空
-	ClientOS                 string // 登录时客户端所在的系统（App 由端决定，网页、小程序取上报的值），没有时为空
-	DeviceClass              string // App 登录时的设备形态（phone、tablet），其它入口为空
-	AMR                      []string
-	LoginIdentityID          *string
-	AuthTime                 time.Time
-	RefreshFamily            string
-	RefreshTokenHash         string
-	PreviousRefreshTokenHash *string
-	RotatedAt                *time.Time
-	DeviceName               string
-	IP                       string
-	UserAgent                string
-	CreatedAt                time.Time
-	UpdatedAt                time.Time
-	LastUsedAt               time.Time
-	ExpiresAt                time.Time
-	RevokedAt                *time.Time
+	ID              string
+	UserID          string
+	Client          string
+	ClientVersion   string // 登录时的客户端版本，没有上报时为空
+	ClientOS        string // 登录时客户端所在的系统（App 由端决定，网页、小程序取上报的值），没有时为空
+	DeviceClass     string // App 登录时的设备形态（phone、tablet），其它入口为空
+	AMR             []string
+	LoginIdentityID *string
+	AuthTime        time.Time
+	TokenHash       string
+	DeviceName      string
+	IP              string
+	UserAgent       string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	LastUsedAt      time.Time
+	ExpiresAt       time.Time
+	RevokedAt       *time.Time
 	// Replaced 表示会话被新登录按登录策略顶掉（内置策略按设备类别），客户端据此提示"账号已在其它设备登录"。
 	Replaced bool
 }
@@ -164,12 +160,6 @@ type Session struct {
 // 由查询方一并检查（GetValid 带 users.status）。
 func (s *Session) ValidAt(now time.Time, idleTimeout time.Duration) bool {
 	return s.RevokedAt == nil && now.Before(s.ExpiresAt) && now.Sub(s.LastUsedAt) < idleTimeout
-}
-
-// holds 报告出示的 refresh token 摘要是不是这个会话的当前值或上一代。
-func (s *Session) holds(presentedHash string) bool {
-	return s.RefreshTokenHash == presentedHash ||
-		(s.PreviousRefreshTokenHash != nil && *s.PreviousRefreshTokenHash == presentedHash)
 }
 
 // OAuthStateKind 是 oauth_states.kind 的取值（目前只用 state/result）。
@@ -210,12 +200,10 @@ type OAuthState struct {
 	CreatedAt    time.Time
 }
 
-// IssuedTokens 是登录/刷新成功后的结果。RefreshToken 是完整值，交付方式
-// （httpOnly cookie 还是响应体）由调用方按 Origin 决定，Service 不关心。
-type IssuedTokens struct {
-	AccessToken     string
-	AccessExpiresAt time.Time
-	RefreshToken    string
-	Session         Session
-	ReturnTo        string // 浏览器登录时带回的站内路径
+// IssuedSession 是登录成功的结果。Token 是会话令牌明文，交付方式（httpOnly cookie 还是响应体）由调用方按 Origin
+// 决定，Service 不关心。
+type IssuedSession struct {
+	Token    string
+	Session  Session
+	ReturnTo string // 浏览器登录时带回的站内路径
 }

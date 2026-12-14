@@ -67,7 +67,7 @@ spec 一致，并检查 spec 符合下面依赖的约定（见 [http.md](http.md
 ## 本地开发
 
 1. 起后端，打开后台 server：`HTTP_ADMIN_ADDR=127.0.0.1:8081`、
-   `HTTP_ADMIN_ORIGIN=http://localhost:5173`。前台登录的 `USER_PUBLIC_BASE_URL`（如
+   `HTTP_ADMIN_ORIGIN=http://localhost:5173`。前台登录的 `HTTP_PUBLIC_BASE_URL`（如
    `http://localhost:8080`）是必需项，缺了 api 起不来；`WECHAT_*` 只开发后台时不用配
    （变量见 `configs/.env.example`，compose 里已经给了默认值）。首个管理员用
    `api staff create -username root` 创建；

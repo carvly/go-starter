@@ -30,6 +30,7 @@ func baseTestConfig() *config.Config {
 			BodyLimitBytes:           2 * 1024 * 1024,
 			RequestTimeout:           5 * time.Second,
 			GlobalRateLimitPerSecond: 1000,
+			PublicBaseURL:            "https://api.example.com",
 		},
 		CORS: config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 	}
@@ -37,9 +38,6 @@ func baseTestConfig() *config.Config {
 
 func testModuleConfigs(t *testing.T) moduleConfigs {
 	t.Helper()
-	t.Setenv("JWT_SIGNING_KEY", "test-signing-key-0123456789abcdef")
-	t.Setenv("JWT_KEY_ID", "test-kid")
-	t.Setenv("USER_PUBLIC_BASE_URL", "https://api.example.com")
 	configs, err := loadModuleConfigs(config.NewSource())
 	if err != nil {
 		t.Fatal(err)

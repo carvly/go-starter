@@ -93,8 +93,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      JWT_SIGNING_KEY: ci-test-signing-key-not-for-production
-      JWT_KEY_ID: ci-test-kid
       COMPOSE_FILE: ${{ github.workspace }}/deploy/docker-compose.yml
     steps:
       - uses: actions/checkout@v7

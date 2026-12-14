@@ -14,7 +14,7 @@ type Middlewares struct {
 }
 
 // Register 挂载 api/openapi.yaml 中 tag=user 的全部操作。公开操作（登录、回调、
-// 兑换、刷新、登出）不挂 Auth，但和 /v1/auth/* 下其它操作一样挂 RateLimit。
+// 兑换、登出）不挂 Auth，但和 /v1/auth/* 下其它操作一样挂 RateLimit。
 func Register(g *echo.Group, h *Handler, mw Middlewares) {
 	oapi.RegisterHandlersWithOptions(g, h, oapi.RegisterHandlersOptions{OperationMiddlewares: operationMiddlewares(mw)})
 }
@@ -35,8 +35,7 @@ func operationMiddlewares(mw Middlewares) map[string][]echo.MiddlewareFunc {
 		"nativeLogin":       {mw.RateLimit, jsonOnly},
 		"sendLoginOTP":      {mw.RateLimit, jsonOnly},
 		"loginOTP":          {mw.RateLimit, jsonOnly},
-		"refreshSession":    {mw.RateLimit, jsonOnly},
-		"logout":            {mw.RateLimit, jsonOnly},
+		"logout":            {mw.RateLimit},
 		// 已登录。
 		"getMe":                  {mw.Auth},
 		"updateMe":               {jsonOnly, mw.Auth},

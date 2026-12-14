@@ -59,7 +59,7 @@ func newServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Repositor
 		Operations: ops,
 		Tracer:     tracing.Disabled(),
 		Logger: slog.New(slog.DiscardHandler),
-		HTTP:   config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
+		HTTP:   config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000, PublicBaseURL: "https://api.example.com"},
 		CORS:   config.CORSConfig{AllowOrigins: []string{"https://example.com"}},
 		Routes: []func(*echo.Group){func(g *echo.Group) {
 			httpapi.Register(g, httpapi.NewHandler(svc){{if .WebAuth}}, httpapi.Middlewares{Auth: pass}{{end}})

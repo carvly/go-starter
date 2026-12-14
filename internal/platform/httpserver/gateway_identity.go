@@ -18,17 +18,18 @@ const (
 	HeaderAuthStatus = "X-Auth-Status"
 )
 
-// errGatewayDidNotAuthenticate：请求带了 Authorization，却既没有断言也没有 X-Auth-Status，说明这个请求没经过网关的
+// errGatewayDidNotAuthenticate：请求带了凭据，却既没有断言也没有 X-Auth-Status，说明这个请求没经过网关的
 // 鉴权 Lua（某个 location 漏挂了 access_by_lua，或绕过网关直连），是部署配置错误。
 var errGatewayDidNotAuthenticate = errors.New("httpserver: gateway did not authenticate this request " +
-	"(Authorization present but no X-Auth-Assertion / X-Auth-Status): check access_by_lua on this location")
+	"(credential present but no X-Auth-Assertion / X-Auth-Status): check access_by_lua on this location")
 
 // NewGatewayIdentifier 是网关鉴权模式下的前台用户识别器：验证网关转来的身份断言。拆出去、没有 user 模块代码的服务
-// 也用它，所以放在 platform，只认识断言格式，不认识任何模块。有没有带令牌以后端收到的 Authorization 为准，不以有没有
-// 断言为准：网关原样转发 Authorization，漏挂 Lua 时带有效令牌的请求同样没有断言，按"没有断言"判匿名会把已登录用户
-// 悄悄当成匿名。
+// 也用它，所以放在 platform，只认识断言格式，不认识任何模块。有没有带凭据以后端收到的请求为准（RequestCredential：
+// Authorization 或会话 cookie），不以有没有断言为准：网关原样转发两者，漏挂 Lua 时带有效令牌的请求同样没有断言，按
+// "没有断言"判匿名会把已登录用户悄悄当成匿名。cookie 凭据的 CSRF 检查和失效清除也由 RequestCredential、identifyUser
+// 在后端做，拆出去的服务同样执行。
 //
-//   - 没有 Authorization：匿名；
+//   - 没带凭据：匿名；
 //   - 断言有效：有身份（字段齐全，† 操作可用）；
 //   - 没有断言：按 X-Auth-Status 返回 401 session_replaced，其余 401 invalid_token；X-Auth-Status 也没有时是网关没处理
 //     这个请求，503 auth_unavailable（返回 401 会让客户端清令牌，一个部署配置错误就把用户登出）；
@@ -39,7 +40,11 @@ func NewGatewayIdentifier(v *crypto.AssertionVerifier) UserIdentifier {
 		panic("httpserver: NewGatewayIdentifier: verifier is nil")
 	}
 	return func(c *echo.Context) (UserSession, bool, error) {
-		if _, present := Authorization(c.Request()); !present {
+		cred, err := RequestCredential(c)
+		if err != nil {
+			return UserSession{}, false, err
+		}
+		if cred.Source == CredentialNone {
 			return UserSession{}, false, nil
 		}
 		h := c.Request().Header

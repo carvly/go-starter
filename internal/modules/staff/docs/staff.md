@@ -8,7 +8,7 @@
 ## 职责与规则
 
 后台账号和前台用户是两套独立体系：账号只能由超级管理员（或 CLI）创建，用户名 + 密码登录，
-服务端会话 cookie，没有 JWT 和 refresh。实现在 `internal/modules/staff/`，接口在
+服务端会话 cookie。前台用户也是服务端会话，但令牌交付和识别方式不同，见 [auth.md](../../../../docs/agents/auth.md) 的"两套身份体系"。实现在 `internal/modules/staff/`，接口在
 `api/admin.yaml`（tag `staff`）。
 
 账号、会话、角色权限放在同一个 staff 模块：每个请求都要同时用到会话、账号状态和权限，拆成两个模块就不能

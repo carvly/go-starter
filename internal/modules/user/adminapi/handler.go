@@ -112,8 +112,7 @@ func (h *Handler) ListUserIdentities(c *echo.Context, id oapi.ID) error {
 	return c.JSON(http.StatusOK, resp)
 }
 
-// ListUserSessions 是后台的用户详情页：该用户的登录会话（不返回 refresh_family
-// 和任何 token 摘要；已吊销的会话在列表里消失）。
+// ListUserSessions 是后台的用户详情页：该用户的登录会话（不返回令牌摘要；已吊销的会话在列表里消失）。
 func (h *Handler) ListUserSessions(c *echo.Context, id oapi.ID) error {
 	sessions, err := h.service.ListSessions(c.Request().Context(), id.String())
 	if err != nil {

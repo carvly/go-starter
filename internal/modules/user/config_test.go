@@ -10,14 +10,8 @@ import (
 	"app.local/internal/platform/crypto"
 )
 
-// testSigningKey 满足 JWT 密钥的最小长度（32 字节）。
-const testSigningKey = "test-signing-key-0123456789abcdef"
-
 func setAuthEnv(t *testing.T) {
 	t.Helper()
-	t.Setenv("JWT_SIGNING_KEY", testSigningKey)
-	t.Setenv("JWT_KEY_ID", "test-kid")
-	t.Setenv("USER_PUBLIC_BASE_URL", "https://api.example.com")
 	t.Setenv("WECHAT_WEB_APP_ID", "web-appid")
 	t.Setenv("WECHAT_WEB_SECRET", "web-secret")
 	t.Setenv("WECHAT_MP_APP_ID", "mp-appid")
@@ -34,53 +28,11 @@ func TestLoadConfig_RequiredAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.SessionMaxAge != DefaultConfig().SessionMaxAge || cfg.AccessTokenTTL != DefaultConfig().AccessTokenTTL {
+	if cfg.SessionMaxAge != DefaultConfig().SessionMaxAge || cfg.SessionIdleTimeout != DefaultConfig().SessionIdleTimeout {
 		t.Errorf("session defaults = %+v", cfg)
 	}
 	if !cfg.WeChat.Web.Enabled() || !cfg.WeChat.MP.Enabled() || !cfg.WeChat.Mini.Enabled() || !cfg.WeChat.App.Enabled() {
 		t.Errorf("微信入口没有全部启用：%+v", cfg.WeChat)
-	}
-}
-
-func TestLoadConfig_MissingRequired(t *testing.T) {
-	if _, err := LoadConfig(config.NewSource()); err == nil {
-		t.Fatal("LoadConfig() error = nil, want missing required fields")
-	}
-}
-
-func TestLoadConfig_JWTAdditionalKeys(t *testing.T) {
-	setAuthEnv(t)
-	old1, old2 := strings.Repeat("1", 32), strings.Repeat("2", 32)
-	t.Setenv("JWT_ADDITIONAL_KEYS", "old-1:"+old1+", old-2:"+old2)
-	cfg, err := LoadConfig(config.NewSource())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cfg.JWTAdditionalKeys) != 2 || cfg.JWTAdditionalKeys["old-1"] != old1 {
-		t.Errorf("JWTAdditionalKeys = %v", cfg.JWTAdditionalKeys)
-	}
-}
-
-// 弱密钥、与当前 kid 重名的旧密钥、写错格式的旧密钥都在启动时拒绝，错误写明变量名。
-func TestLoadConfig_RejectsUnsafeJWTKeys(t *testing.T) {
-	long := strings.Repeat("k", 32)
-	for name, env := range map[string]map[string]string{
-		"当前密钥太短":        {"JWT_SIGNING_KEY": "changeme"},
-		"旧密钥太短":         {"JWT_ADDITIONAL_KEYS": "old:short"},
-		"旧密钥与当前 kid 同名": {"JWT_ADDITIONAL_KEYS": "test-kid:" + long},
-		"旧密钥格式不对":       {"JWT_ADDITIONAL_KEYS": "old" + long},
-	} {
-		t.Run(name, func(t *testing.T) {
-			setAuthEnv(t)
-			var want string
-			for k, v := range env {
-				t.Setenv(k, v)
-				want = k
-			}
-			if _, err := LoadConfig(config.NewSource()); err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("LoadConfig() error = %v, want 写明 %s", err, want)
-			}
-		})
 	}
 }
 
@@ -102,23 +54,22 @@ func TestLoadConfig_WeChatEntriesOptionalButMustBeComplete(t *testing.T) {
 	}
 }
 
-func TestLoadConfig_RejectsInvalidSessionAndOrigin(t *testing.T) {
-	setAuthEnv(t)
-	t.Setenv("USER_ACCESS_TOKEN_TTL", "0s")
-	if _, err := LoadConfig(config.NewSource()); err == nil {
-		t.Fatal("USER_ACCESS_TOKEN_TTL=0 should fail")
-	}
-	setAuthEnv(t)
-	t.Setenv("USER_PUBLIC_BASE_URL", "https://api.example.com/")
-	if _, err := LoadConfig(config.NewSource()); err == nil {
-		t.Fatal("non-canonical public base URL should fail")
+func TestLoadConfig_RejectsInvalidSessionDurations(t *testing.T) {
+	for _, name := range []string{"USER_SESSION_MAX_AGE", "USER_SESSION_IDLE_TIMEOUT", "USER_REAUTH_WINDOW"} {
+		t.Run(name, func(t *testing.T) {
+			setAuthEnv(t)
+			t.Setenv(name, "0s")
+			if _, err := LoadConfig(config.NewSource()); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s=0 error = %v, want 写明 %s", name, err, name)
+			}
+		})
 	}
 }
 
 func TestLoadConfig_SecretInYAMLRejected(t *testing.T) {
 	setAuthEnv(t)
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("user:\n  jwt_signing_key: leaked\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("user:\n  otp_hmac_key: leaked\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("CONFIG_FILE", path)
@@ -129,18 +80,16 @@ func TestLoadConfig_SecretInYAMLRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := LoadConfig(infra.Source); err == nil {
-		t.Fatal("JWT secret in YAML should fail")
+		t.Fatal("secret in YAML should fail")
 	}
 }
 
 func TestConfig_Redacted(t *testing.T) {
-	setAuthEnv(t)
-	cfg, err := LoadConfig(config.NewSource())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.Redacted()["jwt_signing_key"]; got != "***" {
-		t.Errorf("jwt_signing_key = %v", got)
+	cfg := Config{OTPHMACKey: "secret", AssertionSigningKey: "secret"}
+	for _, key := range []string{"otp_hmac_key", "assertion_signing_key"} {
+		if got := cfg.Redacted()[key]; got != "***" {
+			t.Errorf("%s = %v", key, got)
+		}
 	}
 }
 
@@ -210,21 +159,6 @@ func TestLoadConfig_GatewayChecks(t *testing.T) {
 				t.Errorf("LoadConfig() error = %v, want 写明 %s", err, tc.want)
 			}
 		})
-	}
-}
-
-func TestLoadConfig_PlainHTTPPublicBaseURLMustBeListed(t *testing.T) {
-	setAuthEnv(t)
-	t.Setenv("USER_PUBLIC_BASE_URL", "http://api.test.example.com")
-	if _, err := LoadConfig(config.NewSource()); err == nil || !strings.Contains(err.Error(), "HTTP_INSECURE_ORIGINS") {
-		t.Fatalf("LoadConfig() error = %v, want plain-HTTP USER_PUBLIC_BASE_URL rejected", err)
-	}
-	src := config.NewSourceWithInsecureOrigins("http://api.test.example.com")
-	if _, err := LoadConfig(src); err != nil {
-		t.Fatalf("登记后应通过：%v", err)
-	}
-	if err := src.Finish(); err != nil {
-		t.Fatalf("登记的项已被 USER_PUBLIC_BASE_URL 用到，Finish 应通过：%v", err)
 	}
 }
 

@@ -62,7 +62,6 @@ func TestUserDataFixture_SweepRemovesDeletedAndMissingUsers(t *testing.T) {
 	fakes := domaintest.NewFakes()
 	deps := fakes.Deps()
 	deps.UoW = uowtest.Immediate{}
-	deps.Issuer = domaintest.Issuer{}
 	deps.Config = domaintest.TestConfig()
 	svc := domain.NewService(deps)
 	active, deleted := domaintest.ValidUser(), domaintest.ValidUser()

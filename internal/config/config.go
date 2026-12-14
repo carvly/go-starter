@@ -101,6 +101,13 @@ type HTTPConfig struct {
 	// AdminAddr 时必填：后台会话用 cookie，写请求的 Origin 必须等于它。
 	AdminOrigin string `yaml:"admin_origin"`
 
+	// PublicBaseURL 是前台 API 的公开 origin（如 https://api.example.com）：浏览器登录的回调地址由它拼出，前台会话 cookie
+	// 的名字由它的协议决定（httpserver.SessionCookieFrom）。有前台登录时必填（前台 server 有识别器时没配拒绝启动）。
+	PublicBaseURL string `yaml:"public_base_url"`
+	// SessionCookieOrigins 是 Web 前端的 origin：这些 origin 的登录请求经 httpOnly cookie 交付会话令牌，cookie 凭据的写请求
+	// 也只接受这些 Origin。没有 Web 端（只有 App、小程序）时为空。
+	SessionCookieOrigins []string `yaml:"session_cookie_origins"`
+
 	// InsecureOrigins 逐个列出允许走明文 HTTP 的 origin（见 IsInsecureOrigin），给没有证书的测试环境用：这些 origin
 	// 下发的会话 cookie 不带 Secure。没列进来的明文 origin、列了却没有配置用到的项，都让启动失败（Source.Finish），
 	// 生产环境要误用，得同时把 origin 配成 http:// 并把它写进这里。
@@ -183,6 +190,10 @@ func Load() (*Config, error) {
 	if err := src.CheckInsecureOrigin("HTTP_ADMIN_ORIGIN", cfg.HTTP.AdminOrigin); err != nil {
 		return nil, err
 	}
+	// 会话 cookie 由 HTTP_PUBLIC_BASE_URL 下发：明文时必须登记在 HTTP_INSECURE_ORIGINS（cookie 随之不带 Secure）。
+	if err := src.CheckInsecureOrigin("HTTP_PUBLIC_BASE_URL", cfg.HTTP.PublicBaseURL); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
@@ -251,6 +262,8 @@ func applyEnvOverrides(cfg *Config) error {
 	setString(&cfg.HTTP.APIInternalAddr, "HTTP_API_INTERNAL_ADDR")
 	setString(&cfg.HTTP.AdminOrigin, "HTTP_ADMIN_ORIGIN")
 	setStringSlice(&cfg.HTTP.InsecureOrigins, "HTTP_INSECURE_ORIGINS")
+	setString(&cfg.HTTP.PublicBaseURL, "HTTP_PUBLIC_BASE_URL")
+	setStringSlice(&cfg.HTTP.SessionCookieOrigins, "HTTP_SESSION_COOKIE_ORIGINS")
 	setStringSlice(&cfg.CORS.AllowOrigins, "CORS_ALLOW_ORIGINS")
 	setString(&cfg.Redis.Addr, "REDIS_ADDR")
 	setString(&cfg.Redis.Password, "REDIS_PASSWORD")
@@ -352,6 +365,20 @@ func validate(cfg *Config) error {
 		if !IsCanonicalOrigin(o) || !IsInsecureOrigin(o) {
 			return fmt.Errorf("config: HTTP_INSECURE_ORIGINS lists only plain-HTTP origins that are not localhost, like "+
 				"http://admin.test.example.com (lowercase, no default port, no path), got %q", o)
+		}
+	}
+	if o := cfg.HTTP.PublicBaseURL; o != "" && !IsCanonicalOrigin(o) {
+		return fmt.Errorf("config: HTTP_PUBLIC_BASE_URL must be a canonical origin like https://api.example.com "+
+			"(lowercase scheme://host[:port], no default port, no path, no user info), got %q", o)
+	}
+	for _, o := range cfg.HTTP.SessionCookieOrigins {
+		if !IsCanonicalOrigin(o) {
+			return fmt.Errorf("config: HTTP_SESSION_COOKIE_ORIGINS entries must be exactly what browsers send as Origin, like "+
+				"https://app.example.com (lowercase scheme://host[:port], no default port, no path, no user info), got %q", o)
+		}
+		if !slices.Contains(cfg.CORS.AllowOrigins, o) {
+			return fmt.Errorf("config: HTTP_SESSION_COOKIE_ORIGINS entry %q must also be listed in CORS_ALLOW_ORIGINS: "+
+				"browsers drop credentialed responses to origins CORS does not allow", o)
 		}
 	}
 	if o := cfg.HTTP.AdminOrigin; o != "" && !IsCanonicalOrigin(o) {
@@ -479,8 +506,8 @@ func setStringSlice(dst *[]string, env string) {
 	}
 }
 
-// setStringMap 解析形如 "kid1:value1,kid2:value2" 的环境变量成 map[string]string（JWT_ADDITIONAL_KEYS、
-// GATEWAY_ASSERTION_PUBLIC_KEYS 用这个格式）。整个值为空时得到空 map；任何一项格式不对（没有冒号、键或值为空、
+// setStringMap 解析形如 "kid1:value1,kid2:value2" 的环境变量成 map[string]string（GATEWAY_ASSERTION_PUBLIC_KEYS 用这个
+// 格式）。整个值为空时得到空 map；任何一项格式不对（没有冒号、键或值为空、
 // 键重复）都返回错误：密钥轮换时写错一项会让那把密钥悄悄失效，启动时就要报出来。
 func setStringMap(dst *map[string]string, env string) error {
 	v, ok := os.LookupEnv(env)

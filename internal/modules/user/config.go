@@ -3,27 +3,20 @@ package user
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"app.local/internal/config"
 	"app.local/internal/platform/crypto"
 )
 
-// Config 是 user 模块的全部配置：配置段 user、环境变量前缀 USER_；JWT_* 与 WECHAT_* 是外部系统的凭证，按外部系统命名。
+// Config 是 user 模块的全部配置：配置段 user、环境变量前缀 USER_；WECHAT_*、ALIYUN_SMS_* 是外部系统的凭证，按外部系统
+// 命名。前台 API 的公开地址和会话 cookie 的来源名单描述的是前台 server，属于基础设施配置（HTTP_PUBLIC_BASE_URL、
+// HTTP_SESSION_COOKIE_ORIGINS），由组合根经 Deps 交给模块。
 type Config struct {
-	JWTSigningKey     string            `yaml:"-"`
-	JWTKeyID          string            `yaml:"jwt_key_id"`
-	JWTAdditionalKeys map[string]string `yaml:"-"`
-
-	SessionMaxAge        time.Duration `yaml:"session_max_age"`
-	SessionIdleTimeout   time.Duration `yaml:"session_idle_timeout"`
-	AccessTokenTTL       time.Duration `yaml:"access_token_ttl"`
-	RefreshGracePeriod   time.Duration `yaml:"refresh_grace_period"`
-	ReauthWindow         time.Duration `yaml:"reauth_window"`
-	CookieDeliveryOrigin []string      `yaml:"cookie_delivery_origins"`
-	PublicBaseURL        string        `yaml:"public_base_url"`
-	// AuthMode 是前台鉴权方式：session（默认，按 access token 查会话）或 gateway（验证网关转来的身份断言，
+	SessionMaxAge      time.Duration `yaml:"session_max_age"`
+	SessionIdleTimeout time.Duration `yaml:"session_idle_timeout"`
+	ReauthWindow       time.Duration `yaml:"reauth_window"`
+	// AuthMode 是前台鉴权方式：session（默认，按会话令牌查会话）或 gateway（验证网关转来的身份断言，
 	// 见 docs/agents/auth.md 的"网关鉴权"）。
 	AuthMode string `yaml:"auth_mode"`
 	// AssertionSigningKey、AssertionSigningKID 是身份断言的签名私钥（base64 的 PKCS#8 DER，P-256）和它的 kid，
@@ -81,8 +74,6 @@ func DefaultConfig() Config {
 	return Config{
 		SessionMaxAge:      30 * 24 * time.Hour,
 		SessionIdleTimeout: 7 * 24 * time.Hour,
-		AccessTokenTTL:     15 * time.Minute,
-		RefreshGracePeriod: 10 * time.Second,
 		ReauthWindow:       10 * time.Minute,
 		AuthMode:           AuthModeSession,
 	}
@@ -103,11 +94,6 @@ func LoadConfig(src *config.Source) (Config, error) {
 		name string
 		out  any
 	}{
-		{"JWT_SIGNING_KEY", &cfg.JWTSigningKey},
-		{"JWT_KEY_ID", &cfg.JWTKeyID},
-		{"JWT_ADDITIONAL_KEYS", &cfg.JWTAdditionalKeys},
-		{"USER_PUBLIC_BASE_URL", &cfg.PublicBaseURL},
-		{"USER_COOKIE_DELIVERY_ORIGINS", &cfg.CookieDeliveryOrigin},
 		{"USER_AUTH_MODE", &cfg.AuthMode},
 		{"USER_ASSERTION_SIGNING_KEY", &cfg.AssertionSigningKey},
 		{"USER_ASSERTION_SIGNING_KID", &cfg.AssertionSigningKID},
@@ -121,8 +107,6 @@ func LoadConfig(src *config.Source) (Config, error) {
 		{"WECHAT_APP_SECRET", &cfg.WeChat.App.Secret},
 		{"USER_SESSION_MAX_AGE", &cfg.SessionMaxAge},
 		{"USER_SESSION_IDLE_TIMEOUT", &cfg.SessionIdleTimeout},
-		{"USER_ACCESS_TOKEN_TTL", &cfg.AccessTokenTTL},
-		{"USER_REFRESH_GRACE_PERIOD", &cfg.RefreshGracePeriod},
 		{"USER_REAUTH_WINDOW", &cfg.ReauthWindow},
 		{"USER_SESSION_SLOT_LIMIT", &cfg.SessionSlotLimit},
 		{"USER_OTP_HMAC_KEY", &cfg.OTPHMACKey},
@@ -143,40 +127,18 @@ func LoadConfig(src *config.Source) (Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
-	// cookie 由 USER_PUBLIC_BASE_URL 下发：明文时必须登记在 HTTP_INSECURE_ORIGINS（cookie 随之不带 Secure）。
-	if err := src.CheckInsecureOrigin("USER_PUBLIC_BASE_URL", cfg.PublicBaseURL); err != nil {
-		return Config{}, err
-	}
 	return cfg, nil
 }
 
 func (c Config) Validate() error {
-	var missing []string
-	if c.JWTSigningKey == "" {
-		missing = append(missing, "JWT_SIGNING_KEY")
-	}
-	if c.JWTKeyID == "" {
-		missing = append(missing, "JWT_KEY_ID")
-	}
-	if c.PublicBaseURL == "" {
-		missing = append(missing, "USER_PUBLIC_BASE_URL")
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("user config: missing required env var(s): %s", strings.Join(missing, ", "))
-	}
 	for name, d := range map[string]time.Duration{
 		"USER_SESSION_MAX_AGE":      c.SessionMaxAge,
 		"USER_SESSION_IDLE_TIMEOUT": c.SessionIdleTimeout,
-		"USER_ACCESS_TOKEN_TTL":     c.AccessTokenTTL,
-		"USER_REFRESH_GRACE_PERIOD": c.RefreshGracePeriod,
 		"USER_REAUTH_WINDOW":        c.ReauthWindow,
 	} {
 		if d <= 0 {
 			return fmt.Errorf("user config: %s must be > 0, got %s", name, d)
 		}
-	}
-	if err := c.validateJWTKeys(); err != nil {
-		return err
 	}
 	if err := c.validateGateway(); err != nil {
 		return err
@@ -203,23 +165,11 @@ func (c Config) Validate() error {
 	if err := c.validateSMS(); err != nil {
 		return err
 	}
-	if !config.IsCanonicalOrigin(c.PublicBaseURL) {
-		return fmt.Errorf("user config: USER_PUBLIC_BASE_URL must be a canonical origin, got %q", c.PublicBaseURL)
-	}
-	for _, origin := range c.CookieDeliveryOrigin {
-		if !config.IsCanonicalOrigin(origin) {
-			return fmt.Errorf("user config: USER_COOKIE_DELIVERY_ORIGINS entry must be a canonical origin, got %q", origin)
-		}
-	}
 	return nil
 }
 
 func (c Config) Redacted() map[string]any {
 	return map[string]any{
-		"jwt_signing_key":          "***",
-		"jwt_key_id":               c.JWTKeyID,
-		"public_base_url":          c.PublicBaseURL,
-		"cookie_delivery_origins":  c.CookieDeliveryOrigin,
 		"auth_mode":                c.AuthMode,
 		"assertion_signing_key":    redactedIfSet(c.AssertionSigningKey),
 		"assertion_signing_kid":    c.AssertionSigningKID,
@@ -240,7 +190,7 @@ func (c Config) Redacted() map[string]any {
 // OTPEnabled 报告配置是否启用了验证码。
 func (c Config) OTPEnabled() bool { return c.OTPHMACKey != "" }
 
-// minOTPHMACKeyBytes 和 JWT 密钥同一个理由：库泄露时 6 位码的摘要可以离线穷举，只有密钥不泄露才挡得住。
+// minOTPHMACKeyBytes：库泄露时 6 位码的摘要可以离线穷举，只有密钥足够长、不泄露才挡得住。
 const minOTPHMACKeyBytes = 32
 
 func (c Config) validateOTP() error {
@@ -271,27 +221,6 @@ func (c Config) validateSMS() error {
 		return errors.New("user config: USER_OTP_HMAC_KEY is set but no SMS provider is configured (ALIYUN_SMS_*)")
 	case !c.OTPEnabled() && c.AliyunSMS.Enabled():
 		return errors.New("user config: ALIYUN_SMS_* is set but verification codes are disabled: set USER_OTP_HMAC_KEY and USER_SMS_DAILY_BUDGET")
-	}
-	return nil
-}
-
-// minJWTKeyBytes 是 HS256 密钥的最小长度：HMAC-SHA256 的输出长度。任何人拿到一个 access token 都能离线
-// 暴力猜密钥，短密钥（如照抄的 "changeme"）等于把签发登录令牌的能力交出去。
-const minJWTKeyBytes = 32
-
-// validateJWTKeys 检查当前密钥和轮换用的旧密钥。旧密钥的 kid 与当前 kid 相同时永远不会被用到
-// （KeyFunc 先匹配当前 kid），轮换会悄悄出错，所以直接拒绝。
-func (c Config) validateJWTKeys() error {
-	if len(c.JWTSigningKey) < minJWTKeyBytes {
-		return fmt.Errorf("user config: JWT_SIGNING_KEY must be at least %d bytes (e.g. openssl rand -base64 32)", minJWTKeyBytes)
-	}
-	for kid, key := range c.JWTAdditionalKeys {
-		if kid == c.JWTKeyID {
-			return fmt.Errorf("user config: JWT_ADDITIONAL_KEYS must not contain the current JWT_KEY_ID %q", kid)
-		}
-		if len(key) < minJWTKeyBytes {
-			return fmt.Errorf("user config: JWT_ADDITIONAL_KEYS key %q must be at least %d bytes", kid, minJWTKeyBytes)
-		}
 	}
 	return nil
 }

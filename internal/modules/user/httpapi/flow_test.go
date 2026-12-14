@@ -15,12 +15,12 @@ import (
 
 	"app.local/api"
 	"app.local/internal/config"
+	"app.local/internal/kit/secrand"
 	"app.local/internal/kit/uow/uowtest"
 	"app.local/internal/modules/user/domain"
 	"app.local/internal/modules/user/domain/domaintest"
 	"app.local/internal/modules/user/httpapi"
 	"app.local/internal/platform/apispec"
-	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/httpserver"
 	"app.local/internal/platform/oauth"
 	"app.local/internal/platform/tracing"
@@ -66,34 +66,52 @@ func (n *stubNative) VerifyNative(_ context.Context, c oauth.NativeCredential) (
 	return oauth.Identity{Provider: "oidc", Subject: "sub-" + c.IDToken, Name: c.Name}, nil
 }
 
-func newFlowServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Fakes, *crypto.TokenIssuer) {
+func newFlowServer(t *testing.T) (*echo.Echo, *domain.Service, *domaintest.Fakes, testTokens) {
 	t.Helper()
 	return newFlowServerWith(t, oauth.Registry{"wechat-web": {Provider: &stubProvider{}}})
 }
 
-func newFlowServerWith(t *testing.T, registry oauth.Registry) (*echo.Echo, *domain.Service, *domaintest.Fakes, *crypto.TokenIssuer) {
+func newFlowServerWith(t *testing.T, registry oauth.Registry) (*echo.Echo, *domain.Service, *domaintest.Fakes, testTokens) {
 	t.Helper()
 	return newFlowServerAuth(t, registry, func(svc *domain.Service) httpserver.UserIdentifier {
 		return httpapi.NewSessionIdentifier(flowSessionAuth(svc))
 	})
 }
 
-// flowSessionAuth 是测试服务器的会话校验配置，与 newFlowServerAuth 里的签发器同一把密钥。
+// flowSessionAuth 是测试服务器的会话校验配置。
 func flowSessionAuth(svc *domain.Service) httpapi.SessionAuthConfig {
-	return httpapi.SessionAuthConfig{Sessions: svc, KeyID: "flow-kid", Key: []byte("flow-secret"), ReauthWindow: 10 * time.Minute}
+	return httpapi.SessionAuthConfig{Sessions: svc, ReauthWindow: 10 * time.Minute}
 }
 
+// testTokens 给 fakes 里已有的会话换一个新令牌并返回它（测试用：真实令牌只在登录时生成，库里只存摘要）。Issue 的签名
+// 保留用户 ID 和过期时间两个参数，让测试读起来知道是给谁发的；会话本身的有效期由会话行决定。
+type testTokens struct{ fakes *domaintest.Fakes }
+
+func (tt testTokens) Issue(_, sid string, _ time.Time) (string, error) {
+	sess, err := tt.fakes.Sessions.Get(context.Background(), sid)
+	if err != nil {
+		return "", err
+	}
+	token := secrand.URL(32)
+	sess.TokenHash = secrand.Hash(token)
+	return token, tt.fakes.Sessions.Create(context.Background(), sess)
+}
+
+const (
+	testPublicBaseURL = "https://api.example.com"
+	testWebOrigin     = "https://app.example.com"
+)
+
 // newFlowServerAuth 的 identifier 是前台用户识别器（会话识别器或网关识别器）。
-func newFlowServerAuth(t *testing.T, registry oauth.Registry, identifier func(*domain.Service) httpserver.UserIdentifier) (*echo.Echo, *domain.Service, *domaintest.Fakes, *crypto.TokenIssuer) {
+func newFlowServerAuth(t *testing.T, registry oauth.Registry, identifier func(*domain.Service) httpserver.UserIdentifier) (*echo.Echo, *domain.Service, *domaintest.Fakes, testTokens) {
 	t.Helper()
 	fakes := domaintest.NewFakes()
 	deps := fakes.Deps()
 	deps.UoW = uowtest.Immediate{}
-	deps.Issuer = domaintest.Issuer{}
 	deps.Config = domaintest.TestConfig()
 	svc := domain.NewService(deps)
 
-	issuer := crypto.NewTokenIssuer("flow-secret", "flow-kid")
+	issuer := testTokens{fakes: fakes}
 	pass := func(next echo.HandlerFunc) echo.HandlerFunc { return next }
 	// 测试里的原生入口：mini- 开头的按小程序登记，其余按 App 入口登记。
 	nativeClients := map[string]string{}
@@ -107,18 +125,20 @@ func newFlowServerAuth(t *testing.T, registry oauth.Registry, identifier func(*d
 			nativeClients[name] = ""
 		}
 	}
+	httpCfg := config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000,
+		PublicBaseURL: testPublicBaseURL, SessionCookieOrigins: []string{testWebOrigin}}
 	h := httpapi.NewHandler(httpapi.Deps{
-		Service:               svc,
-		OAuth:                 registry,
-		NativeClients:         nativeClients,
-		PublicBaseURL:         "https://api.example.com",
-		CookieDeliveryOrigins: []string{"https://app.example.com"},
+		Service:       svc,
+		OAuth:         registry,
+		NativeClients: nativeClients,
+		PublicBaseURL: testPublicBaseURL,
+		SessionCookie: httpserver.SessionCookieFrom(httpCfg),
 	})
 	e, err := httpserver.New(httpserver.Deps{
 		Tracer:          tracing.Disabled(),
 		Logger:          slog.New(slog.DiscardHandler),
-		HTTP:            config.HTTPConfig{BodyLimitBytes: 1 << 20, RequestTimeout: 5 * time.Second, GlobalRateLimitPerSecond: 1000},
-		CORS:            config.CORSConfig{AllowOrigins: []string{"https://app.example.com", "https://evil.example.com"}},
+		HTTP:            httpCfg,
+		CORS:            config.CORSConfig{AllowOrigins: []string{testWebOrigin, "https://evil.example.com"}},
 		UserIdentifiers: []httpserver.UserIdentifier{identifier(svc)},
 		Operations:      apiOperations(t),
 		Routes: []func(g *echo.Group){
@@ -207,7 +227,7 @@ func TestBrowserLoginFlow(t *testing.T) {
 		t.Errorf("重放回调 = %d, want 400", rec.Code)
 	}
 
-	// 3. 兑换：名单内 Origin → refresh token 只进 cookie，响应体不含。
+	// 3. 兑换：名单内 Origin → 会话令牌只进 cookie，响应体不含。
 	exchange := func(origin string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		body, _ := json.Marshal(map[string]string{"code": code})
 		req := httptest.NewRequest(http.MethodPost, "/v1/auth/oauth/exchange", strings.NewReader(string(body)))
@@ -226,26 +246,32 @@ func TestBrowserLoginFlow(t *testing.T) {
 	}
 	var tokens map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &tokens)
-	if tokens["refresh_token"] != nil {
-		t.Errorf("名单内 Origin 的响应体不应含 refresh_token：%v", tokens)
+	if tokens["token"] != nil {
+		t.Errorf("名单内 Origin 的响应体不应含 token：%v", tokens)
 	}
-	if tokens["refresh_delivery"] != "cookie" {
-		t.Errorf("refresh_delivery = %v, want cookie", tokens["refresh_delivery"])
+	if tokens["delivery"] != "cookie" || tokens["expires_at"] == nil {
+		t.Errorf("delivery = %v, expires_at = %v, want cookie 和会话过期时间", tokens["delivery"], tokens["expires_at"])
 	}
 	if tokens["return_to"] != "/orders" {
 		t.Errorf("return_to = %v, want /orders", tokens["return_to"])
 	}
-	var refreshCookie *http.Cookie
+	var sessionCookie *http.Cookie
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == "refresh_token" {
-			refreshCookie = c
+		if c.Name == httpserver.SessionCookieName {
+			sessionCookie = c
 		}
 		if strings.HasPrefix(c.Name, "oauth_b_") && c.MaxAge < 0 {
 			binding = nil // 已清除
 		}
 	}
-	if refreshCookie == nil || !refreshCookie.HttpOnly || !refreshCookie.Secure || refreshCookie.SameSite != http.SameSiteStrictMode || refreshCookie.Path != "/v1/auth/session" {
-		t.Errorf("refresh cookie = %+v", refreshCookie)
+	if sessionCookie == nil || !sessionCookie.HttpOnly || !sessionCookie.Secure || sessionCookie.SameSite != http.SameSiteStrictMode || sessionCookie.Path != "/" {
+		t.Fatalf("会话 cookie = %+v", sessionCookie)
+	}
+	// 只带这个 cookie 的请求就是已登录的请求。
+	me := httptest.NewRequest(http.MethodGet, "/v1/me", nil)
+	me.AddCookie(sessionCookie)
+	if rec := doRequest(t, e, me); rec.Code != http.StatusOK {
+		t.Errorf("带会话 cookie 的 GET /v1/me = %d %s", rec.Code, rec.Body.String())
 	}
 	if binding != nil {
 		t.Error("兑换后绑定 cookie 应被清除")
@@ -256,7 +282,7 @@ func TestBrowserLoginFlow(t *testing.T) {
 		t.Errorf("重放兑换 = %d, want 400", rec.Code)
 	}
 
-	// 4. 换 Origin（不在名单内）重新登录一轮：refresh token 走响应体。
+	// 4. 换 Origin（不在名单内）重新登录一轮：会话令牌走响应体。
 	req = httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize", nil)
 	rec = doRequest(t, e, req)
 	state2 := strings.TrimPrefix(rec.Header().Get("Location"), "https://open.weixin.qq.com/connect/qrconnect?state=")
@@ -280,13 +306,13 @@ func TestBrowserLoginFlow(t *testing.T) {
 		t.Fatalf("exchange2 = %d, body=%s", rec.Code, rec.Body.String())
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &tokens)
-	if tokens["refresh_token"] == nil || tokens["refresh_delivery"] != "body" {
+	if tokens["token"] == nil || tokens["delivery"] != "body" {
 		t.Errorf("名单外 Origin 应走响应体：%v", tokens)
 	}
 	// 响应体交付时不该种 cookie。
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == "refresh_token" {
-			t.Error("名单外 Origin 不应种 refresh cookie")
+		if c.Name == httpserver.SessionCookieName {
+			t.Error("名单外 Origin 不应种会话 cookie")
 		}
 	}
 
@@ -348,8 +374,6 @@ func TestJSONOnly(t *testing.T) {
 	for _, op := range []struct{ method, path string }{
 		{http.MethodPost, "/v1/auth/oauth/exchange"},
 		{http.MethodPost, "/v1/auth/native/wechat-web/login"},
-		{http.MethodPost, "/v1/auth/session/refresh"},
-		{http.MethodPost, "/v1/auth/session/logout"},
 		{http.MethodPatch, "/v1/me"},
 		{http.MethodPost, "/v1/me/identities/native/wechat-web"},
 		{http.MethodPost, "/v1/me/reauthenticate/native/wechat-web"},
