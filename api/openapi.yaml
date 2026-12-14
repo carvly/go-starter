@@ -547,6 +547,78 @@ tags:
 
       同一个 Key、同样的参数（包括解析后的支付场景）重复下单返回已建的订单，不会重复预下单。
 
+      ## 领取免费试用
+
+      不付款领取一段会员：先查试用能不能领，按结果决定是否展示入口，用户点击后领取，领到后刷新当前会员。全项目只有一份
+      试用设置，每人只能领一次，只给现在没有会员、没有订阅的用户，所以领到后立即生效、从不排队。试用入口与商品列表无关，
+      可以单独放（如首页横幅、会员页顶部）。
+
+      **前置条件**
+
+      已登录，见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)。
+      后台已在“免费试用”里启用并选好级别和时长；没启用时任何用户都领不了。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          C->>API: GET /billing/trial
+          API-->>C: enabled、available、级别和时长
+          alt enabled 为 false
+              C->>C: 不展示试用入口
+          else available 为 false
+              C->>C: 隐藏入口或显示 unavailable_message
+          else 能领
+              C->>C: 展示入口，用户点击领取
+              C->>API: POST /billing/trial
+              alt 领到
+                  API-->>C: 201 授予（级别、时长）
+                  C->>API: GET /billing/membership
+                  API-->>C: 当前会员
+              else 不能领
+                  API-->>C: 409 错误码和文案
+                  C->>API: GET /billing/trial
+              end
+          end
+      ```
+
+      **调用步骤**
+
+      1. 展示入口前调用 [免费试用](#/billing/getbillingtrial)，带上 `X-Client-Platform` 等客户端请求头（业务设定的资格规则可能
+         按端判断）：
+         - `enabled` 为 false：试用没有开放，**不展示入口**，也不调用领取（只会得到 409 `trial_unavailable`）；
+         - `enabled` 为 true、`available` 为 false：这个用户现在领不了，隐藏入口，或把入口置灰并显示 `unavailable_message`；
+           不要展示一个点了必定失败的按钮；
+         - `available` 为 true：展示入口，用 `level_title` 和 `duration`（ISO 8601，如 `P7D`）拼出“免费领 7 天专业版”；
+      2. 用户点击后调用 [领取免费试用](#/billing/startbillingtrial)，同样带客户端请求头，不需要请求体；
+      3. 返回 201 时会员已经生效：响应是这次授予（`level`、`level_title`、`duration`），可直接用来提示“已领取”，再调用
+         [当前会员](#/billing/getbillingmembership) 刷新会员状态和功能权限，并隐藏试用入口；
+      4. 返回 409 时按文案提示，再调用一次 [免费试用](#/billing/getbillingtrial) 刷新入口（两次请求之间状态可能变了，如刚买了会员）。
+
+      **客户端状态**
+
+      - 能不能领只看最近一次 [免费试用](#/billing/getbillingtrial) 的结果，不在本地记“领过没有”：每次进入有试用入口的页面、
+        登录或切换账号后、购买或兑换成功后都重新请求；
+      - 级别名称、时长、不能领的文案都以响应为准，客户端不写死；
+      - 判断功能能不能用只看 [当前会员](#/billing/getbillingmembership) 的 `level`，不看试用接口。
+
+      **异常与恢复**
+
+      - 409 `trial_used`：已经领过，隐藏入口；
+      - 409 `trial_unavailable`：试用没有开放、现在已有会员或不满足业务设定的资格，隐藏入口；
+      - 409 `subscription_active`、`subscription_on_hold`、`subscription_family_shared`：有订阅（含家庭共享）时不能领，按文案提示；
+      - 401：登录失效，按顶部"登录与令牌"的约定刷新令牌或重新登录后再试；
+      - 网络错误或超时：领取可能已经成功，先调用 [当前会员](#/billing/getbillingmembership) 确认；没有会员再重试领取，重试得到
+        409 `trial_used` 说明上一次已经领到，同样刷新当前会员。
+
+      **并发与幂等**
+
+      领取不需要 `Idempotency-Key`：每人只能领一次由服务端保证，重复点击或并发请求只有一个返回 201，其它返回 409
+      `trial_used`。客户端在请求进行中禁用按钮即可，不用自己去重。
+
   - name: file
     summary: 文件：上传
     description: |
