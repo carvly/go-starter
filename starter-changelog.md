@@ -3,7 +3,7 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
-## v0.15.0 — 未发布
+## v0.15.0 — 2026-12-15
 
 浏览器授权跳回发起的网页：浏览器微信授权（登录、绑定、重新验证）完成后跳回发起页面的 `<origin>/auth/complete`，不再用
 相对路径落到 API 域名，前端和 API 在同站的不同子域名时也能走通；跳回的 origin 必须登记在 `HTTP_SESSION_COOKIE_ORIGINS`
