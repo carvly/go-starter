@@ -3,6 +3,38 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.15.0 — 未发布
+
+浏览器授权跳回发起的网页：浏览器微信授权（登录、绑定、重新验证）完成后跳回发起页面的 `<origin>/auth/complete`，不再用
+相对路径落到 API 域名，前端和 API 在同站的不同子域名时也能走通；跳回的 origin 必须登记在 `HTTP_SESSION_COOKIE_ORIGINS`
+里，多个 Web 前端各自跳回自己。Web 踢掉当前会话、注销账号时，会话 cookie 在那次响应里清除。规则见
+`internal/modules/user/docs/user.md` 的"跳回的前端"。
+
+### 破坏性变更
+
+- 前台接口：`GET /v1/auth/oauth/{provider}/authorize` 加必填的查询参数 `origin`（发起页面的 `location.origin`）；
+  `origin` 没登记、绑定和重新验证（`POST /v1/me/identities/oauth/{provider}`、`POST /v1/me/reauthenticate/oauth/{provider}`）
+  请求的 `Origin` 头没登记时返回 400 `web_origin_invalid`，不发起授权。
+- 回调跳转地址从 `/auth/complete?...` 改为 `<origin>/auth/complete?...`（绝对地址），`/auth/complete` 由 Web 前端提供。
+- user 代码：`Service.StartOAuthFlow` 改为接收 `domain.OAuthFlowRequest`（多了 `WebOrigin`，必填）；`domain.OAuthState` 加
+  `WebOrigin`。
+
+### 修复
+
+- Web 用 cookie 踢掉当前会话（`DELETE /v1/me/sessions/{id}`）、注销账号（`DELETE /v1/me`）后，失效的会话 cookie 要等下一个
+  读身份的请求返回 `invalid_token` 才清除；现在在那次 204 响应里清除。
+
+### 升级说明
+
+#### 合并前
+
+- Web 前端准备好与服务端同时发布：发起浏览器登录时带 `origin=<location.origin>`，提供 `/auth/complete` 页面；前端和 API
+  反代成同源的部署，网关要把 `/auth/complete` 转给前端。旧前端在部署后发起浏览器登录会返回 400。
+
+#### 合并后迁移前
+
+- 项目代码里调用 `StartOAuthFlow` 的改为传 `domain.OAuthFlowRequest`，填上 `WebOrigin`。
+
 ## v0.14.0 — 2026-12-15
 
 客户端环境决定支付方式：下单不再传 `payment_scene`，服务端按客户端自报的端（`X-Client-Platform`）、系统（`X-Client-OS`）和

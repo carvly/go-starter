@@ -103,7 +103,9 @@ func TestSignupSourceFormatCheckedBeforeWriting(t *testing.T) {
 	if n := len(fakes.Users.UsersList()); n != 0 {
 		t.Errorf("建了 %d 个账号, want 0", n)
 	}
-	_, err := svc.StartOAuthFlow(t.Context(), "wechat-web", domain.IntentLogin, "", "", "bad-source", "binding", domain.OAuthStartOptions{})
+	_, err := svc.StartOAuthFlow(t.Context(), domain.OAuthFlowRequest{
+		Provider: "wechat-web", Intent: domain.IntentLogin, WebOrigin: "https://www.example.com", SignupSource: "bad-source", BindingHash: "binding",
+	})
 	if !errors.Is(err, domain.ErrSignupSourceInvalid) || fakes.States.Len() != 0 {
 		t.Errorf("StartOAuthFlow error = %v, states = %d, want ErrSignupSourceInvalid 且没有写 state", err, fakes.States.Len())
 	}

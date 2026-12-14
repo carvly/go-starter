@@ -41,13 +41,14 @@ info:
 
     需要登录的接口还可能在 Authorizations 里标出门槛（"Required scopes"），要同时满足：
 
-    - `recent_auth`：要求最近 10 分钟内重新验证过身份（文档里称 † 操作，如注销、绑定和换绑登录方式），不满足返回 403
-      `recent_auth_required`，按 [重新验证身份](#/user/重新验证身份) 处理后重试；
+    - `recent_auth`：要求最近 10 分钟内登录或重新验证过身份（文档里称 † 操作，如注销、绑定和换绑登录方式），不满足返回 403
+      `recent_auth_required`，按 [重新验证身份](#/user/重新验证身份) 处理后重试。刚登录的 10 分钟内不需要重新验证；
     - `member`：要求现在是会员（任一级别都算，见 [当前会员](#/billing/getbillingmembership)），不是会员返回 403
       `membership_required`：打开购买页，购买成功后重试原请求。不清令牌。两种门槛都标出且都不满足时先返回
       `membership_required`。
 
-    登录只发一个凭据：**会话令牌**，有效期就是会话的有效期（从登录起最长 30 天，超过 7 天没有使用也会失效），没有刷新。
+    登录只发一个凭据：**会话令牌**，有效期就是会话的有效期（默认从登录起最长 30 天，超过 7 天没有使用也会失效，以部署配置为准），
+    没有刷新。
     App、小程序把它放在请求头里；Web 拿不到令牌，它只在浏览器的 HttpOnly Cookie 里。客户端不需要按接口区分，统一这样处理：
 
     - **App、小程序持有令牌时，所有请求都带 `Authorization: Bearer <令牌>`**。只给需要登录的接口带令牌，登录可选的接口会一直
@@ -144,12 +145,15 @@ tags:
       - 发送返回 400 `captcha_invalid`：人机验证没通过，重新做一次人机验证再发送；
       - 发送返回 429 `otp_send_limited`：同一号码 60 秒内只能发一次，每个号码 24 小时内最多 10 次，每个 IP 每小时最多 20 次
         （公司网络等共用出口的用户容易碰到），按 `retry_after` 等待；
-      - 发送返回 503（`otp_send_failed`、`captcha_unavailable`、`otp_unavailable`）：稍后重试；`otp_send_failed` 时短信可能
-        已经发出，先让用户留意短信；
+      - 发送返回 503 `otp_send_failed`、`captcha_unavailable`：稍后重试；`otp_send_failed` 时短信可能已经发出，先让用户留意短信；
+      - 发送或登录返回 503 `otp_unavailable`：验证码登录暂时用不了（没有开通，或当天的短信发送量已用完），稍后重试不一定恢复，
+        提示用户改用其它登录方式；
       - 登录返回 400 `client_platform_invalid`、`device_class_invalid`：请求头或请求体不合法，此时验证码还没有被使用，修正后
         可以用同一个码重试；
       - 登录返回 401 `login_failed`：验证码不对、过期或已用过，同一个码最多试 5 次，之后要重新发送；
-      - 登录返回 403 `account_unavailable`：账号已被停用。
+      - 登录返回 403 `account_unavailable`：账号已被停用；
+      - 登录返回其它 5xx 或网络错误：验证码可能已经被用掉，用同一个码重试会得到 `login_failed`。提示用户重新获取验证码（按
+        `resend_after` 的倒计时），不要自动用同一个码重试。
 
       ## 绑定和换绑手机号
 
@@ -194,9 +198,9 @@ tags:
 
       ## 重新验证身份
 
-      注销账号、绑定和换绑登录方式等 † 操作（Authorizations 标 `recent_auth` 的接口）要求最近 10 分钟内重新验证过身份，
-      否则返回 403 `recent_auth_required`。账号绑定了
-      手机号时只能用手机验证码重新验证；没有手机号的账号用微信重新验证。
+      注销账号、绑定和换绑登录方式等 † 操作（Authorizations 标 `recent_auth` 的接口）要求最近 10 分钟内登录或重新验证过身份，
+      否则返回 403 `recent_auth_required`。刚登录的 10 分钟内直接调用 † 操作即可，不需要先重新验证；不要预先判断，按
+      `recent_auth_required` 触发下面的流程。账号绑定了手机号时只能用手机验证码重新验证；没有手机号的账号用微信重新验证。
 
       **调用时序**
 
@@ -223,8 +227,11 @@ tags:
       1. 查 [当前账号的登录方式](#/user/listmyidentities)，有 `phone` 时完成人机验证后调用
          [发送重新验证的验证码](#/user/sendreauthotp)，验证码发到账号已绑定的号码，客户端不传号码；
       2. 用户输入验证码后调用 [用手机验证码重新验证](#/user/reauthenticateotp)，请求体 `{"code":"<验证码>"}`；
-      3. 没有 `phone` 的账号用微信重新验证：浏览器调 [发起浏览器重新验证](#/user/reauthenticateoauth)，App、小程序调
-         [原生 SDK 重新验证](#/user/reauthenticatenative)；
+      3. 没有 `phone` 的账号用微信重新验证：
+         - 浏览器用 fetch（带浏览器凭据）调 [发起浏览器重新验证](#/user/reauthenticateoauth)，整页跳转到响应的
+           `authorize_url`；授权完成后跳回发起请求的页面的 `<origin>/auth/complete?intent=reauth&result=<结果>`，`result=ok`
+           是成功，其余取值见 [第三方授权回调](#/user/oauthcallback)；
+         - App、小程序调 [原生 SDK 重新验证](#/user/reauthenticatenative)；
       4. 成功后 10 分钟内重试 † 操作。
 
       **异常与恢复**
@@ -329,7 +336,8 @@ tags:
 
       **前置条件**
 
-      前端的 Origin 已配进服务端的 cookie 交付名单（部署配置），生产环境使用 HTTPS。
+      前端的 Origin 已配进服务端的网页来源名单（部署配置），生产环境使用 HTTPS；前端提供 `/auth/complete` 页面（授权完成后
+      跳回这里，地址是发起登录的网页的 origin 加这个路径，前端和 API 不在同一个域名下时也是前端的域名）。
 
       **调用时序**
 
@@ -339,23 +347,24 @@ tags:
           participant B as 浏览器
           participant API as API
           participant WX as 微信
-          B->>API: 整页跳转 GET /auth/oauth/wechat-web/authorize
+          B->>API: 整页跳转 GET /auth/oauth/wechat-web/authorize?origin=前端 origin
           API-->>B: 302 微信授权页
           B->>WX: 用户授权
           WX-->>B: 302 回调地址
           B->>API: GET /auth/oauth/wechat-web/callback
           API->>WX: 用 code 换取用户身份
           WX-->>API: unionid
-          API-->>B: 302 /auth/complete?intent=login&code=兑换码
+          API-->>B: 302 前端 origin/auth/complete?intent=login&code=兑换码
           B->>API: POST /auth/oauth/exchange
           API-->>B: 200，会话令牌写入 HttpOnly Cookie
       ```
 
       **调用步骤**
 
-      1. 整页跳转到 [发起浏览器授权](#/user/authorizeoauth)，可带 `return_to`（单个 `/` 开头的站内路径），不用 XHR/fetch 代替跳转；
-      2. 用户授权后，微信回调 [第三方授权回调](#/user/oauthcallback)，服务端校验后 302 到前端
-         `/auth/complete?intent=login&code=<兑换码>`；授权失败时带 `result` 而不是 `code`（取值见第三方授权回调）；
+      1. 整页跳转到 [发起浏览器授权](#/user/authorizeoauth)，必带 `origin`（当前页面的 `location.origin`），可带 `return_to`
+         （单个 `/` 开头的前端内路径，不能以 `//` 开头，不含反斜杠和控制字符），不用 XHR/fetch 代替跳转；
+      2. 用户授权后，微信回调 [第三方授权回调](#/user/oauthcallback)，服务端校验后 302 到
+         `<origin>/auth/complete?intent=login&code=<兑换码>`；授权失败时带 `result` 而不是 `code`（取值见第三方授权回调）；
       3. 该页面立即调用 [兑换浏览器登录结果](#/user/exchangeoauth)，请求体为 `{"code":"<兑换码>"}`，带浏览器凭据（fetch 用
          `credentials: "include"`）；成功后从 URL 移除兑换码，再按 `return_to` 跳转；
       4. 响应的 `delivery` 为 `cookie`：令牌由浏览器管理，前端不接触。之后所有请求都带浏览器凭据（顶部"登录与令牌"）。
@@ -367,7 +376,12 @@ tags:
 
       **异常与恢复**
 
-      - 跳回 `/auth/complete?intent=login&result=login_failed`：授权失败，从第 1 步重新开始；`result=snapshot_user`：用户在服务号
+      - 发起授权返回 400 `invalid_return_to`、`signup_source_invalid`：参数不合法。这是整页跳转，用户会直接看到错误响应，所以
+        前端在跳转前按上面的格式检查参数；
+      - 发起授权返回 400 `web_origin_invalid`：`origin` 没有登记在服务端的网页来源名单里，是部署问题（或传错了值），不是用户
+        能处理的问题；
+      - 前端的 `/auth/complete` 打不开（404）：前端没有提供这个页面，是部署问题；
+      - 跳回 `<origin>/auth/complete?intent=login&result=login_failed`：授权失败，从第 1 步重新开始；`result=snapshot_user`：用户在服务号
         的快照页里，提示在完整页面打开后再登录；
       - 回调直接返回 400、不跳回前端：在授权页停留超过 10 分钟，或换了浏览器，从第 1 步重新开始；
       - 兑换返回 400：兑换码过期、已被使用，或不是在同一个浏览器里完成的流程，从第 1 步重新开始；
@@ -376,8 +390,8 @@ tags:
 
       ## 冷启动与会话失效
 
-      会话从登录起最长 30 天（不随使用延长），超过 7 天没有使用也会失效。会话有效期间令牌一直可用，没有刷新；失效后任何
-      读身份的接口返回 401 `invalid_token`，需要重新登录。
+      会话默认从登录起最长 30 天（不随使用延长），超过 7 天没有使用也会失效（时长以部署配置为准，客户端不按时间自行判断）。
+      会话有效期间令牌一直可用，没有刷新；失效后任何读身份的接口返回 401 `invalid_token`，需要重新登录。
 
       **调用时序**
 
@@ -712,8 +726,9 @@ paths:
       description: |
         登录（未登录）、绑定和重新验证共用这一条流程，intent 由调用方决定：登录
         直接访问本接口；绑定和重新验证先调对应的 /v1/me 接口拿到 authorize_url。
-        return_to 只接受以单个 / 开头的站内相对路径。回调最终跳回前端
-        /auth/complete，浏览器登录多一步兑换（POST /v1/auth/oauth/exchange）。
+        return_to 只接受以单个 / 开头的前端内相对路径，不合法时返回 400 `invalid_return_to`，不发起授权。回调最终跳回
+        `<origin>/auth/complete`（登录取查询参数 `origin`，绑定和重新验证取发起请求的 `Origin` 头，都必须是服务端登记的网页
+        来源），浏览器登录多一步兑换（POST /v1/auth/oauth/exchange）。
         `signup_source` 是这次登录要声明的注册来源，在这里带上，兑换接口不接收它；格式不合法时返回 400
         `signup_source_invalid`，不发起授权。规则见 [注册来源与新用户](#/user/注册来源与新用户)。
       security: []
@@ -722,10 +737,19 @@ paths:
           in: path
           required: true
           schema: { $ref: "#/components/schemas/OAuthProvider" }
+        - name: origin
+          in: query
+          required: true
+          description: |
+            发起登录的网页的 origin（前端的 `location.origin`，如 `https://www.example.com`），必须是服务端登记的网页来源，
+            授权完成后跳回它的 `/auth/complete`。没有登记时返回 400 `web_origin_invalid`，不发起授权。
+          schema:
+            type: string
+            examples: ["https://www.example.com"]
         - name: return_to
           in: query
           required: false
-          description: 登录成功后的站内跳转路径，以单个 / 开头。
+          description: 登录成功后在前端内的跳转路径，以单个 / 开头。
           schema:
             type: string
         - name: signup_source
@@ -750,7 +774,8 @@ paths:
       tags: [user]
       summary: 第三方授权回调
       description: |
-        第三方授权页跳回的地址，前端不直接调用。校验一次性 state 和浏览器绑定 cookie 后 302 到前端 `/auth/complete`，
+        第三方授权页跳回的地址，前端不直接调用。校验一次性 state 和浏览器绑定 cookie 后 302 到发起流程的网页的
+        `<origin>/auth/complete`，
         带 `intent`（`login`、`bind`、`reauth`）：登录成功时带一次性兑换码 `code`（60 秒有效，用于
         [兑换浏览器登录结果](#/user/exchangeoauth)），其余情况带 `result`：
         - `ok`：绑定或重新验证成功；
@@ -786,7 +811,7 @@ paths:
             type: string
       responses:
         "302":
-          description: 跳回前端的 /auth/complete
+          description: 跳回发起流程的网页的 <origin>/auth/complete
           headers:
             Location:
               schema:
@@ -816,7 +841,7 @@ paths:
               $ref: "#/components/schemas/OAuthCallbackForm"
       responses:
         "302":
-          description: 跳回前端的 /auth/complete
+          description: 跳回发起流程的网页的 <origin>/auth/complete
           headers:
             Location:
               schema:
@@ -1067,7 +1092,7 @@ paths:
       description: |
         先调 [注销前要确认的事项](#/user/listmydeletionblockers)：有不能确认的事项，或可以确认
         的事项没有放进 `acknowledged` 时返回 409 `deletion_blocked`，不注销。注销后全部设备登出、账号数据被清理，不能恢复；
-        收到 204 后清除本地令牌。之后用同一个微信或手机号登录会创建新账号。
+        收到 204 后 App、小程序清除本地令牌，Web 的会话 Cookie 由这次响应清除。之后用同一个微信或手机号登录会创建新账号。
       parameters:
         - name: acknowledged
           in: query
@@ -1137,8 +1162,10 @@ paths:
       security: [{bearerAuth: [recent_auth]}]
       summary: 发起浏览器绑定第三方登录方式
       description: |
-        返回 authorize_url，整页跳转到第三方授权页，回调里完成绑定，结果见
-        [第三方授权回调](#/user/oauthcallback) 的 `result`。账号已有微信时换成新的微信，用旧微信登录的其它会话被登出。
+        返回 authorize_url，整页跳转到第三方授权页，回调里完成绑定，跳回发起请求的页面的
+        `<origin>/auth/complete?intent=bind&result=<结果>`，取值见 [第三方授权回调](#/user/oauthcallback) 的 `result`。请求的
+        `Origin` 不是服务端登记的网页来源时返回 400 `web_origin_invalid`。账号已有微信时换成新的微信，用旧微信登录的其它会话
+        被登出。
       parameters:
         - name: provider
           in: path
@@ -1151,6 +1178,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OAuthStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1352,8 +1381,10 @@ paths:
       tags: [user]
       summary: 发起浏览器重新验证
       description: |
-        返回 authorize_url；回调完成验证后更新会话的 auth_time。第三方重新验证只是没有更强凭据的账号的兜底：账号绑定了
-        手机号时，回调跳回 `result=reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/reauthenticateotp)。
+        返回 authorize_url；回调完成验证后更新会话的 auth_time，跳回发起请求的页面的
+        `<origin>/auth/complete?intent=reauth&result=<结果>`。请求的 `Origin` 不是服务端登记的网页来源时返回 400
+        `web_origin_invalid`。第三方重新验证只是没有更强凭据的账号的兜底：账号绑定了手机号时，回调跳回
+        `result=reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/reauthenticateotp)。
       parameters:
         - name: provider
           in: path
@@ -1366,6 +1397,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OAuthStartResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -1423,7 +1456,9 @@ paths:
       operationId: revokeMySession
       tags: [user]
       summary: 踢下线（吊销指定会话）
-      description: 吊销当前账号的一个会话，可以是当前会话（之后按登出处理，清除本地令牌）。会话不存在或不属于当前账号返回 404。
+      description: |
+        吊销当前账号的一个会话，可以是当前会话：之后按登出处理，App、小程序清除本地令牌，Web 的会话 Cookie 由这次响应清除。
+        会话不存在或不属于当前账号返回 404。
       parameters:
         - $ref: "#/components/parameters/ID"
       responses:

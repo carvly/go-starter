@@ -729,7 +729,11 @@ type ExchangeOAuthParams struct {
 
 // AuthorizeOAuthParams defines parameters for AuthorizeOAuth.
 type AuthorizeOAuthParams struct {
-	// ReturnTo 登录成功后的站内跳转路径，以单个 / 开头。
+	// Origin 发起登录的网页的 origin（前端的 `location.origin`，如 `https://www.example.com`），必须是服务端登记的网页来源，
+	// 授权完成后跳回它的 `/auth/complete`。没有登记时返回 400 `web_origin_invalid`，不发起授权。
+	Origin string `form:"origin" json:"origin"`
+
+	// ReturnTo 登录成功后在前端内的跳转路径，以单个 / 开头。
 	ReturnTo     *string       `form:"return_to,omitempty" json:"return_to,omitempty"`
 	SignupSource *SignupSource `form:"signup_source,omitempty" json:"signup_source,omitempty"`
 }
@@ -1105,6 +1109,13 @@ func (w *ServerInterfaceWrapper) AuthorizeOAuth(ctx *echo.Context) error {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params AuthorizeOAuthParams
+	// ------------- Required query parameter "origin" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "origin", ctx.QueryParams(), &params.Origin, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("Invalid format for parameter origin: %s", err))
+	}
+
 	// ------------- Optional query parameter "return_to" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "return_to", ctx.QueryParams(), &params.ReturnTo, runtime.BindQueryParameterOptions{Type: "string", Format: ""})

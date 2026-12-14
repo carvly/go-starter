@@ -151,7 +151,11 @@
   浏览器的第三方 cookie 限制拦掉。不同源（同站的不同子域名）时前端每个请求都要带浏览器凭据（`credentials: 'include'`）；
 - **两张来源名单分开配**：`CORS_ALLOW_ORIGINS` 列 web 和混合 App 的 origin；
   `HTTP_SESSION_COOKIE_ORIGINS` 只列 web：名单内的登录请求令牌只进 httpOnly cookie（不进响应体），cookie 凭据的写请求也只
-  接受这些 Origin，漏配的 web 写请求返回 403 `cross_site_request`（见 [auth.md](auth.md) 的"前台鉴权：按需识别"）；
+  接受这些 Origin，漏配的 web 写请求返回 403 `cross_site_request`（见 [auth.md](auth.md) 的"前台鉴权：按需识别"）。浏览器微信授权（登录、绑定、重新验证）也只跳回这些 origin，前端没登记时发起授权返回 400
+  `web_origin_invalid`；
+- **web 前端提供 `/auth/complete`**：浏览器授权完成后跳回发起页面的 `<origin>/auth/complete`，由前端提供这个页面（不经
+  API 域名）；前端和 API 反代成同源时，网关要把 `/auth/complete` 转给前端（starter 的 openresty 模板 API 域名只转发
+  `/v1/`）；
 - **明文环境的前台 cookie 没有 `__Host-` 保护**：`--no-tls` 时 cookie 名是 `session`，同一个可注册域名下的兄弟子域名能写入
   同名 cookie，明文环境不要和不受信任的子域名共用可注册域名（见上文"配置"的"明文 HTTP 的测试环境"）；
 - **微信 API 的 IP 白名单**：各类微信应用开启 API IP 白名单后，服务端的出口 IP 要逐个登记，否则

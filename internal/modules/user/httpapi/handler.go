@@ -75,13 +75,16 @@ func (h *Handler) redirectURI(provider string) string {
 }
 
 // AuthorizeOAuth 发起浏览器登录授权：写一次性 state + 绑定 cookie，整页跳转到
-// 第三方授权页。
+// 第三方授权页。整页跳转不带 Origin 头，跳回的前端由查询参数 origin 声明，同样只接受登记的网页来源。
 func (h *Handler) AuthorizeOAuth(c *echo.Context, provider oapi.OAuthProvider, params oapi.AuthorizeOAuthParams) error {
 	entry, ok := h.oauth.Browser(string(provider))
 	if !ok {
 		return errUnknownProvider(string(provider))
 	}
-	u, err := h.authorizeURL(c, string(provider), entry, domain.IntentLogin, "", deref(params.ReturnTo), deref(params.SignupSource))
+	u, err := h.authorizeURL(c, entry, domain.OAuthFlowRequest{
+		Provider: string(provider), Intent: domain.IntentLogin, WebOrigin: params.Origin,
+		ReturnTo: deref(params.ReturnTo), SignupSource: deref(params.SignupSource),
+	})
 	if err != nil {
 		return err
 	}
@@ -400,6 +403,9 @@ func (h *Handler) RevokeMySession(c *echo.Context, id oapi.ID) error {
 	if err := h.service.RevokeMySession(c.Request().Context(), s.UserID, id.String()); err != nil {
 		return err
 	}
+	if id.String() == s.SessionID {
+		h.clearEndedCookieSession(c)
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -411,6 +417,10 @@ func (h *Handler) DeleteMe(c *echo.Context, params oapi.DeleteMeParams) error {
 	}
 	if err := h.service.DeleteMe(c.Request().Context(), s.UserID, deref(params.Acknowledged)); err != nil {
 		return err
+	}
+	// 注销吊销了账号的全部会话，浏览器里的 cookie 无论是不是本次请求的凭据都已失效。
+	if h.session.Name != "" {
+		c.SetCookie(h.session.Clear())
 	}
 	return c.NoContent(http.StatusNoContent)
 }
@@ -429,6 +439,14 @@ func (h *Handler) ListMyDeletionBlockers(c *echo.Context) error {
 		items[i] = oapi.DeletionBlocker{Code: b.Code, Message: b.Message, Acknowledgeable: b.Acknowledgeable}
 	}
 	return c.JSON(http.StatusOK, oapi.DeletionBlockerList{Items: items})
+}
+
+// clearEndedCookieSession 在本次请求凭据对应的会话已经结束（踢掉当前会话）时清掉会话 cookie：httpOnly cookie
+// 前端删不掉，和登出一样由这次响应清除。凭据来自 Authorization 时不清：cookie 里的会话不是这一个。
+func (h *Handler) clearEndedCookieSession(c *echo.Context) {
+	if cred, err := httpserver.RequestCredential(c); err == nil && cred.Source == httpserver.CredentialCookie && h.session.Name != "" {
+		c.SetCookie(h.session.Clear())
+	}
 }
 
 // checkBindingCookie 校验绑定 cookie：没有 cookie、或摘要和流程行里登记的不一致，

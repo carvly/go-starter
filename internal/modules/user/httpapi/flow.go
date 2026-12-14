@@ -27,14 +27,24 @@ func logFailedVerification(c *echo.Context, provider string, err error) {
 	log.WarnContext(ctx, "user: third-party credential verification failed", slog.String("provider", provider), slog.Any("error", err))
 }
 
-// 回调跳回前端的固定路径；result 取值 ok 或错误码。
+// 回调跳回前端的固定路径，拼在发起流程的网页 origin 后面：前端和 API 可以不在同一个域名下，相对路径会落到 API 域名。
 const completePath = "/auth/complete"
 
-func completeURL(intent domain.OAuthFlowIntent, result string) string {
+// completeURL 是跳回前端的地址；result 取值 ok 或错误码，登录成功时换成兑换码 code。
+func completeURL(st *domain.OAuthState, key, value string) string {
 	q := url.Values{}
-	q.Set("intent", string(intent))
-	q.Set("result", result)
-	return completePath + "?" + q.Encode()
+	q.Set("intent", string(st.Intent))
+	q.Set(key, value)
+	return st.WebOrigin + completePath + "?" + q.Encode()
+}
+
+// checkWebOrigin 检查发起流程的网页 origin 是登记的网页来源（HTTP_SESSION_COOKIE_ORIGINS）：回调跳回它，名单之外的地址
+// 就是开放重定向。
+func (h *Handler) checkWebOrigin(origin string) error {
+	if !h.session.Delivers(origin) {
+		return errWebOriginInvalid
+	}
+	return nil
 }
 
 // handleOAuthCallback 是浏览器授权回调的编排（见 internal/modules/user/docs/user.md 的"登录入口"），GET 和表单 POST
@@ -74,24 +84,24 @@ func (h *Handler) handleOAuthCallback(c *echo.Context, provider string, callback
 	})
 	if err != nil {
 		if errors.Is(err, oauth.ErrSnapshotUser) {
-			return c.Redirect(http.StatusFound, completeURL(st.Intent, "snapshot_user"))
+			return c.Redirect(http.StatusFound, completeURL(st, "result", "snapshot_user"))
 		}
 		logFailedVerification(c, provider, err)
-		return c.Redirect(http.StatusFound, completeURL(st.Intent, "login_failed"))
+		return c.Redirect(http.StatusFound, completeURL(st, "result", "login_failed"))
 	}
 	switch st.Intent {
 	case domain.IntentLogin:
 		return h.completeLoginCallback(c, st, rawState, idn)
 	case domain.IntentBind:
 		if _, err := h.service.BindIdentity(ctx, st.SID, toExternalIdentity(idn)); err != nil {
-			return c.Redirect(http.StatusFound, completeURL(st.Intent, resultCodeOf(err)))
+			return c.Redirect(http.StatusFound, completeURL(st, "result", resultCodeOf(err)))
 		}
 	case domain.IntentReauth:
 		if err := h.service.Reauthenticate(ctx, st.SID, toExternalIdentity(idn)); err != nil {
-			return c.Redirect(http.StatusFound, completeURL(st.Intent, resultCodeOf(err)))
+			return c.Redirect(http.StatusFound, completeURL(st, "result", resultCodeOf(err)))
 		}
 	}
-	return c.Redirect(http.StatusFound, completeURL(st.Intent, "ok"))
+	return c.Redirect(http.StatusFound, completeURL(st, "result", "ok"))
 }
 
 // completeLoginCallback 把登录结果写成一次性兑换：跳转到前端的是跨站响应，在这里种 SameSite=Strict
@@ -101,28 +111,30 @@ func (h *Handler) completeLoginCallback(c *echo.Context, st *domain.OAuthState, 
 	if err := h.service.StoreOAuthResult(c.Request().Context(), st, ptrIdentity(toExternalIdentity(idn)), code); err != nil {
 		return err
 	}
-	q := url.Values{}
-	q.Set("intent", string(domain.IntentLogin))
-	q.Set("code", code)
-	return c.Redirect(http.StatusFound, completePath+"?"+q.Encode())
+	return c.Redirect(http.StatusFound, completeURL(st, "code", code))
 }
 
 // authorizeURL 写一次性 state（按 provider 的能力声明带上 PKCE verifier、nonce）和浏览器绑定 cookie，
-// 返回授权链接。登录、绑定、重新验证的发起共用它；returnTo、signupSource 只有登录用。
-func (h *Handler) authorizeURL(c *echo.Context, provider string, entry oauth.Entry, intent domain.OAuthFlowIntent, sid, returnTo, signupSource string) (string, error) {
+// 返回授权链接。登录、绑定、重新验证的发起共用它：req 的 Provider、Intent、SID、WebOrigin 和登录的 ReturnTo、SignupSource
+// 由调用方填，绑定摘要和 provider 的要求在这里补上。
+func (h *Handler) authorizeURL(c *echo.Context, entry oauth.Entry, req domain.OAuthFlowRequest) (string, error) {
+	if err := h.checkWebOrigin(req.WebOrigin); err != nil {
+		return "", err
+	}
 	caps := entry.Provider.Capabilities()
 	binding := newBindingValue()
-	start, err := h.service.StartOAuthFlow(c.Request().Context(), provider, intent, sid, returnTo, signupSource, hashCookieValue(binding),
-		domain.OAuthStartOptions{PKCE: caps.PKCE, Nonce: caps.Nonce})
+	req.BindingHash = hashCookieValue(binding)
+	req.Options = domain.OAuthStartOptions{PKCE: caps.PKCE, Nonce: caps.Nonce}
+	start, err := h.service.StartOAuthFlow(c.Request().Context(), req)
 	if err != nil {
 		return "", err
 	}
 	h.cookies.setBinding(c, domain.ExchangeCodePrefix(start.State), binding, domain.OAuthStateTTL)
 	p := oauth.AuthorizeParams{
 		State:          start.State,
-		RedirectURI:    h.redirectURI(provider),
+		RedirectURI:    h.redirectURI(req.Provider),
 		Nonce:          start.Nonce,
-		Reauthenticate: intent == domain.IntentReauth,
+		Reauthenticate: req.Intent == domain.IntentReauth,
 	}
 	if start.CodeVerifier != "" {
 		p.CodeChallenge = oauth.S256Challenge(start.CodeVerifier)
@@ -131,7 +143,8 @@ func (h *Handler) authorizeURL(c *echo.Context, provider string, entry oauth.Ent
 }
 
 // startBoundFlow 是绑定/重新验证的发起（POST /v1/me/...）：当前会话做 sid、
-// auth_time 由前台 server 的 recent_auth 检查（†，仅绑定）或会话本身（重新验证）保证。
+// auth_time 由前台 server 的 recent_auth 检查（†，仅绑定）或会话本身（重新验证）保证。跳回的前端取这个请求的 Origin：
+// 前端用 fetch 发起，浏览器一定带它。
 func (h *Handler) startBoundFlow(c *echo.Context, provider string, intent domain.OAuthFlowIntent) error {
 	entry, ok := h.oauth.Browser(provider)
 	if !ok {
@@ -141,7 +154,9 @@ func (h *Handler) startBoundFlow(c *echo.Context, provider string, intent domain
 	if err != nil {
 		return err
 	}
-	u, err := h.authorizeURL(c, provider, entry, intent, s.SessionID, "", "")
+	u, err := h.authorizeURL(c, entry, domain.OAuthFlowRequest{
+		Provider: provider, Intent: intent, SID: s.SessionID, WebOrigin: c.Request().Header.Get(echo.HeaderOrigin),
+	})
 	if err != nil {
 		return err
 	}

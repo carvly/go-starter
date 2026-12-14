@@ -14,7 +14,7 @@ import (
 )
 
 // OAuthStateRepository 是 domain.OAuthStateRepository 的 Postgres 实现。
-// 表里的 payload JSONB 存流程上下文（intent、sid、return_to、注册来源、兑换结果、PKCE verifier、nonce），其它字段是独立的列。
+// 表里的 payload JSONB 存流程上下文（intent、sid、web_origin、return_to、注册来源、兑换结果、PKCE verifier、nonce），其它字段是独立的列。
 type OAuthStateRepository struct {
 	handle *dbtx.Handle
 }
@@ -26,6 +26,7 @@ func NewOAuthStateRepository(handle *dbtx.Handle) *OAuthStateRepository {
 type statePayload struct {
 	Intent       domain.OAuthFlowIntent   `json:"intent"`
 	SID          string                   `json:"sid,omitempty"`
+	WebOrigin    string                   `json:"web_origin,omitempty"`
 	ReturnTo     string                   `json:"return_to,omitempty"`
 	SignupSource string                   `json:"signup_source,omitempty"`
 	Identity     *domain.ExternalIdentity `json:"identity,omitempty"`
@@ -47,14 +48,14 @@ func scanState(row pgx.CollectableRow) (*domain.OAuthState, error) {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, fmt.Errorf("postgres: scan oauth state: unmarshal payload: %w", err)
 	}
-	v.Intent, v.SID, v.ReturnTo, v.SignupSource, v.Identity = payload.Intent, payload.SID, payload.ReturnTo, payload.SignupSource, payload.Identity
+	v.Intent, v.SID, v.WebOrigin, v.ReturnTo, v.SignupSource, v.Identity = payload.Intent, payload.SID, payload.WebOrigin, payload.ReturnTo, payload.SignupSource, payload.Identity
 	v.CodeVerifier, v.Nonce = payload.Verifier, payload.Nonce
 	return &v, nil
 }
 
 func (r *OAuthStateRepository) Create(ctx context.Context, v *domain.OAuthState) error {
 	payload, err := json.Marshal(statePayload{
-		Intent: v.Intent, SID: v.SID, ReturnTo: v.ReturnTo, SignupSource: v.SignupSource, Identity: v.Identity,
+		Intent: v.Intent, SID: v.SID, WebOrigin: v.WebOrigin, ReturnTo: v.ReturnTo, SignupSource: v.SignupSource, Identity: v.Identity,
 		Verifier: v.CodeVerifier, Nonce: v.Nonce,
 	})
 	if err != nil {

@@ -196,3 +196,56 @@ func TestLogout(t *testing.T) {
 		}
 	}
 }
+
+// 踢掉当前会话、注销结束了 cookie 里的会话：响应清掉 cookie（httpOnly，前端删不掉）。凭据来自 Authorization 时
+// cookie 里的会话不是这一个，踢掉当前会话不清。
+func TestEndedCookieSession_ClearsCookie(t *testing.T) {
+	for _, m := range bothAuthModes(t) {
+		send := func(method, path string, set func(*http.Request)) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(method, path, nil)
+			set(req)
+			return m.do(t, req)
+		}
+		withCookie := func(token string) func(*http.Request) {
+			return func(r *http.Request) {
+				r.AddCookie(&http.Cookie{Name: httpserver.SessionCookieName, Value: token})
+				r.Header.Set(echo.HeaderOrigin, testWebOrigin)
+			}
+		}
+
+		sess, token := m.env.login(t, "E1")
+		rec := send(http.MethodDelete, "/v1/me/sessions/"+sess.ID, withCookie(token))
+		if rec.Code != http.StatusNoContent || !clearsSessionCookie(rec) {
+			t.Errorf("%s cookie 踢掉当前会话 = %d %s，清除 cookie = %v，want 204 且清", m.name, rec.Code, rec.Body.String(), clearsSessionCookie(rec))
+		}
+
+		sess, token = m.env.login(t, "E2")
+		rec = send(http.MethodDelete, "/v1/me/sessions/"+sess.ID, func(r *http.Request) {
+			r.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
+		})
+		if rec.Code != http.StatusNoContent || clearsSessionCookie(rec) {
+			t.Errorf("%s Bearer 踢掉当前会话 = %d %s，清除 cookie = %v，want 204 且不清", m.name, rec.Code, rec.Body.String(), clearsSessionCookie(rec))
+		}
+
+		_, token = m.env.login(t, "E3")
+		rec = send(http.MethodDelete, "/v1/me", withCookie(token))
+		if rec.Code != http.StatusNoContent || !clearsSessionCookie(rec) {
+			t.Errorf("%s cookie 注销 = %d %s，清除 cookie = %v，want 204 且清", m.name, rec.Code, rec.Body.String(), clearsSessionCookie(rec))
+		}
+	}
+}
+
+// 踢掉同账号的另一个会话时，cookie 里的当前会话还在，不清 cookie。
+func TestRevokeOtherSession_KeepsCookie(t *testing.T) {
+	front, _, fakes, _ := newFlowServerWith(t, oauth.Registry{"mini-app": {Native: &stubNative{}}})
+	env := gatewayEnv{front: front, fakes: fakes}
+	other, _ := env.login(t, "K1")
+	_, token := env.login(t, "K1")
+	req := httptest.NewRequest(http.MethodDelete, "/v1/me/sessions/"+other.ID, nil)
+	req.AddCookie(&http.Cookie{Name: httpserver.SessionCookieName, Value: token})
+	req.Header.Set(echo.HeaderOrigin, testWebOrigin)
+	rec := doRequest(t, front, req)
+	if rec.Code != http.StatusNoContent || clearsSessionCookie(rec) {
+		t.Errorf("cookie 踢掉别的会话 = %d %s，清除 cookie = %v，want 204 且不清", rec.Code, rec.Body.String(), clearsSessionCookie(rec))
+	}
+}

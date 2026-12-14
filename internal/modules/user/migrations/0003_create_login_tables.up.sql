@@ -64,7 +64,7 @@ COMMENT ON TABLE oauth_states IS '授权流程的临时数据：浏览器 state�
 COMMENT ON COLUMN oauth_states.id_hash IS 'state/兑换码/nonce 的摘要，主键';
 COMMENT ON COLUMN oauth_states.kind IS '取值 state、result、nonce';
 COMMENT ON COLUMN oauth_states.provider IS '路由里的 provider（如 wechat-web）；nonce 绑定签发时的 provider';
-COMMENT ON COLUMN oauth_states.payload IS '本次流程的上下文：intent、sid、return_to、兑换结果、PKCE verifier、nonce';
+COMMENT ON COLUMN oauth_states.payload IS '本次流程的上下文：intent、sid、发起流程的网页 origin、return_to、兑换结果、PKCE verifier、nonce';
 COMMENT ON COLUMN oauth_states.binding_hash IS '浏览器绑定 cookie 的摘要；nonce 没有';
 COMMENT ON COLUMN oauth_states.expires_at IS '过期时间，到期由定时任务删除';
 COMMENT ON COLUMN oauth_states.created_at IS '写入时间';

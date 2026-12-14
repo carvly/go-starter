@@ -77,7 +77,10 @@
   - **登出**（`POST /v1/auth/session/logout`，不带请求体，`security: []`）：经 `RequestCredential` 取令牌（cookie 凭据同样
     做 CSRF 检查，跨站请求不能把用户强制登出），`Service.Logout` 按摘要吊销；幂等，令牌缺失、格式不对、查不到或会话已
     失效都返回 204；凭据不来自 `Authorization` 时响应同时清除会话 cookie（来自 `Authorization` 时吊销的不是 cookie 里的
-    会话，cookie 留着，由它自己登出）。
+    会话，cookie 留着，由它自己登出）；
+  - **其它结束当前会话的操作同样清 cookie**（`httpapi` 的 `clearEndedCookieSession`）：踢掉当前会话
+    （`DELETE /v1/me/sessions/{id}`，id 是本次请求的会话）且凭据来自 cookie 时清；注销（`DELETE /v1/me`）吊销了全部会话，
+    无论凭据来自哪里都清。不在响应里清的话，失效的 cookie 要等下一个读身份的请求返回 `invalid_token` 才清掉。
 - **两种前台鉴权**（`USER_AUTH_MODE`）：默认按会话令牌查会话；网关鉴权时网关调本模块的校验端点
   （`httpapi/verify.go`，经 `RegisterInternalHTTP` 挂在 api 内部端口上）换身份断言。机制见 `docs/agents/auth.md` 的
   "前台鉴权：两种模式，二选一"。
@@ -151,7 +154,13 @@
   `checkReauthStrength` 的强凭据判断。
 - **建号时的昵称和头像**：取第三方的昵称，为空时（手机号、小程序入口）用"用户"；昵称按字符截到 64，
   头像超过 1024 不存；原始值照常进 `profile`。
-- **`return_to` 和 `redirect_uri`**：`return_to` 只接受以单个 `/` 开头的站内路径，整串不能有
+- **跳回的前端（`/auth/complete`）**：回调跳到发起流程的网页的 `<origin>/auth/complete`（`httpapi/flow.go` 的
+  `completeURL`），不用相对路径：前端和 API 可以在同站的不同子域名，相对路径会落到 API 域名。origin 在发起时确定并存进
+  state（`OAuthState.WebOrigin`）：登录是整页跳转、不带 `Origin` 头，取查询参数 `origin`；绑定和重新验证由前端 fetch 发起，
+  取请求的 `Origin` 头。两者都必须在 `HTTP_SESSION_COOKIE_ORIGINS` 里（`Handler.checkWebOrigin`），否则 400
+  `web_origin_invalid`、不写 state——名单之外的地址就是开放重定向。网页来源只有这一份名单，不另设"前端地址"配置，
+  多个 Web 前端各自跳回自己；
+- **`return_to` 和 `redirect_uri`**：`return_to` 是发起登录的前端内的路径，只接受以单个 `/` 开头，整串不能有
   反斜杠和控制字符，解析后不能有 scheme 和 host（`ValidReturnTo`；浏览器会去掉制表符、把 `\` 当 `/`，只看前缀
   挡不住 `/<制表符>/evil.com`）；`redirect_uri` 由 `HTTP_PUBLIC_BASE_URL` 加固定路径拼出，和平台侧登记的值精确
   匹配。
@@ -179,7 +188,7 @@
 - `token`：会话令牌，只在 `delivery=body` 时出现。持有令牌时所有请求都放在 `Authorization: Bearer <令牌>`（登录可选的接口
   靠它返回个性化内容，规则见 `api/openapi.yaml` 开头的"登录与令牌"），不要拼进 URL；
 - `expires_at`：会话的绝对过期时间（超过 7 天没有使用会更早失效）；
-- `return_to`：浏览器登录时带回的站内路径；
+- `return_to`：浏览器登录时带回的前端内路径；
 - `account_created`：账号是不是这次登录新建的，见下文"注册来源与新用户"。
 
 令牌在会话有效期间一直可用，没有刷新。各端的保存方式：
@@ -197,9 +206,10 @@ App 不要把令牌明文放进 UserDefaults、SharedPreferences、DataStore 或
 按使用场景选入口：普通浏览器扫码用 `wechat-web`，微信内服务号网页授权用 `wechat-mp`。整个流程必须在同一个浏览器中完成：
 
 1. 整页跳转，不用 XHR/fetch 代替跳转：
-   `GET /v1/auth/oauth/{provider}/authorize?return_to=/orders`，其中 `return_to` 可省略，只能是单个 `/` 开头的站内路径；
+   `GET /v1/auth/oauth/{provider}/authorize?origin=<location.origin>&return_to=/orders`，`origin` 必填，是当前页面的 origin
+   （必须登记在 `HTTP_SESSION_COOKIE_ORIGINS` 里）；`return_to` 可省略，只能是单个 `/` 开头的前端内路径；
 2. 微信授权后，API 回调校验一次性 state 和浏览器绑定 Cookie，再 302 到
-   `/auth/complete?intent=login&code=<一次性兑换码>`。兑换码 60 秒有效、只能用一次，不要保存或重复使用；
+   `<origin>/auth/complete?intent=login&code=<一次性兑换码>`（前端要提供这个页面）。兑换码 60 秒有效、只能用一次，不要保存或重复使用；
 3. 该页面立即发同站请求 `POST /v1/auth/oauth/exchange`，JSON 请求体为 `{"code":"<兑换码>"}`。
    请求必须带浏览器凭据，例如 fetch 使用 `credentials: "include"`；成功后从 URL 移除兑换码，再按 `return_to` 跳转；
 4. 预期 `delivery=cookie`。令牌由浏览器管理，前端不需要也拿不到它的值。
@@ -261,7 +271,8 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 ### 登出和失效
 
 - 登出：`POST /v1/auth/session/logout`，不带请求体。App、小程序带 `Authorization: Bearer <令牌>`，Web 带浏览器凭据；
-  204 后 App、小程序清除本地令牌（Web 的 Cookie 由这次响应清除）。登出是幂等的，令牌无效、会话已失效时也返回 204；
+  204 后 App、小程序清除本地令牌（Web 的 Cookie 由这次响应清除；踢掉当前会话、注销同样如此）。登出是幂等的，令牌无效、
+  会话已失效时也返回 204；
 - 401 的处理以 `api/openapi.yaml` 开头的"登录与令牌"为准：`invalid_token` 时 App、小程序清除本地令牌，Web 什么也不用清
   （服务端已在这次响应里清掉 Cookie），原请求是 GET 时不带令牌重试一次、不是 GET 时引导用户登录；`session_replaced` 时
   同样清除令牌、提示账号已在其它设备登录，等用户确认后再登录，不能静默登录；网络错误和 5xx 保留本地令牌，稍后重试。

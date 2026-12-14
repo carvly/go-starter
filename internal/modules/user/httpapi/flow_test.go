@@ -177,7 +177,7 @@ func TestBrowserLoginFlow(t *testing.T) {
 	e, _, fakes, _ := newFlowServer(t)
 
 	// 1. 发起授权：302 到第三方授权页，种下绑定 cookie。
-	req := httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize?return_to=%2Forders", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize?origin="+url.QueryEscape(testWebOrigin)+"&return_to=%2Forders", nil)
 	rec := doRequest(t, e, req)
 	if rec.Code != http.StatusFound {
 		t.Fatalf("authorize = %d, want 302, body=%s", rec.Code, rec.Body.String())
@@ -208,8 +208,9 @@ func TestBrowserLoginFlow(t *testing.T) {
 		t.Fatalf("callback = %d, want 302, body=%s", rec.Code, rec.Body.String())
 	}
 	complete := locationOf(t, rec)
-	if complete.Path != "/auth/complete" || complete.Query().Get("intent") != "login" {
-		t.Fatalf("complete = %q", complete.String())
+	// 跳回发起登录的网页（app.example.com），不是 API 所在的 api.example.com：相对路径会落到 API 域名。
+	if complete.Scheme+"://"+complete.Host != testWebOrigin || complete.Path != "/auth/complete" || complete.Query().Get("intent") != "login" {
+		t.Fatalf("complete = %q, want %s/auth/complete?intent=login&code=...", complete.String(), testWebOrigin)
 	}
 	code := complete.Query().Get("code")
 	if code == "" || code[:8] != state[:8] {
@@ -283,7 +284,7 @@ func TestBrowserLoginFlow(t *testing.T) {
 	}
 
 	// 4. 换 Origin（不在名单内）重新登录一轮：会话令牌走响应体。
-	req = httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize", nil)
+	req = httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize?origin="+url.QueryEscape(testWebOrigin), nil)
 	rec = doRequest(t, e, req)
 	state2 := strings.TrimPrefix(rec.Header().Get("Location"), "https://open.weixin.qq.com/connect/qrconnect?state=")
 	var binding2 *http.Cookie
@@ -327,7 +328,7 @@ func TestBrowserLogin_LoginCSRFRejected(t *testing.T) {
 	e, _, fakes, _ := newFlowServer(t)
 
 	// 正常走完回调，拿到兑换码。
-	req := httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize?origin="+url.QueryEscape(testWebOrigin), nil)
 	rec := doRequest(t, e, req)
 	state := strings.TrimPrefix(rec.Header().Get("Location"), "https://open.weixin.qq.com/connect/qrconnect?state=")
 	var binding *http.Cookie
@@ -406,6 +407,7 @@ func TestBindFlow(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/me/identities/oauth/wechat-web", strings.NewReader("{}"))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
+	req.Header.Set(echo.HeaderOrigin, testWebOrigin)
 	rec := doRequest(t, e, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("发起绑定 = %d, body=%s", rec.Code, rec.Body.String())

@@ -194,7 +194,9 @@ type OAuthState struct {
 	Provider string // 路由里的 provider（wechat-web、wechat-mp）
 	Intent   OAuthFlowIntent
 	SID      string // bind/reauth：发起时的会话；回调时重新校验
-	ReturnTo string // login：发起时的站内跳转路径
+	// WebOrigin 是发起流程的网页前端的 origin，回调跳回它的 /auth/complete（只在 state 行里有）。
+	WebOrigin string
+	ReturnTo  string // login：发起时的前端内跳转路径
 	// SignupSource 是 login 发起时客户端声明的注册来源（格式已校验），随兑换结果带到登录。
 	SignupSource string
 	Identity     *ExternalIdentity

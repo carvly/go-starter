@@ -21,7 +21,7 @@ import (
 // startLogin 发起浏览器登录，返回 state 和绑定 cookie。
 func startLogin(t *testing.T, e *echo.Echo, provider string) (string, *http.Cookie) {
 	t.Helper()
-	rec := doRequest(t, e, httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/"+provider+"/authorize", nil))
+	rec := doRequest(t, e, httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/"+provider+"/authorize?origin="+url.QueryEscape(testWebOrigin), nil))
 	if rec.Code != http.StatusFound {
 		t.Fatalf("authorize = %d, body=%s", rec.Code, rec.Body.String())
 	}
@@ -118,11 +118,65 @@ func TestChain_ReauthenticateFlag(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/me/reauthenticate/oauth/plain", strings.NewReader("{}"))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
-	if rec := doRequest(t, e, req); rec.Code != http.StatusOK {
+	req.Header.Set(echo.HeaderOrigin, testWebOrigin)
+	rec := doRequest(t, e, req)
+	if rec.Code != http.StatusOK {
 		t.Fatalf("发起重新验证 = %d, body=%s", rec.Code, rec.Body.String())
 	}
 	if !stub.authorize.Reauthenticate {
 		t.Error("重新验证的授权参数应 Reauthenticate = true")
+	}
+
+	// 回调跳回发起请求的网页（请求的 Origin），不是 API 域名。
+	var binding *http.Cookie
+	for _, c := range rec.Result().Cookies() {
+		if strings.HasPrefix(c.Name, "oauth_b_") {
+			binding = c
+		}
+	}
+	rec = getCallback(t, e, "plain", "state="+stub.authorize.State+"&code=C", binding)
+	if loc := rec.Header().Get("Location"); rec.Code != http.StatusFound || !strings.HasPrefix(loc, testWebOrigin+"/auth/complete?") {
+		t.Errorf("重新验证回调 = %d Location=%q, want 302 到 %s/auth/complete", rec.Code, loc, testWebOrigin)
+	}
+}
+
+// 浏览器授权跳回的网页必须是登记的网页来源：登录的 origin 参数、绑定和重新验证请求的 Origin 头不在名单内时 400
+// web_origin_invalid，不写 state、不种绑定 cookie（否则回调就是开放重定向）。
+func TestChain_UnregisteredWebOriginRejected(t *testing.T) {
+	e, _, fakes, issuer := newFlowServerWith(t, oauth.Registry{"plain": {Provider: &stubProvider{}}})
+	rejected := func(name string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if !hasCode(rec, http.StatusBadRequest, "web_origin_invalid") {
+			t.Errorf("%s = %d %s, want 400 web_origin_invalid", name, rec.Code, rec.Body.String())
+		}
+		if fakes.States.Len() != 0 || len(rec.Result().Cookies()) != 0 {
+			t.Errorf("%s 不应写 state 或种 cookie：states=%d", name, fakes.States.Len())
+		}
+	}
+	for _, origin := range []string{"https://evil.example.com", testPublicBaseURL, ""} {
+		rec := doRequest(t, e, httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/plain/authorize?origin="+url.QueryEscape(origin), nil))
+		rejected("登录 origin="+origin, rec)
+	}
+
+	sess := domaintest.ValidSession()
+	sess.AuthTime = time.Now()
+	if err := fakes.Sessions.Create(t.Context(), sess); err != nil {
+		t.Fatal(err)
+	}
+	token, err := issuer.Issue(sess.UserID, sess.ID, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/v1/me/identities/oauth/plain", "/v1/me/reauthenticate/oauth/plain"} {
+		for _, origin := range []string{"https://evil.example.com", ""} {
+			req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+			req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+			req.Header.Set(echo.HeaderAuthorization, "Bearer "+token)
+			if origin != "" {
+				req.Header.Set(echo.HeaderOrigin, origin)
+			}
+			rejected(path+" Origin="+origin, doRequest(t, e, req))
+		}
 	}
 }
 

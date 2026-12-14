@@ -51,36 +51,55 @@ func ValidReturnTo(returnTo string) bool {
 	return err == nil && u.Scheme == "" && u.Host == ""
 }
 
+// OAuthFlowRequest 是发起一次浏览器授权流程的输入。
+type OAuthFlowRequest struct {
+	Provider string
+	Intent   OAuthFlowIntent
+	// SID 是 bind/reauth 发起时的会话；login 为空。
+	SID string
+	// WebOrigin 是发起流程的网页前端的 origin，回调跳回它的 /auth/complete。登记与否由发起方（接入层）按网页来源名单检查。
+	WebOrigin string
+	// ReturnTo、SignupSource 只有 login 用。
+	ReturnTo     string
+	SignupSource string
+	// BindingHash 是浏览器绑定 cookie 值的摘要（发起方生成 cookie 值并传入它的摘要），防登录 CSRF。
+	BindingHash string
+	Options     OAuthStartOptions
+}
+
 // StartOAuthFlow 生成 state（以及 provider 要求的 PKCE verifier、nonce）并写入 oauth_states（10 分钟）。
-// bindingHash 是浏览器绑定 cookie 值的摘要（发起方生成 cookie 值并传入它的摘要），
-// 防登录 CSRF；发起方负责写 cookie 和拼授权链接。signupSource 是登录时客户端声明的注册来源，随 state 存下，
-// 兑换时交给 Login（浏览器登录的建号发生在兑换时，来源在发起时就定了）。
-func (s *Service) StartOAuthFlow(ctx context.Context, provider string, intent OAuthFlowIntent, sid, returnTo, signupSource, bindingHash string, opts OAuthStartOptions) (*OAuthStart, error) {
-	if returnTo != "" && !ValidReturnTo(returnTo) {
+// 发起方负责写绑定 cookie 和拼授权链接。注册来源随 state 存下，兑换时交给 Login（浏览器登录的建号发生在兑换时，来源在
+// 发起时就定了）。
+func (s *Service) StartOAuthFlow(ctx context.Context, req OAuthFlowRequest) (*OAuthStart, error) {
+	if req.WebOrigin == "" {
+		return nil, errors.New("start oauth flow: web origin is required")
+	}
+	if req.ReturnTo != "" && !ValidReturnTo(req.ReturnTo) {
 		return nil, fmt.Errorf("start oauth flow: %w", ErrReturnToInvalid)
 	}
-	if err := CheckSignupSource(signupSource); err != nil {
+	if err := CheckSignupSource(req.SignupSource); err != nil {
 		return nil, fmt.Errorf("start oauth flow: %w", err)
 	}
 	start := &OAuthStart{State: secrand.Hex(32)}
-	if opts.PKCE {
+	if req.Options.PKCE {
 		// RFC 7636 要求 verifier 是 43–128 个 unreserved 字符；32 字节 base64url 正好 43 个。
 		start.CodeVerifier = secrand.URL(32)
 	}
-	if opts.Nonce {
+	if req.Options.Nonce {
 		start.Nonce = secrand.URL(32)
 	}
 	row := &OAuthState{
 		IDHash:       secrand.Hash(start.State),
 		Kind:         OAuthStateKindState,
-		Provider:     provider,
-		Intent:       intent,
-		SID:          sid,
-		ReturnTo:     returnTo,
-		SignupSource: signupSource,
+		Provider:     req.Provider,
+		Intent:       req.Intent,
+		SID:          req.SID,
+		WebOrigin:    req.WebOrigin,
+		ReturnTo:     req.ReturnTo,
+		SignupSource: req.SignupSource,
 		CodeVerifier: start.CodeVerifier,
 		Nonce:        start.Nonce,
-		BindingHash:  strPtr(bindingHash),
+		BindingHash:  strPtr(req.BindingHash),
 		ExpiresAt:    time.Now().Add(OAuthStateTTL),
 	}
 	if err := s.states.Create(ctx, row); err != nil {

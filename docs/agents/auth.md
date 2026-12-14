@@ -184,7 +184,7 @@ CSRF 检查、在失效时清除 cookie——这两件事只在后端做，Lua �
 | `GATEWAY_ASSERTION_PUBLIC_KEYS` | 基础设施（`internal/config`，只读环境变量） | `kid:公钥` 列表（SPKI DER 的 base64），所有验证方用同一份；拆出去、没有 user 模块的服务也能加载 |
 | `HTTP_API_INTERNAL_ADDR` | 基础设施 | api 内部端口的地址，为空时不启动 |
 | `HTTP_PUBLIC_BASE_URL` | 基础设施（`internal/config`） | 前台 API 的公开 origin，决定会话 cookie 的名字；前台 server 有识别器（两种模式都算）时必填，漏配启动失败 |
-| `HTTP_SESSION_COOKIE_ORIGINS` | 基础设施（`internal/config`） | Web 前端的 origin：登录经 cookie 交付令牌、cookie 凭据的写请求只接受这些 Origin；没有 Web 端时留空 |
+| `HTTP_SESSION_COOKIE_ORIGINS` | 基础设施（`internal/config`） | Web 前端的 origin：登录经 cookie 交付令牌、cookie 凭据的写请求只接受这些 Origin、浏览器授权只跳回这些 origin；没有 Web 端时留空 |
 
 签发方不把"由私钥推出的公钥"自动加进自己的验证集合：那样签发方自己验得过，清单里漏了这把公钥的其它服务却全部失败。
 所以 user 模块加载配置时读同一个 `GATEWAY_ASSERTION_PUBLIC_KEYS`，检查清单里有自己正在用的公钥。部署、切换顺序和

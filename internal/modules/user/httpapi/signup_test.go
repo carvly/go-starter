@@ -130,7 +130,7 @@ func TestBrowserLogin_SignupSourceFromAuthorize(t *testing.T) {
 	e, svc, fakes, _ := newFlowServer(t)
 	svc.AddSignupSources("invite", "invite_link")
 
-	rec := doRequest(t, e, httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize?signup_source=Invite", nil))
+	rec := doRequest(t, e, httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize?origin="+url.QueryEscape(testWebOrigin)+"&signup_source=Invite", nil))
 	if !hasCode(rec, http.StatusBadRequest, "signup_source_invalid") {
 		t.Fatalf("authorize 来源格式不合法 = %d %s, want 400", rec.Code, rec.Body.String())
 	}
@@ -140,7 +140,7 @@ func TestBrowserLogin_SignupSourceFromAuthorize(t *testing.T) {
 
 	browserLogin := func(query string) *httptest.ResponseRecorder {
 		t.Helper()
-		rec := doRequest(t, e, httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize?"+query, nil))
+		rec := doRequest(t, e, httptest.NewRequest(http.MethodGet, "/v1/auth/oauth/wechat-web/authorize?origin="+url.QueryEscape(testWebOrigin)+"&"+query, nil))
 		if rec.Code != http.StatusFound {
 			t.Fatalf("authorize = %d %s", rec.Code, rec.Body.String())
 		}
