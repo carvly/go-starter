@@ -41,14 +41,14 @@ func TestApplyRemovesModuleWithSubTags(t *testing.T) {
 tags:
   - name: alphas
     description: |
-      见 [心历](#/betas/betas-journal) 和 [写觉察](#/betas/betas-journal/createentry)。
+      见 [评价](#/betas/betas-journal) 和 [写评价](#/betas/betas-journal/createreview)。
   - name: betas
   - name: betas-journal
     parent: betas
 paths:
   /alphas: {get: {operationId: listAlphas, tags: [alphas]}}
   /betas: {get: {operationId: listBetas, tags: [betas]}}
-  /betas/journal: {post: {operationId: createEntry, tags: [betas-journal]}}
+  /betas/reviews: {post: {operationId: createReview, tags: [betas-journal]}}
 `,
 	})
 	plan, err := compute(repository{root: root}, []string{"beta"})
@@ -66,12 +66,12 @@ paths:
 		t.Fatal(err)
 	}
 	got := string(data)
-	for _, gone := range []string{"betas", "createEntry", "#/"} {
+	for _, gone := range []string{"betas", "createReview", "#/"} {
 		if strings.Contains(got, gone) {
 			t.Errorf("删除后 admin.yaml 仍含 %q：\n%s", gone, got)
 		}
 	}
-	if !strings.Contains(got, "listAlphas") || !strings.Contains(got, "见 心历 和 写觉察。") {
+	if !strings.Contains(got, "listAlphas") || !strings.Contains(got, "见 评价 和 写评价。") {
 		t.Errorf("其它模块的操作或退化后的链接文字不对：\n%s", got)
 	}
 }

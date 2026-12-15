@@ -125,7 +125,7 @@ describe("visibleTabs、canVisit", () => {
       options: { staticData: { permission: "user:read", tab: { title: "基本信息", order: 10 } } },
     },
     tab("billing", user, "billing_membership:read", "会员", 20),
-    tab("bazi", user, "bazi:read", "出生资料", 50),
+    tab("addresses", user, "address:read", "地址", 50),
     tab("archive", user, "user:read", "归档", 50),
     tab("notes", order, "order:read", "备注", 10),
     {
@@ -137,11 +137,11 @@ describe("visibleTabs、canVisit", () => {
   ];
 
   it("只列出这个父路由下带 tab 的子路由，按权限过滤，按 order 再按标题排序", () => {
-    const got = visibleTabs(routes, user.id, staff, ["user:read", "billing_membership:read", "bazi:read"]);
+    const got = visibleTabs(routes, user.id, staff, ["user:read", "billing_membership:read", "address:read"]);
     expect(got.map((t) => [t.title, t.to])).toEqual([
       ["基本信息", "/users/$id"],
       ["会员", "/users/$id/billing"],
-      ["出生资料", "/users/$id/bazi"],
+      ["地址", "/users/$id/addresses"],
       ["归档", "/users/$id/archive"],
     ]);
     expect(visibleTabs(routes, user.id, staff, ["user:read"]).map((t) => t.title)).toEqual(["基本信息", "归档"]);

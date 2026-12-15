@@ -39,7 +39,7 @@ func TestAddSignupSources_RejectsBadDeclarations(t *testing.T) {
 
 	svc, _ := newAccountService()
 	svc.AddSignupSources("invite", "invite_link", "invite_"+strings.Repeat("a", 57))
-	svc.AddSignupSources("bazi", "bazi_invitation")
+	svc.AddSignupSources("shop", "shop_invitation")
 	defer func() {
 		if recover() == nil {
 			t.Error("两个模块登记同一个名字应该 panic")

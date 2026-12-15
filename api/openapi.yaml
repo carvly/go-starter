@@ -24,7 +24,7 @@ info:
     其中的 `ohos`、`mac` 由服务端当作 `harmonyos`、`macos`。服务端还从 `User-Agent` 识别网页是不是在微信里打开的（含小程序
     web-view），用于选择支付方式，客户端不用另外上报。
 
-    网页和小程序的 [商品列表](#/billing/getbillingcatalog)、[下单](#/billing/createbillingorder) 要求 `X-Client-OS`（服务端靠它选
+    网页和小程序的 [商品列表](#/billing/billing-purchase/getbillingcatalog)、[下单](#/billing/billing-purchase/createbillingorder) 要求 `X-Client-OS`（服务端靠它选
     支付方式，如手机浏览器和电脑浏览器、小程序在 iOS 上），没带或不合法时返回 400 `client_os_required`。
 
     两处登录要求 `X-Client-Platform`，缺失或不合法时返回 400 `client_platform_invalid`：原生登录的 App 入口（取 `android`、
@@ -42,8 +42,8 @@ info:
     需要登录的接口还可能在 Authorizations 里标出门槛（"Required scopes"），要同时满足：
 
     - `recent_auth`：要求最近 10 分钟内登录或重新验证过身份（文档里称 † 操作，如注销、绑定和换绑登录方式），不满足返回 403
-      `recent_auth_required`，按 [重新验证身份](#/user/重新验证身份) 处理后重试。刚登录的 10 分钟内不需要重新验证；
-    - `member`：要求现在是会员（任一级别都算，见 [当前会员](#/billing/getbillingmembership)），不是会员返回 403
+      `recent_auth_required`，按 [重新验证身份](#/user/user-reauth/重新验证身份) 处理后重试。刚登录的 10 分钟内不需要重新验证；
+    - `member`：要求现在是会员（任一级别都算，见 [当前会员](#/billing/billing-membership/getbillingmembership)），不是会员返回 403
       `membership_required`：打开购买页，购买成功后重试原请求。不清令牌。两种门槛都标出且都不满足时先返回
       `membership_required`。
 
@@ -54,7 +54,7 @@ info:
     - **App、小程序持有令牌时，所有请求都带 `Authorization: Bearer <令牌>`**。只给需要登录的接口带令牌，登录可选的接口会一直
       按未登录返回；
     - **Web 不带 `Authorization`**，浏览器自动带上 Cookie。前端和 API 不同源（同站的不同子域名）时，每个请求都要带浏览器凭据
-      （fetch 用 `credentials: "include"`，axios 用 `withCredentials: true`）。是否已登录以 [当前账号](#/user/getme) 的结果为准；
+      （fetch 用 `credentials: "include"`，axios 用 `withCredentials: true`）。是否已登录以 [当前账号](#/user/user-account/getme) 的结果为准；
     - **没有令牌时不要为了调用登录可选的接口而先登录**：未登录是正常状态，只在用户主动登录或进入需要登录的功能时登录；
     - 返回 401 `authentication_required`：这个接口需要登录，引导用户登录；
     - 返回 401 `invalid_token`：登录状态已失效。App、小程序清掉本地令牌；Web 什么也不用清（服务端已在这次响应里清掉 Cookie）。
@@ -97,8 +97,13 @@ tags:
     description: |
       前台用户的登录（微信各入口、手机号验证码）、会话和账号。没有独立的注册接口：同一个微信身份或手机号第一次登录成功时
       自动建号，之后登录同一账号；建号时记下客户端声明的注册来源，登录响应告诉客户端这次是否新建了账号，见
-      [注册来源与新用户](#/user/注册来源与新用户)。一个账号可以同时有微信和手机号两种登录方式，各最多一个。登录后用
-      [当前账号](#/user/getme) 取昵称和头像，用 [当前账号的登录方式](#/user/listmyidentities) 取已绑定的方式（带脱敏的显示名）。
+      [注册来源与新用户](#/user/user-login/注册来源与新用户)。一个账号可以同时有微信和手机号两种登录方式，各最多一个。登录后用
+      [当前账号](#/user/user-account/getme) 取昵称和头像，用 [当前账号的登录方式](#/user/user-identities/listmyidentities) 取已绑定的方式（带脱敏的显示名）。
+  - name: user-login
+    summary: 登录与登出
+    parent: user
+    description: |
+      登录（微信小程序、微信 App、浏览器微信、手机号验证码）、登录后的会话维持和登出。
 
       ## 手机号验证码登录
 
@@ -129,16 +134,16 @@ tags:
       **调用步骤**
 
       1. 用户输入手机号，客户端用国家码选择器拼成 E.164（如 `+8613800000000`）；
-      2. 完成人机验证后调用 [发送登录验证码](#/user/sendloginotp)，请求体 `{"channel":"sms","target":"<手机号>","captcha_token":"<凭证>"}`，
+      2. 完成人机验证后调用 [发送登录验证码](#/user/user-login/sendloginotp)，请求体 `{"channel":"sms","target":"<手机号>","captcha_token":"<凭证>"}`，
          按响应的 `resend_after` 显示重新发送的倒计时；
-      3. 用户输入验证码后调用 [手机号验证码登录](#/user/loginotp)，请求体带 `channel`、`target`、`code`，App 另带
+      3. 用户输入验证码后调用 [手机号验证码登录](#/user/user-login/loginotp)，请求体带 `channel`、`target`、`code`，App 另带
          `device_class`、可选 `device_name`；
       4. 令牌的保存方式和微信登录相同：Web 预期 `delivery=cookie`，App、小程序预期 `body`。
 
       **客户端状态**
 
       - 验证码 5 分钟有效、只能用一次，重新发送后旧码作废；
-      - 令牌按各端的约定保存，见 [冷启动与会话失效](#/user/冷启动与会话失效)。
+      - 令牌按各端的约定保存，见 [冷启动与会话失效](#/user/user-login/冷启动与会话失效)。
 
       **异常与恢复**
 
@@ -154,91 +159,6 @@ tags:
       - 登录返回 403 `account_unavailable`：账号已被停用；
       - 登录返回其它 5xx 或网络错误：验证码可能已经被用掉，用同一个码重试会得到 `login_failed`。提示用户重新获取验证码（按
         `resend_after` 的倒计时），不要自动用同一个码重试。
-
-      ## 绑定和换绑手机号
-
-      已登录的账号绑定手机号，或把已绑定的号码换成新号码。绑定、换绑是 † 操作，要求最近重新验证过身份。
-
-      **前置条件**
-
-      已登录；最近 10 分钟内重新验证过身份，否则先按 [重新验证身份](#/user/重新验证身份) 完成验证。
-
-      **调用时序**
-
-      ```mermaid
-      sequenceDiagram
-          autonumber
-          participant C as 客户端
-          participant API as API
-          participant SMS as 短信
-          C->>C: 人机验证，取得 captcha_token
-          C->>API: POST /me/identities/otp/send（新号码）
-          API->>SMS: 发送验证码到新号码
-          API-->>C: 200 expires_in + resend_after
-          SMS-->>C: 用户收到 6 位验证码
-          C->>API: PUT /me/identities/phone
-          API-->>C: 200 绑定后的登录方式
-      ```
-
-      **调用步骤**
-
-      1. 完成人机验证后调用 [发送绑定手机号的验证码](#/user/sendbindotp)，`target` 是要绑定的新号码；
-      2. 用户输入验证码后调用 [绑定或换绑手机号](#/user/bindphone)，请求体 `{"target":"<新号码>","code":"<验证码>"}`。
-
-      **客户端状态**
-
-      换绑后用旧号码登录的其它设备被登出，当前设备的会话保留。
-
-      **异常与恢复**
-
-      - 403 `recent_auth_required`：先重新验证身份，再从第 1 步开始；
-      - 400 `otp_invalid`：验证码不对、过期或已用过，重新输入或重新发送；
-      - 409 `identity_bound`：新号码已绑定其它账号，换一个号码，或用该号码登录后在那个账号里处理；
-      - 发送验证码的其它错误同 [手机号验证码登录](#/user/手机号验证码登录)。
-
-      ## 重新验证身份
-
-      注销账号、绑定和换绑登录方式等 † 操作（Authorizations 标 `recent_auth` 的接口）要求最近 10 分钟内登录或重新验证过身份，
-      否则返回 403 `recent_auth_required`。刚登录的 10 分钟内直接调用 † 操作即可，不需要先重新验证；不要预先判断，按
-      `recent_auth_required` 触发下面的流程。账号绑定了手机号时只能用手机验证码重新验证；没有手机号的账号用微信重新验证。
-
-      **调用时序**
-
-      ```mermaid
-      sequenceDiagram
-          autonumber
-          participant C as 客户端
-          participant API as API
-          participant SMS as 短信
-          C->>API: † 操作
-          API-->>C: 403 recent_auth_required
-          C->>C: 人机验证，取得 captcha_token
-          C->>API: POST /me/reauthenticate/otp/send
-          API->>SMS: 发送验证码到已绑定的号码
-          API-->>C: 200 expires_in + resend_after
-          SMS-->>C: 用户收到 6 位验证码
-          C->>API: POST /me/reauthenticate/otp
-          API-->>C: 204
-          C->>API: 重试 † 操作
-      ```
-
-      **调用步骤**
-
-      1. 查 [当前账号的登录方式](#/user/listmyidentities)，有 `phone` 时完成人机验证后调用
-         [发送重新验证的验证码](#/user/sendreauthotp)，验证码发到账号已绑定的号码，客户端不传号码；
-      2. 用户输入验证码后调用 [用手机验证码重新验证](#/user/reauthenticateotp)，请求体 `{"code":"<验证码>"}`；
-      3. 没有 `phone` 的账号用微信重新验证：
-         - 浏览器用 fetch（带浏览器凭据）调 [发起浏览器重新验证](#/user/reauthenticateoauth)，整页跳转到响应的
-           `authorize_url`；授权完成后跳回发起请求的页面的 `<origin>/auth/complete?intent=reauth&result=<结果>`，`result=ok`
-           是成功，其余取值见 [第三方授权回调](#/user/oauthcallback)；
-         - App、小程序调 [原生 SDK 重新验证](#/user/reauthenticatenative)；
-      4. 成功后 10 分钟内重试 † 操作。
-
-      **异常与恢复**
-
-      - 400 `otp_invalid`：验证码不对、过期或已用过，重新输入或重新发送；
-      - 403 `reauth_method_unavailable`：账号有手机号时不能用微信重新验证，改用手机验证码；
-      - 发送验证码的其它错误同 [手机号验证码登录](#/user/手机号验证码登录)。
 
       ## 微信小程序登录
 
@@ -268,7 +188,7 @@ tags:
       **调用步骤**
 
       1. 调用 `wx.login()` 取一次性 code；
-      2. 调用 [原生 SDK 登录](#/user/nativelogin)，provider 为 `wechat-miniprogram`，请求体只需 `{"code":"<code>"}`；
+      2. 调用 [原生 SDK 登录](#/user/user-login/nativelogin)，provider 为 `wechat-miniprogram`，请求体只需 `{"code":"<code>"}`；
       3. 响应的 `delivery` 为 `body`：令牌用 `wx.setStorageSync` 存入本地缓存；
       4. 之后所有请求都带 `Authorization: Bearer <令牌>`（顶部"登录与令牌"）。
 
@@ -311,10 +231,10 @@ tags:
       **调用步骤**
 
       1. 用微信移动应用 SDK 完成授权，取得 code；
-      2. 调用 [原生 SDK 登录](#/user/nativelogin)，provider 为 `wechat-app`，请求体带 `code`、`device_class`（`phone` 或
+      2. 调用 [原生 SDK 登录](#/user/user-login/nativelogin)，provider 为 `wechat-app`，请求体带 `code`、`device_class`（`phone` 或
          `tablet`），可选 `device_name`；
       3. 响应的 `delivery` 为 `body`：令牌立即写入系统安全存储；
-      4. 冷启动按 [冷启动与会话失效](#/user/冷启动与会话失效) 恢复，没有本地令牌时才重新登录。
+      4. 冷启动按 [冷启动与会话失效](#/user/user-login/冷启动与会话失效) 恢复，没有本地令牌时才重新登录。
 
       **客户端状态**
 
@@ -361,11 +281,11 @@ tags:
 
       **调用步骤**
 
-      1. 整页跳转到 [发起浏览器授权](#/user/authorizeoauth)，必带 `origin`（当前页面的 `location.origin`），可带 `return_to`
+      1. 整页跳转到 [发起浏览器授权](#/user/user-login/authorizeoauth)，必带 `origin`（当前页面的 `location.origin`），可带 `return_to`
          （单个 `/` 开头的前端内路径，不能以 `//` 开头，不含反斜杠和控制字符），不用 XHR/fetch 代替跳转；
-      2. 用户授权后，微信回调 [第三方授权回调](#/user/oauthcallback)，服务端校验后 302 到
+      2. 用户授权后，微信回调 [第三方授权回调](#/user/user-login/oauthcallback)，服务端校验后 302 到
          `<origin>/auth/complete?intent=login&code=<兑换码>`；授权失败时带 `result` 而不是 `code`（取值见第三方授权回调）；
-      3. 该页面立即调用 [兑换浏览器登录结果](#/user/exchangeoauth)，请求体为 `{"code":"<兑换码>"}`，带浏览器凭据（fetch 用
+      3. 该页面立即调用 [兑换浏览器登录结果](#/user/user-login/exchangeoauth)，请求体为 `{"code":"<兑换码>"}`，带浏览器凭据（fetch 用
          `credentials: "include"`）；成功后从 URL 移除兑换码，再按 `return_to` 跳转；
       4. 响应的 `delivery` 为 `cookie`：令牌由浏览器管理，前端不接触。之后所有请求都带浏览器凭据（顶部"登录与令牌"）。
 
@@ -417,9 +337,9 @@ tags:
       **调用步骤**
 
       1. App、小程序冷启动时读取本地令牌，有就直接使用；没有时按未登录使用，只在用户主动登录或进入需要登录的功能时登录
-         （[微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)、
-         [手机号验证码登录](#/user/手机号验证码登录)）；
-      2. Web 页面加载时调用 [当前账号](#/user/getme)：200 是已登录，401 `authentication_required` 是未登录；
+         （[微信小程序登录](#/user/user-login/微信小程序登录)、[微信App登录](#/user/user-login/微信App登录)、[浏览器微信登录](#/user/user-login/浏览器微信登录)、
+         [手机号验证码登录](#/user/user-login/手机号验证码登录)）；
+      2. Web 页面加载时调用 [当前账号](#/user/user-account/getme)：200 是已登录，401 `authentication_required` 是未登录；
       3. 接口返回 401 `invalid_token` 时按上图处理。
 
       **异常与恢复**
@@ -433,7 +353,7 @@ tags:
 
       **调用步骤**
 
-      1. 调用 [登出](#/user/logout)，不带请求体：App、小程序带 `Authorization: Bearer <令牌>`；Web 带浏览器凭据；
+      1. 调用 [登出](#/user/user-login/logout)，不带请求体：App、小程序带 `Authorization: Bearer <令牌>`；Web 带浏览器凭据；
       2. 收到 204 后 App、小程序清除本地令牌（Web 的 Cookie 由这次响应清除）。
 
       登出是幂等的：令牌无效、会话已失效时也返回 204，失败重试是安全的。
@@ -452,9 +372,9 @@ tags:
 
       1. 在第一次登录**之前**确定要声明的来源：注册来源只在建号那一次写入，之后补不回来，已有账号登录时服务端忽略它；
          - 小程序：先从启动参数（`onLaunch` / `onShow` 的 `query`、`scene`，以及分享卡片 `path` 上的参数）读出来源，再调
-           `wx.login` 和 [原生 SDK 登录](#/user/nativelogin)，请求体带 `signup_source`。不能先静默登录、再解析链接；
-         - 网页：跳转 [发起浏览器授权](#/user/authorizeoauth) 时在 query 带上 `signup_source`，兑换接口不接收它；
-         - App：调用 [原生 SDK 登录](#/user/nativelogin) 或 [手机号验证码登录](#/user/loginotp) 时在请求体带上；
+           `wx.login` 和 [原生 SDK 登录](#/user/user-login/nativelogin)，请求体带 `signup_source`。不能先静默登录、再解析链接；
+         - 网页：跳转 [发起浏览器授权](#/user/user-login/authorizeoauth) 时在 query 带上 `signup_source`，兑换接口不接收它；
+         - App：调用 [原生 SDK 登录](#/user/user-login/nativelogin) 或 [手机号验证码登录](#/user/user-login/loginotp) 时在请求体带上；
       2. 没有来源时不传，服务端记为 `direct`。每次登录只声明一个来源，同时满足多个时由客户端按业务约定的优先级选一个；
       3. 登录成功后看响应的 `account_created`：
          - 只在收到 `true` 时，按用户 ID 在本地记下"待展示新用户引导"；
@@ -473,6 +393,111 @@ tags:
       - 同一身份并发首次登录（如连点）时恰好一个响应是 `true`。客户端丢弃了这个响应（如取消了前一个请求）时就看不到引导，
         只影响这一次展示，服务端不另做补偿；
       - 注销后用同一身份再登录会建新账号，`account_created` 为 `true`，按新声明的来源再记一次注册。
+  - name: user-account
+    summary: 账号与注销
+    parent: user
+    description: |
+      当前账号的资料（昵称、头像）和注销账号。
+  - name: user-identities
+    summary: 登录方式绑定
+    parent: user
+    description: |
+      查看、绑定、解绑当前账号的登录方式（微信、手机号），换绑手机号。
+
+      ## 绑定和换绑手机号
+
+      已登录的账号绑定手机号，或把已绑定的号码换成新号码。绑定、换绑是 † 操作，要求最近重新验证过身份。
+
+      **前置条件**
+
+      已登录；最近 10 分钟内重新验证过身份，否则先按 [重新验证身份](#/user/user-reauth/重新验证身份) 完成验证。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          participant SMS as 短信
+          C->>C: 人机验证，取得 captcha_token
+          C->>API: POST /me/identities/otp/send（新号码）
+          API->>SMS: 发送验证码到新号码
+          API-->>C: 200 expires_in + resend_after
+          SMS-->>C: 用户收到 6 位验证码
+          C->>API: PUT /me/identities/phone
+          API-->>C: 200 绑定后的登录方式
+      ```
+
+      **调用步骤**
+
+      1. 完成人机验证后调用 [发送绑定手机号的验证码](#/user/user-identities/sendbindotp)，`target` 是要绑定的新号码；
+      2. 用户输入验证码后调用 [绑定或换绑手机号](#/user/user-identities/bindphone)，请求体 `{"target":"<新号码>","code":"<验证码>"}`。
+
+      **客户端状态**
+
+      换绑后用旧号码登录的其它设备被登出，当前设备的会话保留。
+
+      **异常与恢复**
+
+      - 403 `recent_auth_required`：先重新验证身份，再从第 1 步开始；
+      - 400 `otp_invalid`：验证码不对、过期或已用过，重新输入或重新发送；
+      - 409 `identity_bound`：新号码已绑定其它账号，换一个号码，或用该号码登录后在那个账号里处理；
+      - 发送验证码的其它错误同 [手机号验证码登录](#/user/user-login/手机号验证码登录)。
+  - name: user-reauth
+    summary: 重新验证身份
+    parent: user
+    description: |
+      敏感操作（标 † 的接口）之前重新验证身份。
+
+      ## 重新验证身份
+
+      注销账号、绑定和换绑登录方式等 † 操作（Authorizations 标 `recent_auth` 的接口）要求最近 10 分钟内登录或重新验证过身份，
+      否则返回 403 `recent_auth_required`。刚登录的 10 分钟内直接调用 † 操作即可，不需要先重新验证；不要预先判断，按
+      `recent_auth_required` 触发下面的流程。账号绑定了手机号时只能用手机验证码重新验证；没有手机号的账号用微信重新验证。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          participant SMS as 短信
+          C->>API: † 操作
+          API-->>C: 403 recent_auth_required
+          C->>C: 人机验证，取得 captcha_token
+          C->>API: POST /me/reauthenticate/otp/send
+          API->>SMS: 发送验证码到已绑定的号码
+          API-->>C: 200 expires_in + resend_after
+          SMS-->>C: 用户收到 6 位验证码
+          C->>API: POST /me/reauthenticate/otp
+          API-->>C: 204
+          C->>API: 重试 † 操作
+      ```
+
+      **调用步骤**
+
+      1. 查 [当前账号的登录方式](#/user/user-identities/listmyidentities)，有 `phone` 时完成人机验证后调用
+         [发送重新验证的验证码](#/user/user-reauth/sendreauthotp)，验证码发到账号已绑定的号码，客户端不传号码；
+      2. 用户输入验证码后调用 [用手机验证码重新验证](#/user/user-reauth/reauthenticateotp)，请求体 `{"code":"<验证码>"}`；
+      3. 没有 `phone` 的账号用微信重新验证：
+         - 浏览器用 fetch（带浏览器凭据）调 [发起浏览器重新验证](#/user/user-reauth/reauthenticateoauth)，整页跳转到响应的
+           `authorize_url`；授权完成后跳回发起请求的页面的 `<origin>/auth/complete?intent=reauth&result=<结果>`，`result=ok`
+           是成功，其余取值见 [第三方授权回调](#/user/user-login/oauthcallback)；
+         - App、小程序调 [原生 SDK 重新验证](#/user/user-reauth/reauthenticatenative)；
+      4. 成功后 10 分钟内重试 † 操作。
+
+      **异常与恢复**
+
+      - 400 `otp_invalid`：验证码不对、过期或已用过，重新输入或重新发送；
+      - 403 `reauth_method_unavailable`：账号有手机号时不能用微信重新验证，改用手机验证码；
+      - 发送验证码的其它错误同 [手机号验证码登录](#/user/user-login/手机号验证码登录)。
+  - name: user-sessions
+    summary: 登录设备
+    parent: user
+    description: |
+      当前账号在各设备上的登录会话：查看、让某台设备下线。
   - name: billing
     summary: 计费：会员、订单与支付
     description: |
@@ -487,17 +512,101 @@ tags:
       - 想要的级别低于现在的级别时不能买（409 `plan_change_unsupported`）：会员卡、兑换码等当前级别用完后再买；订阅下单只看
         不含本人订阅的级别（家庭共享的订阅、会员卡都算），本人订阅之间的升降级在 App Store 的订阅里操作。
 
-      功能能不能用只看级别（[当前会员](#/billing/getbillingmembership) 的 `level`）。
+      功能能不能用只看级别（[当前会员](#/billing/billing-membership/getbillingmembership) 的 `level`）。
+  - name: billing-membership
+    summary: 会员与试用
+    parent: billing
+    description: |
+      当前会员级别、免费试用、兑换码。
+
+      ## 领取免费试用
+
+      不付款领取一段会员：先查试用能不能领，按结果决定是否展示入口，用户点击后领取，领到后刷新当前会员。全项目只有一份
+      试用设置，每人只能领一次，只给现在没有会员、没有订阅的用户，所以领到后立即生效、从不排队。试用入口与商品列表无关，
+      可以单独放（如首页横幅、会员页顶部）。
+
+      **前置条件**
+
+      已登录，见 [微信小程序登录](#/user/user-login/微信小程序登录)、[微信App登录](#/user/user-login/微信App登录)、[浏览器微信登录](#/user/user-login/浏览器微信登录)。
+      后台已在“免费试用”里启用并选好级别和时长；没启用时任何用户都领不了。
+
+      **调用时序**
+
+      ```mermaid
+      sequenceDiagram
+          autonumber
+          participant C as 客户端
+          participant API as API
+          C->>API: GET /billing/trial
+          API-->>C: enabled、available、级别和时长
+          alt enabled 为 false
+              C->>C: 不展示试用入口
+          else available 为 false
+              C->>C: 隐藏入口或显示 unavailable_message
+          else 能领
+              C->>C: 展示入口，用户点击领取
+              C->>API: POST /billing/trial
+              alt 领到
+                  API-->>C: 201 授予（级别、时长）
+                  C->>API: GET /billing/membership
+                  API-->>C: 当前会员
+              else 不能领
+                  API-->>C: 409 错误码和文案
+                  C->>C: 按文案提示
+                  C->>API: GET /billing/trial
+                  API-->>C: 刷新入口
+              end
+          end
+      ```
+
+      **调用步骤**
+
+      1. 展示入口前调用 [免费试用](#/billing/billing-membership/getbillingtrial)，带上 `X-Client-Platform` 等客户端请求头（业务设定的资格规则可能
+         按端判断）：
+         - `enabled` 为 false：试用没有开放，**不展示入口**，也不调用领取（只会得到 409 `trial_unavailable`）；
+         - `enabled` 为 true、`available` 为 false：这个用户现在领不了，隐藏入口，或把入口置灰并显示 `unavailable_message`；
+           不要展示一个点了必定失败的按钮；
+         - `available` 为 true：展示入口，用 `level_title` 和 `duration`（ISO 8601，如 `P7D`）拼出“免费领 7 天专业版”；
+      2. 用户点击后调用 [领取免费试用](#/billing/billing-membership/startbillingtrial)，同样带客户端请求头，不需要请求体；
+      3. 返回 201 时会员已经生效：响应是这次授予（`level`、`level_title`、`duration`），可直接用来提示“已领取”，再调用
+         [当前会员](#/billing/billing-membership/getbillingmembership) 刷新会员状态和功能权限，并隐藏试用入口；
+      4. 返回 409 时按文案提示，再调用一次 [免费试用](#/billing/billing-membership/getbillingtrial) 刷新入口（两次请求之间状态可能变了，如刚买了会员）。
+
+      **客户端状态**
+
+      - 能不能领只看最近一次 [免费试用](#/billing/billing-membership/getbillingtrial) 的结果，不在本地记“领过没有”：每次进入有试用入口的页面、
+        登录或切换账号后、购买或兑换成功后都重新请求；
+      - 级别名称、时长、不能领的文案都以响应为准，客户端不写死；
+      - 判断功能能不能用只看 [当前会员](#/billing/billing-membership/getbillingmembership) 的 `level`，不看试用接口。
+
+      **异常与恢复**
+
+      - 409：按文案提示，再按刷新后的 `available` 处理入口（同步骤 1）。可能的错误码：`trial_used` 已经领过；
+        `trial_unavailable` 试用没有开放、现在已有会员或不满足业务设定的资格；`subscription_active`、`subscription_on_hold`、
+        `subscription_family_shared` 有订阅（含家庭共享）；
+      - 401：登录失效，按顶部"登录与令牌"的约定处理（重新登录）后再试；
+      - 网络错误或超时：领取可能已经成功，先调用 [免费试用](#/billing/billing-membership/getbillingtrial) 确认：`unavailable_reason` 为
+        `trial_used` 说明已经领到，刷新 [当前会员](#/billing/billing-membership/getbillingmembership)；仍是 `available` 为 true 再重试领取。
+
+      **并发与幂等**
+
+      领取不需要 `Idempotency-Key`：每人只能领一次由服务端保证，重复点击或并发请求只有一个返回 201，其它返回 409
+      `trial_used`。客户端在请求进行中禁用按钮即可，不用自己去重。
+  - name: billing-purchase
+    summary: 购买与订单
+    parent: billing
+    description: |
+      商品列表、下单、提交支付凭据、查看和取消订单。
 
       ## 购买商品
 
       用微信支付、支付宝、微信小程序虚拟支付购买会员卡：从商品列表选上架项，下单拿到调起支付的参数，支付后轮询订单，入账后
-      刷新当前会员。iOS App 内不能用这类支付卖数字商品，iOS App 的购买走商店（[提交商店购买](#/billing/submitbillingpurchase)），
+      刷新当前会员。iOS App 内不能用这类支付卖数字商品，iOS App 的购买走商店（[提交商店购买](#/billing/billing-purchase/submitbillingpurchase)），
       不走本场景；iOS 上的微信小程序照常用小程序虚拟支付（微信转到 Apple 支付，单价最低 1 元）。
 
       **前置条件**
 
-      已登录，见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)。
+      已登录，见 [微信小程序登录](#/user/user-login/微信小程序登录)、[微信App登录](#/user/user-login/微信App登录)、[浏览器微信登录](#/user/user-login/浏览器微信登录)。
 
       **调用时序**
 
@@ -543,16 +652,16 @@ tags:
 
       **调用步骤**
 
-      1. 调用 [商品列表](#/billing/getbillingcatalog)，`channels` 传客户端能调起的支付渠道；列表只决定展示，`purchasable` 为
+      1. 调用 [商品列表](#/billing/billing-purchase/getbillingcatalog)，`channels` 传客户端能调起的支付渠道；列表只决定展示，`purchasable` 为
          false 的按 `unavailable_reason` 提示，下单时服务端再判断一次；
-      2. 为这次购买生成 `Idempotency-Key`（建议 UUID），调用 [下单](#/billing/createbillingorder)，带 `listing_id`，按需带
+      2. 为这次购买生成 `Idempotency-Key`（建议 UUID），调用 [下单](#/billing/billing-purchase/createbillingorder)，带 `listing_id`，按需带
          `promotion_code`；支付方式由服务端按客户端环境选，不用传。小程序虚拟支付先调用 `wx.login`，把 code 作为 `wechat_login_code` 一起提交
          （code 只能用一次，每次下单都重新取）；
       3. 用响应的 `client_payload` 调起支付，格式因渠道和支付场景而异（见下单响应）；小程序虚拟支付把它原样作为
          `wx.requestVirtualPayment` 的参数；
-      4. 支付结果以服务端收到的渠道通知为准：调起支付后轮询 [订单详情](#/billing/getbillingorder)，`status` 变为 `paid` 表示已入账，
+      4. 支付结果以服务端收到的渠道通知为准：调起支付后轮询 [订单详情](#/billing/billing-purchase/getbillingorder)，`status` 变为 `paid` 表示已入账，
          `closed` 表示订单已关闭；
-      5. 入账后调用 [当前会员](#/billing/getbillingmembership) 刷新展示。
+      5. 入账后调用 [当前会员](#/billing/billing-membership/getbillingmembership) 刷新展示。
 
       **客户端状态**
 
@@ -560,7 +669,7 @@ tags:
       - `client_payload` 只在待支付、参数没过期时返回；参数过期（如微信 `h5_url` 5 分钟有效）而订单还能支付时，用同一个 Key
         再调一次下单获取新的参数；
       - 小程序虚拟支付的调起参数与订单同时过期，同一个 Key 重新下单只会返回同一份参数：用户取消或拉起失败（如 -15007）后，
-        重新 `wx.login`、换新的 Idempotency-Key 重新下单；旧订单可以 [放弃](#/billing/cancelbillingorder)，不处理也会到期关闭；
+        重新 `wx.login`、换新的 Idempotency-Key 重新下单；旧订单可以 [放弃](#/billing/billing-purchase/cancelbillingorder)，不处理也会到期关闭；
       - 支付渠道的前端回调（支付宝返回页、SDK 回调、`wx.requestVirtualPayment` 的 success 等）只表示用户完成了操作，不代表
         已入账，以订单状态为准。
 
@@ -587,86 +696,21 @@ tags:
       **并发与幂等**
 
       同一个 Key、同样的参数（包括解析后的支付场景）重复下单返回已建的订单，不会重复预下单。
-
-      ## 领取免费试用
-
-      不付款领取一段会员：先查试用能不能领，按结果决定是否展示入口，用户点击后领取，领到后刷新当前会员。全项目只有一份
-      试用设置，每人只能领一次，只给现在没有会员、没有订阅的用户，所以领到后立即生效、从不排队。试用入口与商品列表无关，
-      可以单独放（如首页横幅、会员页顶部）。
-
-      **前置条件**
-
-      已登录，见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)、[浏览器微信登录](#/user/浏览器微信登录)。
-      后台已在“免费试用”里启用并选好级别和时长；没启用时任何用户都领不了。
-
-      **调用时序**
-
-      ```mermaid
-      sequenceDiagram
-          autonumber
-          participant C as 客户端
-          participant API as API
-          C->>API: GET /billing/trial
-          API-->>C: enabled、available、级别和时长
-          alt enabled 为 false
-              C->>C: 不展示试用入口
-          else available 为 false
-              C->>C: 隐藏入口或显示 unavailable_message
-          else 能领
-              C->>C: 展示入口，用户点击领取
-              C->>API: POST /billing/trial
-              alt 领到
-                  API-->>C: 201 授予（级别、时长）
-                  C->>API: GET /billing/membership
-                  API-->>C: 当前会员
-              else 不能领
-                  API-->>C: 409 错误码和文案
-                  C->>C: 按文案提示
-                  C->>API: GET /billing/trial
-                  API-->>C: 刷新入口
-              end
-          end
-      ```
-
-      **调用步骤**
-
-      1. 展示入口前调用 [免费试用](#/billing/getbillingtrial)，带上 `X-Client-Platform` 等客户端请求头（业务设定的资格规则可能
-         按端判断）：
-         - `enabled` 为 false：试用没有开放，**不展示入口**，也不调用领取（只会得到 409 `trial_unavailable`）；
-         - `enabled` 为 true、`available` 为 false：这个用户现在领不了，隐藏入口，或把入口置灰并显示 `unavailable_message`；
-           不要展示一个点了必定失败的按钮；
-         - `available` 为 true：展示入口，用 `level_title` 和 `duration`（ISO 8601，如 `P7D`）拼出“免费领 7 天专业版”；
-      2. 用户点击后调用 [领取免费试用](#/billing/startbillingtrial)，同样带客户端请求头，不需要请求体；
-      3. 返回 201 时会员已经生效：响应是这次授予（`level`、`level_title`、`duration`），可直接用来提示“已领取”，再调用
-         [当前会员](#/billing/getbillingmembership) 刷新会员状态和功能权限，并隐藏试用入口；
-      4. 返回 409 时按文案提示，再调用一次 [免费试用](#/billing/getbillingtrial) 刷新入口（两次请求之间状态可能变了，如刚买了会员）。
-
-      **客户端状态**
-
-      - 能不能领只看最近一次 [免费试用](#/billing/getbillingtrial) 的结果，不在本地记“领过没有”：每次进入有试用入口的页面、
-        登录或切换账号后、购买或兑换成功后都重新请求；
-      - 级别名称、时长、不能领的文案都以响应为准，客户端不写死；
-      - 判断功能能不能用只看 [当前会员](#/billing/getbillingmembership) 的 `level`，不看试用接口。
-
-      **异常与恢复**
-
-      - 409：按文案提示，再按刷新后的 `available` 处理入口（同步骤 1）。可能的错误码：`trial_used` 已经领过；
-        `trial_unavailable` 试用没有开放、现在已有会员或不满足业务设定的资格；`subscription_active`、`subscription_on_hold`、
-        `subscription_family_shared` 有订阅（含家庭共享）；
-      - 401：登录失效，按顶部"登录与令牌"的约定处理（重新登录）后再试；
-      - 网络错误或超时：领取可能已经成功，先调用 [免费试用](#/billing/getbillingtrial) 确认：`unavailable_reason` 为
-        `trial_used` 说明已经领到，刷新 [当前会员](#/billing/getbillingmembership)；仍是 `available` 为 true 再重试领取。
-
-      **并发与幂等**
-
-      领取不需要 `Idempotency-Key`：每人只能领一次由服务端保证，重复点击或并发请求只有一个返回 201，其它返回 409
-      `trial_used`。客户端在请求进行中禁用按钮即可，不用自己去重。
-
+  - name: billing-subscriptions
+    summary: 订阅
+    parent: billing
+    description: |
+      当前用户的 App Store 自动续费订阅。
+  - name: billing-notify
+    summary: 支付平台通知
+    parent: billing
+    description: |
+      支付渠道服务端回调的地址，由支付平台调用，客户端不调用。
   - name: file
     summary: 文件：上传
     description: |
       客户端把文件直传到对象存储，服务端不经手文件字节：申请上传拿到表单，直传后确认，确认通过后文件才发布、才能被业务接口
-      使用。上传和业务使用是分开的：上传完成拿到 `file_id`，再调用业务接口（如 [修改昵称和头像](#/user/updateme) 的
+      使用。上传和业务使用是分开的：上传完成拿到 `file_id`，再调用业务接口（如 [修改昵称和头像](#/user/user-account/updateme) 的
       `avatar_file_id`）写进业务数据。
 
       ## 上传一个文件
@@ -716,12 +760,11 @@ tags:
 
 security:
   - bearerAuth: []
-
 paths:
   /auth/oauth/{provider}/authorize:
     get:
       operationId: authorizeOAuth
-      tags: [user]
+      tags: [user-login]
       summary: 发起浏览器授权（整页跳转到第三方授权页）
       description: |
         登录（未登录）、绑定和重新验证共用这一条流程，intent 由调用方决定：登录
@@ -730,7 +773,7 @@ paths:
         `<origin>/auth/complete`（登录取查询参数 `origin`，绑定和重新验证取发起请求的 `Origin` 头，都必须是服务端登记的网页
         来源），浏览器登录多一步兑换（POST /v1/auth/oauth/exchange）。
         `signup_source` 是这次登录要声明的注册来源，在这里带上，兑换接口不接收它；格式不合法时返回 400
-        `signup_source_invalid`，不发起授权。规则见 [注册来源与新用户](#/user/注册来源与新用户)。
+        `signup_source_invalid`，不发起授权。规则见 [注册来源与新用户](#/user/user-login/注册来源与新用户)。
       security: []
       parameters:
         - name: provider
@@ -771,13 +814,13 @@ paths:
   /auth/oauth/{provider}/callback:
     get:
       operationId: oauthCallback
-      tags: [user]
+      tags: [user-login]
       summary: 第三方授权回调
       description: |
         第三方授权页跳回的地址，前端不直接调用。校验一次性 state 和浏览器绑定 cookie 后 302 到发起流程的网页的
         `<origin>/auth/complete`，
         带 `intent`（`login`、`bind`、`reauth`）：登录成功时带一次性兑换码 `code`（60 秒有效，用于
-        [兑换浏览器登录结果](#/user/exchangeoauth)），其余情况带 `result`：
+        [兑换浏览器登录结果](#/user/user-login/exchangeoauth)），其余情况带 `result`：
         - `ok`：绑定或重新验证成功；
         - `login_failed`：授权失败，重新发起；
         - `snapshot_user`：用户在微信服务号的网页快照页里，提示在完整页面打开后再试；
@@ -822,7 +865,7 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
     post:
       operationId: oauthCallbackForm
-      tags: [user]
+      tags: [user-login]
       summary: 第三方授权回调（表单 POST）
       description: |
         response_mode=form_post 的 provider 用跨站表单 POST 回调，校验和后续处理与 GET 回调完全相同。
@@ -854,7 +897,7 @@ paths:
   /auth/oauth/exchange:
     post:
       operationId: exchangeOAuth
-      tags: [user]
+      tags: [user-login]
       summary: 兑换浏览器登录结果
       description: |
         浏览器登录的最后一步：前端用回调带回的一次性兑换码发同站请求，服务端校验浏览器绑定 cookie 后完成登录并交付会话。
@@ -888,7 +931,7 @@ paths:
   /auth/native/{provider}/nonce:
     post:
       operationId: issueNativeNonce
-      tags: [user]
+      tags: [user-login]
       summary: 签发原生登录用的一次性 nonce
       description: |
         要求 nonce 的 provider（OIDC id_token）先调本接口，把 nonce 交给 SDK，再把它随凭证提交。
@@ -916,15 +959,15 @@ paths:
   /auth/native/{provider}/login:
     post:
       operationId: nativeLogin
-      tags: [user]
+      tags: [user-login]
       summary: 原生 SDK 登录（小程序 wx.login / App SDK 授权）
       description: |
         会话的客户端由登录入口决定：小程序入口固定为 wechat-miniprogram；App 入口（wechat-app）按
         `X-Client-Platform` 区分 android、ios、harmonyos，并且请求体必须带 `device_class`。两者缺失或不合法时
         返回 400，此时授权码还没有被使用，客户端修正后可以直接重试；`signup_source` 格式不合法时同样返回 400
         `signup_source_invalid`。凭证无效返回 401 `login_failed`；账号已被停用返回
-        403 `account_unavailable`。接入步骤见 [微信小程序登录](#/user/微信小程序登录)、[微信App登录](#/user/微信App登录)，
-        注册来源见 [注册来源与新用户](#/user/注册来源与新用户)。
+        403 `account_unavailable`。接入步骤见 [微信小程序登录](#/user/user-login/微信小程序登录)、[微信App登录](#/user/user-login/微信App登录)，
+        注册来源见 [注册来源与新用户](#/user/user-login/注册来源与新用户)。
       security: []
       parameters:
         - name: provider
@@ -959,13 +1002,13 @@ paths:
   /auth/otp/send:
     post:
       operationId: sendLoginOTP
-      tags: [user]
+      tags: [user-login]
       summary: 发送登录验证码
       description: |
         向手机号发送 6 位登录验证码，5 分钟有效，新码发出后旧码作废。不论号码是否注册过都走同一流程、返回同样的结果，
         不能用它探测号码是否注册。每次发送都要先通过人机验证（captcha_token）；同一号码 60 秒内只能发一次，
         另有每个号码、每个 IP 的发送次数上限，超过时返回 429 `otp_send_limited` 和 `retry_after`。
-        接入步骤见 [手机号验证码登录](#/user/手机号验证码登录)。
+        接入步骤见 [手机号验证码登录](#/user/user-login/手机号验证码登录)。
       security: []
       requestBody:
         required: true
@@ -990,14 +1033,14 @@ paths:
   /auth/otp/login:
     post:
       operationId: loginOTP
-      tags: [user]
+      tags: [user-login]
       summary: 手机号验证码登录
       description: |
         用登录验证码登录，号码第一次登录时自动建号。验证码只能用一次，同一个码最多试 5 次。验证码不对、过期或已用过一律
         返回 401 `login_failed`。客户端信息按 `X-Client-Platform` 记录：取 web、android、ios、harmonyos 或
         wechat-miniprogram，App（android、ios、harmonyos）还必须带 `device_class`。这两项或 `signup_source` 不合法时返回
-        400，此时验证码还没有被使用，修正后可以用同一个码重试。接入步骤见 [手机号验证码登录](#/user/手机号验证码登录)，
-        注册来源见 [注册来源与新用户](#/user/注册来源与新用户)。
+        400，此时验证码还没有被使用，修正后可以用同一个码重试。接入步骤见 [手机号验证码登录](#/user/user-login/手机号验证码登录)，
+        注册来源见 [注册来源与新用户](#/user/user-login/注册来源与新用户)。
       security: []
       parameters:
         - $ref: "#/components/parameters/XClientPlatform"
@@ -1030,7 +1073,7 @@ paths:
   /auth/session/logout:
     post:
       operationId: logout
-      tags: [user]
+      tags: [user-login]
       summary: 登出（吊销会话）
       description: |
         吊销本次请求凭据对应的会话，并清除 Web 的会话 Cookie。不带请求体：App、小程序带 `Authorization: Bearer <令牌>`，Web 带
@@ -1048,9 +1091,9 @@ paths:
   /me:
     get:
       operationId: getMe
-      tags: [user]
+      tags: [user-account]
       summary: 当前账号
-      description: 当前登录账号的昵称和头像。冷启动、登录后取一次用于展示；修改后以 [修改昵称和头像](#/user/updateme) 的响应为准。
+      description: 当前登录账号的昵称和头像。冷启动、登录后取一次用于展示；修改后以 [修改昵称和头像](#/user/user-account/updateme) 的响应为准。
       responses:
         "200":
           description: 当前账号
@@ -1062,7 +1105,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
     patch:
       operationId: updateMe
-      tags: [user]
+      tags: [user-account]
       summary: 修改昵称和头像
       description: 只改传了的字段；一个字段都没传时返回 400 `invalid_request`。
       requestBody:
@@ -1086,11 +1129,11 @@ paths:
           $ref: "#/components/responses/NotFound"
     delete:
       operationId: deleteMe
-      tags: [user]
+      tags: [user-account]
       security: [{bearerAuth: [recent_auth]}]
       summary: 注销账号
       description: |
-        先调 [注销前要确认的事项](#/user/listmydeletionblockers)：有不能确认的事项，或可以确认
+        先调 [注销前要确认的事项](#/user/user-account/listmydeletionblockers)：有不能确认的事项，或可以确认
         的事项没有放进 `acknowledged` 时返回 409 `deletion_blocked`，不注销。注销后全部设备登出、账号数据被清理，不能恢复；
         收到 204 后 App、小程序清除本地令牌，Web 的会话 Cookie 由这次响应清除。之后用同一个微信或手机号登录会创建新账号。
       parameters:
@@ -1119,7 +1162,7 @@ paths:
   /me/deletion-blockers:
     get:
       operationId: listMyDeletionBlockers
-      tags: [user]
+      tags: [user-account]
       summary: 注销前要确认的事项
       description: |
         各模块登记的注销前置检查（如未用完的付费会员卡时长）。客户端在注销前展示：acknowledgeable
@@ -1137,7 +1180,7 @@ paths:
   /me/identities:
     get:
       operationId: listMyIdentities
-      tags: [user]
+      tags: [user-identities]
       summary: 列出当前账号的登录方式
       description: 按绑定时间倒序。
       parameters:
@@ -1158,12 +1201,12 @@ paths:
   /me/identities/oauth/{provider}:
     post:
       operationId: bindIdentityOAuth
-      tags: [user]
+      tags: [user-identities]
       security: [{bearerAuth: [recent_auth]}]
       summary: 发起浏览器绑定第三方登录方式
       description: |
         返回 authorize_url，整页跳转到第三方授权页，回调里完成绑定，跳回发起请求的页面的
-        `<origin>/auth/complete?intent=bind&result=<结果>`，取值见 [第三方授权回调](#/user/oauthcallback) 的 `result`。请求的
+        `<origin>/auth/complete?intent=bind&result=<结果>`，取值见 [第三方授权回调](#/user/user-login/oauthcallback) 的 `result`。请求的
         `Origin` 不是服务端登记的网页来源时返回 400 `web_origin_invalid`。账号已有微信时换成新的微信，用旧微信登录的其它会话
         被登出。
       parameters:
@@ -1188,7 +1231,7 @@ paths:
   /me/identities/native/{provider}:
     post:
       operationId: bindIdentityNative
-      tags: [user]
+      tags: [user-identities]
       security: [{bearerAuth: [recent_auth]}]
       summary: 原生 SDK 绑定第三方登录方式
       description: |
@@ -1225,13 +1268,13 @@ paths:
   /me/identities/otp/send:
     post:
       operationId: sendBindOTP
-      tags: [user]
+      tags: [user-identities]
       security: [{bearerAuth: [recent_auth]}]
       summary: 发送绑定手机号的验证码
       description: |
-        向要绑定的新号码发送验证码，规则同 [发送登录验证码](#/user/sendloginotp)；
+        向要绑定的新号码发送验证码，规则同 [发送登录验证码](#/user/user-login/sendloginotp)；
         发送时不检查号码是否已被其它账号绑定，提交验证码时才会返回 409 `identity_bound`。
-        接入步骤见 [绑定和换绑手机号](#/user/绑定和换绑手机号)。
+        接入步骤见 [绑定和换绑手机号](#/user/user-identities/绑定和换绑手机号)。
       requestBody:
         required: true
         content:
@@ -1259,13 +1302,13 @@ paths:
   /me/identities/phone:
     put:
       operationId: bindPhone
-      tags: [user]
+      tags: [user-identities]
       security: [{bearerAuth: [recent_auth]}]
       summary: 绑定或换绑手机号
       description: |
         用绑定验证码把号码绑定到当前账号；账号已有手机号时换成新号码（换绑），吊销用旧号码
         登录的其它会话，当前会话保留。验证码不对、过期或已用过返回 400 `otp_invalid`；号码已绑定其它账号返回 409
-        `identity_bound`。接入步骤见 [绑定和换绑手机号](#/user/绑定和换绑手机号)。
+        `identity_bound`。接入步骤见 [绑定和换绑手机号](#/user/user-identities/绑定和换绑手机号)。
       requestBody:
         required: true
         content:
@@ -1295,7 +1338,7 @@ paths:
   /me/identities/{id}:
     delete:
       operationId: unbindIdentity
-      tags: [user]
+      tags: [user-identities]
       security: [{bearerAuth: [recent_auth]}]
       summary: 解绑登录方式
       description: |
@@ -1318,11 +1361,11 @@ paths:
   /me/reauthenticate/otp/send:
     post:
       operationId: sendReauthOTP
-      tags: [user]
+      tags: [user-reauth]
       summary: 发送重新验证的验证码
       description: |
         向当前账号已绑定的手机号发送重新验证用的验证码，不能指定号码；账号没有手机号时返回 404 `identity_not_found`。
-        其余规则同 [发送登录验证码](#/user/sendloginotp)。接入步骤见 [重新验证身份](#/user/重新验证身份)。
+        其余规则同 [发送登录验证码](#/user/user-login/sendloginotp)。接入步骤见 [重新验证身份](#/user/user-reauth/重新验证身份)。
       requestBody:
         required: true
         content:
@@ -1350,7 +1393,7 @@ paths:
   /me/reauthenticate/otp:
     post:
       operationId: reauthenticateOTP
-      tags: [user]
+      tags: [user-reauth]
       summary: 用手机验证码重新验证
       description: |
         提交重新验证的验证码，成功后 10 分钟内可以做 † 操作。验证码不对、过期或已用过
@@ -1378,13 +1421,13 @@ paths:
   /me/reauthenticate/oauth/{provider}:
     post:
       operationId: reauthenticateOAuth
-      tags: [user]
+      tags: [user-reauth]
       summary: 发起浏览器重新验证
       description: |
         返回 authorize_url；回调完成验证后更新会话的 auth_time，跳回发起请求的页面的
         `<origin>/auth/complete?intent=reauth&result=<结果>`。请求的 `Origin` 不是服务端登记的网页来源时返回 400
         `web_origin_invalid`。第三方重新验证只是没有更强凭据的账号的兜底：账号绑定了手机号时，回调跳回
-        `result=reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/reauthenticateotp)。
+        `result=reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/user-reauth/reauthenticateotp)。
       parameters:
         - name: provider
           in: path
@@ -1405,12 +1448,12 @@ paths:
   /me/reauthenticate/native/{provider}:
     post:
       operationId: reauthenticateNative
-      tags: [user]
+      tags: [user-reauth]
       summary: 原生 SDK 重新验证
       description: |
         提交 SDK 凭证重新验证，成功后 10 分钟内可以做 † 操作。授权的微信不是当前账号绑定的返回 401 `reauth_wrong_account`，
         凭证无效返回 401 `login_failed`，两者都与当前会话无关，不要清令牌；账号绑定了手机号时返回 403
-        `reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/reauthenticateotp)。
+        `reauth_method_unavailable`，改用 [手机验证码重新验证](#/user/user-reauth/reauthenticateotp)。
       parameters:
         - name: provider
           in: path
@@ -1433,7 +1476,7 @@ paths:
   /me/sessions:
     get:
       operationId: listMySessions
-      tags: [user]
+      tags: [user-sessions]
       summary: 列出当前账号的登录会话（设备列表）
       description: 只列有效会话（未吊销、未过期、未空闲超时），按登录时间倒序。
       parameters:
@@ -1454,7 +1497,7 @@ paths:
   /me/sessions/{id}:
     delete:
       operationId: revokeMySession
-      tags: [user]
+      tags: [user-sessions]
       summary: 踢下线（吊销指定会话）
       description: |
         吊销当前账号的一个会话，可以是当前会话：之后按登出处理，App、小程序清除本地令牌，Web 的会话 Cookie 由这次响应清除。
@@ -1472,7 +1515,7 @@ paths:
   /billing/catalog:
     get:
       operationId: getBillingCatalog
-      tags: [billing]
+      tags: [billing-purchase]
       summary: 商品列表
       description: |
         当前客户端可见的会员卡和订阅，按级别排序；每项带能不能买（`purchasable`）和不能买的原因。上架项按端
@@ -1510,7 +1553,7 @@ paths:
   /billing/orders:
     post:
       operationId: createBillingOrder
-      tags: [billing]
+      tags: [billing-purchase]
       summary: 下单
       description: |
         按上架项下单，金额由服务端按上架项价格和优惠计算，支付方式由服务端按客户端环境选（不用传）。必须带 Idempotency-Key：
@@ -1518,7 +1561,7 @@ paths:
         client_payload 是调起支付的参数（因渠道和支付方式而异）；
         参数过期而订单还能支付时，用同一个 Key 再调一次会重新预下单。预下单失败时返回 503 `payment_unavailable`，用同一个
         Key 重试；订单已过期或渠道不再接受这个订单时返回 409 `order_expired`，换一个 Key 重新下单。支付结果以服务端收到的
-        渠道通知为准，客户端调起支付后轮询订单。接入步骤和全部错误码见 [购买商品](#/billing/购买商品)。
+        渠道通知为准，客户端调起支付后轮询订单。接入步骤和全部错误码见 [购买商品](#/billing/billing-purchase/购买商品)。
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
         - $ref: "#/components/parameters/XClientPlatform"
@@ -1549,7 +1592,7 @@ paths:
           $ref: "#/components/responses/ServiceUnavailable"
     get:
       operationId: listBillingOrders
-      tags: [billing]
+      tags: [billing-purchase]
       summary: 我的订单
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1569,7 +1612,7 @@ paths:
   /billing/orders/{id}:
     get:
       operationId: getBillingOrder
-      tags: [billing]
+      tags: [billing-purchase]
       summary: 订单详情
       description: 调起支付后轮询它。status 变为 paid 表示支付已入账；入账时判断已不通过的订单（如付款前订阅出现）不发放，自动全额退款。
       parameters:
@@ -1591,7 +1634,7 @@ paths:
   /billing/orders/{id}/cancel:
     post:
       operationId: cancelBillingOrder
-      tags: [billing]
+      tags: [billing-purchase]
       summary: 放弃待支付订单
       description: |
         用户放弃一笔待支付订单（关掉支付页、要换渠道或重新下单）。总是返回订单处理后的状态，客户端按 status 处理：
@@ -1621,7 +1664,7 @@ paths:
   /billing/purchases/{channel}:
     post:
       operationId: submitBillingPurchase
-      tags: [billing]
+      tags: [billing-purchase]
       summary: 提交商店购买
       description: |
         提交 StoreKit 签名交易。服务端验签并向 Apple 查询权威状态与交易历史后才返回；只有收到 200 或确定的归属冲突后，
@@ -1648,7 +1691,7 @@ paths:
   /billing/subscriptions:
     get:
       operationId: listBillingSubscriptions
-      tags: [billing]
+      tags: [billing-subscriptions]
       summary: 我的订阅
       parameters:
         - $ref: "#/components/parameters/Cursor"
@@ -1663,7 +1706,7 @@ paths:
   /billing/subscriptions/{id}:
     get:
       operationId: getBillingSubscription
-      tags: [billing]
+      tags: [billing-subscriptions]
       summary: 订阅详情
       parameters:
         - $ref: "#/components/parameters/ID"
@@ -1678,7 +1721,7 @@ paths:
   /billing/notify/{channel}:
     get:
       operationId: verifyBillingNotificationEndpoint
-      tags: [billing]
+      tags: [billing-notify]
       summary: 校验支付渠道的通知地址
       description: |
         支付渠道服务器调用，不是给客户端的接口：配置通知地址时渠道先发一次 GET 校验（微信小程序消息推送），签名对时
@@ -1708,7 +1751,7 @@ paths:
           description: 签名不对
     post:
       operationId: receiveBillingNotification
-      tags: [billing]
+      tags: [billing-notify]
       summary: 接收支付渠道的通知
       description: |
         支付渠道服务器调用，不是给客户端的接口。请求体按渠道的格式原样读取（微信支付是 JSON，支付宝是表单，微信小程序
@@ -1778,7 +1821,7 @@ paths:
   /billing/trial:
     get:
       operationId: getBillingTrial
-      tags: [billing]
+      tags: [billing-membership]
       summary: 免费试用
       description: |
         全项目一份免费试用：给哪一级、多长，当前用户现在能不能领。只给现在没有会员、没有订阅、没领过的用户，领到后立即生效。
@@ -1799,7 +1842,7 @@ paths:
           $ref: "#/components/responses/Unauthorized"
     post:
       operationId: startBillingTrial
-      tags: [billing]
+      tags: [billing-membership]
       summary: 领取免费试用
       description: |
         领取免费试用：不付款，立即得到试用的级别和时长。每人只能领一次（409 `trial_used`）；没有启用、现在已有会员或不满足
@@ -1824,7 +1867,7 @@ paths:
   /billing/redeem:
     post:
       operationId: redeemBillingCode
-      tags: [billing]
+      tags: [billing-membership]
       summary: 兑换码兑换
       description: |
         输入兑换码，得到批次的会员级别和时长（不付款），按购买会员卡的规则排队。忽略大小写、空格和连字符。码不存在、已作废、
@@ -1863,7 +1906,7 @@ paths:
   /billing/membership:
     get:
       operationId: getBillingMembership
-      tags: [billing]
+      tags: [billing-membership]
       summary: 当前会员
       description: |
         当前的会员级别（0 表示没有会员）和它保持到什么时候，正在生效的时段，排队等着接上的时长，以及有效的订阅。功能能不能用
@@ -2453,7 +2496,7 @@ components:
           type: boolean
           description: |
             账号是不是这次登录新建的。同一身份并发首次登录时只建一个账号，恰好一个响应是 true；注销后用同一身份再登录会建新账号，
-            同样是 true。用法见 [注册来源与新用户](#/user/注册来源与新用户)。
+            同样是 true。用法见 [注册来源与新用户](#/user/user-login/注册来源与新用户)。
 
     OAuthCallbackForm:
       type: object
@@ -2695,7 +2738,7 @@ components:
         支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
         - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
         - alipay：支付宝，网页（电脑、手机浏览器）和 App
-        - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+        - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/billing-purchase/submitbillingpurchase)入账
         - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
 
     BillingCatalogOption:
@@ -2923,7 +2966,7 @@ components:
         level:
           examples: [2]
           type: integer
-          description: 得到的会员级别；之后查 [当前会员](#/billing/getbillingmembership) 看结果。
+          description: 得到的会员级别；之后查 [当前会员](#/billing/billing-membership/getbillingmembership) 看结果。
         level_title:
           examples: ["专业版"]
           type: string
@@ -3001,7 +3044,7 @@ components:
           type: string
           format: uuid
           x-go-type: string
-          description: 商店订阅的订单对应的订阅（见 [订阅详情](#/billing/getbillingsubscription)）；其它订单不返回。
+          description: 商店订阅的订单对应的订阅（见 [订阅详情](#/billing/billing-subscriptions/getbillingsubscription)）；其它订单不返回。
         ownership:
           examples: ["purchased"]
           type: string

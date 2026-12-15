@@ -56,7 +56,7 @@ paths: {/a: {get: {tags: [m]}}}`, "根级 security 不能带角色"},
 		"一项里两个方案":  {`paths: {/a: {get: {tags: [m], security: [{bearerAuth: [recent_auth], other: []}]}}}`, "只能有一个鉴权方案"},
 		"没有 tag":   {`paths: {/a: {get: {tags: []}}}`, "要恰好有一个 tag"},
 		"多个 tag":   {`paths: {/a: {get: {tags: [m, m]}}}`, "要恰好有一个 tag"},
-		"tag 没有声明": {`paths: {/a: {get: {tags: [bazi-journal]}}}`, "tag bazi-journal 没有在顶层 tags 里声明"},
+		"tag 没有声明": {`paths: {/a: {get: {tags: [catalog-reviews]}}}`, "tag catalog-reviews 没有在顶层 tags 里声明"},
 	} {
 		_, err := apispec.ParseAPIOperations([]byte("tags: [{name: m}]\n" + tc.spec))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

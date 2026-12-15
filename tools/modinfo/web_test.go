@@ -16,7 +16,7 @@ func TestOwns(t *testing.T) {
 		{"web/admin/src/routes/_authed/users", "web/admin/src/routes/_authed/users/index.tsx", true},
 		{"web/admin/src/routes/_authed/users", "web/admin/src/routes/_authed/users", true},
 		{"web/admin/src/routes/_authed/users", "web/admin/src/routes/_authed/users-import.tsx", false},
-		{"web/admin/src/routes/_authed/users", "web/admin/src/routes/_authed/users.$id.bazi.tsx", false},
+		{"web/admin/src/routes/_authed/users", "web/admin/src/routes/_authed/users.$id.orders.tsx", false},
 		{"internal/modules/user/", "internal/modules/user/module.go", true},
 		{"internal/modules/user/", "internal/modules/users/module.go", false},
 	} {

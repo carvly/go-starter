@@ -17,7 +17,11 @@ func TestSpecListsChannels(t *testing.T) {
 	if got := spectest.Enum(spec.Schema(t, "BillingChannel")); !slices.Equal(got, Names()) {
 		t.Errorf("BillingChannel 的 enum 是 %v，已实现的渠道是 %v：接入或删除渠道时同步改 api/openapi.yaml", got, Names())
 	}
-	fields := append(spec.Properties(billing, "channel", "channels"), spec.Params(spectest.HasTag("billing"), "channel", "channels")...)
+	params := spec.Params(spec.InModule("billing"), "channel", "channels")
+	if len(params) == 0 {
+		t.Error("billing 模块的操作里没有找到 channel 参数：检查是否按模块（根 tag 和子 tag）选操作")
+	}
+	fields := append(spec.Properties(billing, "channel", "channels"), params...)
 	for _, f := range fields {
 		if !spectest.Lists(f, spectest.Ref("BillingChannel"), Names()) {
 			t.Errorf("api/openapi.yaml 的 %s 没有列出渠道取值：引用 BillingChannel，或写已实现渠道的 enum", f.Path)

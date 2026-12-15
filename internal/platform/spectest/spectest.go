@@ -121,12 +121,49 @@ func (s Spec) Params(opMatch func(path string, op map[string]any) bool, names ..
 	return out
 }
 
-// HasTag 选中带某个 tag 的操作。
-func HasTag(tag string) func(string, map[string]any) bool {
+// InModule 选中模块的操作：操作的 tag 是模块的根 tag 或它的子 tag（parent 是根 tag 的 tag，只用于文档分组）。
+func (s Spec) InModule(root string) func(string, map[string]any) bool {
+	tags := s.moduleTags(root)
 	return func(_ string, op map[string]any) bool {
-		tags, _ := op["tags"].([]any)
-		return slices.Contains(tags, any(tag))
+		opTags, _ := op["tags"].([]any)
+		return slices.ContainsFunc(opTags, func(t any) bool { name, _ := t.(string); return slices.Contains(tags, name) })
 	}
+}
+
+// ModuleDescription 是模块的根 tag 和全部子 tag 的描述（场景指南）按声明顺序连起来。
+func (s Spec) ModuleDescription(root string) string {
+	tags := s.moduleTags(root)
+	var parts []string
+	for _, t := range s.tags() {
+		if name, _ := t["name"].(string); slices.Contains(tags, name) {
+			description, _ := t["description"].(string)
+			parts = append(parts, description)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// moduleTags 是根 tag 和 parent 是它的 tag。
+func (s Spec) moduleTags(root string) []string {
+	out := []string{root}
+	for _, t := range s.tags() {
+		if t["parent"] == root {
+			name, _ := t["name"].(string)
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+func (s Spec) tags() []map[string]any {
+	list, _ := s["tags"].([]any)
+	out := make([]map[string]any, 0, len(list))
+	for _, t := range list {
+		if t, ok := t.(map[string]any); ok {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Lists 报告字段是否列出了取值：引用 ref，或者写了 enum 且取值都在 allowed 里（只接受其中一部分时）。

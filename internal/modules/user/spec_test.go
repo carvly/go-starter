@@ -85,7 +85,7 @@ func TestSpecSignupSource(t *testing.T) {
 		t.Errorf("SignupSource 的 pattern = %v, want %s", got, domain.SignupSourcePattern)
 	}
 	fields := append(spec.Properties(func(string) bool { return true }, "signup_source"),
-		spec.Params(spectest.HasTag("user"), "signup_source")...)
+		spec.Params(spec.InModule("user"), "signup_source")...)
 	var entries []string
 	for _, f := range fields {
 		if f.Schema["$ref"] != spectest.Ref("SignupSource") {
@@ -100,16 +100,11 @@ func TestSpecSignupSource(t *testing.T) {
 	if !slices.Contains(required, any("account_created")) {
 		t.Error("SessionResponse 必须把 account_created 列为必填：可选字段在生成的客户端里容易把\"没有\"当成 false")
 	}
-	var desc string
-	for _, tag := range spec["tags"].([]any) {
-		if tag := tag.(map[string]any); tag["name"] == "user" {
-			desc, _ = tag["description"].(string)
-		}
-	}
+	desc := spec.ModuleDescription("user")
 	for _, rule := range []string{"## 注册来源与新用户", "之后补不回来", "不能先静默登录", "兑换接口不接收", "只在收到 `true` 时",
 		"引导真正展示后才清除", "恰好一个响应是 `true`", "注销后用同一身份再登录", "只用于", "按 `direct` 记录"} {
 		if !strings.Contains(desc, rule) {
-			t.Errorf("user tag 的说明缺少客户端规则 %q", rule)
+			t.Errorf("user 模块的 tag 说明缺少客户端规则 %q", rule)
 		}
 	}
 	if admin, ok := spectest.LoadIfExists(t, "admin.yaml"); ok {

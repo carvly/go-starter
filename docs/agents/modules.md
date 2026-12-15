@@ -193,7 +193,7 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 用 `make remove-modules M="<模块>"` 真实删除。`tools/starter` 统一计算依赖闭包、模块目录、
 组合根适配器和 import 它的测试、spec tags 以及 `module.yaml` 的 `web_paths`；执行器删除这些路径、
 组合根里的行、spec 操作和不再被引用的 schemas，再重新生成（含后台前端的 API 类型和路由树，没装依赖时先安装）并运行检查。`--dry-run` 只预览。
-模块的场景指南写在它的 tag 描述里，随 tag 定义一起删除；同一份 spec 里其他描述指向它的链接
+模块的场景指南写在它的 tag（根 tag 和子 tag）描述里，随这些 tag 定义一起删除；同一份 spec 里其他描述指向它的链接
 （`[文字](#/<tag>)`、`[文字](#/<tag>/...)`）退化为纯文字，见 [http.md](http.md) 的"场景指南"。
 依赖它的模块会一起删除：构造参数里引用了 `<m>M` 的模块依赖它；后台路由挂在它的路由下的模块依赖它（见下面的"前端文件的
 归属"）；tag 下有声明 `member` 的前台操作的模块依赖提供会员的模块（`tools/modinfo` 的 `MembershipProvider`，见

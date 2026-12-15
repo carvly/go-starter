@@ -356,7 +356,7 @@ type BillingAward struct {
 	// Id Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	Id string `json:"id"`
 
-	// Level 得到的会员级别；之后查 [当前会员](#/billing/getbillingmembership) 看结果。
+	// Level 得到的会员级别；之后查 [当前会员](#/billing/billing-membership/getbillingmembership) 看结果。
 	//
 	// Examples: 2
 	Level int `json:"level"`
@@ -466,7 +466,7 @@ type BillingCatalogOption struct {
 	// Channel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
 	// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
 	// - alipay：支付宝，网页（电脑、手机浏览器）和 App
-	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/billing-purchase/submitbillingpurchase)入账
 	// - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
 	//
 	//
@@ -500,7 +500,7 @@ type BillingCatalogOptionPriceSource string
 // BillingChannel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
 // - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
 // - alipay：支付宝，网页（电脑、手机浏览器）和 App
-// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/billing-purchase/submitbillingpurchase)入账
 // - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
 //
 // Examples: wechatpay
@@ -575,7 +575,7 @@ type BillingOrder struct {
 	// Channel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
 	// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
 	// - alipay：支付宝，网页（电脑、手机浏览器）和 App
-	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/billing-purchase/submitbillingpurchase)入账
 	// - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
 	//
 	//
@@ -672,7 +672,7 @@ type BillingOrder struct {
 	// Examples: pending
 	Status BillingOrderStatus `json:"status"`
 
-	// SubscriptionId 商店订阅的订单对应的订阅（见 [订阅详情](#/billing/getbillingsubscription)）；其它订单不返回。
+	// SubscriptionId 商店订阅的订单对应的订阅（见 [订阅详情](#/billing/billing-subscriptions/getbillingsubscription)）；其它订单不返回。
 	//
 	// Examples: 01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f
 	SubscriptionId *string `json:"subscription_id,omitempty"`
@@ -774,7 +774,7 @@ type BillingSubscription struct {
 	// Channel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
 	// - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
 	// - alipay：支付宝，网页（电脑、手机浏览器）和 App
-	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+	// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/billing-purchase/submitbillingpurchase)入账
 	// - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
 	//
 	//
@@ -974,7 +974,7 @@ type Limit = int
 // NotifyChannel 支付渠道。实际能用哪些由服务端的配置和端决定，商品列表只返回当前端能用的。
 // - wechatpay：微信支付，网页（扫码、手机浏览器、微信内网页）和 App；小程序里不用
 // - alipay：支付宝，网页（电脑、手机浏览器）和 App
-// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/submitbillingpurchase)入账
+// - apple：Apple 应用内购买，iOS App，经[提交商店购买](#/billing/billing-purchase/submitbillingpurchase)入账
 // - wechatxpay：微信小程序虚拟支付，小程序里的虚拟商品必须用它（iOS 上由微信转到 Apple 支付）
 //
 // Examples: wechatpay

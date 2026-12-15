@@ -55,16 +55,16 @@ func TestIncludeTags_MatchSpecTagTree(t *testing.T) {
 
 func TestIncludeTagProblems_ReportsEachMistake(t *testing.T) {
 	spec := []byte(`tags:
-  - {name: bazi}
-  - {name: bazi-journal, parent: bazi}
-  - {name: bazi-cards, parent: bazi}
+  - {name: catalog}
+  - {name: catalog-reviews, parent: catalog}
+  - {name: catalog-favorites, parent: catalog}
   - {name: user}
   - {name: billing}
 `)
 	problems, err := includeTagProblems(spec, map[string][]string{
-		"bazi":    {"bazi", "bazi-journal"},
+		"catalog": {"catalog", "catalog-reviews"},
 		"user":    {"user", "billing"},
-		"orphan":  {"bazi-cards"},
+		"orphan":  {"catalog-favorites"},
 		"ghost":   {"nope"},
 		"partial": {"user-x", "nope"},
 		"billing": {"billing"},
@@ -74,7 +74,7 @@ func TestIncludeTagProblems_ReportsEachMistake(t *testing.T) {
 	}
 	got := strings.Join(problems, "\n")
 	for _, want := range []string{
-		"模块 bazi 的 include-tags 缺少 bazi-cards",
+		"模块 catalog 的 include-tags 缺少 catalog-favorites",
 		"模块 user 的 include-tags 有多个根 tag（billing、user）",
 		"模块 orphan 的 include-tags 没有根 tag",
 		"tag billing 同时属于模块 billing、user",
@@ -87,7 +87,7 @@ func TestIncludeTagProblems_ReportsEachMistake(t *testing.T) {
 		t.Errorf("include-tags 都没在 spec 里声明的模块在这份 spec 里没有接口，不该报：\n%s", got)
 	}
 	// 删除 staff 会移除整个后台接入面：admin.yaml 里不再有其它模块的 tag，它们的 adminapi/oapi/config.yaml 仍在。
-	ok, err := includeTagProblems(spec, map[string][]string{"bazi": {"bazi-journal", "bazi", "bazi-cards"}, "user": {"user"}, "staffless": {"users"}})
+	ok, err := includeTagProblems(spec, map[string][]string{"catalog": {"catalog-reviews", "catalog", "catalog-favorites"}, "user": {"user"}, "staffless": {"users"}})
 	if err != nil || len(ok) != 0 {
 		t.Fatalf("一致的 include-tags 被误报：%v %v", ok, err)
 	}

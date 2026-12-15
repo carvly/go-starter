@@ -10,13 +10,13 @@ import (
 
 const nestedSpec = `
 tags:
-  - {name: bazi, summary: 八字}
-  - {name: bazi-journal, summary: 心历, parent: bazi}
-  - {name: bazi-cards, summary: 卡牌, parent: bazi}
+  - {name: catalog, summary: 商品目录}
+  - {name: catalog-reviews, summary: 评价, parent: catalog}
+  - {name: catalog-favorites, summary: 收藏, parent: catalog}
   - {name: user, summary: 用户}
 paths:
-  /profile: {get: {tags: [bazi], summary: 出生资料, x-permission: bazi:read, security: [{bearerAuth: [member]}]}}
-  /journal: {post: {tags: [bazi-journal], summary: 写觉察, x-permission: bazi:write, security: [{bearerAuth: [member]}]}}
+  /items: {get: {tags: [catalog], summary: 商品列表, x-permission: catalog:read, security: [{bearerAuth: [member]}]}}
+  /reviews: {post: {tags: [catalog-reviews], summary: 写评价, x-permission: catalog:write, security: [{bearerAuth: [member]}]}}
   /me: {get: {tags: [user], summary: 我, x-permission: authenticated}}
 `
 
@@ -30,7 +30,7 @@ func TestParse_SubTagOperationsBelongToRootTag(t *testing.T) {
 	for _, o := range ops {
 		got = append(got, o.Route+" "+o.Tag+" "+o.TagSummary)
 	}
-	want := []string{"/admin/v1/journal bazi 八字", "/admin/v1/me user 用户", "/admin/v1/profile bazi 八字"}
+	want := []string{"/admin/v1/items catalog 商品目录", "/admin/v1/me user 用户", "/admin/v1/reviews catalog 商品目录"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("admin ops = %v, want %v", got, want)
 	}
@@ -39,8 +39,8 @@ func TestParse_SubTagOperationsBelongToRootTag(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, o := range apiOps {
-		if o.Route == "/v1/journal" && (o.Tag != "bazi" || !o.Access.Member) {
-			t.Fatalf("子 tag 下的操作 = %+v, want tag bazi 且是会员门槛", o)
+		if o.Route == "/v1/reviews" && (o.Tag != "catalog" || !o.Access.Member) {
+			t.Fatalf("子 tag 下的操作 = %+v, want tag catalog 且是会员门槛", o)
 		}
 	}
 }
@@ -50,14 +50,14 @@ func TestModuleTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || !slices.Equal(got["bazi"], []string{"bazi", "bazi-cards", "bazi-journal"}) || !slices.Equal(got["user"], []string{"user"}) {
+	if len(got) != 2 || !slices.Equal(got["catalog"], []string{"catalog", "catalog-favorites", "catalog-reviews"}) || !slices.Equal(got["user"], []string{"user"}) {
 		t.Fatalf("ModuleTags = %v", got)
 	}
 }
 
 func TestParse_RejectsInvalidSubTags(t *testing.T) {
 	for name, tc := range map[string]struct{ tags, want string }{
-		"parent 不存在": {"  - {name: bazi-x, parent: bazi}\n", "parent bazi 没有声明"},
+		"parent 不存在": {"  - {name: catalog-x, parent: catalog}\n", "parent catalog 没有声明"},
 		"两层":         {"  - {name: a}\n  - {name: a-b, parent: a}\n  - {name: a-b-c, parent: a-b}\n", "子 tag 只有一层"},
 		"缺前缀":        {"  - {name: a}\n  - {name: journal, parent: a}\n", "要以 a- 开头"},
 	} {

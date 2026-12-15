@@ -3,6 +3,26 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.17.0 — 未发布
+
+前台接口文档按功能分组：`/docs` 里"用户"和"计费"下的接口和场景指南按调用方要完成的事拆成子 tag（用户：登录与登出、账号与
+注销、登录方式绑定、重新验证身份、登录设备；计费：会员与试用、购买与订单、订阅、支付平台通知），不再堆在一个列表里。接口本身
+（路径、operationId、请求和响应）不变。规则见 `docs/agents/http.md` 的"子 tag"。
+
+### 破坏性变更
+
+- user、billing 的操作和场景的文档地址加了子 tag 一段：`#/user/getme` 变成 `#/user/user-account/getme`，
+  `#/billing/购买商品` 变成 `#/billing/billing-purchase/购买商品`。spec 之外（客户端注释、对接文档、书签）引用旧地址的要更新。
+- `spectest.HasTag` 删除，改用 `Spec.InModule`（按模块选操作，包括子 tag 下的）；取模块的场景说明用 `Spec.ModuleDescription`。
+
+### 升级说明
+
+#### 合并后迁移前
+
+- 跑 `go test ./api/`：业务模块 tag 描述、操作描述里指向 user、billing 的旧地址会报"指向不存在的 tag、操作或场景"，报错
+  末尾给出新地址，照着改。
+- 业务测试里用 `spectest.HasTag("<模块>")` 的改成 `spec.InModule("<模块>")`。
+
 ## v0.16.0 — 2026-12-16
 
 接口文档的子分组：一个模块的操作多到在 `/docs` 里找不到时，可以用 OpenAPI 3.2 的嵌套 tag（带 `parent` 的子 tag）在模块下

@@ -25,12 +25,16 @@
 - 每个 operation 恰好带一个 tag：模块的根 tag，或它的子 tag（见下一条），且这个 tag 在顶层 `tags` 里声明过
   （`apispec` 解析时检查，违反时 server 启动失败）；没有 tag 的操作没有模块会注册它；
 - **子 tag**：一个模块的操作多到在文档里找不到时，用 OpenAPI 3.2 的嵌套 tag 分组。在顶层 `tags` 里声明带 `parent`
-  的 tag（`name: bazi-journal`、`summary: 心历`、`parent: bazi`，可以有自己的场景 `description`），把操作的 tag 改成它，
+  的 tag（如 `name: user-login`、`summary: 登录与登出`、`parent: user`，可以有自己的场景 `description`），把操作的 tag 改成它，
   并把它加进模块 `config.yaml` 的 `include-tags`。约束：`parent` 是本模块的根 tag，只有一层，`name` 以
   `<parent>-` 开头（`apispec` 解析时检查，违反时 server 启动失败）；`include-tags` 恰好是根 tag 加全部子 tag
   （`internal/app/spec_tags_test.go` 检查，`include-tags` 里 spec 没声明的 tag 不对应任何操作，不参与比较）。子 tag 只是文档分组：注册归属、后台权限页分组、会员依赖推导和删除模块都按
   根 tag（`apispec` 给出的操作的 `Tag` 就是根 tag）。不写 `kind`，不用 `x-tagGroups`（见"场景指南"）。
-  starter 自己的模块不拆子 tag，业务项目也不给 starter 模块加子 tag（starter 的 tag 定义和 `config.yaml` 归 starter）；
+  按调用方要完成的事分组（starter 的前台 user 分为登录与登出、账号与注销、登录方式绑定、重新验证身份、登录设备；billing
+  分为会员与试用、购买与订单、订阅、支付平台通知），场景写进它所在组的子 tag 描述，根 tag 只留模块总述；只有几个操作的
+  模块不拆。业务项目不给 starter 模块加子 tag（starter 的 tag 定义和 `config.yaml` 归 starter）。测试按模块选操作、取场景
+  用 `Spec.InModule`、`Spec.ModuleDescription`（`internal/platform/spectest`），不按单个 tag 选，否则子 tag 下的内容会被
+  悄悄漏掉；
   把已有操作挪进子 tag 会改变它的文档地址（见"场景指南"的锚点），spec 之外引用旧地址的地方要自己通知；
 - 路径不带 `/v1`（spec 的 `servers.url` 是 `/v1`，`httpserver.APIPrefix` 统一加）；
 - 路径的第一段是模块的命名空间，归一个模块所有：`/auth`、`/me` 归 user，billing 用 `/billing`，file 用 `/files`。
@@ -335,8 +339,8 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 `/docs` 按模块展示场景指南：完成一项业务按什么顺序调用接口、客户端保存什么状态、失败后走哪个分支。单个操作的参数和响应
 仍由操作本身描述。
 
-- **位置**：写在两份 spec 的 `tags[].description`（`description: |`）里，一个 tag 一份；开头一句话说明模块范围，之后是各
-  场景。不新增 tag 表达场景（tag 决定 oapi-codegen 的生成范围和模块归属）；不声明 `x-tagGroups`：Redoc v3 会隐藏没有列进
+- **位置**：写在两份 spec 的 `tags[].description`（`description: |`）里，一个 tag 一份；开头一句话说明模块（或子 tag 这一组）的
+  范围，之后是各场景。不新增 tag 表达场景（tag 决定 oapi-codegen 的生成范围和模块归属）；不声明 `x-tagGroups`：Redoc v3 会隐藏没有列进
   分组的 tag，生成器和删除模块都不维护分组；
 - **入口**：进入 tag 后，`##` 场景标题出现在左侧导航，与操作并列；tag 描述在标签页里排在操作列表之后。`info.description`
   末尾的"接入场景"一节只写一句固定说明，不维护场景索引（删除模块时还要清理，也会增加项目与 starter 的合并冲突）；

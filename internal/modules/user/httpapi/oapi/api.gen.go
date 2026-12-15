@@ -586,7 +586,7 @@ type SessionList struct {
 // SessionResponse defines model for SessionResponse.
 type SessionResponse struct {
 	// AccountCreated 账号是不是这次登录新建的。同一身份并发首次登录时只建一个账号，恰好一个响应是 true；注销后用同一身份再登录会建新账号，
-	// 同样是 true。用法见 [注册来源与新用户](#/user/注册来源与新用户)。
+	// 同样是 true。用法见 [注册来源与新用户](#/user/user-login/注册来源与新用户)。
 	//
 	//
 	// Examples: true

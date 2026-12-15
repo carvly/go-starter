@@ -30,25 +30,25 @@ func TestScenarios(t *testing.T) {
 func TestScenarioProblems_SubTagRoutes(t *testing.T) {
 	spec := "openapi: 3.2.0\n" +
 		"tags:\n" +
-		"  - name: bazi\n    description: |\n" +
-		"      ## 写觉察\n\n" +
-		"      ## bazi-journal\n\n" +
-		"      见 [心历](#/bazi/bazi-journal)、[写](#/bazi/bazi-journal/写觉察)、[操作](#/bazi/bazi-journal/createEntry)。\n" +
-		"      错的：[缺前缀](#/bazi-journal/写觉察)、[挂错 tag](#/bazi/createentry)、[缺前缀的页](#/bazi-journal)。\n" +
-		"  - name: bazi-journal\n    parent: bazi\n    description: |\n" +
-		"      ## 写觉察\n\n" +
-		"      回到 [八字](#/bazi/写觉察)。\n" +
+		"  - name: catalog\n    description: |\n" +
+		"      ## 写评价\n\n" +
+		"      ## catalog-reviews\n\n" +
+		"      见 [评价](#/catalog/catalog-reviews)、[写](#/catalog/catalog-reviews/写评价)、[操作](#/catalog/catalog-reviews/createReview)。\n" +
+		"      错的：[缺前缀](#/catalog-reviews/写评价)、[挂错 tag](#/catalog/createreview)、[缺前缀的页](#/catalog-reviews)。\n" +
+		"  - name: catalog-reviews\n    parent: catalog\n    description: |\n" +
+		"      ## 写评价\n\n" +
+		"      回到 [商品目录](#/catalog/写评价)。\n" +
 		"paths:\n" +
-		"  /journal:\n    post:\n      operationId: createEntry\n      tags: [bazi-journal]\n"
+		"  /reviews:\n    post:\n      operationId: createReview\n      tags: [catalog-reviews]\n"
 	problems, err := scenarioProblems([]byte(spec))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
-		"tag bazi: 场景标题 ## bazi-journal 与子 tag bazi-journal 的路由相同",
-		"tag bazi: 链接 #/bazi-journal/写觉察 指向不存在的 tag、操作或场景",
-		"tag bazi: 链接 #/bazi/createentry 指向不存在的 tag、操作或场景",
-		"tag bazi: 链接 #/bazi-journal 指向不存在的 tag、操作或场景",
+		"tag catalog: 场景标题 ## catalog-reviews 与子 tag catalog-reviews 的路由相同",
+		"tag catalog: 链接 #/catalog-reviews/写评价 指向不存在的 tag、操作或场景",
+		"tag catalog: 链接 #/catalog/createreview 指向不存在的 tag、操作或场景，它在子 tag catalog-reviews 下：#/catalog/catalog-reviews/createreview",
+		"tag catalog: 链接 #/catalog-reviews 指向不存在的 tag、操作或场景",
 	}
 	if !slices.Equal(problems, want) {
 		t.Fatalf("problems =\n%s\nwant\n%s", strings.Join(problems, "\n"), strings.Join(want, "\n"))
@@ -256,7 +256,15 @@ func scenarioProblems(data []byte) ([]string, error) {
 			}
 			ops, ok := opAnchors[tag]
 			if !ok || (rest != "" && !titleAnchors[tag][rest] && !ops[strings.ToLower(rest)]) {
-				problems = append(problems, fmt.Sprintf("%s: 链接 #/%s 指向不存在的 tag、操作或场景", where, decoded))
+				problem := fmt.Sprintf("%s: 链接 #/%s 指向不存在的 tag、操作或场景", where, decoded)
+				// 操作或场景挪进子 tag 后旧地址失效：找得到时直接给出新地址。
+				for _, child := range spec.Tags {
+					r := route[child.Name]
+					if child.Parent == tag && rest != "" && (titleAnchors[r][rest] || opAnchors[r][strings.ToLower(rest)]) {
+						problem += fmt.Sprintf("，它在子 tag %s 下：#/%s/%s", child.Name, r, rest)
+					}
+				}
+				problems = append(problems, problem)
 			}
 		}
 	}
