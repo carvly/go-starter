@@ -3,6 +3,7 @@ package httpserver_test
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,12 +14,12 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-const inlineScriptOpen = `<script type="module">`
+var srcdocRe = regexp.MustCompile(`<iframe srcdoc="([^"]*)"`)
 
 var mermaidImportRe = regexp.MustCompile(`https://cdn\.jsdelivr\.net/npm/mermaid@([^/'"]+)/`)
 
-// assertDocsPage 检查 /docs 页面和它的 CSP：标题是 title、指向 specURL，Redoc 和 Mermaid 都锁定精确版本，内联脚本逐字节等于
-// assets/api-docs.js，script-src 恰好是两个版本目录加内联脚本的哈希。
+// assertDocsPage 检查 /docs 页面和它的 CSP：标题是 title、指向 specURL，Redoc 和 Mermaid 都锁定精确版本，iframe srcdoc 里的
+// 内联脚本还原后逐字节等于 assets/api-docs.js，script-src 恰好是两个版本目录加内联脚本的哈希。
 func assertDocsPage(t *testing.T, rec *httptest.ResponseRecorder, specURL, title string) {
 	t.Helper()
 	if rec.Code != http.StatusOK {
@@ -31,7 +32,7 @@ func assertDocsPage(t *testing.T, rec *httptest.ResponseRecorder, specURL, title
 	if !strings.Contains(body, `spec-url="`+specURL+`"`) {
 		t.Errorf("/docs 没有指向 %s，实际内容: %.300s", specURL, body)
 	}
-	if !strings.Contains(body, `src="https://cdn.redoc.ly/redoc/v3.2.0/bundles/redoc.standalone.js"`) {
+	if !strings.Contains(body, `src="https://cdn.redoc.ly/redoc/v3.4.1/bundles/redoc.standalone.js"`) {
 		t.Errorf("/docs 没有引用锁定版本的 redoc bundle，实际内容: %.300s", body)
 	}
 	if !strings.Contains(body, `disable-telemetry="true"`) {
@@ -50,18 +51,23 @@ func assertDocsPage(t *testing.T, rec *httptest.ResponseRecorder, specURL, title
 	if strings.Contains(strings.ToLower(script), "</script") {
 		t.Fatal("assets/api-docs.js 含有 </script，内联后会提前结束脚本")
 	}
-	_, after, ok := strings.Cut(body, inlineScriptOpen)
-	inline, _, closed := strings.Cut(after, "</script>")
+	m := srcdocRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("/docs 应把脚本放进 iframe 的 srcdoc：Mermaid 在页面文档里量文字尺寸会让 Redoc 正文整体重算样式")
+	}
+	frame := html.UnescapeString(m[1])
+	inline, ok := strings.CutPrefix(frame, `<!DOCTYPE html><script type="module">`)
+	inline, closed := strings.CutSuffix(inline, "</script>")
 	if !ok || !closed || inline != script {
-		t.Fatalf("/docs 内联的脚本应逐字节等于 assets/api-docs.js（CSP 哈希按原文计算）")
+		t.Fatalf("/docs iframe srcdoc 里的脚本应逐字节等于 assets/api-docs.js（CSP 哈希按原文计算），实际 %.200q", frame)
 	}
 	versions := mermaidImportRe.FindAllStringSubmatch(script, -1)
 	if len(versions) != 1 || !regexp.MustCompile(`^\d+\.\d+\.\d+$`).MatchString(versions[0][1]) {
-		t.Fatalf("api-docs.js 应只从一个精确版本（如 mermaid@11.12.0）导入 Mermaid，实际 %v", versions)
+		t.Fatalf("api-docs.js 应只从一个精确版本（如 mermaid@12.4.1）导入 Mermaid，实际 %v", versions)
 	}
 
 	sum := sha256.Sum256(file)
-	wantScriptSrc := "script-src https://cdn.redoc.ly/redoc/v3.2.0/ https://cdn.jsdelivr.net/npm/mermaid@" + versions[0][1] +
+	wantScriptSrc := "script-src https://cdn.redoc.ly/redoc/v3.4.1/ https://cdn.jsdelivr.net/npm/mermaid@" + versions[0][1] +
 		"/ 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 	csp := rec.Header().Get(echo.HeaderContentSecurityPolicy)
 	var scriptSrc string

@@ -320,11 +320,12 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
   `internal/platform/httpserver/api_docs.go` 的 `redocBundleURL`，升级要显式改那里，
   不跟浮动 tag；页面必须带 `disable-telemetry="true"`（v3 默认向 Redocly 上报匿名
   使用数据；必须显式写 `="true"`，裸写属性的空字符串值不会被当作 true）；
-- 场景指南里的 Mermaid 时序图由 `internal/platform/httpserver/assets/api-docs.js` 渲染（见下一节）。它内联进 `/docs`，
-  不挂成静态文件：新增根路径要同步网关的精确匹配规则和 `TestAdmin_RoutesOutsideAPIPrefix`，后台文档关闭时还会落到前端
-  的 `GET /*`。Mermaid 的版本只写在脚本的 import URL 里，锁定精确版本，升级改那里；
+- 场景指南里的 Mermaid 时序图由 `internal/platform/httpserver/assets/api-docs.js` 渲染（见下一节）。它内联进 `/docs` 里
+  一个隐藏 iframe 的 `srcdoc`（HTML 转义，解析后还原为原文），不挂成静态文件：新增根路径要同步网关的精确匹配规则和
+  `TestAdmin_RoutesOutsideAPIPrefix`，后台文档关闭时还会落到前端的 `GET /*`。Mermaid 的版本只写在脚本的 import URL 里，
+  锁定精确版本，升级改那里；Mermaid 12 起默认外观是 `neo`，脚本显式用 `look: 'classic'`；
 - `/docs` 的 CSP 只放这一条路由：script-src 是 Redoc 和 Mermaid 锁定版本的目录（从 `redocBundleURL` 和脚本的 import
-  URL 推导，以 `/` 结尾按路径前缀匹配，两者的分块都在目录下）加内联脚本的 sha256，不放行整个 CDN 域名（jsDelivr 托管任意
+  URL 推导，以 `/` 结尾按路径前缀匹配，两者的分块都在目录下）加内联脚本的 sha256（`srcdoc` 文档继承页面的 CSP，同一个哈希放行），不放行整个 CDN 域名（jsDelivr 托管任意
   npm 包），不加 `'unsafe-inline'`、`'unsafe-eval'`；style-src 仍要 `'unsafe-inline'`（Redoc 运行时注入样式）；
   connect-src 'self' 只够它 fetch 同源的 spec。Redoc 自带的 logo 图片被 `img-src` 拦截，是已知现象；
 - 页面标题（浏览器标签页上的名字）由 server 传给 `registerAPIDocs`：前台 `API 文档`，后台 `Admin API 文档`，两边同时打开时
@@ -374,14 +375,19 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 内容不算链接和标题，规则与 `unlinkTags` 相同；tag 描述里没有 `###`；每个 mermaid 代码块之后、下一个 `##` 之前有编号列表。Mermaid 语法不在
 Go 里检查：改了图要在浏览器里打开 `/docs` 看一遍，渲染失败的图只显示源码、在控制台记错误，不影响页面其余部分。
 
-渲染：Redoc v3 把 mermaid 代码块输出为 `<pre data-language="mermaid">`，只做高亮；正文是虚拟化的，切换 tag 或滚动时节点会
-卸载、重新挂载，甚至复用同一节点换内容。`api-docs.js` 注册 `MutationObserver` 后立即扫描一次（脚本加载完时 Redoc 往往已
-渲染完），变化防抖合并、渲染串行；不替换 Redoc 管理的 `<pre>`，在 `<pre>` 上记图源的哈希并隐藏，图插在它后面；每次扫描先
-清掉前一个兄弟不是对应 `<pre>` 的旧图；每次挂载都重新渲染、不缓存 SVG。图跟随 Redoc 的明暗：v3 在根节点 `div.redoc`
-上用 `light` / `dark` 类表示（初始跟随系统，切换按钮只改这个类），脚本监听它的 class，`<pre>` 上的标记同时记录图源和主题，
-切换后按 Mermaid 的 `default` / `dark` 主题重新渲染。依赖的 v3 行为（`pre[data-language]` 的输出结构、
-hash 路由、标题锚点规则和根节点的明暗类）在升级 Redoc 时要重新在浏览器里验收：打开 `#/<tag>` 首屏是图、来回切换 tag 和滚动不重复插图、
-场景标题和操作链接能跳转和刷新定位、切换明暗后图跟着换主题、控制台没有新的 CSP 报错。
+渲染：Redoc v3 把 mermaid 代码块输出为 `<code data-language="mermaid">`，外面包着带复制按钮的代码块
+（`[data-component-name="CodeBlock/CodeBlock"]`），只做高亮；正文是虚拟化的，切换 tag 或滚动时节点会卸载、重新挂载，甚至
+复用同一节点换内容。`api-docs.js` 运行在页面里一个移到屏幕外的同源 iframe 中，通过 `window.parent.document` 读写文档页：
+Mermaid 画图时要反复量文字尺寸，量尺寸的临时元素挂在它所在的 document 下；挂在文档页时，Redoc 样式里大量的 `:has()` 让每次
+插入都重算正文上千个元素的样式，一张图卡一两秒（展开菜单明显掉帧），挂在 iframe 的小文档里就没有这个代价。iframe 要参与
+排版，所以不能 `display:none`；Mermaid 只能在它自己的 document 里查找元素，传 shadow root 当容器会渲染失败。
+脚本注册 `MutationObserver` 后立即扫描一次（脚本加载完时 Redoc 往往已渲染完），变化防抖合并、渲染串行；不替换 Redoc 管理的
+代码块，在代码块上记图源的哈希并隐藏，图插在它后面；每次扫描先清掉前一个兄弟不是对应代码块的旧图；每次挂载都重新渲染、
+不缓存 SVG。图跟随 Redoc 的明暗：v3 在根节点 `div.redoc` 上用 `light` / `dark` 类表示（初始跟随系统，切换按钮只改这个类），
+脚本监听它的 class，代码块上的标记同时记录图源和主题，切换后按 Mermaid 的 `default` / `dark` 主题重新渲染。依赖的 v3 行为
+（`code[data-language]` 和外层代码块的输出结构、hash 路由、标题锚点规则和根节点的明暗类）在升级 Redoc 时要重新在浏览器里
+验收：打开 `#/<tag>` 首屏是图、来回切换 tag 和滚动不重复插图、展开菜单不掉帧、场景标题和操作链接能跳转和刷新定位、切换明暗
+后图跟着换主题、控制台没有新的 CSP 报错。
 
 ## 测试
 

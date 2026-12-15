@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"fmt"
+	"html"
 	"net/http"
 	"regexp"
 	"strings"
@@ -15,13 +16,17 @@ import (
 
 // redocBundleURL 锁定 redoc 的具体版本，升级要显式改这里，
 // 不跟 CDN 上的浮动 tag——与项目"版本固定"的惯例一致。
-const redocBundleURL = "https://cdn.redoc.ly/redoc/v3.2.0/bundles/redoc.standalone.js"
+const redocBundleURL = "https://cdn.redoc.ly/redoc/v3.4.1/bundles/redoc.standalone.js"
 
-// apiDocsScript 内联进 /docs，把 spec 描述里的 mermaid 代码块渲染成图。Mermaid 的版本只写在脚本的
-// import URL 里。内联而不是挂成静态文件：新增根路径要同步网关的精确匹配规则，后台文档关闭时还会落到前端的 GET /*。
+// apiDocsScript 内联进 /docs 里一个隐藏 iframe 的 srcdoc，把 spec 描述里的 mermaid 代码块渲染成图（为什么放在 iframe 里
+// 见脚本开头）。Mermaid 的版本只写在脚本的 import URL 里。内联而不是挂成静态文件：新增根路径要同步网关的精确匹配规则，
+// 后台文档关闭时还会落到前端的 GET /*。
 //
 //go:embed assets/api-docs.js
 var apiDocsScript string
+
+// apiDocsFrameOpen 是 iframe 文档在脚本之前的部分。
+const apiDocsFrameOpen = `<!DOCTYPE html><script type="module">`
 
 var (
 	redocDirRe   = regexp.MustCompile(`^https://cdn\.redoc\.ly/redoc/v[^/]+/`)
@@ -48,7 +53,8 @@ func redocCSP(bundleURL, script string) (string, error) {
 // redocPage 是 Redoc v3 的挂载页。disable-telemetry="true" 必须保留：v3 默认向
 // Redocly 上报匿名使用数据（OpenTelemetry traces）。注意必须显式写 ="true"——
 // redoc 用 String(v) === "true" 判断布尔选项，裸写属性（空字符串值）不生效。
-// 页面用 strings.Replace 拼接，内联脚本逐字节保留，CSP 的哈希才对得上。
+// 页面用 strings.Replace 拼接。脚本 HTML 转义后放进 iframe 的 srcdoc：srcdoc 文档与页面同源、继承页面的 CSP，解析时
+// 还原为原文，CSP 的哈希按原文计算仍对得上。iframe 要参与排版（Mermaid 在里面量文字尺寸），所以移到屏幕外而不是 display:none。
 // Redoc 只给自己的根节点 div.redoc 涂背景（暗色是 --bg-color #22242b，变量定义在根节点上，html 读不到）：去掉 body 默认的
 // 外边距，暗色时 html 用同一种底色，否则四周和回弹区域露出白色。
 const redocPageTemplate = `<!DOCTYPE html>
@@ -62,7 +68,8 @@ const redocPageTemplate = `<!DOCTYPE html>
 <body>
   <redoc spec-url="{{SPEC_URL}}" disable-telemetry="true"></redoc>
   <script type="module" src="` + redocBundleURL + `"></script>
-  <script type="module">{{SCRIPT}}</script>
+  <iframe srcdoc="{{FRAME}}" title="mermaid" aria-hidden="true" tabindex="-1"
+    style="position:absolute;left:-10000px;top:0;width:1200px;height:800px;border:0;visibility:hidden"></iframe>
 </body>
 </html>
 `
@@ -90,7 +97,8 @@ func registerAPIDocs(e *echo.Echo, enabled bool, specPath, title string, spec []
 		return c.Blob(http.StatusOK, "application/yaml", spec)
 	})
 
-	page := strings.NewReplacer("{{SPEC_URL}}", specPath, "{{TITLE}}", title, "{{SCRIPT}}", apiDocsScript).Replace(redocPageTemplate)
+	frame := html.EscapeString(apiDocsFrameOpen + apiDocsScript + "</script>")
+	page := strings.NewReplacer("{{SPEC_URL}}", specPath, "{{TITLE}}", title, "{{FRAME}}", frame).Replace(redocPageTemplate)
 	e.GET("/docs", func(c *echo.Context) error {
 		return c.HTML(http.StatusOK, page)
 	}, redocCSPMw)
