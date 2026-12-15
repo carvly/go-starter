@@ -4,7 +4,7 @@
 #
 #   render.sh --name myshop --api-port 8080 --worker-port 9090 --api-domain api.myshop.com \
 #             [--admin-port 8081 --admin-domain admin.myshop.com] [--internal-port 8082] [--root DIR] [--conf-dir DIR]
-#             [--gateway-dir DIR] [--no-tls] [--out DIR]
+#             [--gateway-dir DIR] [--no-tls] [--public-docs] [--out DIR]
 #
 # --root 是部署目录（releases/、current、bin/），默认 /data/<项目>；--conf-dir 放 app.env，默认与 --root 相同。
 # --gateway-dir 是 OpenResty 的目录，默认 /data/apigateway，下有 conf.d/（各项目的 <项目>.conf）、lua/（<项目>_auth.lua）、
@@ -14,6 +14,8 @@
 # 字段的访问日志格式；省略时以 @gateway 开头的行全部去掉。
 # --no-tls 只开 HTTP（80），不需要证书，给没有证书的测试环境用：没有 443、跳转和 HSTS，HTTP_PUBLIC_BASE_URL 等是 http://。
 # app.env 里写好 HTTP_INSECURE_ORIGINS（登记这两个明文 origin），会话 cookie 不带 Secure：后台和 web 前端照常登录。
+# --public-docs 公开 API 文档，给测试环境用：网关转发前台 /docs、/openapi.yaml 和后台 /docs、/admin.yaml，app.env.example 带
+# HTTP_API_DOCS_ENABLED=true；省略时（生产）网关不转发这几条路径，应用也不开（见 docs/agents/deploy-ci.md 的"文档按环境开关"）。
 # 全机一份、不随项目渲染的文件：openresty/00-default.conf（随渲染结果一起输出，内容固定）、alloy/host.alloy、sysctl/。
 set -euo pipefail
 
@@ -22,11 +24,17 @@ die() {
     exit 1
 }
 
-NAME='' API_PORT='' ADMIN_PORT='' WORKER_PORT='' INTERNAL_PORT='' API_DOMAIN='' ADMIN_DOMAIN='' ROOT='' CONF_DIR='' GATEWAY_DIR='' OUT='' TLS=true
+NAME='' API_PORT='' ADMIN_PORT='' WORKER_PORT='' INTERNAL_PORT='' API_DOMAIN='' ADMIN_DOMAIN=''
+ROOT='' CONF_DIR='' GATEWAY_DIR='' OUT='' TLS=true DOCS=false
 while (($#)); do
     case $1 in
     --no-tls)
         TLS=false
+        shift
+        continue
+        ;;
+    --public-docs)
+        DOCS=true
         shift
         continue
         ;;
@@ -90,17 +98,25 @@ $GATEWAY && API_LOG_FORMAT=${API_LOG_FORMAT}_auth
 INSECURE_ORIGINS=http://$API_DOMAIN
 $ADMIN && INSECURE_ORIGINS+=,http://$ADMIN_DOMAIN
 
-# render <模板> <目标>：替换占位符。以 "@admin "、"@gateway"、"@tls" 开头的行在启用后台、网关鉴权、TLS 时去掉前缀，否则整行
-# 删除；"@notls" 开头的行相反，只在 --no-tls 时保留。
+# line_rule <前缀> <true|false>：以 "@<前缀>" 开头（后面是空格或行尾）的行，true 时去掉前缀（连同一个空格）保留，false 时整行删除。
+line_rule() {
+    if $2; then
+        printf '%s\n' "s/^\\([[:space:]]*\\)@$1 \\{0,1\\}/\\1/"
+    else
+        printf '%s\n' "/^[[:space:]]*@$1\\( .*\\)\\{0,1\\}\$/d"
+    fi
+}
+
+NOTLS=true NODOCS=true SCHEME=http
+$TLS && NOTLS=false SCHEME=https
+$DOCS && NODOCS=false
+
+# render <模板> <目标>：替换占位符。"@admin"、"@gateway"、"@tls"、"@docs" 开头的行在启用后台、网关鉴权、TLS、--public-docs 时
+# 去掉前缀，否则整行删除；"@notls"、"@nodocs" 相反，只在 --no-tls、没有 --public-docs 时保留。
 render() {
-    local admin_rule='/^[[:space:]]*@admin /d' gateway_rule='/^[[:space:]]*@gateway\( .*\)\{0,1\}$/d'
-    local tls_keep='s/^\([[:space:]]*\)@tls \{0,1\}/\1/' tls_drop='/^[[:space:]]*@tls\( .*\)\{0,1\}$/d'
-    local notls_keep='s/^\([[:space:]]*\)@notls \{0,1\}/\1/' notls_drop='/^[[:space:]]*@notls\( .*\)\{0,1\}$/d'
-    local tls_rule=$tls_keep notls_rule=$notls_drop scheme=https
-    $TLS || tls_rule=$tls_drop notls_rule=$notls_keep scheme=http
-    $ADMIN && admin_rule='s/^\([[:space:]]*\)@admin /\1/'
-    $GATEWAY && gateway_rule='s/^\([[:space:]]*\)@gateway \{0,1\}/\1/'
-    sed -e "$admin_rule" -e "$gateway_rule" -e "$tls_rule" -e "$notls_rule" -e "s/{{scheme}}/$scheme/g" \
+    sed -e "$(line_rule admin "$ADMIN")" -e "$(line_rule gateway "$GATEWAY")" -e "$(line_rule tls "$TLS")" \
+        -e "$(line_rule notls "$NOTLS")" -e "$(line_rule docs "$DOCS")" -e "$(line_rule nodocs "$NODOCS")" \
+        -e "s/{{scheme}}/$SCHEME/g" \
         -e "s|{{insecure_origins}}|$INSECURE_ORIGINS|g" \
         -e "s/{{name}}/$NAME/g" -e "s/{{name_id}}/${NAME//-/_}/g" \
         -e "s/{{api_port}}/$API_PORT/g" -e "s/{{admin_port}}/$ADMIN_PORT/g" -e "s/{{worker_port}}/$WORKER_PORT/g" \

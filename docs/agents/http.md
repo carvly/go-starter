@@ -295,7 +295,8 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 
 前台 server 的 `GET /openapi.yaml` 返回嵌入的 spec 原文（`api/embed.go`），`/docs` 是 Redoc
 渲染的文档页；后台 server 换成 `GET /admin.yaml` 和它自己的 `/docs`，两边只暴露各自的 spec。
-`HTTP_API_DOCS_ENABLED` 默认 `false`，两边都不注册；本地开发和测试环境打开，生产环境关闭。测试环境的文档
+`HTTP_API_DOCS_ENABLED` 默认 `false`，两边都不注册；本地开发和测试环境打开，生产环境关闭（测试环境的网关转发和
+这一项怎么配，见 [deploy-ci.md](deploy-ci.md) 的"文档按环境开关"）。测试环境的文档
 公开访问，不加认证：spec 不是安全边界，前台接口从客户端流量就能看到，后台前端（公开的构建产物）已含
 `admin.yaml` 生成的路径和字段，接口的保护靠鉴权（见 [deploy-ci.md](deploy-ci.md) 的"网关只转发业务路径"）。
 

@@ -68,7 +68,8 @@
   （`TestAdmin_RoutesOutsideAPIPrefix` 会提醒）。网关不按来源 IP 限制：`/admin/v1` 靠员工会话和逐操作
   授权保护（见 [staff.md](../../internal/modules/staff/docs/staff.md)），前端页面只是构建产物；
 - **文档按环境开关**（`HTTP_API_DOCS_ENABLED`，默认 `false`）：
-  - 测试环境打开并**公开转发**（前台 `/docs`、`/openapi.yaml`，后台 `/docs`、`/admin.yaml`），不加认证。前端开发直接打开
+  - 测试环境打开并**公开转发**（前台 `/docs`、`/openapi.yaml`，后台 `/docs`、`/admin.yaml`），不加认证；渲染测试环境的
+    部署文件时加 `render.sh --public-docs`，网关转发和 app.env 的这一项一起生成，见下文"裸机发布"。前端开发直接打开
     `/docs`，AI 直接取 spec 原文；内容就是测试环境当前部署的版本。spec 不是安全边界，见 [http.md](http.md) 的"API 文档"；
   - 生产环境关闭，网关也不转发这几条路径（前台白名单本来就不含，后台按精确匹配拦掉）；上线的版本先在测试环境跑过，
     看测试环境的文档；
@@ -179,14 +180,20 @@
 ```bash
 deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --worker-port 9090 \
     --api-domain api.myshop.com --admin-domain admin.myshop.com \
-    [--internal-port 8082] [--root /data/myshop] [--conf-dir /data/myshop] [--gateway-dir /data/apigateway] [--no-tls]
+    [--internal-port 8082] [--root /data/myshop] [--conf-dir /data/myshop] [--gateway-dir /data/apigateway] [--no-tls] \
+    [--public-docs]
     # 生成到 ./rendered-myshop：渲染出的文件、install.sh、deploy.env（项目参数）
 ```
 
 `--no-tls` 给没有证书的测试环境用：网关只开 80，没有 443、跳转 https 和 HSTS，`HTTP_PUBLIC_BASE_URL`、`HTTP_ADMIN_ORIGIN` 是
 `http://`，app.env 里写好 `HTTP_INSECURE_ORIGINS`（登记这两个明文 origin，会话 cookie 不带 `Secure`、名字不带 `__Host-` 前缀，
-后台和 web 前端照常登录；网关 Lua 里的前台会话 cookie 名同样渲染成 `session`，见上文"配置"的"明文 HTTP 的测试环境"），`install.sh` 不检查证书。生产环境不要用 `--no-tls`。模板里以 `@tls`、`@notls`
-开头的行分别只在有、没有 TLS 时保留。
+后台和 web 前端照常登录，见上文"配置"的"明文 HTTP 的测试环境"），`install.sh` 不检查证书。生产环境不要用 `--no-tls`。模板里以
+`@tls`、`@notls` 开头的行分别只在有、没有 TLS 时保留。
+
+`--public-docs` 给测试环境用（与有没有证书无关）：网关转发前台 `/docs`、`/openapi.yaml` 和后台 `/docs`、`/admin.yaml`，
+`app.env.example` 带 `HTTP_API_DOCS_ENABLED=true`；不给时（生产）前台不转发这几条路径，后台按精确匹配拦掉，应用也不开。模板里以
+`@docs`、`@nodocs` 开头的行分别只在给了、没给时保留。已部署的机器 `install.sh` 不覆盖 app.env，补开关要手工加这一项。
+渲染结果就是最终配置，不需要再手改，`deploy/baremetal/gatewaytest` 在真实 OpenResty 里验证两种渲染。
 
 渲染结果不提交（含项目的域名和端口，按需在业务项目里管理）；首次部署和之后的发布见下文"发布脚本"。
 

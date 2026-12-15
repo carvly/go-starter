@@ -37,12 +37,15 @@ import (
 )
 
 const (
-	image  = "openresty/openresty:1.27.1.2-alpine"
-	domain = "api.test"
-	name   = "gw"
-	// 同机的第二个项目：不开网关鉴权、只有 HTTP（--no-tls），和 name 的配置一起装进同一个 OpenResty。
-	plainName   = "gw2"
-	plainDomain = "api2.test"
+	image       = "openresty/openresty:1.27.1.2-alpine"
+	domain      = "api.test"
+	adminDomain = "adm.test"
+	name        = "gw"
+	// 同机的第二个项目：不开网关鉴权、只有 HTTP（--no-tls）、不公开文档（生产的渲染方式），和 name 的配置一起装进同一个
+	// OpenResty。
+	plainName        = "gw2"
+	plainDomain      = "api2.test"
+	plainAdminDomain = "adm2.test"
 	// gatewayDir 是 render.sh --gateway-dir 的默认值：测试按默认值渲染，配置里的绝对路径都在它下面。
 	gatewayDir = "/data/apigateway"
 	// sessionCookie 是 stub 的前台会话 cookie 名（HTTP_PUBLIC_BASE_URL 是 https）。网关不认识它，只把 Cookie 原样转给校验端点。
@@ -79,8 +82,9 @@ func startGateway(t *testing.T) *gateway {
 		t.Fatalf("build stub: %v\n%s", err, out)
 	}
 	rendered, plain := filepath.Join(dir, "rendered"), filepath.Join(dir, "plain")
-	renderConf(t, root, rendered, "--internal-port", "8082")
-	renderConf(t, root, plain, "--name", plainName, "--api-domain", plainDomain, "--api-port", "8090", "--worker-port", "9091", "--no-tls")
+	renderConf(t, root, rendered, "--internal-port", "8082", "--admin-port", "8083", "--admin-domain", adminDomain, "--public-docs")
+	renderConf(t, root, plain, "--name", plainName, "--api-domain", plainDomain, "--api-port", "8090", "--worker-port", "9091",
+		"--admin-port", "8092", "--admin-domain", plainAdminDomain, "--no-tls")
 	selfSigned(t, dir)
 	if err := os.WriteFile(filepath.Join(dir, "nolua.conf"), []byte(noLuaConf), 0o644); err != nil {
 		t.Fatal(err)
@@ -103,13 +107,16 @@ func startGateway(t *testing.T) *gateway {
 		// 镜像的 nginx.conf 只 include /etc/nginx/conf.d/*.conf：那里放一行 include，与服务器上 nginx.conf 的写法相同。
 		"echo 'include " + gatewayDir + "/conf.d/*.conf;' > /etc/nginx/conf.d/default.conf",
 		"mkdir -p " + strings.Join([]string{gatewayDir + "/conf.d", gatewayDir + "/lua", gatewayDir + "/logs",
-			gatewayDir + "/ssl/" + domain}, " "),
+			gatewayDir + "/ssl/" + domain, gatewayDir + "/ssl/" + adminDomain}, " "),
 		"cp /gw/00-default.conf " + gatewayDir + "/conf.d/00-default.conf",
 		"cp /gw/project.conf " + gatewayDir + "/conf.d/" + name + ".conf",
 		"cp /gw/auth.lua " + gatewayDir + "/lua/" + name + "_auth.lua",
 		"cp /gw/nolua.conf " + gatewayDir + "/conf.d/zz-nolua.conf",
 		"cp /gw/tls.crt " + gatewayDir + "/ssl/" + domain + "/" + domain + ".pem",
 		"cp /gw/tls.key " + gatewayDir + "/ssl/" + domain + "/" + domain + ".key",
+		"cp /gw/tls.crt " + gatewayDir + "/ssl/" + adminDomain + "/" + adminDomain + ".pem",
+		"cp /gw/tls.key " + gatewayDir + "/ssl/" + adminDomain + "/" + adminDomain + ".key",
+		"cp /gw/plain.conf " + gatewayDir + "/conf.d/" + plainName + ".conf",
 		"(/gw/stub &)",
 		"exec openresty -g 'daemon off;'",
 	}, " && ")
@@ -479,18 +486,26 @@ func TestGateway(t *testing.T) {
 		}
 	})
 
-	t.Run("同机第二个项目（不开网关鉴权、只有 HTTP）和第一个一起装，openresty -t 通过", func(t *testing.T) {
-		// 每个项目的配置都自带 $trace_id 的 map 和带项目名的日志格式：同机多个项目不能互相冲突。
-		// 只有 HTTP：不给它准备证书。
-		conf := gatewayDir + "/conf.d/" + plainName + ".conf"
-		code, out, err := g.ctr.Exec(t.Context(), []string{"sh", "-c",
-			"cp /gw/plain.conf " + conf + " && openresty -t; rc=$?; rm -f " + conf + "; exit $rc"})
-		if err != nil {
-			t.Fatal(err)
+	t.Run("文档：--public-docs 时网关转发前台和后台的文档，不带时（生产）前台、后台都拦掉", func(t *testing.T) {
+		// 后端（stub）的前台 server 开了文档，后台桩对任何路径都返回 200：404 只可能来自网关。
+		for _, path := range []string{"/docs", "/openapi.yaml"} {
+			if resp, body := g.do(http.MethodGet, path, nil, nil); resp.StatusCode != http.StatusOK {
+				t.Errorf("--public-docs 前台 %s = %d %.80s, want 200", path, resp.StatusCode, body)
+			}
+			if resp := g.plain(t, plainDomain, path); resp.StatusCode != http.StatusNotFound {
+				t.Errorf("生产前台 %s = %d, want 网关 404", path, resp.StatusCode)
+			}
 		}
-		if code != 0 {
-			msg, _ := io.ReadAll(out)
-			t.Errorf("openresty -t = %d\n%s", code, msg)
+		for _, path := range []string{"/docs", "/admin.yaml"} {
+			if resp := g.adminTLS(t, path); resp.StatusCode != http.StatusOK {
+				t.Errorf("--public-docs 后台 %s = %d, want 200", path, resp.StatusCode)
+			}
+			if resp := g.plain(t, plainAdminDomain, path); resp.StatusCode != http.StatusNotFound {
+				t.Errorf("生产后台 %s = %d, want 网关 404", path, resp.StatusCode)
+			}
+		}
+		if resp := g.plain(t, plainAdminDomain, "/admin/v1/x"); resp.StatusCode != http.StatusOK {
+			t.Errorf("生产后台的其它路径 = %d, want 200（转给后台）", resp.StatusCode)
 		}
 	})
 
@@ -532,6 +547,35 @@ func TestGateway(t *testing.T) {
 	})
 }
 
+// plain 经 80 端口请求第二个项目（--no-tls）的 host。
+func (g *gateway) plain(t *testing.T, host, path string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, g.httpBase+path, nil)
+	req.Host = host
+	resp, err := g.client.Do(req)
+	if err != nil {
+		t.Fatalf("%s%s: %v", host, path, err)
+	}
+	_ = resp.Body.Close()
+	return resp
+}
+
+// adminTLS 经 443 端口请求第一个项目的后台域名。
+func (g *gateway) adminTLS(t *testing.T, path string) *http.Response {
+	t.Helper()
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{ServerName: adminDomain, InsecureSkipVerify: true},
+	}}
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, g.base+path, nil)
+	req.Host = adminDomain
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s%s: %v", adminDomain, path, err)
+	}
+	_ = resp.Body.Close()
+	return resp
+}
+
 func repoRoot(t *testing.T) string {
 	t.Helper()
 	dir, err := os.Getwd()
@@ -541,7 +585,7 @@ func repoRoot(t *testing.T) string {
 	return filepath.Join(dir, "..", "..", "..")
 }
 
-// selfSigned 在 dir 下写 tls.crt、tls.key（域名 api.test 的自签证书）。
+// selfSigned 在 dir 下写 tls.crt、tls.key（api.test、adm.test 的自签证书）。
 func selfSigned(t *testing.T, dir string) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -549,7 +593,7 @@ func selfSigned(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: domain}, DNSNames: []string{domain},
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: domain}, DNSNames: []string{domain, adminDomain},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)

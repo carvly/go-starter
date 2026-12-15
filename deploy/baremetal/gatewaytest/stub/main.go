@@ -4,7 +4,8 @@
 //     返回约定里的每一种结果（Go 端真实的校验端点另有单元测试）；
 //   - 前台端口（:8080）：真实的 httpserver（网关后部署：信任 X-Trace-Id）、真实的 NewGatewayIdentifier 和 NewRequireUser。
 //     HTTP_PUBLIC_BASE_URL 是 https，会话 cookie 名是 __Host-session；Web 前端的 origin 是 https://app.test（cookie 凭据的
-//     写请求只接受它）。
+//     写请求只接受它）。开了 API 文档：经网关能不能访问由网关配置（render.sh --public-docs）决定；
+//   - 后台端口（:8083、:8092）和第二个项目的前台端口（:8090）：见 main 里的说明。
 //
 // 它验证的是 OpenResty 配置和 gateway_auth.lua 与 Go 端之间的约定，不是会话逻辑本身。
 package main
@@ -49,7 +50,7 @@ func main() {
 	)
 	httpCfg := config.HTTPConfig{
 		BodyLimitBytes: 4 << 20, RequestTimeout: 60 * time.Second, GlobalRateLimitPerSecond: 1000, TrustedProxy: true,
-		PublicBaseURL: "https://api.test", SessionCookieOrigins: []string{"https://app.test"},
+		PublicBaseURL: "https://api.test", SessionCookieOrigins: []string{"https://app.test"}, APIDocsEnabled: true,
 	}
 	sessionCookie := httpserver.SessionCookieFrom(httpCfg)
 
@@ -168,6 +169,12 @@ paths:
 		log.Fatal(err)
 	}
 	go func() { log.Fatal(http.ListenAndServe(":8082", internal)) }()
+	// 后台的桩（两个项目的后台端口）：任何路径都返回 200，网关拦掉的路径才是 404。
+	admin := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	go func() { log.Fatal(http.ListenAndServe(":8083", admin)) }()
+	go func() { log.Fatal(http.ListenAndServe(":8092", admin)) }()
+	// 第二个项目的前台：同一个 server，开了文档，网关不转发时才是 404。
+	go func() { log.Fatal(http.ListenAndServe(":8090", front)) }()
 	log.Println("stub ready")
 	log.Fatal(http.ListenAndServe(":8080", front))
 }
