@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { BoolFilter, EnumFilter, SearchInput, SortSelect } from ".";
+import { BoolFilter, EnumFilter, SearchInput, SortSelect, TextFilter } from ".";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -67,6 +67,38 @@ describe("SearchInput", () => {
     act(() => input.dispatchEvent(new Event("input", { bubbles: true })));
     act(() => input.form!.requestSubmit());
     expect(onSearch).toHaveBeenLastCalledWith(undefined);
+  });
+});
+
+describe("TextFilter", () => {
+  function type(input: HTMLInputElement, text: string) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, text);
+    act(() => input.dispatchEvent(new Event("input", { bubbles: true })));
+  }
+
+  it("带标签、没有按钮，和关键字搜索放在一起时页面上只有一个搜索按钮", () => {
+    render(
+      <>
+        <SearchInput value={undefined} placeholder="按名称搜索" onSearch={() => {}} />
+        <TextFilter id="f-source" label="注册来源" value={undefined} onChange={() => {}} />
+      </>,
+    );
+    expect(document.querySelectorAll("button")).toHaveLength(1);
+    expect(document.querySelector<HTMLLabelElement>('label[for="f-source"]')!.textContent).toBe("注册来源");
+  });
+
+  it("回车或离开输入框时生效，去掉首尾空格；没改动不回调；清空回调 undefined", () => {
+    const onChange = vi.fn();
+    render(<TextFilter id="f-source" label="注册来源" value="direct" onChange={onChange} />);
+    const input = document.querySelector<HTMLInputElement>("#f-source")!;
+    act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    expect(onChange).not.toHaveBeenCalled();
+    type(input, " invite ");
+    act(() => input.form!.requestSubmit());
+    expect(onChange).toHaveBeenLastCalledWith("invite");
+    type(input, "");
+    act(() => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+    expect(onChange).toHaveBeenLastCalledWith(undefined);
   });
 });
 

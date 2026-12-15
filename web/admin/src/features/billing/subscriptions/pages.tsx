@@ -11,7 +11,7 @@ import {
 import { GuardedLink } from "@/components/guarded-link";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { BoolCell, DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
-import { BoolFilter, DateRangeFilter, EnumFilter, FilterBar, SearchInput } from "@/components/filters";
+import { BoolFilter, DateRangeFilter, EnumFilter, FilterBar, TextFilter } from "@/components/filters";
 import { InfoTip, TitleWithTip } from "@/components/info-tip";
 import { DescriptionItem, DescriptionList } from "@/components/overlay";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -86,7 +86,7 @@ export function SubscriptionListPage({
     <div className="flex flex-col gap-4">
       <BillingPageHeader page="subscriptions" />
       <FilterBar>
-        <SearchInput value={filters.user_id} placeholder="用户 ID" onSearch={(user_id) => filter({ user_id })} />
+        <TextFilter id="subscriptions-user_id" label="用户 ID" value={filters.user_id} onChange={(user_id) => filter({ user_id })} />
         <ChannelFilter value={filters.channel} onChange={(channel) => filter({ channel })} />
         <EnumFilter
           label="状态"

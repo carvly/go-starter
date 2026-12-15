@@ -1,8 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { listUsersMeta, userStatusMeta } from "@/api/meta.gen";
+import { listUsersMeta, userMeta, userStatusMeta } from "@/api/meta.gen";
 import { DataTable, PagePager } from "@/components/data-table";
-import { DateRangeFilter, EnumFilter, FilterBar, SearchInput } from "@/components/filters";
+import { DateRangeFilter, EnumFilter, FilterBar, SearchInput, TextFilter } from "@/components/filters";
 import { TitleWithTip } from "@/components/info-tip";
 import { enumOptions } from "@/lib/enum-options";
 
@@ -31,10 +31,12 @@ export function UsersPage({ filters, onChange }: { filters: UserFilters; onChang
       <FilterBar>
         <SearchInput value={filters.q} placeholder="按昵称或用户 ID 搜索" onSearch={(q) => filter({ q })} />
         <EnumFilter label="状态" options={enumOptions(userStatusMeta)} value={filters.status} onChange={(status) => filter({ status })} />
-        <SearchInput
+        <TextFilter
+          id="users-signup_source"
+          label={userMeta.fields.signup_source.title}
+          placeholder="如 direct，回车筛选"
           value={filters.signup_source}
-          placeholder="注册来源，如 direct"
-          onSearch={(v) => filter({ signup_source: v?.trim() || undefined })}
+          onChange={(v) => filter({ signup_source: v?.toLowerCase() })}
         />
         <DateRangeFilter
           id="users-created_at"

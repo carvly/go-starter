@@ -6,7 +6,7 @@ import { GuardedLink } from "@/components/guarded-link";
 import { billingChannelRefundStateMeta, billingNotificationStatusMeta, listBillingNotificationsMeta } from "@/api/meta.gen";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
-import { BoolFilter, EnumFilter, FilterBar, SearchInput } from "@/components/filters";
+import { BoolFilter, EnumFilter, FilterBar, TextFilter } from "@/components/filters";
 import { InfoTip, TitleWithTip } from "@/components/info-tip";
 import { DescriptionItem, DescriptionList } from "@/components/overlay";
 import { Button } from "@/components/ui/button";
@@ -129,7 +129,13 @@ export function NotificationListPage({
       <BillingPageHeader page="notifications" />
       <FilterBar>
         <ChannelFilter value={filters.channel} onChange={(channel) => filter({ channel })} />
-        <SearchInput value={filters.order_number} placeholder="完整订单号" onSearch={(order_number) => filter({ order_number })} />
+        <TextFilter
+          id="notifications-order_number"
+          label="订单号"
+          placeholder="完整订单号"
+          value={filters.order_number}
+          onChange={(order_number) => filter({ order_number })}
+        />
         <EnumFilter
           label="状态"
           options={enumOptions(billingNotificationStatusMeta)}

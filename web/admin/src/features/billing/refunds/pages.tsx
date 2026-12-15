@@ -5,7 +5,7 @@ import { GuardedLink } from "@/components/guarded-link";
 import { billingRefundInitiatorMeta, billingRefundStatusMeta, listBillingRefundsMeta } from "@/api/meta.gen";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
-import { DateRangeFilter, EnumFilter, FilterBar, SearchInput, SortSelect } from "@/components/filters";
+import { DateRangeFilter, EnumFilter, FilterBar, SortSelect, TextFilter } from "@/components/filters";
 import { InfoTip, TitleWithTip } from "@/components/info-tip";
 import { DescriptionItem, DescriptionList } from "@/components/overlay";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -75,8 +75,8 @@ export function RefundListPage({ filters, onChange }: { filters: RefundFilters; 
     <div className="flex flex-col gap-4">
       <BillingPageHeader page="refunds" />
       <FilterBar>
-        <SearchInput value={filters.user_id} placeholder="用户 ID" onSearch={(user_id) => filter({ user_id })} />
-        <SearchInput value={filters.order_id} placeholder="订单 ID" onSearch={(order_id) => filter({ order_id })} />
+        <TextFilter id="refunds-user_id" label="用户 ID" value={filters.user_id} onChange={(user_id) => filter({ user_id })} />
+        <TextFilter id="refunds-order_id" label="订单 ID" value={filters.order_id} onChange={(order_id) => filter({ order_id })} />
         <ChannelFilter value={filters.channel} onChange={(channel) => filter({ channel })} />
         <EnumFilter
           label="状态"

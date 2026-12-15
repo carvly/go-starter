@@ -1,4 +1,4 @@
-// 列表页的筛选控件，按 0005 的字段类型矩阵：string 进 q 搜索（SearchInput），bool 用 BoolFilter，
+// 列表页的筛选控件，按字段类型矩阵：string 进 q 搜索（SearchInput），按单个字段等值筛选的文本用 TextFilter，bool 用 BoolFilter，
 // enum 用 EnumFilter（多选），date / datetime 用 DateRangeFilter。筛选条件放在 URL 的 search 里，
 // 控件只负责显示和回调，条件变了回到第一页由页面处理。
 import { Search } from "lucide-react";
@@ -200,6 +200,56 @@ export function SortSelect<T extends string>({
           ))}
         </SelectContent>
       </Select>
+    </FilterItem>
+  );
+}
+
+// TextFilter 是按一个字段等值筛选的文本框（如注册来源），和 q 关键字搜索不同：带标签、没有按钮，回车或离开输入框时生效，
+// 一个页面可以有多个而不和搜索框混淆。空值回调 undefined；URL 里的值变了时输入框跟着重置。
+export function TextFilter({
+  id,
+  label,
+  placeholder,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  placeholder?: string;
+  value: string | undefined;
+  onChange: (value: string | undefined) => void;
+}) {
+  return <TextFilterInput key={value ?? ""} id={id} label={label} placeholder={placeholder} initial={value ?? ""} onChange={onChange} />;
+}
+
+function TextFilterInput({
+  id,
+  label,
+  placeholder,
+  initial,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  placeholder?: string;
+  initial: string;
+  onChange: (value: string | undefined) => void;
+}) {
+  const [text, setText] = useState(initial);
+  const apply = () => {
+    const next = text.trim();
+    if (next !== initial) onChange(next || undefined);
+  };
+  return (
+    <FilterItem label={label} htmlFor={id}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          apply();
+        }}
+      >
+        <Input id={id} className="w-48" value={text} onChange={(e) => setText(e.target.value)} onBlur={apply} placeholder={placeholder} />
+      </form>
     </FilterItem>
   );
 }

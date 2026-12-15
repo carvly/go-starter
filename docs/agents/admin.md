@@ -371,7 +371,8 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
   一个都没有时不加这一列。`DataTable` 把列定义的 `cell` 当普通函数调用（不像 `FlexRender` 那样当
   组件渲染），所以在组件里按权限拼列定义时，列表刷新也不会重新挂载单元格、关掉里面打开的对话框；
   代价是 `cell` 函数里不能用 hook，需要状态的放进它返回的组件里。详情页的"标签：值"用 `overlay` 的 `DescriptionList` / `DescriptionItem`。
-- 筛选控件用 `src/components/filters`，放进 `FilterBar`：`SearchInput`（关键字，回车或点搜索才查）、
+- 筛选控件用 `src/components/filters`，放进 `FilterBar`：`SearchInput`（只用于 `q` 关键字，回车或点搜索才查，一页最多一个）、
+  `TextFilter`（按单个字段等值筛选的文本，如订单号、用户 ID、注册来源：带标签、没有按钮，回车或离开输入框生效）、
   `EnumFilter`（枚举多选，接口参数逗号分隔）、`BoolFilter`（全部 / 是 / 否）、`DateRangeFilter`、
   `SelectFilter`（选项来自数据，如操作日志的员工）、`SortSelect`（排序方式，选回默认排序时回调
   `undefined`，默认排序不进 URL）。没选等于不筛选，回调 `undefined`。

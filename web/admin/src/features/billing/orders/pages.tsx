@@ -14,7 +14,7 @@ import {
 import { GuardedLink } from "@/components/guarded-link";
 import { DataTable, type DataTableColumn, PagePager } from "@/components/data-table";
 import { DateTimeCell, EnumCell, MoneyCell } from "@/components/data-table/cells";
-import { DateRangeFilter, EnumFilter, FilterBar, SearchInput, SortSelect } from "@/components/filters";
+import { DateRangeFilter, EnumFilter, FilterBar, SortSelect, TextFilter } from "@/components/filters";
 import { useAppForm } from "@/components/form";
 import { InfoTip, TitleWithTip } from "@/components/info-tip";
 import { DescriptionItem, DescriptionList, FormDialog, useFormOpen } from "@/components/overlay";
@@ -89,12 +89,20 @@ export function OrderListPage({ filters, onChange }: { filters: OrderFilters; on
     <div className="flex flex-col gap-4">
       <BillingPageHeader page="orders" />
       <FilterBar>
-        <SearchInput value={filters.order_number} placeholder="完整订单号" onSearch={(order_number) => filter({ order_number })} />
-        <SearchInput value={filters.user_id} placeholder="用户 ID" onSearch={(user_id) => filter({ user_id })} />
-        <SearchInput
-          value={filters.channel_txn_id}
+        <TextFilter
+          id="orders-order_number"
+          label="订单号"
+          placeholder="完整订单号"
+          value={filters.order_number}
+          onChange={(order_number) => filter({ order_number })}
+        />
+        <TextFilter id="orders-user_id" label="用户 ID" value={filters.user_id} onChange={(user_id) => filter({ user_id })} />
+        <TextFilter
+          id="orders-channel_txn_id"
+          label="渠道交易号"
           placeholder="完整渠道交易号"
-          onSearch={(channel_txn_id) => filter({ channel_txn_id })}
+          value={filters.channel_txn_id}
+          onChange={(channel_txn_id) => filter({ channel_txn_id })}
         />
         <ChannelFilter value={filters.channel} onChange={(channel) => filter({ channel })} />
         <EnumFilter
