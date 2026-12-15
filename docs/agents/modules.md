@@ -49,7 +49,7 @@ internal/modules/<m>/
 | 迁移源 | `migrate.Source{Name: "<m>"}`（版本表 `schema_migrations_<m>`） | `user` | `staff` |
 | 定时任务 kind | `<m>_<动作>` | `user_cleanup` | `staff_audit_cleanup` |
 | 日志前缀 | `<m>: ...` | `user:` | `staff:` |
-| spec tag | 资源名，经模块 `oapi/config.yaml` 的 `include-tags` 归属模块 | 前台 `user`、后台 `users` | 后台 `staff` |
+| spec tag | 资源名，经模块 `oapi/config.yaml` 的 `include-tags` 归属模块；操作多时可加子 tag 分组（`include-tags` 同时列出，见 http.md 的"子 tag"） | 前台 `user`、后台 `users` | 后台 `staff` |
 
 例外：HTTP 路径按能力或资源命名（前台登录在 `/v1/auth/*`，员工登录在 `/admin/v1/auth/login`）；
 外部系统的凭证按外部系统命名（`WECHAT_*`、`ALIYUN_SMS_*` 由 `user.LoadConfig` 认领）；事件 kind 按事件命名

@@ -86,9 +86,7 @@ func removedTags(root, base string) (map[string][]string, error) {
 			if err != nil {
 				continue
 			}
-			if tag := includeTag(content); tag != "" {
-				out[spec] = append(out[spec], tag)
-			}
+			out[spec] = append(out[spec], includeTags(content)...)
 		}
 	}
 	return out, nil

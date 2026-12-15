@@ -12,6 +12,7 @@ func TestParseAdminOperations(t *testing.T) {
 tags:
   - name: things
     summary: 东西
+  - name: staff
 paths:
   /things/{id}:
     parameters: []

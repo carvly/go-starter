@@ -72,7 +72,7 @@ starter 所有的文件由两处推出，不再另列：`starter-owned.txt` 的�
   版本为准，对照 starter 这次对图的改动，把 starter 模块的变化画进项目的图。
 
 两份 spec 是共享文件，其中 starter 模块的 tag 下的操作、它们引用的 schema 和 tag 定义（含描述里的场景指南）归 starter
-所有。业务场景写在业务模块自己的 tag 描述里，需要时链接到 starter 的场景，不改 starter tag 的描述。
+所有；子 tag 只给业务模块自己的操作分组（见 [http.md](http.md) 的"子 tag"），不给 starter 模块加。业务场景写在业务模块自己的 tag 描述里，需要时链接到 starter 的场景，不改 starter tag 的描述。
 
 ## 需要改 starter 时
 

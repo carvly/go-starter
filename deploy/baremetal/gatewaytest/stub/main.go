@@ -104,14 +104,15 @@ func main() {
 	auth := httpserver.NewRequireUser()
 	// 前台 server 要求每条业务路由都有访问声明；桩的路由都没有门槛。
 	ops, err := apispec.ParseAPIOperations([]byte(`
+tags: [{name: stub}]
 paths:
-  /whoami: {get: {}}
-  /upload: {post: {}}
-  /write: {post: {}}
-  /optional: {get: {}}
-  /echo-authorization: {get: {}}
-  /public: {get: {}}
-  /debug/verify-calls: {get: {}}
+  /whoami: {get: {tags: [stub]}}
+  /upload: {post: {tags: [stub]}}
+  /write: {post: {tags: [stub]}}
+  /optional: {get: {tags: [stub]}}
+  /echo-authorization: {get: {tags: [stub]}}
+  /public: {get: {tags: [stub]}}
+  /debug/verify-calls: {get: {tags: [stub]}}
 `))
 	if err != nil {
 		log.Fatal(err)

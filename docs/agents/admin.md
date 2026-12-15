@@ -409,7 +409,7 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
 |---|---|---|
 | `/login`、`/change-password` | 公开 / 登录 | 登录；首次登录或密码被重设后强制改密，改完回到原来要去的页面 |
 | `/accounts`、`/accounts/$id` | superadmin | 员工列表（只剩一个启用的超级管理员时提示）、新建（一次性显示临时密码）、停用 / 启用、重设密码、踢下线、超级管理员标记、分配角色 |
-| `/roles` | superadmin | 角色增删改、按模块勾选权限码（每项显示它允许的操作，取自 `admin.yaml` 的 tag 和操作的 `summary`；spec 里已删除的权限码标为"已失效"）。超级管理员是员工上的标记、不是角色，所以没建角色时列表是空的，页面上写明了这一点 |
+| `/roles` | superadmin | 角色增删改、按模块勾选权限码（每项显示它允许的操作，取自 `admin.yaml` 的 tag 和操作的 `summary`；挂在子 tag 下的操作仍归模块的根 tag 那一组；spec 里已删除的权限码标为"已失效"）。超级管理员是员工上的标记、不是角色，所以没建角色时列表是空的，页面上写明了这一点 |
 | `/audit-logs` | superadmin | 操作日志，按员工和日期筛选 |
 | `/users`、`/users/$id` | user:read | 前台用户（生成器生成，见 [generator.md](generator.md) 的"后台页面"）：按昵称或完整用户 ID 搜索、按状态和注册日期筛选；详情是带页签的布局（见上文"详情页的子页签"），头部有停用（user:disable，同时吊销对方的全部会话）、启用（user:enable）；"基本信息"页签是资料、生成后手写加的登录方式列表、登录会话列表（user:read）和踢下线（user:kick，吊销指定会话） |
 | `/settings` | 登录 | 个人设置：修改密码、登录设备，从用户菜单进入。登录设备是最近 50 次登录的历史，含已退出、已过期的（不认识的登录即使已失效也值得看到）；状态用接口返回的 `status`（空闲超时只有服务端知道），设备名由 `src/lib/user-agent.ts` 从 User-Agent 换算，只用于展示 |

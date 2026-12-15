@@ -8,8 +8,9 @@ import (
 	"app.local/tools/internal/specmap"
 )
 
-// removeFromSpec 删除带 tag 的操作、它的 tag 定义，以及因此不再被引用的 schema；其余原文不动。
-func removeFromSpec(spec, tag string) (string, error) {
+// removeFromSpec 删除带这些 tag（被删模块的根 tag 和子 tag）的操作、这些 tag 的定义，以及因此不再被引用的 schema；
+// 其余原文不动。
+func removeFromSpec(spec string, tags []string) (string, error) {
 	doc, err := specmap.Parse([]byte(spec))
 	if err != nil {
 		return "", err
@@ -18,7 +19,7 @@ func removeFromSpec(spec, tag string) (string, error) {
 	remaining := map[string]int{}
 	removed := map[string]int{}
 	for _, op := range doc.Operations {
-		if slices.Contains(op.Tags, tag) {
+		if slices.ContainsFunc(op.Tags, func(tag string) bool { return slices.Contains(tags, tag) }) {
 			drop = append(drop, op.Range)
 			removed[op.Path]++
 		} else {
@@ -31,10 +32,12 @@ func removeFromSpec(spec, tag string) (string, error) {
 			drop = append(drop, doc.Paths[path])
 		}
 	}
-	if r, ok := doc.TagDefs[tag]; ok {
-		drop = append(drop, r)
+	for _, tag := range tags {
+		if r, ok := doc.TagDefs[tag]; ok {
+			drop = append(drop, r)
+		}
 	}
-	return pruneUnreferencedSchemas(unlinkTags(doc.Delete(drop), []string{tag}))
+	return pruneUnreferencedSchemas(unlinkTags(doc.Delete(drop), tags))
 }
 
 // unlinkTags 把指向这些 tag 的文档深链（[文字](#/<tag>)、[文字](#/<tag>/...)）改写为纯文字，其余原文不动。

@@ -67,7 +67,7 @@ go run ./tools/gen check|plan|apply <描述文件> # 新增一个资源（新模
    每个模块在 `modules.go` 里只占固定的几行，变量名是 `<m>M`。完整步骤见
    [`docs/agents/modules.md`](docs/agents/modules.md)。
 4. **spec-first**：接口先改 `api/openapi.yaml`（后台改 `api/admin.yaml`，每个操作还要写
-   `x-permission`；operation 必须带模块的 tag，请求字段约束必须同时写
+   `x-permission`；operation 必须带模块的 tag（根 tag 或它的子 tag），请求字段约束必须同时写
    `x-oapi-codegen-extra-tags`），再 `go generate ./...`，最后改 handler。
    不手写业务路由，不手改 `api.gen.go`。
 5. **业务错误用 `errs.New(kind, code, message)`**，Code/Message 会原样返回给客户端，

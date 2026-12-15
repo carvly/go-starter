@@ -158,7 +158,7 @@ paths: {}
 		t.Fatal(err)
 	}
 	write("starter-removed.yaml", "removed_modules: [user]\n")
-	removed, err := removeFromSpec(base, "user")
+	removed, err := removeFromSpec(base, []string{"user"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,7 +240,7 @@ components:
 		t.Fatal(err)
 	}
 	write("starter-removed.yaml", "removed_modules: [audit]\n")
-	removed, err := removeFromSpec(base, "audit")
+	removed, err := removeFromSpec(base, []string{"audit"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,5 +260,40 @@ components:
 	}
 	if strings.Join(problems, "\n") != "api/openapi.yaml: starter operation changed: POST /orders" {
 		t.Fatalf("后台被删的 tag 不能让前台同名 tag 的链接退化，实际 %v", problems)
+	}
+}
+
+// starter 模块的 include-tags 列出多个 tag 时（根 tag 和子 tag），每个 tag 下的操作都归 starter。
+func TestOwnershipDriftCoversEveryIncludedTag(t *testing.T) {
+	root := t.TempDir()
+	spec := `openapi: 3.2.0
+tags: [{name: users}, {name: users-roles, parent: users}]
+paths:
+  /roles:
+    get:
+      operationId: listRoles
+      tags: [users-roles]
+      x-permission: role:read
+`
+	writeFiles(t, root, map[string]string{
+		"starter-owned.txt": "internal/modules/user/\n",
+		"internal/modules/user/adminapi/oapi/config.yaml": "include-tags: [users, users-roles]\n",
+		"api/admin.yaml":   spec,
+		"api/openapi.yaml": "openapi: 3.2.0\npaths: {}\n",
+	})
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"-c", "user.email=test@example.com", "-c", "user.name=test", "commit", "-qm", "base"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	writeFiles(t, root, map[string]string{"api/admin.yaml": strings.Replace(spec, "role:read", "role:write", 1)})
+	problems, err := ownershipDrift(root, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(problems) == 0 {
+		t.Fatal("子 tag 下的 starter 操作被改了，应报告漂移")
 	}
 }

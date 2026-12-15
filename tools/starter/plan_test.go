@@ -165,6 +165,7 @@ func TestComputeRemovesModulesGatedByMembership(t *testing.T) {
 		"internal/modules/staff/httpapi/oapi/config.yaml": "include-tags: [crew]\n",
 		"api/openapi.yaml": `openapi: 3.2.0
 security: [{bearerAuth: []}]
+tags: [{name: crew}]
 paths:
   /crew/plain: {get: {tags: [crew]}}
   /crew/pro: {get: {tags: [crew], security: [{bearerAuth: [member]}]}}
@@ -178,8 +179,25 @@ paths:
 		t.Fatalf("modules = %v：staff 的 tag 有会员门槛，删除会员的提供方 alpha 时要一起删", plan.Modules)
 	}
 
+	// 门槛声明在模块的子 tag 下：同样属于这个模块。
+	writeFiles(t, root, map[string]string{
+		"internal/modules/staff/httpapi/oapi/config.yaml": "include-tags: [crew, crew-pro]\n",
+		"api/openapi.yaml": `openapi: 3.2.0
+tags: [{name: crew}, {name: crew-pro, parent: crew}]
+paths:
+  /crew/pro: {get: {tags: [crew-pro], security: [{bearerAuth: [member]}]}}
+`,
+	})
+	plan, err = compute(repository{root: root}, []string{"alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(plan.Modules, "staff") {
+		t.Fatalf("modules = %v：staff 子 tag 下的操作有会员门槛，同样依赖 alpha", plan.Modules)
+	}
+
 	// 没有会员门槛时不产生依赖。
-	writeFiles(t, root, map[string]string{"api/openapi.yaml": "openapi: 3.2.0\npaths:\n  /crew/plain: {get: {tags: [crew]}}\n"})
+	writeFiles(t, root, map[string]string{"api/openapi.yaml": "openapi: 3.2.0\ntags: [{name: crew}]\npaths:\n  /crew/plain: {get: {tags: [crew]}}\n"})
 	plan, err = compute(repository{root: root}, []string{"alpha"})
 	if err != nil {
 		t.Fatal(err)
@@ -191,7 +209,7 @@ paths:
 	// 有会员门槛却没有提供方：报错，而不是悄悄不推导。
 	writeFiles(t, root, map[string]string{
 		"internal/modules/alpha/module.go": "package alpha\n",
-		"api/openapi.yaml":                 "openapi: 3.2.0\npaths:\n  /crew/pro: {get: {tags: [crew], security: [{bearerAuth: [member]}]}}\n",
+		"api/openapi.yaml":                 "openapi: 3.2.0\ntags: [{name: crew}]\npaths:\n  /crew/pro: {get: {tags: [crew], security: [{bearerAuth: [member]}]}}\n",
 	})
 	if _, err := compute(repository{root: root}, []string{"alpha"}); err == nil || !strings.Contains(err.Error(), "没有模块提供会员") {
 		t.Fatalf("err = %v", err)

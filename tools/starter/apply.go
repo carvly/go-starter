@@ -35,15 +35,11 @@ func apply(root string, plan DeletionSet, options applyOptions) error {
 			return err
 		}
 	}
-	for _, tag := range plan.HTTPTags {
-		if err := editSpec(root, "api/openapi.yaml", tag); err != nil {
-			return err
-		}
+	if err := editSpec(root, "api/openapi.yaml", plan.HTTPTags); err != nil {
+		return err
 	}
-	for _, tag := range plan.AdminTags {
-		if err := editSpec(root, "api/admin.yaml", tag); err != nil {
-			return err
-		}
+	if err := editSpec(root, "api/admin.yaml", plan.AdminTags); err != nil {
+		return err
 	}
 	if plan.AdminSurface {
 		if err := removeAdminSurface(root); err != nil {
@@ -56,13 +52,16 @@ func apply(root string, plan DeletionSet, options applyOptions) error {
 	return nil
 }
 
-func editSpec(root, name, tag string) error {
+func editSpec(root, name string, tags []string) error {
+	if len(tags) == 0 {
+		return nil
+	}
 	path := filepath.Join(root, filepath.FromSlash(name))
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	edited, err := removeFromSpec(string(data), tag)
+	edited, err := removeFromSpec(string(data), tags)
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
@@ -94,18 +93,15 @@ func removeAdminSurface(root string) error {
 	if err != nil {
 		return err
 	}
+	var tags []string
 	for _, config := range entries {
 		content, err := os.ReadFile(config)
 		if err != nil {
 			return err
 		}
-		if tag := includeTag(string(content)); tag != "" {
-			if err := editSpec(root, "api/admin.yaml", tag); err != nil {
-				return err
-			}
-		}
+		tags = append(tags, includeTags(string(content))...)
 	}
-	return nil
+	return editSpec(root, "api/admin.yaml", tags)
 }
 
 type removedRecord struct {

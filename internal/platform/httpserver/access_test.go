@@ -30,11 +30,12 @@ func (f fakeMembership) IsMember(_ context.Context, userID string) (bool, error)
 
 const gateSpec = `
 security: [{bearerAuth: []}]
+tags: [{name: m}]
 paths:
-  /pro: {get: {security: [{bearerAuth: [member]}]}}
-  /bind: {post: {security: [{bearerAuth: [recent_auth]}]}}
-  /both: {post: {security: [{bearerAuth: [member, recent_auth]}]}}
-  /me: {get: {}}
+  /pro: {get: {tags: [m], security: [{bearerAuth: [member]}]}}
+  /bind: {post: {tags: [m], security: [{bearerAuth: [recent_auth]}]}}
+  /both: {post: {tags: [m], security: [{bearerAuth: [member, recent_auth]}]}}
+  /me: {get: {tags: [m]}}
 `
 
 // gateUsers 按 Authorization 给出用户：u-pro 是会员，其他人不是；-fresh 后缀的刚重新验证过。

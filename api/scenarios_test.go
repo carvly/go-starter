@@ -12,7 +12,8 @@ import (
 )
 
 // 场景指南写在 tag 描述里，Redoc v3 渲染：## 标题进左侧导航，锚点是 #/<tag>/<标题原文>；操作页是
-// #/<tag>/<operationId 小写>。写法见 docs/agents/http.md 的"场景指南"。
+// #/<tag>/<operationId 小写>。子 tag（带 parent）的路由带父 tag 前缀：#/<parent>/<tag>/...。写法见 docs/agents/http.md
+// 的"场景指南"。
 func TestScenarios(t *testing.T) {
 	for name, spec := range map[string][]byte{"openapi.yaml": OpenAPISpec, "admin.yaml": AdminSpec} {
 		problems, err := scenarioProblems(spec)
@@ -22,6 +23,35 @@ func TestScenarios(t *testing.T) {
 		for _, p := range problems {
 			t.Errorf("%s: %s（写法见 docs/agents/http.md 的\"场景指南\"）", name, p)
 		}
+	}
+}
+
+// 子 tag 的路由带父 tag 前缀；## 标题按每个 tag 各自唯一，父子同名不冲突。
+func TestScenarioProblems_SubTagRoutes(t *testing.T) {
+	spec := "openapi: 3.2.0\n" +
+		"tags:\n" +
+		"  - name: bazi\n    description: |\n" +
+		"      ## 写觉察\n\n" +
+		"      ## bazi-journal\n\n" +
+		"      见 [心历](#/bazi/bazi-journal)、[写](#/bazi/bazi-journal/写觉察)、[操作](#/bazi/bazi-journal/createEntry)。\n" +
+		"      错的：[缺前缀](#/bazi-journal/写觉察)、[挂错 tag](#/bazi/createentry)、[缺前缀的页](#/bazi-journal)。\n" +
+		"  - name: bazi-journal\n    parent: bazi\n    description: |\n" +
+		"      ## 写觉察\n\n" +
+		"      回到 [八字](#/bazi/写觉察)。\n" +
+		"paths:\n" +
+		"  /journal:\n    post:\n      operationId: createEntry\n      tags: [bazi-journal]\n"
+	problems, err := scenarioProblems([]byte(spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"tag bazi: 场景标题 ## bazi-journal 与子 tag bazi-journal 的路由相同",
+		"tag bazi: 链接 #/bazi-journal/写觉察 指向不存在的 tag、操作或场景",
+		"tag bazi: 链接 #/bazi/createentry 指向不存在的 tag、操作或场景",
+		"tag bazi: 链接 #/bazi-journal 指向不存在的 tag、操作或场景",
+	}
+	if !slices.Equal(problems, want) {
+		t.Fatalf("problems =\n%s\nwant\n%s", strings.Join(problems, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -83,6 +113,7 @@ type scenarioSpec struct {
 	} `yaml:"info"`
 	Tags []struct {
 		Name        string `yaml:"name"`
+		Parent      string `yaml:"parent"`
 		Description string `yaml:"description"`
 	} `yaml:"tags"`
 	Paths map[string]map[string]any `yaml:"paths"`
@@ -126,11 +157,18 @@ func scenarioProblems(data []byte) ([]string, error) {
 
 	var problems []string
 	// tag → 可链接的锚点：操作按小写 operationId（Redoc 规范化大小写），场景按 ## 标题原文。
+	// 按 tag 的路由（子 tag 是 <parent>/<tag>）建表：链接只认 Redoc 实际的路由。
 	opAnchors, titleAnchors := map[string]map[string]bool{}, map[string]map[string]bool{}
+	route := map[string]string{}
 	for _, tag := range spec.Tags {
-		opAnchors[tag.Name], titleAnchors[tag.Name] = map[string]bool{}, map[string]bool{}
+		route[tag.Name] = tag.Name
+		if tag.Parent != "" {
+			route[tag.Name] = tag.Parent + "/" + tag.Name
+		}
+		r := route[tag.Name]
+		opAnchors[r], titleAnchors[r] = map[string]bool{}, map[string]bool{}
 		for _, op := range tagOps[tag.Name] {
-			opAnchors[tag.Name][strings.ToLower(op.id)] = true
+			opAnchors[r][strings.ToLower(op.id)] = true
 		}
 	}
 	for _, tag := range spec.Tags {
@@ -177,13 +215,18 @@ func scenarioProblems(data []byte) ([]string, error) {
 			case !scenarioTitleRe.MatchString(scenario):
 				problems = append(problems, fmt.Sprintf("%s: 场景标题 ## %s 只能含中文、字母、数字和连字符", where, scenario))
 			}
+			for _, child := range spec.Tags {
+				if child.Parent == tag.Name && strings.EqualFold(child.Name, scenario) {
+					problems = append(problems, fmt.Sprintf("%s: 场景标题 ## %s 与子 tag %s 的路由相同", where, scenario, child.Name))
+				}
+			}
 			for _, op := range tagOps[tag.Name] {
 				if strings.EqualFold(op.id, scenario) {
 					problems = append(problems, fmt.Sprintf("%s: 场景标题 ## %s 与操作 %s 的锚点相同", where, scenario, op.id))
 				}
 			}
 			titles[strings.ToLower(scenario)] = true
-			titleAnchors[tag.Name][scenario] = true
+			titleAnchors[route[tag.Name]][scenario] = true
 		}
 		missingSteps()
 	}
@@ -208,6 +251,9 @@ func scenarioProblems(data []byte) ([]string, error) {
 				continue
 			}
 			tag, rest, _ := strings.Cut(decoded, "/")
+			if child, childRest, _ := strings.Cut(rest, "/"); opAnchors[tag+"/"+child] != nil {
+				tag, rest = tag+"/"+child, childRest
+			}
 			ops, ok := opAnchors[tag]
 			if !ok || (rest != "" && !titleAnchors[tag][rest] && !ops[strings.ToLower(rest)]) {
 				problems = append(problems, fmt.Sprintf("%s: 链接 #/%s 指向不存在的 tag、操作或场景", where, decoded))

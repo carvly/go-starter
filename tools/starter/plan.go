@@ -88,12 +88,20 @@ var (
 	appModuleFileRe  = `^[a-z]+(_[a-z]+)*_%s(_[a-z_]+)?\.go$`
 )
 
-func includeTag(content string) string {
+// includeTags 是模块 oapi/config.yaml 的 include-tags：模块的根 tag 和它的全部子 tag（与 spec 的 tag 树一致由
+// internal/app 的测试保证）。读模块 tag 集合的地方都用它。
+func includeTags(content string) []string {
 	match := includeTagsRe.FindStringSubmatch(content)
 	if match == nil {
-		return ""
+		return nil
 	}
-	return strings.ReplaceAll(match[1], " ", "")
+	var out []string
+	for tag := range strings.SplitSeq(match[1], ",") {
+		if tag = strings.Trim(strings.TrimSpace(tag), `"'`); tag != "" {
+			out = append(out, tag)
+		}
+	}
+	return out
 }
 
 // moduleRequires 解析 modules.go 里可选的 var moduleRequires：构造行推导不出的依赖。
@@ -231,9 +239,7 @@ func compute(repo repository, removed []string) (DeletionSet, error) {
 		} {
 			content, err := repo.Read(item.path)
 			if err == nil {
-				if tag := includeTag(content); tag != "" {
-					*item.tags = append(*item.tags, tag)
-				}
+				*item.tags = append(*item.tags, includeTags(content)...)
 			}
 		}
 		if slices.Contains(adminAuth, module) {
@@ -279,10 +285,8 @@ func membershipDependencies(repo repository, modules []string) (map[string][]str
 		if err != nil {
 			continue
 		}
-		for tag := range strings.SplitSeq(includeTag(content), ",") {
-			if tag != "" {
-				owner[tag] = module
-			}
+		for _, tag := range includeTags(content) {
+			owner[tag] = module
 		}
 	}
 	var provider string

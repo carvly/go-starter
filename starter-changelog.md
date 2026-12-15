@@ -3,6 +3,43 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.16.0 — 未发布
+
+接口文档的子分组：一个模块的操作多到在 `/docs` 里找不到时，可以用 OpenAPI 3.2 的嵌套 tag（带 `parent` 的子 tag）在模块下
+再分组，每组可以有自己的场景指南。子 tag 只是文档分组，注册归属、后台权限页分组、会员依赖推导和删除模块都仍按模块的根 tag。
+规则见 `docs/agents/http.md` 的"子 tag"。
+
+### 破坏性变更
+
+- 两份 spec 的每个操作必须恰好有一个 tag，且这个 tag 在顶层 `tags` 里声明过，否则 server 启动失败（`apispec` 解析时检查）。
+  之前没声明的 tag 会被当成独立的模块分组（后台权限页多出一组、文档不嵌套）。处理时机见下面的升级说明。
+
+### 新增
+
+- spec 的顶层 `tags` 可以声明 `parent` 指向本模块根 tag 的子 tag（只有一层，`name` 以 `<根 tag>-` 开头），操作挂在子 tag
+  下；模块 `oapi/config.yaml` 的 `include-tags` 要同时列出根 tag 和全部子 tag，`internal/app/spec_tags_test.go` 检查两者一致。
+  业务模块拆分步骤：加子 tag 定义 → 改操作的 tag → 改 `include-tags` → `go generate ./...` → 把 spec 里指向这些操作和场景
+  的链接改成 `#/<根 tag>/<子 tag>/...`（`api/scenarios_test.go` 会报出漏改的）。挪进子 tag 的操作文档地址会变，spec 之外
+  （客户端注释、对接文档）引用旧地址的地方要自己通知。starter 模块不拆子 tag，业务项目也不给 starter 模块加。
+
+### 修复
+
+- `tools/starter`：模块的 `include-tags` 列出多个 tag 时，删除模块、所有权检查不再把整串当成一个 tag（之前删除这样的模块
+  一个操作都删不掉，所有权检查也认不出这些 tag 下的 starter 操作）。
+
+### 升级说明
+
+#### 合并前
+
+- 在业务项目的 `api/openapi.yaml`、`api/admin.yaml` 里核对：每个操作的 `tags:` 恰好一项，且这一项在顶层 `tags` 里有定义
+  （带 `summary`）。不满足的先补 tag 定义、去掉多余的 tag 并提交，旧版 starter 上这样写同样合法。必须在合并前做：有
+  `starter-removed.yaml` 的项目在重放已删除模块时就会用新规则解析 `api/openapi.yaml`，不满足会在那一步报错。
+
+#### 合并后迁移前
+
+- 跑 `go test ./internal/app/ ./internal/platform/apispec/`：报"要恰好有一个 tag""没有在顶层 tags 里声明"的操作按上一条改；
+  报 `include-tags` 与 tag 树不一致的模块，让 `oapi/config.yaml` 的 `include-tags` 恰好列出模块的根 tag 和它的全部子 tag。
+
 ## v0.15.1 — 2026-12-15
 
 后台列表的等值筛选不再借用搜索框：按单个字段精确筛选的文本（订单号、用户 ID、渠道交易号、注册来源）改用新的 `TextFilter`

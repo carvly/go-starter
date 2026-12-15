@@ -10,8 +10,8 @@ type AdminOperation struct {
 	Route      string
 	Permission string
 	Tag        string
-	// Summary 是操作的 summary，TagSummary 是所属 tag 的 summary（模块的中文名），
-	// 用于在角色权限页上说明每个权限码管哪些操作。
+	// Tag 是所属模块的根 tag（操作挂在子 tag 下时也是根 tag），Summary 是操作的 summary，
+	// TagSummary 是根 tag 的 summary（模块的中文名），用于在角色权限页上按模块说明每个权限码管哪些操作。
 	Summary    string
 	TagSummary string
 }

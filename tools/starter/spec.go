@@ -66,7 +66,7 @@ func starterTags(repo repository) (map[string]bool, error) {
 			if err != nil {
 				continue
 			}
-			if tag := includeTag(content); tag != "" {
+			for _, tag := range includeTags(content) {
 				tags[tag] = true
 			}
 		}

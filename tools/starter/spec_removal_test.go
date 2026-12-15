@@ -34,7 +34,7 @@ components:
 	if err := os.WriteFile(spec, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := removeFromSpec(content, "products")
+	got, err := removeFromSpec(content, []string{"products"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ components:
     Product:
       type: object
 `
-	got, err := removeFromSpec(content, "products")
+	got, err := removeFromSpec(content, []string{"products"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ paths:
       operationId: nativeLogin
       tags: [user]
 `
-	got, err := removeFromSpec(content, "user")
+	got, err := removeFromSpec(content, []string{"user"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestRemoveFromSpec_KeepsLinksInCodeBlocks(t *testing.T) {
 		"      ~~~~\n      [登录](#/user)\n      ```\n      [登录](#/user)\n      ~~~~\n" +
 		"      之后 [模块](#/user)。\n" +
 		"paths: {}\n"
-	got, err := removeFromSpec(content, "user")
+	got, err := removeFromSpec(content, []string{"user"})
 	if err != nil {
 		t.Fatal(err)
 	}

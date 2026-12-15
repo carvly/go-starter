@@ -22,7 +22,16 @@
 
 规则：
 
-- 每个 operation 必须带 `tags: [<模块的 tag>]`，否则没有模块会注册它；
+- 每个 operation 恰好带一个 tag：模块的根 tag，或它的子 tag（见下一条），且这个 tag 在顶层 `tags` 里声明过
+  （`apispec` 解析时检查，违反时 server 启动失败）；没有 tag 的操作没有模块会注册它；
+- **子 tag**：一个模块的操作多到在文档里找不到时，用 OpenAPI 3.2 的嵌套 tag 分组。在顶层 `tags` 里声明带 `parent`
+  的 tag（`name: bazi-journal`、`summary: 心历`、`parent: bazi`，可以有自己的场景 `description`），把操作的 tag 改成它，
+  并把它加进模块 `config.yaml` 的 `include-tags`。约束：`parent` 是本模块的根 tag，只有一层，`name` 以
+  `<parent>-` 开头（`apispec` 解析时检查，违反时 server 启动失败）；`include-tags` 恰好是根 tag 加全部子 tag
+  （`internal/app/spec_tags_test.go` 检查，`include-tags` 里 spec 没声明的 tag 不对应任何操作，不参与比较）。子 tag 只是文档分组：注册归属、后台权限页分组、会员依赖推导和删除模块都按
+  根 tag（`apispec` 给出的操作的 `Tag` 就是根 tag）。不写 `kind`，不用 `x-tagGroups`（见"场景指南"）。
+  starter 自己的模块不拆子 tag，业务项目也不给 starter 模块加子 tag（starter 的 tag 定义和 `config.yaml` 归 starter）；
+  把已有操作挪进子 tag 会改变它的文档地址（见"场景指南"的锚点），spec 之外引用旧地址的地方要自己通知；
 - 路径不带 `/v1`（spec 的 `servers.url` 是 `/v1`，`httpserver.APIPrefix` 统一加）；
 - 路径的第一段是模块的命名空间，归一个模块所有：`/auth`、`/me` 归 user，billing 用 `/billing`，file 用 `/files`。
   业务模块的前台接口都放在自己的命名空间下，“当前用户的 X”写成 `/<模块>/x`，由登录身份确定是谁（如
@@ -50,7 +59,7 @@
   "网关鉴权"），由测试逐条覆盖；
 - schema 字段用 `examples: [...]` 写示例值（3.1 起 `example` 已废弃），Redoc 的请求、
   响应示例和"Copy for LLM"都用它，oapi-codegen 只把它生成成注释；tag 用 `summary`
-  写侧边栏显示的中文名，`name` 仍是模块的 include-tags 键，不能改；
+  写侧边栏显示的中文名，`name` 是模块 include-tags 里的键，不能改；
 - 取值是封闭集合的字段（渠道、状态、场景等）写 `enum` 并逐个说明取值，`examples` 和描述里的"如 a、b"只是示例，
   不能代替取值清单：调用方只看接口文档，缺了就得另外沟通。取值由代码登记、会随接入增减的（如支付渠道
   `BillingChannel` 对应 `channel.Defs`，登录入口 `OAuthProvider`、`NativeProvider` 对应 `providers.go` 的注册表），
@@ -336,7 +345,9 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
   （spec-first、生成代码、校验方式）写在本文，不写进 spec；
 - **标题**：每个场景用 `##` 开头，场景内不用 `###`（会进导航，且每个场景都有的小节会生成同名锚点），小节用加粗段落
   （`**调用步骤**`）。场景标题的锚点是 `#/<tag>/<标题原文>`，操作页是 `#/<tag>/<operationId 小写>`，所以 `##` 标题在同一
-  tag 内唯一，只含中文、字母、数字和连字符，不能等于同一 tag 内任何 operationId 的小写形式；
+  tag 内唯一，只含中文、字母、数字和连字符，不能等于同一 tag 内任何 operationId 的小写形式，也不能等于它的子 tag 名。
+  子 tag 的路由带父 tag 前缀：子 tag 页是 `#/<根 tag>/<子 tag>`，其下的场景和操作是 `#/<根 tag>/<子 tag>/<标题或操作>`，
+  写成 `#/<子 tag>/...` 会打开"No page at this address"；
 - **内容**按顺序、只写涉及的部分：目标与适用范围、`**前置条件**`、`**调用时序**`（Mermaid `sequenceDiagram`）、
   `**调用步骤**`（编号列表，每步链接到操作页；图和步骤表达同一件事，Mermaid 加载失败时步骤仍可独立使用）、
   `**客户端状态**`、`**异常与恢复**`、`**并发与幂等**`。不复制请求、响应 schema，不写表、Go 包和内部任务；行为事实以
@@ -353,7 +364,8 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
   生成器建的 tag 只有一行描述，场景按真实调用方的需要补写，不为凑页面虚构流程。
 
 检查：`api/scenarios_test.go` 的 `TestScenarios` 解析两份 spec 的 `info.description`、tag 描述和操作描述：`#/` 链接
-（URL 解码后）必须指向本 spec 的 tag、属于该 tag 的操作（大小写不敏感）或该 tag 的 `##` 标题，且不带 title；`##` 标题按不区分
+（URL 解码后）必须按 Redoc 的路由（子 tag 带父前缀）指向本 spec 的 tag、属于该 tag 的操作（大小写不敏感）或该 tag 的
+`##` 标题，且不带 title；`##` 标题按不区分
 大小写唯一、字符合法、不与操作锚点相同（同样不区分大小写，Redoc 解析操作锚点时不区分）；代码块（```` ``` ```` 或 `~~~`）里的
 内容不算链接和标题，规则与 `unlinkTags` 相同；tag 描述里没有 `###`；每个 mermaid 代码块之后、下一个 `##` 之前有编号列表。Mermaid 语法不在
 Go 里检查：改了图要在浏览器里打开 `/docs` 看一遍，渲染失败的图只显示源码、在控制台记错误，不影响页面其余部分。
