@@ -222,7 +222,7 @@ billing_subscription_sync_failures
   请求 `route` 为空，扫描器的乱扫路径不会各占一条时间序列；
   `server_test.go` 的 `TestServer_MetricsRouteLabelIsRouteTemplate` 固定了这一点；
 - 网关鉴权的两个指标（[auth.md](auth.md) 的"网关鉴权"）：`user_gateway_auth_results_total{result}` 是校验端点的结果分布
-  （`ok`、`invalid_token`、`session_replaced`、`error`；成功和两种失效都是 HTTP 200，HTTP 指标分不开）；
+  （`ok`、`anonymous`、`invalid_token`、`session_replaced`、`error`；成功和两种失效都是 HTTP 200，HTTP 指标分不开）；
   `gateway_assertion_key_info{kid}` 是本进程已加载的断言公钥，轮换断言密钥时用它确认所有实例都有新 `kid`。网关侧的
   "校验不可用"到不了 user 服务，看网关访问日志的 `auth` 字段（`anonymous`、`ok`、`invalid_token`、`session_replaced`、
   `rate_limited`、`unavailable`，开了网关鉴权的项目的日志格式才有）；

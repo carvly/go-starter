@@ -1,9 +1,10 @@
 // Command stub 是网关鉴权集成测试（deploy/baremetal/gatewaytest）放进 OpenResty 容器里的后端：
 //
-//   - 内部端口（:8082）：会话校验端点的桩，按令牌返回约定里的每一种结果（Go 端真实的校验端点另有单元测试）；
+//   - 内部端口（:8082）：会话校验端点的桩，凭据按真实的 httpserver.ParseCredential 取（Authorization 或会话 cookie），按令牌
+//     返回约定里的每一种结果（Go 端真实的校验端点另有单元测试）；
 //   - 前台端口（:8080）：真实的 httpserver（网关后部署：信任 X-Trace-Id）、真实的 NewGatewayIdentifier 和 NewRequireUser。
-//     HTTP_PUBLIC_BASE_URL 是 https，会话 cookie 名是 __Host-session，与网关按 TLS 渲染的一致；Web 前端的 origin 是
-//     https://app.test（cookie 凭据的写请求只接受它）。
+//     HTTP_PUBLIC_BASE_URL 是 https，会话 cookie 名是 __Host-session；Web 前端的 origin 是 https://app.test（cookie 凭据的
+//     写请求只接受它）。
 //
 // 它验证的是 OpenResty 配置和 gateway_auth.lua 与 Go 端之间的约定，不是会话逻辑本身。
 package main
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,32 +47,46 @@ func main() {
 		mu    sync.Mutex
 		calls []verifyCall
 	)
+	httpCfg := config.HTTPConfig{
+		BodyLimitBytes: 4 << 20, RequestTimeout: 60 * time.Second, GlobalRateLimitPerSecond: 1000, TrustedProxy: true,
+		PublicBaseURL: "https://api.test", SessionCookieOrigins: []string{"https://app.test"},
+	}
+	sessionCookie := httpserver.SessionCookieFrom(httpCfg)
 
 	internal := http.NewServeMux()
 	internal.HandleFunc("GET /internal/auth/verify", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		calls = append(calls, verifyCall{Header: r.Header.Clone(), At: time.Now()})
 		mu.Unlock()
-		switch r.Header.Get("Authorization") {
-		case "Bearer valid":
-			token, err := signer.Sign(crypto.Assertion{UserID: "u-1", SessionID: "s-1", AuthTime: time.Now(), ReauthUntil: time.Now().Add(time.Minute)})
+		cred, err := httpserver.ParseCredential(r, sessionCookie)
+		token := cred.Value
+		if cred.Source == httpserver.CredentialHeader {
+			token = strings.TrimPrefix(token, "Bearer ")
+		}
+		switch {
+		case err == nil && cred.Source == httpserver.CredentialNone:
+			w.Header().Set(httpserver.HeaderAuthStatus, "anonymous")
+		case err != nil:
+			w.Header().Set(httpserver.HeaderAuthStatus, "invalid_token")
+		case token == "valid":
+			assertion, err := signer.Sign(crypto.Assertion{UserID: "u-1", SessionID: "s-1", AuthTime: time.Now(), ReauthUntil: time.Now().Add(time.Minute)})
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
-			w.Header().Set(httpserver.HeaderAuthAssertion, token)
-		case "Bearer replaced":
+			w.Header().Set(httpserver.HeaderAuthAssertion, assertion)
+		case token == "replaced":
 			w.Header().Set(httpserver.HeaderAuthStatus, "session_replaced")
-		case "Bearer limited":
+		case token == "limited":
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Retry-After", "1")
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = w.Write([]byte(`{"code":"http_error","message":"rate limit exceeded"}`))
 			return
-		case "Bearer error":
+		case token == "error":
 			http.Error(w, "db down", http.StatusInternalServerError)
 			return
-		case "Bearer down":
+		case token == "down":
 			// 模拟 user 服务连接中断：nginx 拿到 502，网关应返回 503。
 			if hj, ok := w.(http.Hijacker); ok {
 				if conn, _, err := hj.Hijack(); err == nil {
@@ -100,12 +116,9 @@ paths:
 		log.Fatal(err)
 	}
 	front, err := httpserver.New(httpserver.Deps{
-		Operations: ops,
-		Logger:     slog.New(slog.NewJSONHandler(os.Stderr, nil)),
-		HTTP: config.HTTPConfig{
-			BodyLimitBytes: 4 << 20, RequestTimeout: 60 * time.Second, GlobalRateLimitPerSecond: 1000, TrustedProxy: true,
-			PublicBaseURL: "https://api.test", SessionCookieOrigins: []string{"https://app.test"},
-		},
+		Operations:      ops,
+		Logger:          slog.New(slog.NewJSONHandler(os.Stderr, nil)),
+		HTTP:            httpCfg,
 		CORS:            config.CORSConfig{AllowOrigins: []string{"https://app.test"}},
 		Tracer:          tracing.Disabled(),
 		UserIdentifiers: []httpserver.UserIdentifier{httpserver.NewGatewayIdentifier(verifier)},

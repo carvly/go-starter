@@ -98,22 +98,25 @@
 
 ```
 客户端 ──Authorization 或会话 cookie──> OpenResty（location /v1/，access_by_lua：<项目>_auth.lua，由 openresty/lua/gateway_auth.lua 渲染）
-  清掉客户端带来的 X-Auth-*；取凭据：Authorization，没有时取会话 cookie；都没有 → 匿名放行（不发子请求）
-  多个 Authorization 或多个同名非空 cookie → 直接 X-Auth-Status: invalid_token 转给后端（不发子请求）
+  清掉客户端带来的 X-Auth-*；没有 Authorization、Cookie 里也没有 "session" 子串 → 匿名放行（不发子请求）
   读完请求体 → 子请求 /_auth ──> api 内部端口 GET /internal/auth/verify
-    （只转发 Authorization、Host、X-Trace-Id、X-Forwarded-For；cookie 的令牌拼成 Authorization: Bearer <令牌>）
+    （只转发 Authorization、Cookie、Host、X-Trace-Id、X-Forwarded-For，凭据原样转发）
     200 + X-Auth-Assertion → 转给后端
-    200 + X-Auth-Status    → 转给后端（不读身份的操作照常处理；读身份的操作——必须登录和登录可选——返回对应的 401）
+    200 + X-Auth-Status    → 转给后端（不读身份的操作照常处理；读身份的操作——必须登录和登录可选——返回对应的 401；
+                             anonymous 后端不看）
     429（校验端点限流）    → 原样回给客户端
     其它（5xx、连不上）    → 网关直接 503 auth_unavailable
 后端：读身份时 NewGatewayIdentifier 验证断言（有没有带令牌以后端收到的 Authorization 和 cookie 为准）
 ```
 
-**网关怎么取凭据**：与后端 `RequestCredential` 一致（两边判断不同时，后端会把请求当成漏挂 Lua 返回 503，或按别的凭据的
-校验结果处理）。会话 cookie 的名字由 `render.sh` 按是否 TLS 渲染（`__Host-session` 或 `session`）；Lua 自己按 net/http 的
-规则解析 `Cookie` 头（空值等同没有，值里有不合法字节的 cookie 忽略）。cookie 的令牌经子请求变量 `auth_authorization` 以
-`Authorization: Bearer <令牌>` 发给校验端点，**不改主请求的请求头**：主请求原样转给后端，后端要靠"凭据来源是 cookie"做
-CSRF 检查、在失效时清除 cookie——这两件事只在后端做，Lua 不做。校验端点的契约不变，不读 cookie。
+**网关不判断凭据**：取 `Authorization` 还是会话 cookie、cookie 叫什么、怎么解析，只由 `httpserver.ParseCredential` 判断，
+校验端点和后端（`RequestCredential`）调同一个函数，两边看到同样的 `Authorization` 和 `Cookie`，判断不会不一致。Lua 只做
+弱检测决定要不要校验：没有 `Authorization`、`Cookie` 里也没有 `session` 子串时放行（会话 cookie 的两个名字都含它，后端同样
+判为匿名），所以只带别的 cookie（如 WAF 写的 `acw_tc`）的匿名请求不依赖 user 服务；误判只多一次校验，得到 `anonymous`。
+弱检测只能放宽不能收紧：漏判会让后端把带会话 cookie 的请求当成网关没处理（503）。改会话 cookie 的名字时名字里要保留
+`session`。多个 `Cookie` 头由
+nginx 合成一个转给校验端点，多个 `Authorization` 头 nginx 直接 400。**主请求的请求头不改**：后端要靠"凭据来源是 cookie"做
+CSRF 检查、在失效时清除 cookie，这两件事只在后端做。
 
 **会话是否有效只由 `domain.Service.Authenticate` 判断**：会话识别器和校验端点共用 `httpapi/middleware.go` 的同一段代码，
 网关不持有任何密钥（为什么不在网关里自己校验，见 [ARCHITECTURE.md](../ARCHITECTURE.md) 的"技术选型"）。
@@ -142,7 +145,8 @@ CSRF 检查、在失效时清除 cookie——这两件事只在后端做，Lua �
 | 情况 | 响应 |
 |---|---|
 | 会话有效 | 200，`X-Auth-Assertion: <断言>`，`Cache-Control: no-store` |
-| 没带 `Authorization`、令牌无效、会话失效 | 200，`X-Auth-Status: invalid_token` |
+| 没带凭据（`ParseCredential` 取不到） | 200，`X-Auth-Status: anonymous` |
+| 令牌无效、会话失效、同名会话 cookie 不止一个 | 200，`X-Auth-Status: invalid_token` |
 | 会话被登录策略顶掉 | 200，`X-Auth-Status: session_replaced` |
 | 同一个客户端 IP 超过限流额度 | 429（网关原样回给客户端）。内部端口按客户端 IP 限流，额度同 `HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、与前台分开计数；IP 取自网关转来的 `X-Forwarded-For`，前提是 `HTTP_TRUSTED_PROXY=true`，否则所有客户端共用网关这一个 IP 的额度 |
 | 查会话失败、没有配置签名私钥 | 500（网关返回 503） |

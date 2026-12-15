@@ -16,26 +16,29 @@ import (
 // 的基础设施接口，不是客户端契约，不进 spec；契约见 docs/agents/auth.md 的"网关鉴权"。
 const VerifyPath = "/auth/verify"
 
-// 校验结果的取值（user_gateway_auth_results_total 的 result 标签）。两种失效直接用 authn 的错误码：它们也是
-// X-Auth-Status 的值，网关身份中间件按同一个 Code 判断，只有一份定义。
+// 校验结果的取值（user_gateway_auth_results_total 的 result 标签）。除 ok、error 外也是 X-Auth-Status 的值；两种失效
+// 直接用 authn 的错误码，网关身份中间件按同一个 Code 判断，只有一份定义。anonymous（没带凭据）后端不看：它自己判断出
+// 同样的结果。
 var (
-	verifyOK       = "ok"
-	verifyError    = "error"
-	verifyReplaced = authn.ErrSessionReplaced.Code
-	verifyInvalid  = authn.ErrInvalidToken.Code
+	verifyOK        = "ok"
+	verifyError     = "error"
+	verifyAnonymous = "anonymous"
+	verifyReplaced  = authn.ErrSessionReplaced.Code
+	verifyInvalid   = authn.ErrInvalidToken.Code
 )
 
-// NewVerifyHandler 返回会话校验端点：网关拿 Authorization 来换身份断言（Web 的会话 cookie 由网关取出令牌，同样放在
-// Authorization 里转来，端点不读 cookie）。
+// NewVerifyHandler 返回会话校验端点：网关把客户端的 Authorization 和 Cookie 原样转来换身份断言。凭据按
+// httpserver.ParseCredential 取（与前台 server 同一个函数，cookie 是 cookie 指定的会话 cookie），网关不解析凭据。
 //
 //   - 会话有效：200，X-Auth-Assertion 是签发的断言；
+//   - 没带凭据：200，X-Auth-Status: anonymous；
 //   - 令牌或会话失效：200，X-Auth-Status 是 invalid_token / session_replaced（是网关与 user 服务之间的约定，
 //     401 留给端点本身出错，两者不混淆）；
 //   - 查会话失败、没有配置签名私钥：500，网关返回 503。
 //
 // signer 为 nil 时（没有配置 USER_ASSERTION_SIGNING_KEY）端点照样注册、一律 500：注册与否不随配置变化，网关侧的
 // 结果和没有注册相同（503），错误日志写明缺哪个配置。
-func NewVerifyHandler(cfg SessionAuthConfig, signer *crypto.AssertionSigner, reg prometheus.Registerer) (echo.HandlerFunc, error) {
+func NewVerifyHandler(cfg SessionAuthConfig, cookie httpserver.SessionCookie, signer *crypto.AssertionSigner, reg prometheus.Registerer) (echo.HandlerFunc, error) {
 	results := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "user_gateway_auth_results_total",
 		Help: "Results of the gateway session verify endpoint.",
@@ -43,7 +46,7 @@ func NewVerifyHandler(cfg SessionAuthConfig, signer *crypto.AssertionSigner, reg
 	if err := reg.Register(results); err != nil {
 		return nil, err
 	}
-	for _, r := range []string{verifyOK, verifyError, verifyReplaced, verifyInvalid} {
+	for _, r := range []string{verifyOK, verifyError, verifyAnonymous, verifyReplaced, verifyInvalid} {
 		results.WithLabelValues(r)
 	}
 	auth := newSessionAuth(cfg)
@@ -52,8 +55,15 @@ func NewVerifyHandler(cfg SessionAuthConfig, signer *crypto.AssertionSigner, reg
 			results.WithLabelValues(verifyError).Inc()
 			return errors.New("user: gateway verify: USER_ASSERTION_SIGNING_KEY is not configured")
 		}
-		authorization, _ := httpserver.Authorization(c.Request())
-		s, err := auth.authenticate(c.Request().Context(), httpserver.Credential{Value: authorization, Source: httpserver.CredentialHeader})
+		cred, err := httpserver.ParseCredential(c.Request(), cookie)
+		if err == nil && cred.Source == httpserver.CredentialNone {
+			results.WithLabelValues(verifyAnonymous).Inc()
+			return verifyStatus(c, verifyAnonymous)
+		}
+		var s httpserver.UserSession
+		if err == nil {
+			s, err = auth.authenticate(c.Request().Context(), cred)
+		}
 		switch {
 		case errors.Is(err, authn.ErrSessionReplaced):
 			results.WithLabelValues(verifyReplaced).Inc()

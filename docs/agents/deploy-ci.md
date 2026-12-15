@@ -359,12 +359,11 @@ Alloy 在 CentOS 7 上读 systemd 219 的 journald 未验证，部署前单独�
 - **渲染**：`render.sh --internal-port <端口>` 生成 api 的内部端口（socket 的 `ListenStream=`、`app.env` 的
   `HTTP_API_INTERNAL_ADDR`，两个实例共享，和前台端口一样按地址认领）、网关的 `/_auth` 子请求和 `access_by_lua`、带
   `auth` 字段的访问日志格式（`<项目>_trace_json_auth`，前台用它）。渲染出的
-  `openresty/lua/<项目>_auth.lua` 装到 `/data/apigateway/lua/`，前台会话 cookie 的名字按是否 TLS 渲染进去（`__Host-session`
-  或 `session`）；
-- **Lua 做什么**：凭据取 `Authorization`，没有时取会话 cookie（Lua 自己按 net/http 的规则解析 `Cookie` 头），都没有就匿名
-  放行；多个 `Authorization` 或多个同名非空 cookie 直接按 `invalid_token` 转给后端。cookie 的令牌经子请求变量
-  `auth_authorization` 以 `Authorization: Bearer <令牌>` 发给校验端点，不改主请求的请求头，`Authorization`、`Cookie` 原样转给
-  后端；校验端点的契约不变、不读 cookie。CSRF 检查和失效时清 cookie 由后端做，Lua 不做（见 [auth.md](auth.md) 的"网关鉴权"）；
+  `openresty/lua/<项目>_auth.lua` 装到 `/data/apigateway/lua/`；
+- **Lua 做什么**：不解析凭据。没有 `Authorization`、`Cookie` 里也没有 `session` 子串时匿名放行（弱检测，见 auth.md），否则
+  把两者原样转给校验端点，由它按
+  `httpserver.ParseCredential` 取凭据；主请求的请求头不改，CSRF 检查和失效时清 cookie 由后端做（见 [auth.md](auth.md) 的
+  "网关鉴权"）。会话 cookie 的名字只在 Go 里定义，网关配置不用跟着改；
 - **拆出去的服务**（没有 user 模块，只有 platform 的网关识别器）也要配 `HTTP_PUBLIC_BASE_URL`（有前台识别器时必填，漏配启动
   失败）和与 user 服务相同的 `HTTP_SESSION_COOKIE_ORIGINS`：它自己识别会话 cookie、做 CSRF 检查和清 cookie；
 - **密钥**（ES256/P-256）：`openssl ecparam -name prime256v1 -genkey -noout -out k.pem`，私钥

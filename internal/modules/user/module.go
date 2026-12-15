@@ -130,7 +130,7 @@ func (m *Module) sessionAuthConfig() httpapi.SessionAuthConfig {
 // RegisterInternalHTTP 挂载 user 在 api 内部端口上的接口：网关的会话校验端点。没配签名私钥时端点照样注册、
 // 一律 500（见 httpapi.NewVerifyHandler）。
 func (m *Module) RegisterInternalHTTP(g *echo.Group) {
-	verify, err := httpapi.NewVerifyHandler(m.sessionAuthConfig(), m.signer, m.metrics)
+	verify, err := httpapi.NewVerifyHandler(m.sessionAuthConfig(), m.sessionCookie, m.signer, m.metrics)
 	if err != nil {
 		panic("user: register gateway verify endpoint: " + err.Error())
 	}

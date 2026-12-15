@@ -102,6 +102,11 @@ const (
 	testWebOrigin     = "https://app.example.com"
 )
 
+// testSessionCookie 是前台 server（newFlowServerAuth）认的会话 cookie。
+var testSessionCookie = httpserver.SessionCookieFrom(config.HTTPConfig{
+	PublicBaseURL: testPublicBaseURL, SessionCookieOrigins: []string{testWebOrigin},
+})
+
 // newFlowServerAuth 的 identifier 是前台用户识别器（会话识别器或网关识别器）。
 func newFlowServerAuth(t *testing.T, registry oauth.Registry, identifier func(*domain.Service) httpserver.UserIdentifier) (*echo.Echo, *domain.Service, *domaintest.Fakes, testTokens) {
 	t.Helper()

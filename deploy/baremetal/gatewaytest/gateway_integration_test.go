@@ -45,7 +45,7 @@ const (
 	plainDomain = "api2.test"
 	// gatewayDir 是 render.sh --gateway-dir 的默认值：测试按默认值渲染，配置里的绝对路径都在它下面。
 	gatewayDir = "/data/apigateway"
-	// sessionCookie 是 TLS 部署的前台会话 cookie 名（render.sh 渲染进 Lua，stub 的 HTTP_PUBLIC_BASE_URL 是 https）。
+	// sessionCookie 是 stub 的前台会话 cookie 名（HTTP_PUBLIC_BASE_URL 是 https）。网关不认识它，只把 Cookie 原样转给校验端点。
 	sessionCookie = "__Host-session"
 )
 
@@ -266,12 +266,12 @@ func TestGateway(t *testing.T) {
 		}
 		calls := g.verifyCalls()
 		last := calls[len(calls)-1].Header
-		for _, h := range []string{"Cookie", "Origin", "X-Client-Platform"} {
+		for _, h := range []string{"Origin", "X-Client-Platform"} {
 			if last.Get(h) != "" {
 				t.Errorf("子请求不应转发 %s：%v", h, last)
 			}
 		}
-		if last.Get("Authorization") != "Bearer valid" || last.Get("Content-Length") != "" {
+		if last.Get("Authorization") != "Bearer valid" || last.Get("Cookie") != "theme=dark" || last.Get("Content-Length") != "" {
 			t.Errorf("子请求的请求头 = %v", last)
 		}
 		traceID := resp.Header.Get("X-Trace-Id")
@@ -322,9 +322,10 @@ func TestGateway(t *testing.T) {
 		}
 	})
 
-	t.Run("只带会话 cookie：子请求以 Bearer 令牌校验、不带 Cookie，后端拿到断言、收不到 Authorization", func(t *testing.T) {
+	t.Run("只带会话 cookie：Cookie 原样转给校验端点，后端拿到断言、收不到 Authorization", func(t *testing.T) {
 		before := len(g.verifyCalls())
-		resp, body := g.do(http.MethodGet, "/v1/whoami", map[string]string{"Cookie": "theme=dark; " + sessionCookie + "=valid"}, nil)
+		cookie := "theme=dark; " + sessionCookie + "=valid"
+		resp, body := g.do(http.MethodGet, "/v1/whoami", map[string]string{"Cookie": cookie}, nil)
 		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"user_id":"u-1"`)) {
 			t.Fatalf("= %d %s, want 200 u-1", resp.StatusCode, body)
 		}
@@ -332,8 +333,8 @@ func TestGateway(t *testing.T) {
 		if len(calls) != 1 {
 			t.Fatalf("子请求 %d 次，want 1", len(calls))
 		}
-		if h := calls[0].Header; h.Get("Authorization") != "Bearer valid" || h.Get("Cookie") != "" {
-			t.Errorf("子请求的请求头 = %v，want Authorization: Bearer valid 且没有 Cookie", h)
+		if h := calls[0].Header; h.Get("Cookie") != cookie || h.Get("Authorization") != "" {
+			t.Errorf("子请求的请求头 = %v，want 原样的 Cookie、没有 Authorization", h)
 		}
 		resp, body = g.do(http.MethodGet, "/v1/echo-authorization", map[string]string{"Cookie": sessionCookie + "=valid"}, nil)
 		if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"authorization":""`)) {
@@ -341,7 +342,9 @@ func TestGateway(t *testing.T) {
 		}
 	})
 
-	t.Run("会话 cookie 的解析与 net/http 一致", func(t *testing.T) {
+	// 校验端点和后端看到的请求头要一致，两边才会对凭据做出同样的判断：nginx 把多个 Cookie 头合成一个转给校验端点，
+	// 多个 Authorization 头直接 400。
+	t.Run("同名请求头不止一个：校验端点和后端的判断一致", func(t *testing.T) {
 		valid := func(name string, h http.Header) {
 			t.Helper()
 			resp, body := g.doHeader(g.base, http.MethodGet, "/v1/whoami", h, nil)
@@ -349,39 +352,30 @@ func TestGateway(t *testing.T) {
 				t.Errorf("%s = %d %s, want 200 u-1", name, resp.StatusCode, body)
 			}
 		}
-		valid("带引号的值", http.Header{"Cookie": {sessionCookie + `="valid"`}})
 		valid("多个 Cookie 头", http.Header{"Cookie": {"theme=dark", sessionCookie + "=valid"}})
-		valid("同名的空值不算", http.Header{"Cookie": {sessionCookie + "=; " + sessionCookie + "=valid"}})
 		valid("Authorization 优先于 cookie", http.Header{"Authorization": {"Bearer valid"}, "Cookie": {sessionCookie + "=invalid"}})
 
-		for name, cookie := range map[string]string{
-			"空值":     sessionCookie + "=",
-			"引号里是空值": sessionCookie + `=""`,
-			"只有名字":   sessionCookie,
-			"不带前缀的名字（TLS 部署不认）":      "session=valid",
-			"值里有不合法的字节（net/http 忽略）": sessionCookie + `=va\lid`,
-		} {
+		resp, body := g.doHeader(g.base, http.MethodGet, "/v1/whoami",
+			http.Header{"Cookie": {sessionCookie + "=valid", sessionCookie + "=other"}}, nil)
+		if !hasCode(resp, body, http.StatusUnauthorized, "invalid_token") || !clearsSessionCookie(resp) {
+			t.Errorf("会话 cookie 分在两个头里 = %d %s, want 401 invalid_token 并清除 cookie", resp.StatusCode, body)
+		}
+		before := len(g.verifyCalls())
+		resp, body = g.doHeader(g.base, http.MethodGet, "/v1/whoami", http.Header{"Authorization": {"Bearer valid", "Bearer valid"}}, nil)
+		if resp.StatusCode != http.StatusBadRequest || len(g.verifyCalls()) != before {
+			t.Errorf("多个 Authorization 头 = %d %s, want nginx 直接 400、不发子请求", resp.StatusCode, body)
+		}
+	})
+
+	t.Run("只带别的 cookie：不发子请求，匿名；名字里有 session 的别的 cookie 由校验端点判匿名", func(t *testing.T) {
+		for cookie, calls := range map[string]int{"theme=dark; acw_tc=x": 0, "admin_session=x": 1} {
 			before := len(g.verifyCalls())
 			resp, body := g.do(http.MethodGet, "/v1/optional", map[string]string{"Cookie": cookie}, nil)
 			if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte(`"anonymous":true`)) {
-				t.Errorf("%s = %d %s, want 匿名", name, resp.StatusCode, body)
+				t.Errorf("%s = %d %s, want 匿名", cookie, resp.StatusCode, body)
 			}
-			if after := len(g.verifyCalls()); after != before {
-				t.Errorf("%s 发了 %d 次子请求，want 匿名不发", name, after-before)
-			}
-		}
-
-		for name, h := range map[string]http.Header{
-			"同一个头里重复": {"Cookie": {sessionCookie + "=valid; " + sessionCookie + "=other"}},
-			"分在两个头里":  {"Cookie": {sessionCookie + "=valid", sessionCookie + "=other"}},
-		} {
-			before := len(g.verifyCalls())
-			resp, body := g.doHeader(g.base, http.MethodGet, "/v1/whoami", h, nil)
-			if !hasCode(resp, body, http.StatusUnauthorized, "invalid_token") || !clearsSessionCookie(resp) {
-				t.Errorf("%s = %d %v %s, want 401 invalid_token 并清除 cookie", name, resp.StatusCode, resp.Header, body)
-			}
-			if after := len(g.verifyCalls()); after != before {
-				t.Errorf("%s 发了 %d 次子请求，want 不调校验端点", name, after-before)
+			if got := len(g.verifyCalls()) - before; got != calls {
+				t.Errorf("%s 发了 %d 次子请求，want %d", cookie, got, calls)
 			}
 		}
 	})

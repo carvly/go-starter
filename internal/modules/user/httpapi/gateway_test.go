@@ -26,8 +26,8 @@ import (
 )
 
 // gatewayEnv 是网关鉴权模式的测试环境：前台用网关识别器，内部端口挂校验端点；gateway 模拟 OpenResty 的
-// gateway_auth.lua（清头 → 有 Authorization 或会话 cookie 时拿令牌调校验端点 → 转发断言或失效原因 → 校验不可用时 503；
-// 不改主请求的 Authorization）。
+// gateway_auth.lua（清头 → 有 Authorization 或 Cookie 里含 "session" 时把两者原样转给校验端点 → 转发结果 → 校验不可用时
+// 503；不改主请求的请求头）。
 type gatewayEnv struct {
 	front, internal *echo.Echo
 	svc             *domain.Service
@@ -43,7 +43,7 @@ func newGatewayEnv(t *testing.T, signer *crypto.AssertionSigner, verifier *crypt
 		return httpserver.NewGatewayIdentifier(verifier)
 	})
 	reg := prometheus.NewRegistry()
-	verify, err := httpapi.NewVerifyHandler(flowSessionAuth(svc), signer, reg)
+	verify, err := httpapi.NewVerifyHandler(flowSessionAuth(svc), testSessionCookie, signer, reg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,13 +64,11 @@ func (g gatewayEnv) do(t *testing.T, req *http.Request) *httptest.ResponseRecord
 	t.Helper()
 	req.Header.Del(httpserver.HeaderAuthAssertion)
 	req.Header.Del(httpserver.HeaderAuthStatus)
-	authz := req.Header.Get(echo.HeaderAuthorization)
-	if c, err := req.Cookie(httpserver.SessionCookieName); authz == "" && err == nil && c.Value != "" {
-		authz = "Bearer " + c.Value
-	}
-	if authz != "" {
+	authz, cookie := req.Header.Get(echo.HeaderAuthorization), req.Header.Get("Cookie")
+	if authz != "" || strings.Contains(cookie, "session") {
 		sub := httptest.NewRequest(http.MethodGet, httpserver.InternalPrefix+httpapi.VerifyPath, nil)
 		sub.Header.Set(echo.HeaderAuthorization, authz)
+		sub.Header.Set("Cookie", cookie)
 		res := httptest.NewRecorder()
 		g.internal.ServeHTTP(res, sub)
 		if res.Code != http.StatusOK {
@@ -212,15 +210,27 @@ func TestVerifyEndpoint_Responses(t *testing.T) {
 	signer, verifier := newAssertionKeys(t)
 	g := newGatewayEnv(t, signer, verifier)
 	_, access := g.login(t, "T1")
-	call := func(e *echo.Echo, authz string) *httptest.ResponseRecorder {
+	callHeader := func(e *echo.Echo, h http.Header) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, httpserver.InternalPrefix+httpapi.VerifyPath, nil)
-		if authz != "" {
-			req.Header.Set(echo.HeaderAuthorization, authz)
-		}
+		req.Header = h
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, req)
 		return rec
 	}
+	call := func(e *echo.Echo, authz string) *httptest.ResponseRecorder {
+		h := http.Header{}
+		if authz != "" {
+			h.Set(echo.HeaderAuthorization, authz)
+		}
+		return callHeader(e, h)
+	}
+	status := func(rec *httptest.ResponseRecorder) string {
+		if rec.Code != http.StatusOK || rec.Header().Get(httpserver.HeaderAuthAssertion) != "" {
+			return "unexpected"
+		}
+		return rec.Header().Get(httpserver.HeaderAuthStatus)
+	}
+	cookieName := testSessionCookie.Name
 	rec := call(g.internal, "Bearer "+access)
 	assertion := rec.Header().Get(httpserver.HeaderAuthAssertion)
 	if rec.Code != http.StatusOK || assertion == "" || rec.Header().Get(echo.HeaderCacheControl) != "no-store" {
@@ -229,19 +239,42 @@ func TestVerifyEndpoint_Responses(t *testing.T) {
 	if a, err := verifier.Verify(assertion); err != nil || a.ReauthUntil.IsZero() || a.SessionID == "" {
 		t.Errorf("断言 = %+v, %v", a, err)
 	}
-	for name, authz := range map[string]string{"没带": "", "不是 Bearer": "Basic x", "令牌不对": "Bearer " + access + "x"} {
-		rec := call(g.internal, authz)
-		if rec.Code != http.StatusOK || rec.Header().Get(httpserver.HeaderAuthStatus) != "invalid_token" || rec.Header().Get(httpserver.HeaderAuthAssertion) != "" {
-			t.Errorf("%s = %d %v, want 200 + X-Auth-Status: invalid_token", name, rec.Code, rec.Header())
+	// 凭据的取法与前台 server 相同（httpserver.ParseCredential）：会话 cookie 由端点自己解析，Authorization 优先。
+	for name, h := range map[string]http.Header{
+		"会话 cookie":                {"Cookie": {"theme=dark; " + cookieName + "=" + access}},
+		"Authorization 优先于 cookie": {"Authorization": {"Bearer " + access}, "Cookie": {cookieName + "=bad"}},
+	} {
+		if rec := callHeader(g.internal, h); rec.Code != http.StatusOK || rec.Header().Get(httpserver.HeaderAuthAssertion) == "" {
+			t.Errorf("%s = %d %v, want 200 + 断言", name, rec.Code, rec.Header())
 		}
 	}
-	if text := gatherText(t, g.reg); !strings.Contains(text, `result="ok"} 1`) || !strings.Contains(text, `result="invalid_token"} 3`) {
+	for name, h := range map[string]http.Header{
+		"没带":                  {},
+		"只有别的 cookie":         {"Cookie": {"theme=dark"}},
+		"会话 cookie 为空":        {"Cookie": {cookieName + "="}},
+		"只有空白的 Authorization": {"Authorization": {" "}},
+	} {
+		if got := status(callHeader(g.internal, h)); got != "anonymous" {
+			t.Errorf("%s = %s, want 200 + X-Auth-Status: anonymous", name, got)
+		}
+	}
+	for name, h := range map[string]http.Header{
+		"不是 Bearer":        {"Authorization": {"Basic x"}},
+		"令牌不对":             {"Authorization": {"Bearer " + access + "x"}},
+		"同名会话 cookie 不止一个": {"Cookie": {cookieName + "=" + access + "; " + cookieName + "=" + access}},
+	} {
+		if got := status(callHeader(g.internal, h)); got != "invalid_token" {
+			t.Errorf("%s = %s, want 200 + X-Auth-Status: invalid_token", name, got)
+		}
+	}
+	if text := gatherText(t, g.reg); !strings.Contains(text, `result="ok"} 3`) || !strings.Contains(text, `result="invalid_token"} 3`) ||
+		!strings.Contains(text, `result="anonymous"} 4`) {
 		t.Errorf("结果指标 = %s", text)
 	}
 
 	// 会话被同类设备顶掉：200 + X-Auth-Status: session_replaced。
 	replaced, _ := httpapi.NewVerifyHandler(httpapi.SessionAuthConfig{Sessions: authenticator{err: domain.ErrSessionReplaced}},
-		signer, prometheus.NewRegistry())
+		testSessionCookie, signer, prometheus.NewRegistry())
 	if rec := call(internalWith(t, replaced), "Bearer "+access); rec.Code != http.StatusOK ||
 		rec.Header().Get(httpserver.HeaderAuthStatus) != "session_replaced" || rec.Header().Get(httpserver.HeaderAuthAssertion) != "" {
 		t.Errorf("被顶掉 = %d %v, want 200 + X-Auth-Status: session_replaced", rec.Code, rec.Header())
@@ -249,12 +282,12 @@ func TestVerifyEndpoint_Responses(t *testing.T) {
 	// 查会话失败：500（网关据此返回 503，不让客户端清令牌）。
 	dbDown := errors.New("db down")
 	failing, _ := httpapi.NewVerifyHandler(httpapi.SessionAuthConfig{Sessions: authenticator{err: dbDown}},
-		signer, prometheus.NewRegistry())
+		testSessionCookie, signer, prometheus.NewRegistry())
 	if rec := call(internalWith(t, failing), "Bearer "+access); rec.Code != http.StatusInternalServerError {
 		t.Errorf("查会话失败 = %d, want 500", rec.Code)
 	}
 	// 没配签名私钥：端点照样注册，一律 500。
-	unsigned, _ := httpapi.NewVerifyHandler(flowSessionAuth(g.svc), nil, prometheus.NewRegistry())
+	unsigned, _ := httpapi.NewVerifyHandler(flowSessionAuth(g.svc), testSessionCookie, nil, prometheus.NewRegistry())
 	if rec := call(internalWith(t, unsigned), "Bearer "+access); rec.Code != http.StatusInternalServerError {
 		t.Errorf("没配签名私钥 = %d, want 500", rec.Code)
 	}

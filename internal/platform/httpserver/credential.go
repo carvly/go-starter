@@ -11,7 +11,8 @@ import (
 	"app.local/internal/kit/authn"
 )
 
-// 前台会话 cookie 的名字。https 和本机地址用 __Host- 前缀（必须 Secure、Path=/、不带 Domain，兄弟子域名写不进来）；
+// 前台会话 cookie 的名字。两个名字都要含 "session"：网关的 gateway_auth.lua 按这个子串弱检测是否可能带了会话 cookie。
+// https 和本机地址用 __Host- 前缀（必须 Secure、Path=/、不带 Domain，兄弟子域名写不进来）；
 // 明文 origin（HTTP_INSECURE_ORIGINS 登记的测试环境）浏览器不保存 Secure cookie，只能用不带前缀的名字。下发和识别用同一个
 // 名字：https 部署不认不带前缀的 cookie。
 const (
@@ -115,11 +116,23 @@ func RequestCredential(c *echo.Context) (Credential, error) {
 }
 
 func requestCredential(c *echo.Context) (Credential, error) {
-	req := c.Request()
+	sc, _ := c.Get(sessionCookieKey).(SessionCookie)
+	cred, err := ParseCredential(c.Request(), sc)
+	if cred.Source == CredentialCookie {
+		if err := checkCookieOrigin(c.Request(), sc); err != nil {
+			return cred, err
+		}
+	}
+	return cred, err
+}
+
+// ParseCredential 是凭据的取法：Authorization 优先，其次名为 sc.Name 的会话 cookie（sc 为零值时不认 cookie）；同名非空
+// cookie 不止一个时返回 authn.ErrInvalidToken（来源仍是 cookie）。不做 CSRF 检查：前台 server 经 RequestCredential 取用，
+// 网关的会话校验端点直接调它，两处对同一个请求的判断不会不一致。
+func ParseCredential(req *http.Request, sc SessionCookie) (Credential, error) {
 	if v, present := Authorization(req); present {
 		return Credential{Value: v, Source: CredentialHeader}, nil
 	}
-	sc, _ := c.Get(sessionCookieKey).(SessionCookie)
 	if sc.Name == "" {
 		return Credential{}, nil
 	}
@@ -129,18 +142,13 @@ func requestCredential(c *echo.Context) (Credential, error) {
 			values = append(values, ck.Value)
 		}
 	}
-	if len(values) == 0 {
+	switch len(values) {
+	case 0:
 		return Credential{}, nil
+	case 1:
+		return Credential{Value: values[0], Source: CredentialCookie}, nil
 	}
-	cred := Credential{Source: CredentialCookie}
-	if err := checkCookieOrigin(req, sc); err != nil {
-		return cred, err
-	}
-	if len(values) > 1 {
-		return cred, authn.ErrInvalidToken
-	}
-	cred.Value = values[0]
-	return cred, nil
+	return Credential{Source: CredentialCookie}, authn.ErrInvalidToken
 }
 
 // checkCookieOrigin 是 cookie 凭据写请求的 CSRF 检查：Origin 必须存在且在 HTTP_SESSION_COOKIE_ORIGINS 里，
