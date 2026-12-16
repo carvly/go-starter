@@ -3,7 +3,7 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
-## v0.18.0 — 未发布
+## v0.18.0 — 2026-12-17
 
 大模型客户端：新增 `internal/platform/llm`，OpenAI 兼容的 Chat Completions（火山方舟、DeepSeek、百炼兼容模式等都能用），配置
 `LLM_BASE_URL`、`LLM_API_KEY` 后由组合根构造 `Infra.LLM`，经适配器注入用到它的模块。时限只认调用方 ctx、只有 `finish_reason=stop`
