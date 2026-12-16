@@ -34,7 +34,17 @@ type Config struct {
 	// Tracing 只在这里读导出地址；其余 OTEL_EXPORTER_OTLP_*（headers、超时）由 exporter 直接读环境变量。
 	Tracing TracingConfig `yaml:"tracing"`
 	Gateway GatewayConfig `yaml:"gateway"`
+	LLM     LLMConfig     `yaml:"llm"`
 	Source  *Source       `yaml:"-"`
+}
+
+// LLMConfig 是大模型服务（OpenAI 兼容的 Chat Completions）的基础设施配置：一个项目通常只有一个服务商账号，多个模块共用
+// 同一个客户端（Infra.LLM）。BaseURL 为空时不启用。不提供超时：时限由调用方 ctx 的截止时间决定（internal/platform/llm）。
+type LLMConfig struct {
+	// BaseURL 含 API 前缀，如 https://ark.cn-beijing.volces.com/api/v3。
+	BaseURL string `yaml:"base_url"`
+	// APIKey 只从环境变量 LLM_API_KEY 读。
+	APIKey string `yaml:"-"`
 }
 
 // GatewayConfig 是网关鉴权的基础设施配置（docs/agents/auth.md 的"网关鉴权"）。拆出去、没有 user 模块的服务也要
@@ -172,6 +182,7 @@ func Load() (*Config, error) {
 		{"redis", &cfg.Redis},
 		{"cors", &cfg.CORS},
 		{"argon2", &cfg.Argon2},
+		{"llm", &cfg.LLM},
 	} {
 		if err := src.Section(section.name, section.out); err != nil {
 			return nil, err
@@ -268,6 +279,8 @@ func applyEnvOverrides(cfg *Config) error {
 	setString(&cfg.Redis.Addr, "REDIS_ADDR")
 	setString(&cfg.Redis.Password, "REDIS_PASSWORD")
 	setString(&cfg.Tracing.OTLPEndpoint, "OTEL_EXPORTER_OTLP_ENDPOINT")
+	setString(&cfg.LLM.BaseURL, "LLM_BASE_URL")
+	setString(&cfg.LLM.APIKey, "LLM_API_KEY")
 	return errors.Join(
 		setInt64(&cfg.HTTP.BodyLimitBytes, "HTTP_BODY_LIMIT_BYTES"),
 		setDuration(&cfg.HTTP.RequestTimeout, "HTTP_REQUEST_TIMEOUT"),
@@ -391,6 +404,25 @@ func validate(cfg *Config) error {
 				redactedURL(e))
 		}
 	}
+	return validateLLM(cfg.LLM)
+}
+
+// validateLLM 拒绝只配了一半的大模型配置：只有地址时每次调用都 401，只有密钥时功能悄悄不启用。
+func validateLLM(c LLMConfig) error {
+	switch {
+	case c.BaseURL == "" && c.APIKey == "":
+		return nil
+	case c.BaseURL == "":
+		return errors.New("config: LLM_API_KEY is set but LLM_BASE_URL is empty")
+	case c.APIKey == "":
+		return errors.New("config: missing required env var(s): LLM_API_KEY（配置了 LLM_BASE_URL 时必填）")
+	}
+	// 请求地址是 BaseURL 拼上 /chat/completions，带查询串或 fragment 时拼出来的路径是错的。
+	if u, err := url.Parse(c.BaseURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return fmt.Errorf("config: LLM_BASE_URL must be an http(s) URL with the API prefix and no query or fragment like "+
+			"https://ark.cn-beijing.volces.com/api/v3, got %q", redactedURL(c.BaseURL))
+	}
 	return nil
 }
 
@@ -471,6 +503,8 @@ func (c *Config) Redacted() map[string]any {
 		"http_shutdown_drain":         c.HTTP.ShutdownDrain.String(),
 		"http_socket_activation":      c.HTTP.SocketActivation,
 		"otel_exporter_otlp_endpoint": redactedURL(c.Tracing.OTLPEndpoint),
+		"llm_base_url":                redactedURL(c.LLM.BaseURL),
+		"llm_api_key":                 redactedIfSet(c.LLM.APIKey),
 	}
 }
 

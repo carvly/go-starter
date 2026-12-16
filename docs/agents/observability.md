@@ -1,6 +1,6 @@
 # 可观测性：命名约定、日志、指标、tracing、健康检查
 
-事实来源：`internal/platform/tracing/`、`internal/platform/httpserver/trace.go`、`internal/platform/oauth/wechat.go`、`internal/platform/process/`、`internal/platform/metrics/`、`internal/platform/httpserver/metrics.go`、`internal/platform/logger/`、`internal/kit/logctx/`、`internal/platform/buildinfo/`、`internal/platform/queue/logfields.go`、`internal/platform/httpserver/identity.go`、`internal/platform/httpserver/health.go`、`internal/platform/healthcheck/`、`internal/platform/httpserver/server.go`、`internal/app/listeners.go`
+事实来源：`internal/platform/tracing/`、`internal/platform/httpclient/`、`internal/platform/httpserver/trace.go`、`internal/platform/oauth/wechat.go`、`internal/platform/process/`、`internal/platform/metrics/`、`internal/platform/httpserver/metrics.go`、`internal/platform/logger/`、`internal/kit/logctx/`、`internal/platform/buildinfo/`、`internal/platform/queue/logfields.go`、`internal/platform/httpserver/identity.go`、`internal/platform/httpserver/health.go`、`internal/platform/healthcheck/`、`internal/platform/httpserver/server.go`、`internal/app/listeners.go`
 
 ## 命名约定：日志、指标用同一套名字
 
@@ -195,7 +195,10 @@ http_client_request_duration_seconds{peer, operation, status, error_type}
   `handle` 返回的错误带 `ErrorType() string` 方法时取它的返回值：协议包把外部服务的错误码报上来（微信支付的
   `ORDER_NOT_EXIST`、支付宝的 `ACQ.TRADE_NOT_EXIST`、微信登录的 `errcode`），必须是有限的枚举。
   `_count` 就是调用数，错误率按 `error_type` 非空算，付款前查单查不到这类业务上的预期结果在告警规则里按 `error_type`
-  排除；
+  排除；`Do` 返回的错误带同一个值（`httpclient.ErrorType(err)`，请求不完整的 `ErrInvalidRequest` 除外），调用方按它判断能否
+  重试，不另做一套分类；
+- 分桶是 `prometheus.DefBuckets`（到 10s）加 20、30、60、120、300s：大模型生成这类 5–60s 的调用（`peer="llm"`，见
+  [llm.md](llm.md)）不落进 `+Inf`，所有外部服务共用一份；
 - 进程里只有一份（`Infra.HTTPClientMetrics`，注册进 `Infra.Metrics`），经各模块的依赖（user 模块和 billing 渠道
   的 `Deps.HTTPClientMetrics`）传给它们的外部服务客户端；新接外部服务时同样从依赖拿它，不要自己注册；
 - 观测值带 `trace_id` exemplar，规则同 HTTP 指标（`metrics.ObserveWithTrace`）。

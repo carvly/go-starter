@@ -145,6 +145,8 @@ internal/
     crypto/                Argon2id、网关鉴权的 ES256 身份断言、配置里 RSA 密钥（base64 DER）的解析
     httpclient/            调用外部 HTTP 服务的统一出口：client span 和出站指标只记低基数属性、错误不带 URL、应答体上限、
                            默认不跟随重定向、不传播 traceparent
+    llm/                   大模型客户端（OpenAI 兼容的 Chat Completions，出站经 httpclient），不认识业务：时限只认调用方 ctx、
+                           只有 stop 才算成功、错误类别固定、token 用量指标；配置了 LLM_BASE_URL 时由组合根构造（Infra.LLM）
     oauth/                 第三方登录：浏览器 OAuth 流程与原生 code 换身份（目前只有微信），小程序 code2session
     wechat/                微信的服务端公共能力，不认识业务（miniapp：小程序 access_token，stable_token、进程内缓存；push：消息推送的
                            GET 校验、安全模式验签解密与应答加密）

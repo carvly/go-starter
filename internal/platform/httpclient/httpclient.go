@@ -11,7 +11,8 @@
 // 签名、鉴权、应答的解码和业务错误码由调用方在 Do 的 handle 里做；handle 返回的错误也会把 span 标成错误（如微信 HTTP 200
 // 里的 errcode），Do 统一给它加前缀，handle 里和它返回的错误类型都不用再加。handle 的错误带 ErrorType() string 方法时
 // （errors.As 能取到），返回值就是 error.type 和指标的 error_type，否则是状态码或 handle：外部服务的错误码（如查单时的
-// ORDER_NOT_EXIST）这样能单独统计，告警可以排除业务上的预期结果。返回值必须是有限的枚举，空串表示不覆盖。不用
+// ORDER_NOT_EXIST）这样能单独统计，告警可以排除业务上的预期结果。返回值必须是有限的枚举，空串表示不覆盖。Do 返回的
+// 错误（请求不完整的 ErrInvalidRequest 除外）也带同一个值，经 ErrorType 读取，调用方按它判断能否重试，不另做分类。不用
 // otelhttp.NewTransport：它把完整 URL 记进 url.full，且不能配置脱敏。
 //
 // 有意不做的：
@@ -53,6 +54,22 @@ var (
 	ErrResponseTooLarge = errors.New("httpclient: response body too large")
 	// ErrInvalidRequest 是 Request 不完整：方法为空、Op 和 Template 都为空，或 Path 不以 / 开头。这是调用方的缺陷，不发请求。
 	ErrInvalidRequest = errors.New("httpclient: invalid request")
+)
+
+// 网络层和应答体的错误类别；状态码、handle 和 handle 错误自带的类别之外，error_type 只有这几种取值。
+const (
+	// ErrorTypeTimeout 是 ctx 截止或网络超时。
+	ErrorTypeTimeout = "timeout"
+	// ErrorTypeCanceled 是调用方取消（如进程关停），和网络故障是两回事。
+	ErrorTypeCanceled = "canceled"
+	// ErrorTypeTransport 是连接失败等其它网络错误。
+	ErrorTypeTransport = "transport"
+	// ErrorTypeResponseTooLarge 是应答体超过 Config.MaxBodyBytes。
+	ErrorTypeResponseTooLarge = "response_too_large"
+	// ErrorTypeBuildRequest 是构造 *http.Request 失败（方法不合法等）。
+	ErrorTypeBuildRequest = "build_request"
+	// ErrorTypeHandle 是 handle 返回了不带 ErrorType 的错误。
+	ErrorTypeHandle = "handle"
 )
 
 // tracerName 是出站调用 span 的 instrumentation scope。
@@ -181,7 +198,7 @@ func (r *Response) OK() bool { return r.Status >= 200 && r.Status <= 299 }
 
 // Do 发出请求、读完应答，再在 span 内调用 handle 解释应答（handle 为 nil 时只要求 2xx）。状态码 ≥ 400、网络错误、
 // 应答过大或 handle 返回错误时 span 标成错误、指标记下错误类别。所有错误都带 "<Service> <Op>:" 前缀、不带 URL，
-// errors.Is / errors.As 照常可用。
+// errors.Is / errors.As 照常可用；除 ErrInvalidRequest 外都带这次调用的错误类别（ErrorType）。
 func (c *Client) Do(ctx context.Context, req Request, handle func(*Response) error) (err error) {
 	if err := req.validate(); err != nil {
 		return fmt.Errorf("%s: %w", c.cfg.Service, err)
@@ -210,7 +227,7 @@ func (c *Client) Do(ctx context.Context, req Request, handle func(*Response) err
 		span.End()
 		c.cfg.Metrics.observe(ctx, c.cfg.Service, op, status, errType, time.Since(start))
 		if err != nil {
-			err = fmt.Errorf("%s %s: %w", c.cfg.Service, op, err)
+			err = &typedError{typ: errType, err: fmt.Errorf("%s %s: %w", c.cfg.Service, op, err)}
 		}
 	}()
 
@@ -220,7 +237,7 @@ func (c *Client) Do(ctx context.Context, req Request, handle func(*Response) err
 	}
 	hreq, err := http.NewRequestWithContext(ctx, req.Method, c.base+req.Target(), body)
 	if err != nil {
-		errType = "build_request"
+		errType = ErrorTypeBuildRequest
 		return fmt.Errorf("build request: %w", stripURL(err))
 	}
 	for k, vs := range req.Header {
@@ -245,7 +262,7 @@ func (c *Client) Do(ctx context.Context, req Request, handle func(*Response) err
 		return fmt.Errorf("read response: %w", stripURL(err))
 	}
 	if int64(len(data)) > c.cfg.MaxBodyBytes {
-		errType = "response_too_large"
+		errType = ErrorTypeResponseTooLarge
 		return fmt.Errorf("%w (limit %d bytes)", ErrResponseTooLarge, c.cfg.MaxBodyBytes)
 	}
 	r := &Response{Status: status, Header: resp.Header, Body: data}
@@ -263,7 +280,7 @@ func (c *Client) Do(ctx context.Context, req Request, handle func(*Response) err
 		if errors.As(err, &typed) && typed.ErrorType() != "" {
 			errType = typed.ErrorType()
 		} else if errType == "" {
-			errType = "handle"
+			errType = ErrorTypeHandle
 		}
 		return err
 	}
@@ -276,11 +293,31 @@ func transportErrorType(err error) string {
 	var ne net.Error
 	switch {
 	case errors.Is(err, context.Canceled):
-		return "canceled"
+		return ErrorTypeCanceled
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
-		return "timeout"
+		return ErrorTypeTimeout
 	}
-	return "transport"
+	return ErrorTypeTransport
+}
+
+// typedError 是 Do 记了 span 和指标之后返回的错误，typ 与记下的 error_type 同值。
+type typedError struct {
+	typ string
+	err error
+}
+
+func (e *typedError) Error() string     { return e.err.Error() }
+func (e *typedError) Unwrap() error     { return e.err }
+func (e *typedError) ErrorType() string { return e.typ }
+
+// ErrorType 是 Do 返回的错误的类别，与这次调用记进 span 的 error.type 和指标的 error_type 同值：ErrorType* 常量、状态码，
+// 或 handle 错误自带的类别。err 不是 Do 返回的错误（包括请求不完整的 ErrInvalidRequest、调用 Do 之前的错误）时为空串。
+func ErrorType(err error) string {
+	var te *typedError
+	if errors.As(err, &te) {
+		return te.typ
+	}
+	return ""
 }
 
 // stripURL 去掉 *url.Error 的外层：它的文字带完整 URL（查询串里可能有 secret、access_token），错误会进日志。

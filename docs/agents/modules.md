@@ -231,7 +231,7 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 
 `internal/app` 是唯一知道"有哪些模块"的地方：
 
-- `infra.go`：连接池、Redis、只入队的 river client 等连接类资源，按配置决定是否创建；
+- `infra.go`：连接池、Redis、只入队的 river client 等连接类资源和可选的大模型客户端（`Infra.LLM`，见 [llm.md](llm.md)），按配置决定是否创建；
 - `modules.go`：模块清单，显式构造，不用运行时注册表、反射或 `init()`；
 - `adapters_*.go`：跨模块适配器，有跨模块同步调用或入站事件时新建（如 `internal/app/adapters_billing_user.go`：billing 的
   每日清扫经它查 user 的用户状态，微信 JSAPI 支付经它查用户的 openid）；

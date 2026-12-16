@@ -11,6 +11,7 @@ import (
 	"app.local/internal/config"
 	"app.local/internal/platform/crypto"
 	"app.local/internal/platform/httpclient"
+	"app.local/internal/platform/llm"
 	"app.local/internal/platform/process"
 )
 
@@ -64,6 +65,32 @@ func TestNewInfra_WithoutRedis(t *testing.T) {
 	}
 	if _, err := httpclient.NewMetrics(in.Metrics); err == nil {
 		t.Error("出站指标应当已经注册进进程的 Registry")
+	}
+}
+
+// 没配 LLM_BASE_URL 时不构造大模型客户端，但 token 用量指标照样注册（指标名在所有部署里稳定）；配了时构造。
+func TestNewInfra_LLM(t *testing.T) {
+	in, err := NewInfra(t.Context(), baseTestConfig(), process.New("worker", "test"), discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close(t.Context())
+	if in.LLM != nil {
+		t.Error("没有配置 LLM_BASE_URL 时不应构造客户端")
+	}
+	if _, err := llm.NewMetrics(in.Metrics); err == nil {
+		t.Error("token 用量指标应当已经注册进进程的 Registry")
+	}
+
+	cfg := baseTestConfig()
+	cfg.LLM = config.LLMConfig{BaseURL: "https://llm.example.com/v1", APIKey: "k"}
+	configured, err := NewInfra(t.Context(), cfg, process.New("worker", "test"), discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer configured.Close(t.Context())
+	if configured.LLM == nil {
+		t.Error("配置了 LLM_BASE_URL 时应构造客户端")
 	}
 }
 

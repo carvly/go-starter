@@ -20,6 +20,7 @@ import (
 	"app.local/internal/platform/dbtx"
 	"app.local/internal/platform/httpclient"
 	"app.local/internal/platform/httpserver"
+	"app.local/internal/platform/llm"
 	"app.local/internal/platform/logger"
 	"app.local/internal/platform/metrics"
 	"app.local/internal/platform/postgres"
@@ -60,6 +61,10 @@ type Infra struct {
 
 	// AssertionVerifier 验证网关转来的身份断言（GATEWAY_ASSERTION_PUBLIC_KEYS），没配时为 nil。
 	AssertionVerifier *crypto.AssertionVerifier
+
+	// LLM 是大模型客户端（LLM_BASE_URL），没配时为 nil。用到它的模块在 domain 里定义窄端口，由组合根的
+	// adapters_<m>_llm.go 包装后注入，见 docs/agents/llm.md 的"模块怎么接"。
+	LLM *llm.Client
 }
 
 // newProcess 构造进程身份和根 logger，并设为 slog.Default()：没有绑定 request 的代码路径（比如 river
@@ -87,6 +92,10 @@ func NewInfra(ctx context.Context, cfg *config.Config, id process.Identity, log 
 		in.Close(ctx)
 		return nil, fmt.Errorf("app: build infra: %w", err)
 	}
+	if in.LLM, err = newLLM(cfg.LLM, in.Metrics, in.HTTPClientMetrics); err != nil {
+		in.Close(ctx)
+		return nil, fmt.Errorf("app: build infra: %w", err)
+	}
 	if in.AssertionVerifier, err = newAssertionVerifier(cfg.Gateway, in.Metrics); err != nil {
 		in.Close(ctx)
 		return nil, fmt.Errorf("app: build infra: %w", err)
@@ -96,6 +105,18 @@ func NewInfra(ctx context.Context, cfg *config.Config, id process.Identity, log 
 		return nil, fmt.Errorf("app: build infra: %w", err)
 	}
 	return in, nil
+}
+
+// newLLM 在进程 Registry 上注册 token 用量指标（没配置时也注册，指标名在所有部署里稳定），配置了 LLM_BASE_URL 时构造客户端。
+func newLLM(cfg config.LLMConfig, reg prometheus.Registerer, httpMetrics *httpclient.Metrics) (*llm.Client, error) {
+	m, err := llm.NewMetrics(reg)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.BaseURL == "" {
+		return nil, nil
+	}
+	return llm.New(llm.Config{BaseURL: cfg.BaseURL, APIKey: cfg.APIKey, HTTPMetrics: httpMetrics, Metrics: m})
 }
 
 // connect 构造连接类资源；出错时由调用方 Close 释放已经建好的部分。

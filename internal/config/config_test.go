@@ -546,3 +546,60 @@ func TestInsecureOrigins(t *testing.T) {
 		}
 	})
 }
+
+// 大模型配置：地址为空时不启用；地址和密钥只配一个、地址不是 http(s) 时拒绝启动；密钥只从环境变量读，快照里脱敏。
+func TestLoad_LLM(t *testing.T) {
+	setRequiredEnv(t)
+	cfg, err := config.Load()
+	if err != nil || cfg.LLM.BaseURL != "" {
+		t.Fatalf("默认不启用：%+v, %v", cfg.LLM, err)
+	}
+	for name, env := range map[string][2]string{
+		"只有地址":       {"https://ark.cn-beijing.volces.com/api/v3", ""},
+		"只有密钥":       {"", "sk-secret"},
+		"不是 http(s)": {"ftp://llm.example.com/v1", "sk-secret"},
+		"相对地址":       {"/api/v3", "sk-secret"},
+		"带查询串":       {"https://llm.example.com/v1?key=x", "sk-secret"},
+		"带 fragment": {"https://llm.example.com/v1#x", "sk-secret"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("LLM_BASE_URL", env[0])
+			t.Setenv("LLM_API_KEY", env[1])
+			if _, err := config.Load(); err == nil || strings.Contains(err.Error(), "sk-secret") {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+	t.Setenv("LLM_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3")
+	t.Setenv("LLM_API_KEY", "sk-secret")
+	cfg, err = config.Load()
+	if err != nil || cfg.LLM.APIKey != "sk-secret" {
+		t.Fatalf("%+v, %v", cfg.LLM, err)
+	}
+	r := cfg.Redacted()
+	if r["llm_api_key"] != "***" || r["llm_base_url"] != "https://ark.cn-beijing.volces.com/api/v3" {
+		t.Errorf("Redacted = %v", r)
+	}
+}
+
+// 地址可以写在配置文件的 llm 段，密钥不能写进配置文件。
+func TestLoad_LLMConfigFile(t *testing.T) {
+	setRequiredEnv(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(path, []byte("llm:\n  base_url: https://llm.example.com/v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CONFIG_FILE", path)
+	t.Setenv("LLM_API_KEY", "k")
+	cfg, err := config.Load()
+	if err != nil || cfg.LLM.BaseURL != "https://llm.example.com/v1" {
+		t.Fatalf("%+v, %v", cfg.LLM, err)
+	}
+	if err := os.WriteFile(path, []byte("llm:\n  base_url: https://llm.example.com/v1\n  api_key: k\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := config.Load(); err == nil {
+		t.Error("密钥写进配置文件应当报错")
+	}
+}

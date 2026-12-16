@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -368,6 +369,131 @@ func TestDo_HandleErrorType(t *testing.T) {
 	for _, tc := range cases {
 		if !got[tc.wantType] {
 			t.Errorf("缺少 error_type=%q 的序列，实际 %v", tc.wantType, got)
+		}
+	}
+}
+
+// Do 返回的错误带的类别就是这次调用记进指标和 span 的 error_type，调用方按它判断能否重试，不另做一套分类；
+// 请求不完整时不记指标，也没有类别。
+func TestDo_ErrorTypeMatchesMetric(t *testing.T) {
+	slow := func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(time.Second):
+		case <-r.Context().Done():
+		}
+	}
+	canceled, cancel := context.WithCancel(t.Context())
+	cancel()
+	cases := []struct {
+		name   string
+		h      http.HandlerFunc
+		cfg    httpclient.Config
+		ctx    context.Context
+		req    httpclient.Request
+		handle func(*httpclient.Response) error
+		want   string
+	}{
+		{name: "timeout", h: slow, cfg: httpclient.Config{Timeout: 50 * time.Millisecond}, want: httpclient.ErrorTypeTimeout},
+		{name: "canceled", h: slow, ctx: canceled, want: httpclient.ErrorTypeCanceled},
+		{name: "response_too_large", h: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("xx")) },
+			cfg: httpclient.Config{MaxBodyBytes: 1}, want: httpclient.ErrorTypeResponseTooLarge},
+		{name: "status", h: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) }, want: "502"},
+		{name: "handle", h: func(http.ResponseWriter, *http.Request) {}, handle: func(*httpclient.Response) error { return errors.New("bad") },
+			want: httpclient.ErrorTypeHandle},
+		{name: "handle 自带类别", h: func(http.ResponseWriter, *http.Request) {},
+			handle: func(*httpclient.Response) error { return codedError("ORDER_NOT_EXIST") }, want: "ORDER_NOT_EXIST"},
+		{name: "build_request", h: func(http.ResponseWriter, *http.Request) {},
+			req: httpclient.Request{Method: "BAD METHOD", Op: "x", Path: "/"}, want: httpclient.ErrorTypeBuildRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := prometheus.NewRegistry()
+			m, err := httpclient.NewMetrics(reg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.cfg.Metrics = m
+			c := newClient(t, tc.h, tc.cfg)
+			ctx := tc.ctx
+			if ctx == nil {
+				ctx = t.Context()
+			}
+			req := tc.req
+			if req.Method == "" {
+				req = httpclient.Request{Method: http.MethodGet, Op: "x", Path: "/"}
+			}
+			err = c.Do(ctx, req, tc.handle)
+			if got := httpclient.ErrorType(err); got != tc.want {
+				t.Errorf("ErrorType = %q, want %q（err = %v）", got, tc.want, err)
+			}
+			if got := metricErrorTypes(t, reg); len(got) != 1 || got[0] != tc.want {
+				t.Errorf("指标的 error_type = %v, want [%s]", got, tc.want)
+			}
+		})
+	}
+
+	transport := httpclient.MustNew(httpclient.Config{Service: "wechat", BaseURL: "http://127.0.0.1:1", Timeout: time.Second})
+	if got := httpclient.ErrorType(transport.Do(t.Context(), httpclient.Request{Method: http.MethodGet, Op: "x", Path: "/"}, nil)); got != httpclient.ErrorTypeTransport {
+		t.Errorf("连接失败的 ErrorType = %q", got)
+	}
+
+	reg := prometheus.NewRegistry()
+	m, _ := httpclient.NewMetrics(reg)
+	c := newClient(t, func(http.ResponseWriter, *http.Request) {}, httpclient.Config{Metrics: m})
+	err := c.Do(t.Context(), httpclient.Request{Method: http.MethodGet, Path: "/"}, nil)
+	if !errors.Is(err, httpclient.ErrInvalidRequest) || httpclient.ErrorType(err) != "" || len(metricErrorTypes(t, reg)) != 0 {
+		t.Errorf("请求不完整：err = %v, ErrorType = %q", err, httpclient.ErrorType(err))
+	}
+	if httpclient.ErrorType(nil) != "" || httpclient.ErrorType(errors.New("x")) != "" {
+		t.Error("不是 Do 返回的错误时 ErrorType 应为空")
+	}
+}
+
+func metricErrorTypes(t *testing.T, reg *prometheus.Registry) []string {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, f := range families {
+		for _, metric := range f.GetMetric() {
+			for _, p := range metric.GetLabel() {
+				if p.GetName() == "error_type" {
+					out = append(out, p.GetValue())
+				}
+			}
+		}
+	}
+	return out
+}
+
+// 分桶延长到 300s：大模型生成这类 5–60s 的调用不落进 +Inf，分位数有真实值。
+func TestMetrics_BucketsCoverLongCalls(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m, err := httpclient.NewMetrics(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(t, func(http.ResponseWriter, *http.Request) {}, httpclient.Config{Metrics: m})
+	if err := c.Do(t.Context(), httpclient.Request{Method: http.MethodGet, Op: "x", Path: "/"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bounds []float64
+	for _, f := range families {
+		for _, metric := range f.GetMetric() {
+			for _, b := range metric.GetHistogram().GetBucket() {
+				bounds = append(bounds, b.GetUpperBound())
+			}
+		}
+	}
+	for _, want := range []float64{10, 60, 300} {
+		if !slices.Contains(bounds, want) {
+			t.Errorf("分桶 %v 缺少 %vs", bounds, want)
 		}
 	}
 }

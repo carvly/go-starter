@@ -43,7 +43,9 @@
 - `INSTANCE_ID` 是日志和 `service_info` 指标的 `service_instance_id`，默认取主机名；同一台机器上跑同一服务的多个实例时必须分别设置
   （见 [observability.md](observability.md) 的"每条日志都带的字段"）；
 - Redis 可选：配置了 `REDIS_ADDR` 时缓存（模块按需接入 `internal/platform/cache`）和限流计数用 Redis，
-  否则缓存退回 Noop、限流按进程内存计数（启动时会 Warn 一次）。
+  否则缓存退回 Noop、限流按进程内存计数（启动时会 Warn 一次）；
+- 大模型可选：配置了 `LLM_BASE_URL`、`LLM_API_KEY` 时构造 `Infra.LLM`，两项只配一个拒绝启动；密钥只从环境变量读。
+  没有超时配置，时限由调用它的任务决定（见 [llm.md](llm.md)）。
 
 ## 进程与部署
 

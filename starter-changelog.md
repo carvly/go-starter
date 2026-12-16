@@ -3,6 +3,40 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.18.0 — 未发布
+
+大模型客户端：新增 `internal/platform/llm`，OpenAI 兼容的 Chat Completions（火山方舟、DeepSeek、百炼兼容模式等都能用），配置
+`LLM_BASE_URL`、`LLM_API_KEY` 后由组合根构造 `Infra.LLM`，经适配器注入用到它的模块。时限只认调用方 ctx、只有 `finish_reason=stop`
+才算成功、错误类别固定、token 用量进 `llm_tokens_total`。出站耗时的分桶延长到 300s，`httpclient` 返回的错误带上与指标同值的类别。
+用法见 `docs/agents/llm.md`。
+
+### 新增
+
+- `internal/platform/llm`：`Client.Chat`、`Retryable`、`ErrNoDeadline`、`ErrInvalidRequest`、`ErrorType*` 常量、`NewMetrics`。
+- 配置 `LLM_BASE_URL`（也可写在配置文件的 `llm.base_url`）、`LLM_API_KEY`（只从环境变量读）；两项只配一个、地址不是 http(s)
+  时拒绝启动。没有超时配置。
+- `Infra.LLM`：没配置时为 nil。指标 `llm_tokens_total{model, type}` 始终注册。
+- `httpclient.ErrorType(err)` 和 `httpclient.ErrorType*` 常量：`Do` 返回的错误（请求不完整的 `ErrInvalidRequest` 除外）带这次
+  调用的 `error_type`，调用方按它判断能否重试。
+
+### 变更
+
+- `http_client_request_duration_seconds` 的分桶在 `prometheus.DefBuckets` 之上加 20、30、60、120、300s：每个序列多 5 个 `le`，
+  `histogram_quantile` 对超过 10s 的调用开始给出真实值；按已有 `le` 写的告警和面板不受影响。
+- `httpclient.Client.Do` 返回的错误多包一层，文字不变，`errors.Is` 和按具体类型的 `errors.As` 结果不变。按接口
+  `interface{ ErrorType() string }` 做 `errors.As` 的，现在先取到外层的类别（与指标同值，如原来取到空串的 502 现在是 `"502"`），
+  改用 `httpclient.ErrorType(err)`。starter 里没有这种写法。
+
+### 升级说明
+
+#### 合并后迁移前
+
+- 自己实现了大模型客户端的项目（如登记在 `project/starter-patches.md` 的 `internal/platform/llm/` 临时补丁）：升级会把它恢复成
+  starter 的版本，改为使用 `Infra.LLM`。环境变量名对齐 `LLM_BASE_URL`、`LLM_API_KEY`，模块不再读 `LLM_*`；删除原来的超时
+  配置，改在任务里给调用设 ctx 时限；占位实现的开关改成模块自己的前缀；按 `docs/agents/llm.md` 的错误类别重写告警规则。
+  `internal/app/modules.go` 里把 `Infra.LLM` 经 `adapters_<m>_llm.go` 传给用到的模块，这一行由项目自己加。没有这类实现的项目
+  不用做任何事。
+
 ## v0.17.1 — 2026-12-16
 
 接口文档展开菜单不再卡顿：场景指南的时序图改在 `/docs` 里一个隐藏的同源 iframe 中渲染。原来 Mermaid 在文档页里量文字尺寸，
