@@ -3,6 +3,24 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.18.3 — 未发布
+
+后台在明文 HTTP 上能正常使用：只在 HTTPS 和 localhost 下才有的浏览器接口（`crypto.randomUUID`、`navigator.clipboard`）改经
+`src/lib/` 的封装，并用 lint 禁止直接使用。已经用完的会员时长不再被收回：退款、收回授予、作废兑换码都不再留下没有效果的变动记录，
+后台授予记录标出是否用完。项目文件不用改。
+
+### 修复
+
+- `web/admin/src/lib/idempotency.ts`：新增 `newIdempotencyKey()`，用 `crypto.getRandomValues` 生成 UUID v4；发放会员、生成兑换码
+  批次、退款三个对话框改用它（原来用 `crypto.randomUUID`，明文 HTTP 的后台点按钮就报错）。
+- `web/admin/src/lib/clipboard.ts`：新增 `copyText()`，没有 `navigator.clipboard` 时退回 `execCommand("copy")`；临时密码、
+  "复制给开发的说明"改用它（原来明文 HTTP 下点复制没有任何反应）。
+- `web/admin/.oxlintrc.json` 用 `no-restricted-properties` 禁用 `crypto.randomUUID` 和 `navigator.clipboard`。
+- 会员时长：`revokeTerm` 跳过已经用完的时长，不记收回、不留变动、不重排。卡到期后全额退款只退钱；作废兑换码时，已兑换的授予
+  仍记为收回（批次进度照常），时长用完的不再留下变动。
+- 授予：`BillingAward` 加 `used_up`（没收回、时长已经用完）；后台收回已经用完的授予返回 409 `award_used_up`。
+- 后台用户的「会员」页签：授予记录的"收回"列改为"状态"（未用完 / 已用完 / 已收回），只给未用完的显示"收回授予"。
+
 ## v0.18.2 — 2026-12-17
 
 计费测试不再依赖预置的会员级别：组合层的计费集成测试和后台 e2e 只用第 1 级，业务项目把会员改成一级（或改级别名称）后这些

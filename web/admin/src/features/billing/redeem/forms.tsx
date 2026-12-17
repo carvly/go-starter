@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
+import { newIdempotencyKey } from "@/lib/idempotency";
 import { moneyInput } from "@/lib/field-schemas";
 
 import { downloadRedeemCSV } from "./csv";
@@ -93,7 +94,7 @@ export function CreateRedeemBatchDrawer() {
         onOpenChange={drawer.onOpenChange}
         loading={!channels || !defs.loaded}
         onOpen={() => {
-          key.current = crypto.randomUUID();
+          key.current = newIdempotencyKey();
           form.reset(createDefaults(defs));
         }}
       >

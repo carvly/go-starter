@@ -178,13 +178,28 @@ func awardCause(src AwardSource) ChangeCause {
 	return CauseAward
 }
 
-// RevokeAward 收回一次授予（后台）：生效中的截到现在，排队的删除，后面的时长接上。已经收回过的什么也不做。
+// RevokeAward 收回一次授予（后台）：生效中的截到现在，排队的删除，后面的时长接上。已经收回过的什么也不做；时长已经用完的
+// 拒绝（ErrAwardUsedUp）：收回不再改变会员，员工不需要做这个操作。
 func (s *Service) RevokeAward(ctx context.Context, id, staffID, reason string) error {
-	return s.revokeAward(ctx, id, staffID, reason, cause{Cause: CauseAwardRevoke, CauseID: id, Reason: events.ReasonRevoked})
+	return s.inAwardUserLock(ctx, id, func(ctx context.Context) error {
+		a, err := s.lockUnrevokedAward(ctx, id)
+		if err != nil || a == nil {
+			return err
+		}
+		now := s.now()
+		used, err := s.awardUsedUp(ctx, a.ID, now)
+		if err != nil {
+			return err
+		}
+		if used {
+			return ErrAwardUsedUp
+		}
+		return s.revokeLockedAward(ctx, a, now, staffID, reason, cause{Cause: CauseAwardRevoke, CauseID: id, Reason: events.ReasonRevoked})
+	})
 }
 
-// revokeAward 在一个事务里先锁用户、再锁授予，还没收回的收回。
-func (s *Service) revokeAward(ctx context.Context, id, staffID, reason string, c cause) error {
+// inAwardUserLock 在一个事务里先锁授予所属的用户再执行 fn。
+func (s *Service) inAwardUserLock(ctx context.Context, id string, fn func(ctx context.Context) error) error {
 	a, err := s.awards.GetAward(ctx, id)
 	if err != nil {
 		return err
@@ -193,24 +208,93 @@ func (s *Service) revokeAward(ctx context.Context, id, staffID, reason string, c
 		if err := s.memberships.LockUser(ctx, a.UserID); err != nil {
 			return err
 		}
-		return s.revokeLockedAward(ctx, id, staffID, reason, c)
+		return fn(ctx)
 	})
 }
 
-// revokeLockedAward 在用户锁里加锁读出授予并收回，已经收回过的什么也不做。
-func (s *Service) revokeLockedAward(ctx context.Context, id, staffID, reason string, c cause) error {
+// lockUnrevokedAward 在用户锁里加锁读出授予；已经收回过的返回 nil。
+func (s *Service) lockUnrevokedAward(ctx context.Context, id string) (*Award, error) {
 	a, err := s.awards.LockAward(ctx, id)
 	if err != nil || a.RevokedAt != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// voidAward 是兑换码作废时收回它的授予：码作废了，授予不论用没用完都记为收回（时长用完的由 revokeTerm 跳过），
+// 已经收回过的什么也不做。调用方已经 LockUser。
+func (s *Service) voidAward(ctx context.Context, id, staffID, reason string, c cause) error {
+	a, err := s.lockUnrevokedAward(ctx, id)
+	if err != nil || a == nil {
 		return err
 	}
-	now := s.now()
+	return s.revokeLockedAward(ctx, a, s.now(), staffID, reason, c)
+}
+
+// revokeLockedAward 记下授予的收回并收回它的时长，a 已经在用户锁里加锁读出、还没收回。
+func (s *Service) revokeLockedAward(ctx context.Context, a *Award, now time.Time, staffID, reason string, c cause) error {
 	if err := s.awards.RevokeAward(ctx, a.ID, now, staffID, strings.TrimSpace(reason)); err != nil {
 		return err
 	}
 	return s.revokeTerm(ctx, SourceAward, a.ID, now, c)
 }
 
-// Awards 是用户的授予记录（后台），页码分页。
-func (s *Service) Awards(ctx context.Context, userID string, p page.Request) (page.Result[*Award], error) {
-	return s.awards.PageAwardsByUser(ctx, userID, p)
+// awardUsedUp 是这次授予的时长已经用完。
+func (s *Service) awardUsedUp(ctx context.Context, id string, now time.Time) (bool, error) {
+	t, err := s.memberships.TermBySource(ctx, SourceAward, id)
+	if err != nil {
+		return false, err
+	}
+	segs, err := s.memberships.SegmentsBySource(ctx, SourceAward, id)
+	if err != nil {
+		return false, err
+	}
+	return usedUp(t, segs, now, s.cfg.Location)
+}
+
+// AwardRecord 是后台看到的一次授予；UsedUp 表示没收回、时长已经用完（到期），不能再收回。
+type AwardRecord struct {
+	*Award
+	UsedUp bool
+}
+
+// Awards 是用户的授予记录（后台），页码分页。是否用完由用户的时长和时段推导，一页只读一次。
+func (s *Service) Awards(ctx context.Context, userID string, p page.Request) (page.Result[AwardRecord], error) {
+	r, err := s.awards.PageAwardsByUser(ctx, userID, p)
+	if err != nil {
+		return page.Result[AwardRecord]{}, err
+	}
+	out := page.Result[AwardRecord]{Items: make([]AwardRecord, 0, len(r.Items)), Total: r.Total, TotalCapped: r.TotalCapped}
+	if len(r.Items) == 0 {
+		return out, nil
+	}
+	terms, err := s.memberships.TermsByUser(ctx, userID)
+	if err != nil {
+		return page.Result[AwardRecord]{}, err
+	}
+	segs, err := s.memberships.Segments(ctx, userID)
+	if err != nil {
+		return page.Result[AwardRecord]{}, err
+	}
+	byAward := map[string]*Term{}
+	for _, t := range terms {
+		if t.SourceType == SourceAward {
+			byAward[t.SourceID] = t
+		}
+	}
+	byTerm := map[string][]*Segment{}
+	for _, seg := range segs {
+		byTerm[seg.TermID] = append(byTerm[seg.TermID], seg)
+	}
+	now := s.now()
+	for _, a := range r.Items {
+		rec := AwardRecord{Award: a}
+		if t := byAward[a.ID]; t != nil {
+			if rec.UsedUp, err = usedUp(t, byTerm[t.ID], now, s.cfg.Location); err != nil {
+				return page.Result[AwardRecord]{}, err
+			}
+		}
+		out.Items = append(out.Items, rec)
+	}
+	return out, nil
 }

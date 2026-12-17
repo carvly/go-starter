@@ -105,6 +105,22 @@ func TestIsMember_FollowsLevel(t *testing.T) {
 	}
 }
 
+// 卡用完后全额退款只退钱：时长没有可收回的，不记收回、不留变动；订单详情里的时长是"已用完"。
+func TestAdmin_RefundAfterTermUsedUp(t *testing.T) {
+	e := newEnv(t)
+	user := newUser()
+	o := e.buy(user, e.listing(e.product(proMonthCard()), 2000), 1)
+	e.advance(40 * 24 * time.Hour)
+	e.refund(o, 2000, 0)
+	detail, err := e.svc.OrderDetail(t.Context(), o.ID)
+	if err != nil || len(detail.Changes) != 1 || detail.Changes[0].Kind != domain.ChangeAdded {
+		t.Fatalf("只有加入的一条：%+v %v", detail.Changes, err)
+	}
+	if detail.Term.RevokedAt != nil || detail.TermRemaining == nil || *detail.TermRemaining != 0 {
+		t.Fatalf("时长是已用完，不是已收回：%+v %v", detail.Term, detail.TermRemaining)
+	}
+}
+
 // 部分退款只退钱，不动时长；之后全额退款收回，只在收回时记一条变动记录（起因是那笔退款）。
 func TestAdmin_PartialThenFullRefund(t *testing.T) {
 	e := newEnv(t)

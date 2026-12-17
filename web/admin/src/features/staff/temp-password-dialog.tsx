@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { rolesQuery } from "@/features/roles";
+import { copyText } from "@/lib/clipboard";
 import { formatDateTime } from "@/lib/format";
 
 // assignRoleTo 只在新建普通员工时传：他还没有角色，关掉对话框后引导去分配（没有角色时先去建）。
@@ -41,7 +42,7 @@ export function TempPasswordDialog({ value, onClose }: { value: TempPassword | u
             variant="outline"
             onClick={() => {
               if (!value) return;
-              navigator.clipboard.writeText(value.password).then(
+              copyText(value.password).then(
                 () => toast.add({ title: "已复制" }),
                 () => toast.add({ title: "复制失败，请手动选中密码复制", type: "error" }),
               );

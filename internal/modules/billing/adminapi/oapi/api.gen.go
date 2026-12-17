@@ -749,7 +749,10 @@ type BillingAward struct {
 	// SourceRef 兑换码批次 ID；其它来源为空。
 	SourceRef string  `json:"source_ref"`
 	StaffId   *string `json:"staff_id,omitempty"`
-	UserId    string  `json:"user_id"`
+
+	// UsedUp 没收回、时长已经用完（到期）。用完的不能再收回（409 `award_used_up`）。
+	UsedUp bool   `json:"used_up"`
+	UserId string `json:"user_id"`
 }
 
 // BillingAwardCreateRequest defines model for BillingAwardCreateRequest.

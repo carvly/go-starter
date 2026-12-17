@@ -249,11 +249,13 @@ func (s *Service) VoidRedeemCodeByHash(ctx context.Context, hash string, revoke 
 				return err
 			}
 		}
-		return s.revokeLockedAward(ctx, c.AwardID, staffID, reason, cause{Cause: CauseAwardRevoke, CauseID: c.AwardID, Reason: events.ReasonRevoked})
+		return s.voidAward(ctx, c.AwardID, staffID, reason, cause{Cause: CauseAwardRevoke, CauseID: c.AwardID, Reason: events.ReasonRevoked})
 	})
 }
 
 // RevokeAwardFromBatch 是批次作废后的单授予任务；重复执行时已经收回的直接成功。
 func (s *Service) RevokeAwardFromBatch(ctx context.Context, awardID, batchID, staffID, reason string) error {
-	return s.revokeAward(ctx, awardID, staffID, reason, cause{Cause: CauseBatchVoid, CauseID: batchID, Reason: events.ReasonRevoked})
+	return s.inAwardUserLock(ctx, awardID, func(ctx context.Context) error {
+		return s.voidAward(ctx, awardID, staffID, reason, cause{Cause: CauseBatchVoid, CauseID: batchID, Reason: events.ReasonRevoked})
+	})
 }

@@ -1035,7 +1035,8 @@ export interface paths {
         put?: never;
         /**
          * 授予：收回
-         * @description 收回这次授予的会员时长：正在生效的截到现在，排队的删除，后面的时长接上。
+         * @description 收回这次授予的会员时长：正在生效的截到现在，排队的删除，后面的时长接上。时长已经用完（`used_up`）的不能收回，
+         *     返回 409 `award_used_up`。
          */
         post: operations["revokeBillingAward"];
         delete?: never;
@@ -2925,6 +2926,11 @@ export interface components {
             revoked_by?: string;
             /** 收回原因 */
             revoke_reason: string;
+            /**
+             * 已用完
+             * @description 没收回、时长已经用完（到期）。用完的不能再收回（409 `award_used_up`）。
+             */
+            used_up: boolean;
             /**
              * 发放时间
              * Format: date-time
@@ -5064,6 +5070,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     listBillingPromotions: {

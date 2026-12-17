@@ -46,7 +46,7 @@ func (h *Handler) CreateBillingAward(c *echo.Context, params oapi.CreateBillingA
 	if err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, toAward(v))
+	return c.JSON(http.StatusOK, toAward(domain.AwardRecord{Award: v}))
 }
 
 func (h *Handler) RevokeBillingAward(c *echo.Context, id oapi.ID) error {

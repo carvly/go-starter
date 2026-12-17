@@ -42,6 +42,7 @@ var (
 	// 不经支付的授予、免费试用。
 	ErrAwardNotFound      = errs.New(errs.KindNotFound, "award_not_found", "授予记录不存在")
 	ErrUserNotFound       = errs.New(errs.KindNotFound, "user_not_found", "用户不存在或已注销")
+	ErrAwardUsedUp        = errs.New(errs.KindConflict, "award_used_up", "这次授予的会员时长已经用完，不用收回")
 	ErrAwardSourceInvalid = errs.New(errs.KindInvalid, "award_source_invalid", "授予来源只能是 admin 或 compensation")
 	ErrTrialUnavailable   = errs.New(errs.KindConflict, "trial_unavailable", "免费试用只给还没有会员的用户，你当前不能领取")
 	ErrTrialUsed          = errs.New(errs.KindConflict, "trial_used", "你已经领过免费试用了")

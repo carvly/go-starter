@@ -255,10 +255,17 @@ func runReferenceModel(t *testing.T, seed uint64) {
 			desc = "兑换"
 		case 5: // 收回授予
 			for id := range awards {
-				e.revoke(&domain.Award{ID: id})
-				find(id).revoked = true
+				rt := find(id)
+				err := e.svc.RevokeAward(t.Context(), id, newUser(), "发错了")
+				if rt.remaining == 0 {
+					wantVerdict(t, step, "收回用完的授予", err, domain.ErrAwardUsedUp)
+					desc = "收回用完的授予被拒"
+				} else {
+					wantVerdict(t, step, "收回授予", err, nil)
+					rt.revoked = true
+					desc = "收回授予"
+				}
 				delete(awards, id)
-				desc = "收回授予"
 				break
 			}
 		case 6: // 退款：全额收回，部分只退钱

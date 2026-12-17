@@ -3,7 +3,20 @@
   "rules": {
     "no-console": "error",
     "react-hooks/rules-of-hooks": "error",
-    "react-hooks/exhaustive-deps": "warn"
+    "react-hooks/exhaustive-deps": "warn",
+    "no-restricted-properties": [
+      "error",
+      {
+        "object": "crypto",
+        "property": "randomUUID",
+        "message": "crypto.randomUUID 只在 HTTPS 或 localhost 下可用，后台可能部署在明文 HTTP 上；幂等键用 @/lib/idempotency 的 newIdempotencyKey"
+      },
+      {
+        "object": "navigator",
+        "property": "clipboard",
+        "message": "navigator.clipboard 只在 HTTPS 或 localhost 下可用，后台可能部署在明文 HTTP 上；复制用 @/lib/clipboard 的 copyText"
+      }
+    ]
   },
   "ignorePatterns": [
     "**/*.{mjs,cjs,js,d.ts}",
@@ -16,6 +29,12 @@
     "src/lib/utils.ts"
   ],
   "overrides": [
+    {
+      "files": ["src/lib/clipboard.ts", "src/lib/clipboard.test.ts"],
+      "rules": {
+        "no-restricted-properties": "off"
+      }
+    },
     {
       "files": ["**/*.test.{ts,tsx}", "scripts/**"],
       "rules": {

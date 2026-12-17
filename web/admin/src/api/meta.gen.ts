@@ -1093,6 +1093,7 @@ export const billingAwardMeta = {
     revoked_at: { title: "收回时间" },
     revoked_by: { title: "收回员工 ID" },
     revoke_reason: { title: "收回原因" },
+    used_up: { title: "已用完" },
     created_at: { title: "发放时间" },
   },
 } as const;

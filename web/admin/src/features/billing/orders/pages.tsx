@@ -24,6 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
+import { newIdempotencyKey } from "@/lib/idempotency";
 import { moneyInput } from "@/lib/field-schemas";
 import { useCan } from "@/lib/session";
 
@@ -181,7 +182,7 @@ function RefundFormDialog({ orderId, refundable, currency }: { orderId: string; 
       open={dialog.open}
       onOpenChange={dialog.onOpenChange}
       onOpen={() => {
-        key.current = crypto.randomUUID();
+        key.current = newIdempotencyKey();
         form.reset();
       }}
     >

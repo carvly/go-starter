@@ -144,8 +144,8 @@ func toMembership(v *domain.Membership) oapi.BillingMembership {
 	return out
 }
 
-func toAward(v *domain.Award) oapi.BillingAward {
-	return oapi.BillingAward{
+func toAward(v domain.AwardRecord) oapi.BillingAward {
+	return oapi.BillingAward{UsedUp: v.UsedUp,
 		Id: v.ID, UserId: v.UserID, Source: oapi.BillingAwardSource(v.Source), SourceRef: v.SourceRef, Level: v.Level,
 		Duration: v.Duration, StaffId: nonEmpty(v.StaffID), Reason: v.Reason, IdempotencyKey: v.IdempotencyKey,
 		RevokedAt: v.RevokedAt, RevokedBy: nonEmpty(v.RevokedBy), RevokeReason: v.RevokeReason, CreatedAt: v.CreatedAt,

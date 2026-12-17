@@ -28,6 +28,7 @@ afterEach(() => {
   document.body.innerHTML = "";
   createMock.mockReset();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function button(name: string) {
@@ -92,9 +93,6 @@ describe("CreateRedeemBatchDrawer", () => {
   });
 
   it("每次打开都换幂等键，同一次打开里重试保留它", async () => {
-    vi.spyOn(crypto, "randomUUID")
-      .mockReturnValueOnce("01936f3c-2b3c-7d4e-8f5a-6b7c8d9e0f1a")
-      .mockReturnValueOnce("01936f3c-2b3c-7d4e-8f5a-6b7c8d9e0f1b");
     createMock.mockRejectedValueOnce(new ApiError(500, "http_error", "失败")).mockResolvedValue({ codes_unavailable: true });
     mount();
 
@@ -109,8 +107,16 @@ describe("CreateRedeemBatchDrawer", () => {
     await open();
     await submit();
     const second = createMock.mock.calls[2][0].key;
-    expect(first).toBe("01936f3c-2b3c-7d4e-8f5a-6b7c8d9e0f1a");
-    expect(second).toBe("01936f3c-2b3c-7d4e-8f5a-6b7c8d9e0f1b");
     expect(second).not.toBe(first);
+  });
+
+  it("后台是明文 HTTP（没有 crypto.randomUUID）时也能打开并提交", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    createMock.mockResolvedValue({ codes_unavailable: true });
+    mount();
+
+    await open();
+    await submit();
+    expect(createMock.mock.calls[0][0].key).toMatch(/^[0-9a-f-]{36}$/);
   });
 });

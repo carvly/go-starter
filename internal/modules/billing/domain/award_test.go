@@ -84,6 +84,78 @@ func TestAward_RevokeMovesLaterCardsForward(t *testing.T) {
 	}
 }
 
+// 授予记录标出时长是否用完：生效中、排队、被更高级别截断后还有剩余的都没用完；到期后用完，后台收回返回 award_used_up，
+// 不改记录、不留变动。作废兑换码批次时，用完的授予也记为收回（批次进度按授予状态统计），但时长不动、不留变动。
+func TestAward_UsedUp(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	usedUp := func(user, id string) bool {
+		t.Helper()
+		got, err := e.svc.Awards(ctx, user, firstPage(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range got.Items {
+			if a.ID == id {
+				return a.UsedUp
+			}
+		}
+		t.Fatalf("没有授予 %s：%+v", id, got.Items)
+		return false
+	}
+
+	pro := e.product(proMonthCard())
+	user := newUser()
+	cut := e.award(user, 1, "P7D")
+	e.advance(2 * day)
+	e.buy(user, e.listing(pro, 5800), 1)
+	queued := e.award(user, 1, "P7D")
+	if usedUp(user, cut.ID) || usedUp(user, queued.ID) {
+		t.Fatal("被截断后还有剩余、排队的都没用完")
+	}
+
+	trialUser := newUser()
+	trial := e.award(trialUser, 1, "P7D")
+	if usedUp(trialUser, trial.ID) {
+		t.Fatal("生效中的没用完")
+	}
+	e.advance(7 * day)
+	if !usedUp(trialUser, trial.ID) {
+		t.Fatal("到期后用完了")
+	}
+	n := len(e.store.Changes())
+	wantIs(t, e.svc.RevokeAward(ctx, trial.ID, newUser(), "试用结束"), domain.ErrAwardUsedUp)
+	got, err := e.svc.Awards(ctx, trialUser, firstPage(t))
+	if err != nil || got.Items[0].RevokedAt != nil || len(e.store.Changes()) != n {
+		t.Fatalf("拒绝时不记收回、不留变动：%+v %v", got.Items[0], err)
+	}
+
+	b, codes := e.redeemBatch(pro, 1, false)
+	redeemer := newUser()
+	redeemed, err := e.svc.Redeem(ctx, redeemer, codes[0], webClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.advance(40 * day)
+	if !usedUp(redeemer, redeemed.ID) {
+		t.Fatal("兑换的一个月到期后用完了")
+	}
+	if err := e.svc.VoidRedeemBatch(ctx, b.ID, true, newUser(), "渠道违约"); err != nil {
+		t.Fatal(err)
+	}
+	task := e.pub.AwardRevokes[len(e.pub.AwardRevokes)-1]
+	n = len(e.store.Changes())
+	if err := e.svc.RevokeAwardFromBatch(ctx, task.AwardID, task.BatchID, task.StaffID, task.Reason); err != nil {
+		t.Fatalf("作废批次时用完的也收回：%v", err)
+	}
+	if d, err := e.svc.RedeemBatchDetail(ctx, b.ID); err != nil || d.Stats.Revoked != 1 {
+		t.Fatalf("批次进度：%+v %v", d, err)
+	}
+	if len(e.store.Changes()) != n {
+		t.Fatalf("用完的时长没有可收回的，不留变动：%+v", e.store.Changes()[n:])
+	}
+}
+
 // 退掉付费卡时，排在后面的授予前移。
 func TestAward_MovesForwardWhenCardRefunded(t *testing.T) {
 	e := newEnv(t)

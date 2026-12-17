@@ -197,8 +197,8 @@ func (s *Service) addTerm(ctx context.Context, t *Term, now time.Time, c cause) 
 	return s.memberships.CreateChanges(ctx, []*MembershipChange{s.change(t, ChangeAdded, c, TermPosition{}, segmentPosition(placed))})
 }
 
-// revokeTerm 收回来源的时长：生效中的截到 now，排队的删除，之后重排让后面的接上。没有时长或已经收回过的什么也不做。
-// 调用方已经 LockUser。
+// revokeTerm 收回来源的时长：生效中的截到 now，排队的删除，之后重排让后面的接上。没有时长、已经收回过、已经用完的什么也
+// 不做：用完的时长收回不改变会员，不记收回也不留变动。调用方已经 LockUser。
 func (s *Service) revokeTerm(ctx context.Context, sourceType SourceType, sourceID string, now time.Time, c cause) error {
 	t, err := s.memberships.TermBySource(ctx, sourceType, sourceID)
 	if err != nil || t.RevokedAt != nil {
@@ -206,6 +206,9 @@ func (s *Service) revokeTerm(ctx context.Context, sourceType SourceType, sourceI
 	}
 	segs, err := s.memberships.SegmentsBySource(ctx, sourceType, sourceID)
 	if err != nil {
+		return err
+	}
+	if used, err := usedUp(t, segs, now, s.cfg.Location); err != nil || used {
 		return err
 	}
 	var before *Segment

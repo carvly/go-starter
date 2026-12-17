@@ -31,6 +31,11 @@ pnpm e2e            # 端到端测试，见下文“测试”
   query hooks 手写。只生成类型而不是每个接口一个请求函数：运行时只有 openapi-fetch 一个很小的库，
   不随接口数量增长，spec 的改动也不会带来成片的生成代码 diff。数组查询参数按逗号分隔序列化（`?status=pending,failed`），和 `admin.yaml`
   里的 `explode: false` 一致；spec 里的数组查询参数都要这样写。
+- 后台可能部署在明文 HTTP 上，只在安全上下文（HTTPS、localhost）里有的浏览器接口一律经 `src/lib/` 的封装用，`.oxlintrc.json`
+  的 `no-restricted-properties` 在别处禁用它们：幂等键用 `newIdempotencyKey()`（`src/lib/idempotency.ts`，不用
+  `crypto.randomUUID`），复制用 `copyText()`（`src/lib/clipboard.ts`，不用 `navigator.clipboard`，明文 HTTP 下退回
+  `execCommand`）。以后用到新的这类接口，同样先加封装和禁用规则。
+- 带 `Idempotency-Key` 的提交在打开表单时用 `newIdempotencyKey()` 生成一次，同一次打开里重试保留它。
 - openapi-typescript 依赖 TypeScript 5 的编译器 API，在 TS 7 下跑不起来，所以生成脚本用
   `pnpm dlx --package=openapi-typescript@<版本> --package=typescript@5.x` 单独运行，项目本身
   仍用 TS 7。两个版本号写在 `gen-api.ts` 顶部，升级时一起改。

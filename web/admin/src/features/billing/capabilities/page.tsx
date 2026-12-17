@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
+import { copyText } from "@/lib/clipboard";
 
 import { billingCapabilitiesQuery, billingDefinitionsQuery, type CapabilityRef } from "../queries";
 import { missing } from "../shared/definitions";
@@ -167,7 +168,7 @@ function CopyForDeveloper() {
     <Button
       variant="outline"
       onClick={() =>
-        navigator.clipboard.writeText(developerNote).then(
+        copyText(developerNote).then(
           () => toast.add({ title: "已复制", description: "在末尾写上你需要的能力，发给开发即可。" }),
           () => toast.add({ title: "复制失败，请重试", type: "error" }),
         )

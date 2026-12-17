@@ -1578,7 +1578,9 @@ paths:
       operationId: revokeBillingAward
       tags: [billing]
       summary: 授予：收回
-      description: 收回这次授予的会员时长：正在生效的截到现在，排队的删除，后面的时长接上。
+      description: |
+        收回这次授予的会员时长：正在生效的截到现在，排队的删除，后面的时长接上。时长已经用完（`used_up`）的不能收回，
+        返回 409 `award_used_up`。
       x-permission: billing_grant:write
       parameters: [{ $ref: "#/components/parameters/ID" }]
       requestBody:
@@ -1590,6 +1592,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
 
   /billing/promotions:
     get:
@@ -3439,7 +3442,7 @@ components:
 
     BillingAward:
       type: object
-      required: [id, user_id, source, source_ref, level, duration, reason, idempotency_key, revoke_reason, created_at]
+      required: [id, user_id, source, source_ref, level, duration, reason, idempotency_key, revoke_reason, used_up, created_at]
       properties:
         id: { title: ID, type: string, format: uuid, x-go-type: string }
         user_id: { title: 用户 ID, type: string, format: uuid, x-go-type: string }
@@ -3453,6 +3456,7 @@ components:
         revoked_at: { title: 收回时间, type: string, format: date-time }
         revoked_by: { title: 收回员工 ID, type: string, format: uuid, x-go-type: string }
         revoke_reason: { title: 收回原因, type: string }
+        used_up: { title: 已用完, type: boolean, description: 没收回、时长已经用完（到期）。用完的不能再收回（409 `award_used_up`）。 }
         created_at: { title: 发放时间, type: string, format: date-time }
 
     BillingAwardPage:

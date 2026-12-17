@@ -199,6 +199,15 @@ func remainingOf(t *Term, segs []*Segment, now time.Time, loc *time.Location) (*
 	return &left, nil
 }
 
+// usedUp 是没收回的时长已经用完：开始过，没有生效中的时段，也没有剩余。
+func usedUp(t *Term, segs []*Segment, now time.Time, loc *time.Location) (bool, error) {
+	if t.RevokedAt != nil {
+		return false, nil
+	}
+	left, err := remainingOf(t, segs, now, loc)
+	return left != nil && *left == 0, err
+}
+
 // place 是唯一的放置计算，是“时长 + 订阅时段 + now”的纯函数：
 //  1. 卡按“级别从高到低，同级按原始发放时刻”排队，首尾相接；正在生效的那份是它所在级别的第一份；
 //  2. 订阅不移动。有覆盖现在的订阅时，卡从这些订阅中最晚的访问结束开始放；没有时从现在开始放；

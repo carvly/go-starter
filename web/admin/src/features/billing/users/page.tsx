@@ -23,6 +23,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { enumOptions } from "@/lib/enum-options";
+import { newIdempotencyKey } from "@/lib/idempotency";
 import { formatPeriod } from "@/lib/period";
 import { useCan } from "@/lib/session";
 
@@ -53,7 +54,9 @@ const userTips = {
     </>
   ),
   subscriptions: "用户在 Apple 的自动续费订阅。订阅期间用户买不了会员卡、兑换码和试用；员工发放的会员排在订阅结束之后。",
-  awards: "不经过付款、直接给用户的会员：免费试用、兑换码、运营发放、补偿和业务发放。可以收回。",
+  awards: "不经过付款、直接给用户的会员：免费试用、兑换码、运营发放、补偿和业务发放。没用完的可以收回。",
+  awardStatus:
+    "未用完：正在用或还在排队，可以收回。已用完：时长已经到期，收回不会再改变会员，所以不能收回。已收回：员工收回，或兑换码批次作废时一起收回。",
   levelInput: "给用户哪一级会员。",
   duration: (
     <>
@@ -131,7 +134,7 @@ function GrantDialog({ userId }: { userId: string }) {
       onOpenChange={dialog.onOpenChange}
       loading={!defs.loaded}
       onOpen={() => {
-        key.current = crypto.randomUUID();
+        key.current = newIdempotencyKey();
         form.reset(grantDefaults(userId, defs));
       }}
     >
@@ -201,22 +204,25 @@ export function UserMembershipPage({
     { header: "原因", cell: ({ row }) => row.original.reason || "—" },
     { header: "发放时间", cell: ({ row }) => <DateTimeCell value={row.original.created_at} /> },
     {
-      header: "收回",
-      cell: ({ row }) =>
-        row.original.revoked_at ? (
-          <span>
-            <DateTimeCell value={row.original.revoked_at} />
-            {row.original.revoke_reason ? `：${row.original.revoke_reason}` : ""}
-          </span>
-        ) : (
-          "—"
-        ),
+      id: "status",
+      header: () => <TitleWithTip tip={userTips.awardStatus}>状态</TitleWithTip>,
+      cell: ({ row }) => {
+        const a = row.original;
+        if (a.revoked_at)
+          return (
+            <span>
+              已收回 · <DateTimeCell value={a.revoked_at} />
+              {a.revoke_reason ? `：${a.revoke_reason}` : ""}
+            </span>
+          );
+        return a.used_up ? "已用完" : "未用完";
+      },
     },
   ];
   if (canGrant)
     awardColumns.push({
       header: "操作",
-      cell: ({ row }) => (!row.original.revoked_at ? <RevokeAwardDialog id={row.original.id} /> : null),
+      cell: ({ row }) => (!row.original.revoked_at && !row.original.used_up ? <RevokeAwardDialog id={row.original.id} /> : null),
     });
   return (
     <div className="flex flex-col gap-4">

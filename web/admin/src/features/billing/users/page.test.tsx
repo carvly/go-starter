@@ -45,7 +45,7 @@ const membership = {
 const { queryKeys, suspenseKeys, lists, mutateMock, can } = vi.hoisted(() => ({
   queryKeys: [] as unknown[][],
   suspenseKeys: [] as unknown[][],
-  lists: { loading: false },
+  lists: { loading: false, awards: [] as unknown[] },
   mutateMock: vi.fn(),
   can: { grant: false },
 }));
@@ -61,7 +61,8 @@ vi.mock("@tanstack/react-query", async (importOriginal) => ({
   useQuery: (query: { queryKey: readonly unknown[] }) => {
     if (query.queryKey[0] === "billing" && query.queryKey[1] === "users") {
       queryKeys.push([...query.queryKey]);
-      return lists.loading ? { data: undefined, isLoading: true } : { data: page, isLoading: false };
+      if (lists.loading) return { data: undefined, isLoading: true };
+      return { data: query.queryKey[3] === "awards" ? { ...page, items: lists.awards } : page, isLoading: false };
     }
     return query.queryKey[1] === "definitions"
       ? {
@@ -94,6 +95,7 @@ afterEach(() => {
   queryKeys.length = 0;
   suspenseKeys.length = 0;
   lists.loading = false;
+  lists.awards = [];
   mutateMock.mockReset();
   can.grant = false;
 });
@@ -126,6 +128,41 @@ describe("UserMembershipPage", () => {
     expect(queryKeys.find((key) => key[3] === "awards")?.[4]).toMatchObject({ page: 3 });
     await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="下一页"]')!.click());
     expect(onChange).toHaveBeenLastCalledWith({ award_page: 4 });
+  });
+
+  it("授予记录显示状态：没用完的可以收回，已用完、已收回的不能", () => {
+    can.grant = true;
+    const award = (id: string, reason: string, extra: object) => ({
+      id,
+      user_id: "u",
+      source: "trial",
+      source_ref: "",
+      level: 1,
+      duration: "P7D",
+      reason,
+      idempotency_key: "",
+      revoke_reason: "",
+      used_up: false,
+      created_at: "2026-12-01T00:00:00Z",
+      ...extra,
+    });
+    lists.awards = [
+      award("a1", "活动赠送", {}),
+      award("a2", "新人试用", { used_up: true }),
+      award("a3", "发错用户", { revoked_at: "2026-12-02T00:00:00Z", revoke_reason: "发错了" }),
+    ];
+    root = createRoot(document.body.appendChild(document.createElement("div")));
+    act(() => root?.render(<UserMembershipPage id="01936f3e-8a2b-7c4d-9e5f-0a1b2c3d4e5f" filters={{}} onChange={vi.fn()} />));
+
+    const row = (reason: string) => [...document.querySelectorAll("tr")].find((tr) => tr.textContent?.includes(reason))!;
+    const revocable = (reason: string) => [...row(reason).querySelectorAll("button")].some((b) => b.textContent === "收回授予");
+    expect(row("活动赠送").textContent).toContain("未用完");
+    expect(revocable("活动赠送")).toBe(true);
+    expect(row("新人试用").textContent).toContain("已用完");
+    expect(revocable("新人试用")).toBe(false);
+    expect(row("发错用户").textContent).toContain("已收回");
+    expect(row("发错用户").textContent).toContain("发错了");
+    expect(revocable("发错用户")).toBe(false);
   });
 
   it("翻页列表各自加载，不让整个页签挂起：只有现在的会员由路由预加载", () => {
