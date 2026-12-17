@@ -262,13 +262,13 @@ func TestBillingAdmin_AcceptanceFlow(t *testing.T) {
 	})
 
 	code, award := h.call(http.MethodPost, "/admin/v1/billing/awards", operator,
-		fmt.Sprintf(`{"user_id":%q,"level":2,"duration":"P1M","source":"admin","reason":"补偿"}`, user), "Idempotency-Key", "acceptance-grant")
+		fmt.Sprintf(`{"user_id":%q,"level":1,"duration":"P1M","source":"admin","reason":"补偿"}`, user), "Idempotency-Key", "acceptance-grant")
 	if code != http.StatusOK {
 		t.Fatalf("授予 = %d %v", code, award)
 	}
 	h.wait("授予级别事件", func() (bool, error) {
 		_, level, _ := h.listener.snapshot(user)
-		return level == 2, nil
+		return level == 1, nil
 	})
 	if code, body := h.call(http.MethodPost, "/admin/v1/billing/awards/"+award["id"].(string)+"/revoke", operator, `{"reason":"误发"}`); code != http.StatusNoContent {
 		t.Fatalf("收回授予 = %d %v", code, body)
@@ -279,7 +279,7 @@ func TestBillingAdmin_AcceptanceFlow(t *testing.T) {
 	})
 
 	code, batch := h.call(http.MethodPost, "/admin/v1/billing/redeem-batches", operator,
-		`{"name":"验收活动","purpose":"campaign","level":2,"duration":"P1M","code_count":1,"once_per_user":false}`,
+		`{"name":"验收活动","purpose":"campaign","level":1,"duration":"P1M","code_count":1,"once_per_user":false}`,
 		"Idempotency-Key", "acceptance-batch")
 	if code != http.StatusOK {
 		t.Fatalf("新建批次 = %d %v", code, batch)
@@ -363,7 +363,7 @@ func TestBillingAdmin_TrialFlow(t *testing.T) {
 	if code, got := h.call(http.MethodGet, "/admin/v1/billing/trial", reader, ""); code != http.StatusOK || got["enabled"] != false || got["version"] != float64(0) {
 		t.Fatalf("从没保存过是未启用、版本 0 = %d %v", code, got)
 	}
-	body := `{"enabled":true,"level":2,"duration":"P3D","conditions":{"rules":[]},"version":0}`
+	body := `{"enabled":true,"level":1,"duration":"P3D","conditions":{"rules":[]},"version":0}`
 	if code, got := h.call(http.MethodPut, "/admin/v1/billing/trial", reader, body); code != http.StatusForbidden || got["code"] != "permission_denied" {
 		t.Fatalf("只读权限不能保存试用 = %d %v", code, got)
 	}
@@ -374,7 +374,7 @@ func TestBillingAdmin_TrialFlow(t *testing.T) {
 	user := h.user()
 	web := billing.ClientContext{Platform: "web", OS: "macos"}
 	offer, err := svc.AvailableTrial(h.ctx, user, web)
-	if err != nil || offer.Unavailable != nil || offer.Trial.Level != 2 {
+	if err != nil || offer.Unavailable != nil || offer.Trial.Level != 1 {
 		t.Fatalf("没有会员的用户能领：%+v %v", offer, err)
 	}
 	if _, err := svc.StartTrial(h.ctx, user, web); err != nil {
@@ -387,7 +387,7 @@ func TestBillingAdmin_TrialFlow(t *testing.T) {
 		t.Fatalf("只读权限能看设置和领取人数 = %d %v", code, got)
 	}
 
-	update := `{"enabled":false,"level":2,"duration":"P1D","conditions":{"rules":[]},"version":1}`
+	update := `{"enabled":false,"level":1,"duration":"P1D","conditions":{"rules":[]},"version":1}`
 	if code, got := h.call(http.MethodPut, "/admin/v1/billing/trial", writer, update); code != http.StatusOK || got["version"] != float64(2) {
 		t.Fatalf("停用 = %d %v", code, got)
 	}

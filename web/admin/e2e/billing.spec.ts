@@ -52,6 +52,15 @@ async function choose(page: Page, id: string, option: string) {
   await page.getByRole("option", { name: option, exact: true }).click();
 }
 
+// chooseLevel 选第一个会员级别并返回它的名称：级别由业务项目的业务能力清单登记，每个项目都有第 1 级，名称各不相同。
+async function chooseLevel(page: Page): Promise<string> {
+  await page.locator('[id="level"]').click();
+  const option = page.getByRole("option").first();
+  const title = (await option.textContent())!.trim();
+  await option.click();
+  return title;
+}
+
 // expectToastOnTop 断言提示出现并且在最上层：表单打开时，提示不能被抽屉或对话框挡住。
 async function expectToastOnTop(page: Page, text: string) {
   const toast = page.locator("[data-slot=toast]").filter({ hasText: text });
@@ -99,8 +108,7 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByRole("button", { name: "新建商品" }).click();
     await page.getByLabel("编码", { exact: true }).fill(productCode);
     await page.getByLabel("名称", { exact: true }).fill("E2E 会员卡");
-    // 基础版、专业版是业务能力清单（internal/app/capabilities_billing.go）预置的会员级别。
-    await choose(page, "level", "专业版");
+    await chooseLevel(page);
     await page.getByLabel("每件时长", { exact: true }).fill("1");
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await expect(page.getByText("这个商品还是草稿")).toBeVisible();
@@ -198,7 +206,7 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await page.getByRole("button", { name: "新建商品" }).click();
     await page.getByLabel("编码", { exact: true }).fill(productCode);
     await page.getByLabel("名称", { exact: true }).fill("重复编码");
-    await choose(page, "level", "基础版");
+    await chooseLevel(page);
     await page.getByLabel("每件时长", { exact: true }).fill("1");
     await page.getByRole("button", { name: "保存", exact: true }).click();
     // 提示也是 role=dialog，按名称找表单抽屉：保存失败后它还开着。
@@ -230,11 +238,11 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     // 跨过窄屏断点时侧边栏重新挂载，手动展开的分组会收起；后面的步骤要用"商品与价格"里的菜单。
     await menuButton(page, "商品与价格").click();
     await page.getByRole("button", { name: "发放会员" }).click();
-    await choose(page, "level", "专业版");
+    const level = await chooseLevel(page);
     await page.getByLabel("时长", { exact: true }).fill("7");
     await page.getByLabel("发放原因", { exact: true }).fill("E2E 补偿");
     await page.getByRole("button", { name: "发放", exact: true }).click();
-    await expect(page.getByRole("cell", { name: "专业版 · 7 天" })).toBeVisible();
+    await expect(page.getByRole("cell", { name: `${level} · 7 天` })).toBeVisible();
     await expect(page.getByRole("cell", { name: "加入" })).toBeVisible();
 
     await page.getByRole("button", { name: "收回授予" }).click();
@@ -253,7 +261,7 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     const enabled = page.getByRole("dialog").getByRole("switch", { name: "启用" });
     if ((await enabled.getAttribute("aria-checked")) !== "true") await enabled.click();
     await expect(enabled).toHaveAttribute("aria-checked", "true");
-    await choose(page, "level", "基础版");
+    const level = await chooseLevel(page);
     await page.getByLabel("试用时长", { exact: true }).fill("5");
     await page.getByLabel("试用时长的单位").click();
     await page.getByRole("option", { name: "天", exact: true }).click();
@@ -261,7 +269,7 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     await expect(page.locator("[data-slot=form-drawer]")).toHaveCount(0);
     const settings = page.locator("dl");
     await expect(settings.getByRole("definition").filter({ hasText: /^启用$/ })).toBeVisible();
-    await expect(settings.getByRole("definition").filter({ hasText: /^基础版$/ })).toBeVisible();
+    await expect(settings.getByRole("definition").filter({ hasText: new RegExp(`^${level}$`) })).toBeVisible();
     await expect(settings.getByRole("definition").filter({ hasText: /^5 天$/ })).toBeVisible();
   });
 
@@ -274,7 +282,7 @@ test("billing 运营主路径与无权限菜单", async ({ page, browser, baseUR
     expect(Math.abs(inputBox.y + inputBox.height - buttonBox.y - buttonBox.height)).toBeLessThanOrEqual(1);
     await page.getByRole("button", { name: "新建批次" }).click();
     await page.getByLabel("名称", { exact: true }).fill("E2E 活动码");
-    await choose(page, "level", "专业版");
+    await chooseLevel(page);
     await page.getByLabel("码数量", { exact: true }).fill("5");
     await page.getByRole("button", { name: "生成兑换码" }).click();
     const downloaded = page.waitForEvent("download");

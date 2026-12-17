@@ -4,7 +4,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -54,7 +53,8 @@ func (l *levelListener) snapshot(k string) (int64, int, int) {
 }
 
 // 两条跨模块链路在真实的 Postgres 和 river 上接通：业务事务里入队的发放（GrantRequested）由 billing 的 worker 按级别 + 时长
-// 发放；用户买了两张不同级别的会员卡（假的微信支付下单、发通知），billing 的 worker 入账后发布级别变化，交给组合根登记的监听方。
+// 发放；用户买了会员卡（假的微信支付下单、发通知），billing 的 worker 入账后发布级别变化，交给组合根登记的监听方。
+// 只用 1 级：项目登记几级由业务能力清单决定，每个项目都有 1 级；多级之间的排位由 billing 的 domain 测试覆盖。
 func TestBilling_CrossModuleChains(t *testing.T) {
 	ctx := t.Context()
 	pay := wechatpaytest.NewServer(t)
@@ -111,31 +111,29 @@ func TestBilling_CrossModuleChains(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	// 先买基础版（1 级）再买专业版（2 级）两张会员卡（级别用业务能力清单预置的）：入账在 worker 里按通知处理，级别变化时发布事件。
-	for i, level := range []int{1, 2} {
-		p := &domain.Product{Code: fmt.Sprintf("card_%d", level), Kind: domain.ProductMembershipCard, Title: "会员卡", Level: level,
-			Duration: "P1M", Status: domain.ProductActive}
-		if err := svc.CreateProduct(ctx, p); err != nil {
-			t.Fatal(err)
-		}
-		l := &domain.Listing{ProductID: p.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
-			AmountCents: int64(1000 * level)}
-		if err := svc.CreateListing(ctx, l); err != nil {
-			t.Fatal(err)
-		}
-		o, err := svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: uuid.NewV7().String(),
-			Client: domain.ClientContext{Platform: "web", OS: "macos"}})
-		if err != nil || o.ClientPayload["code_url"] == nil {
-			t.Fatalf("下单：%+v %v", o, err)
-		}
-		h, body := wechatpaytest.Notification(fmt.Sprintf("n%d", i), wechatpaytest.Paid("wxweb", o.Number(), fmt.Sprintf("42%d", i), o.AmountCents, time.Now()))
-		ack, err := svc.ReceiveNotification(ctx, "wechatpay", domain.RawNotification{Header: h, Body: body})
-		if err != nil || ack.Status != 204 {
-			t.Fatalf("通知：%+v %v", ack, err)
-		}
-		drain()
+	// 买一张 1 级会员卡：入账在 worker 里按通知处理，级别变化时发布事件。
+	p := &domain.Product{Code: "card_1", Kind: domain.ProductMembershipCard, Title: "会员卡", Level: 1, Duration: "P1M",
+		Status: domain.ProductActive}
+	if err := svc.CreateProduct(ctx, p); err != nil {
+		t.Fatal(err)
 	}
-	// 业务自己的奖励玩法（邀请满 3 人送 7 天基础版）：在业务事务里请求发放，同一个 grant_id 投递两次只发一次。
+	l := &domain.Listing{ProductID: p.ID, Channel: "wechatpay", PriceSource: domain.PriceMerchant, Status: domain.ListingActive,
+		AmountCents: 1000}
+	if err := svc.CreateListing(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	o, err := svc.CreateOrder(ctx, user, domain.CreateOrderInput{ListingID: l.ID, IdempotencyKey: uuid.NewV7().String(),
+		Client: domain.ClientContext{Platform: "web", OS: "macos"}})
+	if err != nil || o.ClientPayload["code_url"] == nil {
+		t.Fatalf("下单：%+v %v", o, err)
+	}
+	h, body := wechatpaytest.Notification("n0", wechatpaytest.Paid("wxweb", o.Number(), "420", o.AmountCents, time.Now()))
+	ack, err := svc.ReceiveNotification(ctx, "wechatpay", domain.RawNotification{Header: h, Body: body})
+	if err != nil || ack.Status != 204 {
+		t.Fatalf("通知：%+v %v", ack, err)
+	}
+	drain()
+	// 业务自己的奖励玩法（邀请满 3 人送 7 天会员）：在业务事务里请求发放，同一个 grant_id 投递两次只发一次。
 	grantID := uuid.NewV7().String()
 	granter := rewardGranter{in.Queue}
 	for range 2 {
@@ -146,13 +144,12 @@ func TestBilling_CrossModuleChains(t *testing.T) {
 
 	drain()
 	version, level, applied := listener.snapshot(user)
-	// 基础版入账时级别 0 → 1，专业版入账时 1 → 2（基础版剩余部分排到专业版之后）；两个事件的投递顺序不定，后到的旧版本被
-	// 监听方丢掉，所以只断言最终级别，以及监听方处理过的事件数在 1 到最终版本之间。
-	if level != 2 || version != 2 || applied < 1 || int64(applied) > version {
-		t.Fatalf("监听方最终是级别 2：version=%d level=%d applied=%d", version, level, applied)
+	// 入账时级别 0 → 1 发布一次；业务发放只延长时长、级别不变，不再发布。
+	if level != 1 || version != 1 || applied != 1 {
+		t.Fatalf("监听方收到一次级别变化，最终是级别 1：version=%d level=%d applied=%d", version, level, applied)
 	}
-	if got, err := svc.Level(ctx, user); err != nil || got != 2 {
-		t.Fatalf("现在的级别是 2：%d %v", got, err)
+	if got, err := svc.Level(ctx, user); err != nil || got != 1 {
+		t.Fatalf("现在的级别是 1：%d %v", got, err)
 	}
 	first, _ := page.New(1, 20)
 	awards, err := svc.Awards(ctx, user, first)
