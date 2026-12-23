@@ -99,8 +99,8 @@ spec 一致，并检查 spec 符合下面依赖的约定（见 [http.md](http.md
 ```
 web/admin/src/
   routes/          TanStack Router 文件路由，只做路由声明；_authed.tsx 是需要登录的布局
-  features/<功能>/  页面、zod schema、query hooks（auth（员工登录）、staff、roles、audit-log、settings、
-                   accounts、roles…）
+  features/<功能>/  页面、zod schema、query hooks，一个功能一个目录（auth 是员工登录，其余如 staff、roles、
+                   audit-log、users、billing、file）
   components/      公共组件，按字段类型（generator.md 的"字段类型矩阵"）各提供表单字段、单元格、筛选控件：
                    form/（表单入口和字段）、data-table/（服务端分页表格、cells.tsx 单元格）、
                    filters/（筛选控件）、overlay/（表单容器、详情列表）、layout/（布局、
@@ -381,8 +381,9 @@ QueryCache / MutationCache 统一处理（`src/lib/server-error.ts`）：会话�
   `EnumFilter`（枚举多选，接口参数逗号分隔）、`BoolFilter`（全部 / 是 / 否）、`DateRangeFilter`、
   `SelectFilter`（选项来自数据，如操作日志的员工）、`SortSelect`（排序方式，选回默认排序时回调
   `undefined`，默认排序不进 URL）。没选等于不筛选，回调 `undefined`。
-- 列表用 `src/components/data-table` 的 `DataTable`、`DataTableColumn`（列定义）和
-  `useCursorPager` + `Pager`：后端是 cursor 分页，只给下一页的 cursor，上一页靠记住走过的
+- 列表用 `src/components/data-table` 的 `DataTable`、`DataTableColumn`（列定义）。后台列表默认是页码分页（见下一条和
+  [http.md](http.md) 的"后台接入面"）；后端是 cursor 分页的少数列表（操作日志、员工）用
+  `useCursorPager` + `Pager`：只给下一页的 cursor，上一页靠记住走过的
   cursor；把序列化的筛选条件作为 `useCursorPager(resetKey)` 的参数，条件一变就在同一次渲染里
   回到第一页（不要在 `useEffect` 里重置：那样会先用旧 cursor 配新条件发一次请求）。筛选条件放在 URL 的 search 里（路由的
   `validateSearch`，不合法的值丢掉），刷新和分享链接时保留。

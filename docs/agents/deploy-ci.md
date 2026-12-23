@@ -44,8 +44,7 @@
   （见 [observability.md](observability.md) 的"每条日志都带的字段"）；
 - Redis 可选：配置了 `REDIS_ADDR` 时缓存（模块按需接入 `internal/platform/cache`）和限流计数用 Redis，
   否则缓存退回 Noop、限流按进程内存计数（启动时会 Warn 一次）；
-- 大模型可选：配置了 `LLM_BASE_URL`、`LLM_API_KEY` 时构造 `Infra.LLM`，两项只配一个拒绝启动；密钥只从环境变量读。
-  没有超时配置，时限由调用它的任务决定（见 [llm.md](llm.md)）。
+- 大模型可选：配置了 `LLM_BASE_URL` 时构造 `Infra.LLM`，配置项和启动校验见 [llm.md](llm.md) 的"配置"。
 
 ## 进程与部署
 
@@ -98,12 +97,10 @@
   需要组合，每个入口的 `_APP_ID` / `_SECRET` 成对配置才启用，只配一半启动失败；`USER_SESSION_MAX_AGE`（默认 30 天，绝对过期）、
   `USER_SESSION_IDLE_TIMEOUT`（默认 7 天）、`USER_REAUTH_WINDOW`（默认 10 分钟）有默认值，`HTTP_SESSION_COOKIE_ORIGINS`
   （没有 Web 端时留空）、`USER_AUTH_MODE` 与断言密钥（网关鉴权，见下文"网关鉴权"）、`USER_SESSION_SLOT_LIMIT`（按设备类别互踢，默认不启用，见 user.md 的"会话策略"）可选；`USER_OTP_HMAC_KEY`、`USER_SMS_DAILY_BUDGET` 和一个短信服务商（`ALIYUN_SMS_*`）启用手机号验证码（默认不启用）：三者要么都配、要么都不配，阿里云凭证只配一部分也启动失败；启用后组合根没有用 `SetCaptchaVerifier` 登记人机验证时 api 启动失败（见 user.md 的"手机号验证码"）。`HTTP_GLOBAL_RATE_LIMIT_PER_SECOND`、`HTTP_REQUEST_TIMEOUT`、
-  `HTTP_BODY_LIMIT_BYTES` 必须为正数，否则启动失败；默认值只在 `internal/config` 一处。计费的 `BILLING_*` 都有默认值
-  （见 `internal/modules/billing/docs/billing.md`），`BILLING_TIMEZONE` 不是合法时区、`BILLING_DEFAULT_CHANNELS` 写了没有实现的渠道、
-  `BILLING_CURRENCY`（项目唯一的币种，默认 `CNY`）不是三位大写币种代码或有启用的我方定价渠道收不了它（微信支付、支付宝、
-  小程序虚拟支付只收人民币）时启动失败。改币种只影响之后的新订单，上线后要改时同时改全部上架价格和优惠金额。支付渠道的凭证按外部系统
-  命名（如 `WECHATPAY_*`，见 `configs/.env.example`）：全部不配时渠道不启用，只配了一部分或格式不对时启动失败。各渠道在外部
-  平台、环境变量、后台要配什么见 `internal/modules/billing/docs/channels-setup.md`。
+  `HTTP_BODY_LIMIT_BYTES` 必须为正数，否则启动失败；默认值只在 `internal/config` 一处。计费的 `BILLING_*`（默认值、取值范围、启动校验、改币种的影响）
+  见 `internal/modules/billing/docs/billing.md` 的"定时任务与配置"和"币种"；支付渠道的凭证按外部系统命名（如 `WECHATPAY_*`），
+  各渠道在外部平台、环境变量、后台要配什么，以及通知地址、改完重启哪些进程、Apple 首次启用的发布顺序，见
+  `internal/modules/billing/docs/channels-setup.md`。
   `HTTP_PUBLIC_BASE_URL` 和 `HTTP_SESSION_COOKIE_ORIGINS` 里的每一项都必须是规范的 origin
   （小写 `scheme://host[:port]`，不带默认端口和路径），否则启动失败。compose 在 `x-user-env` 里给了开发默认值（微信各入口默认不启用，
   要用的入口在 compose 文件同级的 `.env` 里配上凭据），新增必需配置时同样要在 compose 里补默认值。compose 里
@@ -112,19 +109,6 @@
 - **支付渠道的变量在 compose 里**：`deploy/docker-compose.yml` 的 `x-billing-channel-env` 把每个已实现渠道读的变量
   （`channel.Def.EnvVars`）都传给 api 和 worker，在 compose 同级的 `.env` 配上即可；接入新渠道时补上，
   `internal/modules/billing/channel/compose_test.go` 会核对。
-- **微信小程序虚拟支付**：`WECHATXPAY_*` 见 `configs/.env.example`，业务规则见 `internal/modules/billing/docs/billing.md`。
-  要求同时配小程序登录的 `WECHAT_MINI_*`，否则启动失败。
-  小程序后台的消息推送 URL 指向 `https://<API 域名>/v1/billing/notify/wechatxpay`（安全模式、JSON；提交配置时微信先发 GET
-  校验，服务要先带着 `WECHATXPAY_*` 启动）。一个小程序只有一个推送 URL，同一时间只对接一个部署：上线前可以指向测试环境，
-  上线后还要测就另用一个开通了虚拟支付的小程序。改了渠道配置要同时重启 api 和 worker（`rollout.sh --restart` 只换 api）。
-- **Apple 自动续费订阅**：`APPLE_IAP_*` 的凭据、应用标识、私钥 / 根证书格式见 `configs/.env.example`，业务规则见
-  `internal/modules/billing/docs/billing.md`。App Store Connect 的生产和
-  Sandbox Server Notifications V2 都指向 `https://<API 域名>/v1/billing/notify/apple`；通知保留验签后的归一化事实，
-  不存原始 JWS。首次启用按这个顺序：先执行 expand migration → 全量部署 worker 和 api 但保持 Apple 未启用 → 确认旧 worker
-  已退出 → 配置 `APPLE_IAP_*` 并发布 → 配置 App Store 通知，最后再用 TestFlight 做首购、续费、取消、退款与反转验收。
-  这样旧代码可以跑在新表结构上，新任务也不会在凭据就绪前访问 Apple；自签 JWS 测试不能替代真实渠道验收。
-  执行 down migration 前必须停掉新 worker 并排空订阅任务：down 会删除订阅来源的时段、计划和桶，把受影响快照置为立即重算，
-  并关闭待支付 Apple 订单；订单等财务事实保留，但旧结构无法表达的“金额未知”退款会删除，不能拿 0 或虚构金额冒充。
 - 用 Podman 跑 compose 时（`podman compose` 调用 podman-compose）有两处和 Docker 不同：
   `up -d --build` 会重建镜像，但**不替换正在运行的容器**，要加 `--force-recreate`
   （`podman compose -f deploy/docker-compose.yml up -d --build --force-recreate --no-deps api`），否则跑的
@@ -336,7 +320,7 @@ deploy/baremetal/release.sh --host <ssh 目标> --rendered rendered-myshop      
 `HTTP_ADDR` 等地址和 socket 一致、`DB_DSN` 不为空（空着的其它项只提示，必需项缺失时进程启动失败，日志写明缺哪一项）、
 证书文件存在。网关：OpenResty 的命令在 `<gateway-dir>/nginx.conf` 存在时是 `openresty -p <gateway-dir>/ -c nginx.conf`，
 否则是 `openresty`，`OPENRESTY` 环境变量可以覆盖。首次启动的任一步失败，停掉失败的单元（否则 `Restart=` 一直重试），
-带上最后几行日志退出；修好后带同一个版本重跑。实测（xw-test，CentOS 7 / systemd 219，独立的 OpenResty master 和 Postgres）：
+带上最后几行日志退出；修好后带同一个版本重跑。实测（CentOS 7 / systemd 219，独立的 OpenResty master 和 Postgres）：
 首次部署（含 `app.env` 缺项失败后重跑）、两次发布（其中一次带 `--install`）、网关配置写错被 `openresty -t` 拦下并恢复、
 配置变更触发 reload、回滚、清理旧版本；发布和回滚期间经网关持续请求 843 次，全部正常返回。`--skip-gateway` 的首次部署和
 已部署后的发布：网关目录始终没有被创建。

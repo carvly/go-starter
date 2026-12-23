@@ -163,8 +163,14 @@ iOS App 里卖订阅，只走 Apple。
 
 **环境变量**：`APPLE_IAP_ISSUER_ID`、`APPLE_IAP_KEY_ID`、`APPLE_IAP_PRIVATE_KEY`（`.p8` 转成 base64 PKCS#8 DER，命令见
 `configs/.env.example`）、`APPLE_IAP_BUNDLE_ID`、`APPLE_IAP_APP_ID`、`APPLE_IAP_ROOT_CA`（base64 DER）、
-`APPLE_IAP_ENVIRONMENT`（`production` 或 `sandbox`）。iOS App 里我方发起支付的渠道本来就不可用，不需要配 `BILLING_DEFAULT_CHANNELS`。首次启用的发布顺序见
-`docs/agents/deploy-ci.md` 的"Apple 自动续费订阅"。
+`APPLE_IAP_ENVIRONMENT`（`production` 或 `sandbox`）。iOS App 里我方发起支付的渠道本来就不可用，不需要配 `BILLING_DEFAULT_CHANNELS`。
+
+**发布顺序**：从没有订阅表结构的版本升级上来、第一次启用时，先执行 expand migration → 全量部署 worker 和 api 但保持 Apple
+未启用 → 确认旧 worker 已退出 → 配置 `APPLE_IAP_*` 并发布 → 配置 App Store 通知。这样旧代码可以跑在新表结构上，新任务也不会
+在凭据就绪前访问 Apple。执行 down migration（`internal/modules/billing/migrations/0002_create_subscriptions.down.sql`）前必须
+停掉新 worker 并排空订阅任务：down 删除订阅来源的时段和 `subscriptions`、`subscription_revocations` 两张表，把受影响用户的会员
+快照置为立即到期重算，关闭待支付的 Apple 订单；订单等财务事实保留，但旧结构表达不了的"金额未知"退款会删除，不能拿 0 或虚构
+金额冒充。
 
 **后台**：建订阅商品（填级别），上架项选"Apple"，填产品 ID，价格填参考价，可见范围选 ios。
 

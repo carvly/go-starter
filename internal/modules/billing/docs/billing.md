@@ -87,14 +87,15 @@ Apple 自动续费订阅（见下文"支付渠道"）。后台覆盖商品与上
 业务在业务能力清单 `internal/app/capabilities_billing.go` 里登记 1 到 3 个级别和名称（`definitions.go` 的 `Service.SetLevels`）：
 
 ```go
-billingM.SetLevels(
-	billing.Level{Level: 1, Title: "专业版"},
-	billing.Level{Level: 2, Title: "旗舰版"},
-	billing.Level{Level: 3, Title: "至尊版"},
+// internal/app/capabilities_billing.go 的 registerBillingCapabilities 里，改已有的这一行，不在别处再调一次
+b.SetLevels(
+	billing.Level{Level: 1, Title: "基础版"},
+	billing.Level{Level: 2, Title: "专业版"},
+	billing.Level{Level: 3, Title: "旗舰版"},
 )
 ```
 
-少于 1 个、多于 3 个（`domain.MaxLevels`）、不从 1 连续、缺名称或登记两次时启动 panic。业务以后减少级别（如三级减为两级）时，
+少于 1 个、多于 3 个（`domain.MaxLevels`）、不从 1 连续、缺名称或登记两次（只能调用一次）时启动 panic。业务以后减少级别（如三级减为两级）时，
 已有的更高级别的时长、商品、订阅时段按最高登记级别对待（读、放置、显示都按它，`maxLevel`、`LevelTitle`），不改数据；
 保存商品、授予、试用、兑换码批次、优惠条件时级别必须已登记（`requireLevel`）。
 
@@ -714,7 +715,7 @@ Status、History、通知）和 `storejws`（x5c 证书链、ES256、签名时�
 保留 tombstone 和财务记录、删除会员数据；迟到交易只补订单 / 退款事实，绝不重建会员。
 
 `APPLE_IAP_*` 全部不配时渠道只登记不启用，后台仍可配置上架项；只配一部分、密钥或根证书格式不对时拒绝启动。变量、私钥和根
-证书格式见 `configs/.env.example`，发布顺序见 `docs/agents/deploy-ci.md`。对齐结果 / 耗时和当前同步失败数见
+证书格式见 `configs/.env.example`，开通步骤和发布顺序见 [channels-setup.md](channels-setup.md) 的"Apple 自动续费订阅"。对齐结果 / 耗时和当前同步失败数见
 `docs/agents/observability.md`；真实 App Store Connect / TestFlight 验收不能用自签 JWS 测试替代。
 
 ## 注销前确认放弃会员时长

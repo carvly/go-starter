@@ -199,8 +199,8 @@ http_client_request_duration_seconds{peer, operation, status, error_type}
   重试，不另做一套分类；
 - 分桶是 `prometheus.DefBuckets`（到 10s）加 20、30、60、120、300s：大模型生成这类 5–60s 的调用（`peer="llm"`，见
   [llm.md](llm.md)）不落进 `+Inf`，所有外部服务共用一份；
-- 进程里只有一份（`Infra.HTTPClientMetrics`，注册进 `Infra.Metrics`），经各模块的依赖（user 模块和 billing 渠道
-  的 `Deps.HTTPClientMetrics`）传给它们的外部服务客户端；新接外部服务时同样从依赖拿它，不要自己注册；
+- 进程里只有一份（`Infra.HTTPClientMetrics`，注册进 `Infra.Metrics`），经组合根传给每个外部服务客户端（模块的
+  `Deps.HTTPClientMetrics`、`Infra.LLM`）；新接外部服务时同样从依赖拿它，不要自己注册；
 - 观测值带 `trace_id` exemplar，规则同 HTTP 指标（`metrics.ObserveWithTrace`）。
 
 ### 订阅对齐指标

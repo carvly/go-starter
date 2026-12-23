@@ -22,8 +22,7 @@ river 不做逐任务的心跳续租：`Work` 的 ctx 在任务超时后取消�
   只有纯数据类型，只依赖标准库，其它模块可以直接 import。
 - **`Kind()` 发布后不能改名**：队列里的存量任务按它找 worker，改名后这些任务永远没人
   消费。每个事件都要在消费它的 `jobs/` 测试里用字面量锁死 `Kind()`：
-  `internal/modules/user/jobs/user_deleted_test.go` 锁死 `user_deleted`，
-  `internal/modules/user/jobs/` 的测试锁死 `user_deleted`。`internal/app` 的测试只检查
+  `internal/modules/user/jobs/user_deleted_test.go` 锁死 `user_deleted`。`internal/app` 的测试只检查
   每个 Kind 都有 worker，不检查值。
 - JSON 字段名同样是存量任务的格式：只能新增可选字段，不能改名或删除。
 - **入站事件**是例外：多个发布方、唯一的消费方时，事件类型放在**消费方**的 `events/` 包
@@ -44,8 +43,8 @@ river 不做逐任务的心跳续租：`Work` 的 ctx 在任务超时后取消�
 
 ## 消费
 
-- 业务规则写在不依赖 river 的函数里（`internal/modules/user/jobs/user_deleted.go`），
-  用内存 fake 覆盖全部分支；`jobs/` 里的 `river.Worker` 只做参数转换。日志关联字段、
+- 业务规则写在 domain 的 Service 方法里，用内存 fake 覆盖全部分支；`jobs/` 里的 `river.Worker` 只做参数转换并调用它
+  （`internal/modules/billing/jobs/award_revoke.go` 的 `AwardRevokeWorker` 调 `RevokeAwardFromBatch`）。日志关联字段、
   失败和 panic 的记录由队列中间件统一处理，worker 不自己 recover：转成普通错误会让 river
   丢掉写进 `river_job.errors` 的堆栈，还会重复记录。
 - **必须幂等**：至少一次投递下同一事件可能被处理多次。状态置位天然幂等，扣库存这类

@@ -83,7 +83,7 @@
     无论凭据来自哪里都清。不在响应里清的话，失效的 cookie 要等下一个读身份的请求返回 `invalid_token` 才清掉。
 - **两种前台鉴权**（`USER_AUTH_MODE`）：默认按会话令牌查会话；网关鉴权时网关调本模块的校验端点
   （`httpapi/verify.go`，经 `RegisterInternalHTTP` 挂在 api 内部端口上）换身份断言。机制见 `docs/agents/auth.md` 的
-  "前台鉴权：两种模式，二选一"。
+  "前台鉴权：按需识别"。
 - **会话记录的客户端**：`user_sessions.client` 和 `users.signup_client` 的宿主和形态由**登录入口**决定：浏览器兑换
   固定是 `web`；小程序、小游戏各有自己的 AppID，入口就决定了客户端（现在只有 `wechat-miniprogram`；小游戏没有入口，
   接入时按下文"接入新的登录方式"新增 `wechat-minigame`），不看请求头；微信移动应用在
@@ -173,8 +173,8 @@
 
 ## 客户端接入：注册、登录与授权信息保存
 
-接口字段以 `api/openapi.yaml` 为准；所有端都要携带的 `X-Client-*` 请求头、429 和 5xx 的处理见
-`docs/agents/http.md`。登录方式有微信和手机号验证码，没有邮箱或用户名密码注册。
+接口字段以 `api/openapi.yaml` 为准；所有端都要携带的 `X-Client-*` 请求头见 `docs/agents/http.md` 的"客户端请求头"，
+401、429 和 5xx 的处理见 `api/openapi.yaml` 开头的"登录与令牌"。登录方式有微信和手机号验证码，没有邮箱或用户名密码注册。
 
 ### 注册与登录是同一个流程
 
@@ -187,7 +187,7 @@
   不应读取它；`body`：令牌在响应体的 `token` 里；
 - `token`：会话令牌，只在 `delivery=body` 时出现。持有令牌时所有请求都放在 `Authorization: Bearer <令牌>`（登录可选的接口
   靠它返回个性化内容，规则见 `api/openapi.yaml` 开头的"登录与令牌"），不要拼进 URL；
-- `expires_at`：会话的绝对过期时间（超过 7 天没有使用会更早失效）；
+- `expires_at`：会话的绝对过期时间（超过空闲超时 `USER_SESSION_IDLE_TIMEOUT` 没有使用会更早失效）；
 - `return_to`：浏览器登录时带回的前端内路径；
 - `account_created`：账号是不是这次登录新建的，见下文"注册来源与新用户"。
 
@@ -259,8 +259,8 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 
 ### 手机号验证码
 
-所有端都可以用，调用步骤和错误处理写在 `api/openapi.yaml` 的 user 标签说明（"手机号验证码登录""绑定和换绑手机号"
-"重新验证身份"）。要点：
+所有端都可以用，调用步骤和错误处理写在 `api/openapi.yaml` 的 user 子标签说明（`user-login` 的"手机号验证码登录"、`user-identities` 的
+"绑定和换绑手机号"、`user-reauth` 的"重新验证身份"）。要点：
 
 - 号码由客户端的国家码选择器拼成 E.164（`+8613800000000`）提交，服务端只校验格式，不猜测国家码；
 - 每次发码前做一次人机验证，把凭证放进 `captcha_token`；按响应的 `resend_after` 显示倒计时；
@@ -273,9 +273,8 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 - 登出：`POST /v1/auth/session/logout`，不带请求体。App、小程序带 `Authorization: Bearer <令牌>`，Web 带浏览器凭据；
   204 后 App、小程序清除本地令牌（Web 的 Cookie 由这次响应清除；踢掉当前会话、注销同样如此）。登出是幂等的，令牌无效、
   会话已失效时也返回 204；
-- 401 的处理以 `api/openapi.yaml` 开头的"登录与令牌"为准：`invalid_token` 时 App、小程序清除本地令牌，Web 什么也不用清
-  （服务端已在这次响应里清掉 Cookie），原请求是 GET 时不带令牌重试一次、不是 GET 时引导用户登录；`session_replaced` 时
-  同样清除令牌、提示账号已在其它设备登录，等用户确认后再登录，不能静默登录；网络错误和 5xx 保留本地令牌，稍后重试。
+- 401（`invalid_token`、`session_replaced`）、网络错误和 5xx 的处理只写在 `api/openapi.yaml` 开头的"登录与令牌"，这里
+  不保留第二份；为什么被顶掉后不能静默登录见下文"会话策略"。
 
 ## 微信平台要点
 
@@ -422,7 +421,7 @@ Web 部署必须同时把前端的规范 Origin 配进 `CORS_ALLOW_ORIGINS` 和 
 ## 注册来源与新用户
 
 没有独立的注册接口，"注册"发生在 `Login` 内部（同一身份第一次登录时建号）。对外补两件事：账号记下获客来源，登录响应告诉
-客户端这次是否新建了账号。客户端的接入规则写在 `api/openapi.yaml` user 标签的"注册来源与新用户"。
+客户端这次是否新建了账号。客户端的接入规则写在 `api/openapi.yaml` 的 `user-login` 子标签的"注册来源与新用户"。
 
 - **`users.signup_source`**：和 `signup_client` 并列，是建号时客户端声明、且服务端登记过的获客来源，只在新建账号时写入，
   已有账号登录不改它（请求带了别的值也一样）。迁移把已有账号回填为 `direct`（之前的登录接口都不接收来源）；列默认值

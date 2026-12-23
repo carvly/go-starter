@@ -128,8 +128,8 @@ Echo 类型带进 domain；两者的选择见 [auth.md](auth.md) 的"前台鉴�
   `internal/modules/<m>/adminapi/`，生成代码在 `adminapi/oapi/`（`config.yaml` 的
   `include-tags` 只取本模块的 tag，生成源换成 `admin.yaml`），由模块的 `RegisterAdminHTTP`
   挂载，经 `internal/app/modules.go` 的 `adminRegistrars` 汇总；
-- 每个操作必须写 `x-permission`：`<资源>:<动作>` 格式的权限码，或保留值 `public`（只有员工
-  登录）、`authenticated`、`superadmin`。`x-permission` 只出现在 `admin.yaml` 里；
+- 每个操作必须写 `x-permission`：`<资源>:<动作>` 格式的权限码，或保留值 `public`（不要求登录，只允许员工
+  登录接口使用）、`authenticated`、`superadmin`。`x-permission` 只出现在 `admin.yaml` 里；
 - `internal/app/registry_test.go` 检查后台路由与 `admin.yaml` 双向一致、每个操作的
   `x-permission` 合法；
 - `admin.yaml` 也是后台前端文案和校验的来源（`make generate` 生成 `web/admin/src/api/meta.gen.ts`，
@@ -173,7 +173,7 @@ Echo 类型带进 domain；两者的选择见 [auth.md](auth.md) 的"前台鉴�
 全局链固定为：请求入口 → 指标 → Recover → BodyLimit → CORS → Secure → 全局限流 →
 Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 后台和 api 的内部端口共用；后台、内部端口没有 CORS，三者的限流各自计数）。必须登录是操作级中间件，由模块挂载；user 还给自己的操作挂了按 IP
-的限流和只接受 JSON 请求体的中间件，见 [user.md](../../internal/modules/user/docs/user.md) 的"登录接口的防护"。spec 声明的门槛
+的限流和只接受 JSON 请求体的中间件，见 [user.md](../../internal/modules/user/docs/user.md) "职责与规则"里的"登录接口的防护"一条。spec 声明的门槛
 （最近验证、会员）不是中间件：前台 server 在注册路由时把检查包在 handler 外面，在全部操作级中间件之后、请求体绑定之前
 执行，见 [auth.md](auth.md) 的"给操作加鉴权"。
 
@@ -191,7 +191,7 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
   goroutine 并截断到 4KB，出问题的那段常被挤掉）。Timeout 用的是 `ContextTimeout`，不另起
   goroutine，handler 里的 panic 仍在 Recover 的调用栈上；
 - CORS 必须在限流前面，否则预检请求会被拦。前台 CORS 开了 `AllowCredentials: true`
-  （Web 的会话令牌在 cookie 里，同站跨源部署时每个请求都带它，见 [user.md](../../internal/modules/user/docs/user.md) 的"会话"），所以 `AllowOrigins`
+  （Web 的会话令牌在 cookie 里，同站跨源部署时每个请求都带它，见 [user.md](../../internal/modules/user/docs/user.md) "职责与规则"里的"会话"一条），所以 `AllowOrigins`
   必须显式列出，不能用 `*`；`AllowHeaders` 只放行 `Authorization`、`Content-Type`、客户端请求头和 `Idempotency-Key`（不能重复执行的写接口要求它，如下单，在 spec 里声明为操作参数 `#/components/parameters/IdempotencyKey`），
   新增自定义请求头要同时加进这个白名单（`server.go` 的 `New`）；`ExposeHeaders` 放行 `X-Trace-Id`，跨域的前端才能读到它。
   客户端每个请求都带自定义头，跨域时连公开的 GET 也要预检，所以预检结果缓存 `corsPreflightMaxAge`（600 秒）：改了白名单后，
@@ -228,7 +228,7 @@ Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 | Web | 构建时注入的 commit 短 hash | 浏览器所在的系统（iPad 报 `ios`） | 跨域请求带 `credentials: 'include'`；不发安装 ID：`localStorage` 里的长期 ID 本质是跨会话跟踪标识，Web 排查靠 `X-Trace-Id` 和 `user_id` 足够 |
 | 微信小程序、小游戏 | `wx.getAccountInfoSync().miniProgram.version`，开发版、体验版为空时发 `0.0.0-develop`、`0.0.0-trial` | `wx.getDeviceInfo().platform` 原样上报（`ohos`、`mac` 由服务端转成 `harmonyos`、`macos`） | UA、Referer 由微信设定 |
 
-- **为什么 Web、小程序要报系统**：billing 靠它选支付方式（手机浏览器和电脑浏览器、小程序在 iOS 上走 Apple 支付，见
+- **为什么 Web、小程序要报系统**：billing 靠它和端一起推出支付环境、选支付方式（见
   [billing.md](../../internal/modules/billing/docs/billing.md) 的"支付渠道"），Web 和小程序的商品列表、下单没带时返回 400
   `client_os_required`；iOS 和 Android 的平台规则不同，排查时也要分开看。App 的系统由端决定（`clientenv.ResolveOS`），
   发了也以端为准，同一个事实只有一个来源。宿主的原始取值（微信的 `ohos`、`mac`）在 `ResolveOS` 里一处转成统一词表，客户端

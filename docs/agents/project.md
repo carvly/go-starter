@@ -48,7 +48,8 @@
   前台路径放在模块自己的命名空间下，当前用户的资料写成 `/<模块>/x`，不放进 user 的 `/me/`（[http.md](http.md)）。
 - 整个接口只给会员时，在 spec 的 `security` 写 `member`（不分级别）；按级别区分时，经组合根适配器读 billing 的
   `Level`，按自己的产品规则判断；会员级别和资格条件加进
-  `internal/app/capabilities_billing.go`。需要积分的做法见 [billing.md](../../internal/modules/billing/docs/billing.md) 的"业务模块怎么接入"。
+  `internal/app/capabilities_billing.go`。starter 不做积分、不预留扩展点，项目自建时能用的事实（`Level`、级别变化事件）见
+  [billing.md](../../internal/modules/billing/docs/billing.md) 的"业务模块怎么接入"里"需要积分的项目"一条。
 - 跨模块同步调用经 `internal/app/adapters_*.go`；构造行推导不出的必需依赖写在可选的 `moduleRequires` 里（只在有这类依赖时写）。
 - 模块配置在自己的包里定义 `Config` / `LoadConfig`，在组合根加一行；CI 配置写 `project/ci/env`。
 - 集成测试传本模块 `Migrations`；业务链路放项目冒烟，项目文档更新 `docs/PROJECT.md`。

@@ -20,7 +20,7 @@
 | 登录方式 | 微信各入口、手机号验证码 | 用户名 + 密码 |
 | 凭据的携带 | App、小程序：`Authorization: Bearer <令牌>`；Web：会话 cookie `__Host-session`（明文测试环境 `session`） | 会话 cookie `__Host-admin_session`（明文测试环境 `admin_session`） |
 | cookie 的来源检查 | cookie 凭据的写请求，Origin 必须在 `HTTP_SESSION_COOKIE_ORIGINS` 里 | 写请求带了 Origin 时必须等于 `HTTP_ADMIN_ORIGIN`，`Sec-Fetch-Site` 是 `same-origin` 或 `none`（不带 Origin 的放行） |
-| 规则在哪 | [user.md](../../internal/modules/user/docs/user.md) 的"会话" | [staff.md](../../internal/modules/staff/docs/staff.md) |
+| 规则在哪 | [user.md](../../internal/modules/user/docs/user.md) "职责与规则"里的"会话"一条 | [staff.md](../../internal/modules/staff/docs/staff.md) |
 
 为什么后台不复用前台的登录体系：后台可能只有一两个人使用，不能依赖邮件、短信、企业 IdP 或第三方登录
 （邮箱被盗就等于后台被盗）；后台只有一个同源的 web 客户端，不需要前台为 App、小程序准备的 Bearer 凭据和按 Origin 交付。
@@ -42,7 +42,7 @@
 1. 有 `Authorization`（`httpserver.Authorization`：头存在且有非空值）：凭据来自它，两者都有时以它为准。有多个
    `Authorization` 头时按格式不对的令牌处理（不能只看第一个值：第一个为空、第二个有令牌的请求会被当成匿名）；认证方案按
    RFC 9110 不区分大小写（`Bearer`、`bearer` 都接受）；方案不是 Bearer、`Bearer` 后面为空、格式不对都是"带了无效令牌"；
-2. 否则有值非空的会话 cookie（名字由 `httpserver.SessionCookie` 定义，见 user.md 的"会话"）：凭据来自 cookie。同名非空
+2. 否则有值非空的会话 cookie（名字由 `httpserver.SessionCookie` 定义，见 user.md "职责与规则"里的"会话"一条）：凭据来自 cookie。同名非空
    cookie 多于一个按 `invalid_token` 处理，不猜取哪个；
 3. 两者都没有："没带令牌"，匿名。
 
@@ -80,7 +80,7 @@
 （`UserID`、`SessionID`、`AuthTime`、`AMR`、`ReauthUntil`），handler 不需要知道当前是哪一种：
 
 - **`session`（默认）：会话识别器**（`internal/modules/user/httpapi/middleware.go` 的 `NewSessionIdentifier`）：
-  经 `RequestCredential` 取令牌 → 检查格式 → 按令牌摘要查会话（`domain.Service.Authenticate`，见 user.md 的"会话"）。
+  经 `RequestCredential` 取令牌 → 检查格式 → 按令牌摘要查会话（`domain.Service.Authenticate`，见 user.md "职责与规则"里的"会话"一条）。
   吊销立即生效。令牌格式不对、会话失效返回 401 `invalid_token`，会话被
   登录策略顶掉（内置策略按设备类别）返回 401 `session_replaced`（见 user.md 的"会话策略"）；查会话的数据库查询失败也拒绝，但返回
   500：客户端只在 401 时清令牌（处理顺序见 `api/openapi.yaml` 开头的"登录与令牌"），服务端故障不会把用户登出；

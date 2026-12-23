@@ -12,8 +12,8 @@
 internal/modules/<m>/
   module.yaml        web_paths：前端页面、路由和 E2E 的唯一归属声明
   migrations/        本模块独立编号的数据库迁移
-  module.go          对组合根暴露的唯一入口：Deps、Module、New，以及按需实现的
-                     RegisterHTTP / RegisterAdminHTTP / RegisterInternalHTTP / RegisterJobs / Commands / PeriodicJobs
+  migrations.go      迁移源：`var Migrations = migrate.Source{Name: "<m>", FS: ...}`，组合根和集成测试都用它
+  module.go          对组合根暴露的唯一入口：Deps、Module、New，以及按需实现的扩展点方法（见"组合根"的两张表）
   domain/            实体、错误（errs.New）、端口接口（ports.go）、Service、单元测试
     domaintest/      内存 fake + Repository 契约测试（RunRepositoryContract），只能在测试里导入
   postgres/          Repository 的 Postgres 实现 + 跑契约测试的集成测试
@@ -113,7 +113,7 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 
 1. 发布方在 `events/` 里定义事件，在同一个事务里入队（见 [queue.md](queue.md)）；
 2. 编排放进一个独立模块，它定义自己需要的窄端口，
-   由组合根用各模块的 Service 适配；业务规则写在不依赖 river 的 `process.go`，
+   由组合根用各模块的 Service 适配；业务规则写在它的 domain 里，
    `jobs/` 只做 river 适配；
 3. 不要把编排塞进发布方或任一被写的模块的 domain：那会让它依赖另一方。
 
@@ -169,24 +169,26 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 新模块以一张新表为中心时，用生成器（[generator.md](generator.md)），下面几步它都会做好。
 手写时：
 
-1. 建 `internal/modules/<name>/`（`domain/`、`postgres/`、`httpapi/` 或 `adminapi/`、`module.go`），
-   结构参照生成器的产物或 `internal/modules/user`；
+1. 建 `internal/modules/<name>/`（`module.yaml`、迁移目录 migrations 和 `migrations.go`、`domain/`、`postgres/`、`httpapi/` 或
+   `adminapi/`（`oapi/config.yaml` 的 `include-tags` 写本模块的 tag）、`module.go`），形状见上面的"模块的形状"，结构参照
+   生成器的产物或 `internal/modules/file`。`module.yaml` 没有前端页面时也要有（`web_paths: []`），删除和升级工具都读它；
 2. 往 `api/openapi.yaml`（后台是 `api/admin.yaml`）加带 `tags: [<tag>]` 的操作和 schema，跑 `go generate ./...`。
    后台操作还要写 `x-permission`（见 [http.md](http.md) 的"后台接入面"），再
    `cd web/admin && pnpm gen:api` 更新前端客户端；
 3. 在 `internal/app/modules.go` 里加：import 一行、`Modules` 字段一行、`buildModules`
    里构造一行（变量名固定为 `<m>M`）、返回值一行、注册切片里各一行；在
-   `internal/app/migrate.go` 加迁移来源一行；模块有配置时在自己的包里定义 `Config` /
+   `internal/app/migrate.go` 加 import 一行和迁移来源一行；模块有配置时在自己的包里定义 `Config` /
    `LoadConfig`，并在 `internal/app/module_configs.go` 加加载一行；
 4. 写建表 migration（见 [database.md](database.md)），表名登记在 `postgres/tables.go`；
-5. 按三类决定每个操作的鉴权（见 [auth.md](auth.md) 的"给操作加鉴权"）：必须登录的在 `httpapi/routes.go` 的
-   `OperationMiddlewares` 里按 operationId 挂 `mw.Auth`，spec 里对应操作去掉 `security: []`；登录可选的（只限 GET）spec
-   写 `[{}, {bearerAuth: []}]`，handler 用 `OptionalUserSessionFrom`；不读身份的保留 `security: []`；
+5. 按 [auth.md](auth.md) 的"给操作加鉴权"决定每个前台操作的身份（必须登录、登录可选、不读身份）和 spec 声明的门槛
+   （`recent_auth`、`member`），后台操作写 `x-permission`；
 6. `go test ./...`：`internal/app` 的测试会指出漏注册的模块、漏写 tag 的操作、没有
    worker 消费的事件、没登记的子命令和定时任务。
 
-组合根只改 `internal/app/modules.go`、`migrate.go`、`module_configs.go`（有跨模块同步调用时另建适配器
-`adapters_*.go`），不改 `cmd/api/main.go`、`cmd/worker/main.go`。
+组合根只改 `internal/app/modules.go`、`migrate.go`、`module_configs.go`，以及按需新建的只属于这个模块的文件（跨模块
+适配器 `adapters_*.go`、业务能力清单 `capabilities_*.go`），不改 `cmd/api/main.go`、`cmd/worker/main.go`。新建的文件名里要有
+模块名这一段（`<前缀>_<m>[_<后缀>].go`，如 `adapters_billing_user.go`）：删除工具按这个规则找到它们（`tools/starter/plan.go` 的
+`appModuleFileRe`），名字里没有模块名的文件删模块时会留下、build 失败。
 
 ## 删除一个模块
 
@@ -251,6 +253,14 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
 | `RegisterJobs(*queue.Workers)` | `jobRegistrars` | 用 `queue.AddWorker` 注册 worker（同时记下 kind） | `TestWorkers_EveryEventKindHasWorker` |
 | `Commands() []cli.Command` | `commandRegistrars` | api 二进制的子命令，名字是 `<模块> <动作>` | `TestExtensions_EveryExtensionIsRegistered` |
 | `PeriodicJobs() []queue.Periodic` | `periodicJobRegistrars` | 定时任务（见 [queue.md](queue.md)） | 同上，并检查每个定时任务都有 worker |
+
+另有三个由某一个模块提供的能力，`modules.go` 里各有一个返回切片的方法，按数量约束检查：
+
+| 模块方法 | `modules.go` 里的方法 | 用途 | 数量约束 |
+|---|---|---|---|
+| `AdminGuard()` | `adminAuth()` | 后台的会话与权限检查（staff） | 有后台路由时不能为空，否则后台 server 拒绝启动 |
+| `Identifier()` | `userIdentity()` | 前台用户的身份识别（user） | 最多一个；为空时前台请求都是匿名 |
+| `Membership()` | `membership()` | 回答是不是会员（billing），供 spec 的 `member` 门槛用 | 有声明 `member` 的操作时恰好一个，否则可以为空 |
 
 子命令的参数由命令自己用 `flag.NewFlagSet` 解析；结果写 `Run` 收到的 `out`（stdout），
 日志写 stderr。命令不经过 HTTP 中间件，需要审计时自己记录。

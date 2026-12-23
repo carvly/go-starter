@@ -15,7 +15,8 @@
 JOIN（表归属规则），还要经适配器互相调用。
 
 - **首个超级管理员**用 CLI 创建：`api staff create -username root`，输出临时密码和它的过期
-  时间（`STAFF_TEMP_PASSWORD_TTL`，默认 24 小时），首次登录后必须改密；
+  时间（`STAFF_TEMP_PASSWORD_TTL`，默认 24 小时），首次登录后必须改密。临时密码过期后，密码正确的登录返回
+  `temporary_password_expired`（密码校验通过之后才判断，不泄露账号是否存在），只能由管理员或 CLI 重设密码；
   `api staff reset-password -username root` 是所有超级管理员都进不来时的恢复手段（在一个事务里
   重设密码、启用账号、吊销全部会话）。CLI 操作记操作日志，操作人为空；
 - **会话**：登录成功下发 `__Host-admin_session`（HttpOnly、Secure、SameSite=Strict、Path=/；后台 origin 是明文 HTTP 的测试环境里

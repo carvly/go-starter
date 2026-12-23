@@ -15,7 +15,7 @@ import (
 // 这个文件属于业务项目：starter 预置了两级会员和几条资格条件，按你的产品修改、删除或替换。级别从 1 连续编号，最多 3 级，
 // Title 是运营和用户看到的名称；资格条件的 Name 是代码里用的名字（小写字母、数字、下划线），Title 是运营看到的名称。
 // 改了要重新发版，后台下拉里才会出现。写错（级别不连续、缺名称、条件重复）时服务启动直接报错。完整说明见
-// internal/modules/billing/docs/billing.md 的"业务模块怎么接入"。
+// internal/modules/billing/docs/billing.md 的"业务登记的名字"。
 //
 // 什么时候要改这里：
 //   - 会员分几级、叫什么：改下面的 SetLevels。业务代码用 Level(ctx, userID) 拿当前级别，按自己的产品规则判断（level >= 2）。

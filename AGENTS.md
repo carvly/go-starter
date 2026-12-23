@@ -14,6 +14,7 @@
 | 发布/消费事件、定时任务 | [`docs/agents/queue.md`](docs/agents/queue.md) |
 | 改接口（`api/openapi.yaml`、`api/admin.yaml`）、handler、错误码、中间件 | [`docs/agents/http.md`](docs/agents/http.md) |
 | 鉴权、给接口加登录保护、密码与令牌、前后台两套身份体系 | [`docs/agents/auth.md`](docs/agents/auth.md) |
+| 写给客户端（App、小程序、Web）的接入说明：请求头、令牌保存、登录步骤、401/429/5xx 处理 | [`docs/agents/http.md`](docs/agents/http.md) 的"客户端请求头""客户端约定"、[`internal/modules/user/docs/user.md`](internal/modules/user/docs/user.md) 的"客户端接入" |
 | 前台用户与登录（微信等第三方登录、会话、注销、业务怎么扩展用户） | [`internal/modules/user/docs/user.md`](internal/modules/user/docs/user.md) |
 | 后台员工、角色权限、操作日志、应急恢复 | [`internal/modules/staff/docs/staff.md`](internal/modules/staff/docs/staff.md) |
 | 文件上传（直传对象存储、上传用途、头像、后台员工上传）、清理、接对象存储服务商 | [`internal/modules/file/docs/file.md`](internal/modules/file/docs/file.md) |

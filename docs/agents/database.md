@@ -219,7 +219,7 @@
 ## 写 migration
 
 - **一个文件一个变更主题**，文件名写明动作和对象（如 `0011_add_orders_paid_at`）。同一个
-  模块一起上线的建表可以放在同一个文件里（`0007_create_staff` 建了 staff 的 6 张表）。编号取
+  模块一起上线的建表可以放在同一个文件里（`internal/modules/staff/migrations/0001_create_staff.up.sql` 建了 staff 的 6 张表）。编号取
   `internal/modules/<m>/migrations/` 里现有的最大号 + 1，中间空着的号不复用。golang-migrate 把一个文件作为一次
   请求发送，文件内多条语句在同一个隐式事务里，失败整体回滚。
 - **先问一句**：一个还没升级的旧版本 api/worker 实例对着新 schema 跑，会不会报错？会的话
@@ -251,7 +251,7 @@
   `api migrate force -module <模块> -version <上一个版本>` 后重跑。新建的空表直接 `CREATE INDEX`，不用 `CONCURRENTLY`。
 - **项目上线前**还没有已发布的 migration：改表直接改原来建这张表的 migration（加列、改约束、
   换索引都写回原文件），不新增 migration，也不写兼容旧结构的代码；上面的 expand / contract
-  和锁与耗时也不适用。上线后改用下一条规则，并删掉这一条。改完之后，已经执行过这个文件的本地库
+  和锁与耗时也不适用。上线后这一条不再适用，改用下一条规则。改完之后，已经执行过这个文件的本地库
   不会跟着变（golang-migrate 只记版本号，不重跑），api 会报"列不存在"之类的错，两种处理：
   - 要保留本地数据：在本地库里手动执行对应的改动（`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`、
     `DROP INDEX IF EXISTS`、`CREATE INDEX IF NOT EXISTS`），内容和改后的 migration 一致；
@@ -268,8 +268,6 @@
   不受本篇建表规范约束；升级 river 时新增的 schema 版本随库自动带上。不导出的原因：river 的迁移依赖"上一个版本已经提交"
   （004 给 `river_job_state` 枚举加 `'pending'`，006 的函数使用它），合并进一个事务执行时只有 Postgres 17 起才允许。
   `api migrate down -module river` 回退一步；它每个版本在一个事务里执行并记录，失败整体回滚、不会 dirty，`force` 不适用。
-  上线前从 golang-migrate 导出改成这样，本地已执行过旧 `schema_migrations_platform` 的库要删卷重建
-  （`docker compose down -v`）。
 - 本地执行：`export DB_DSN=...` 后 `make migrate-up`；compose 里由 `migrate` service 执行。
 
 ## 写 Repository

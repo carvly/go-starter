@@ -20,7 +20,7 @@
 - **不用**：
   - user 模块：前台登录的代码是手写的，生成器管理范围之外，不再对它重新
     `gen apply`；`tools/gen/testdata/fixture_user.yaml` 只作为回归夹具。
-  - 已有的表（`user_sessions`、`staff_accounts`……）：它们的写操作要经过已有 Service 里的业务规则（硬规则 2）。
+  - 已有的表（`user_sessions`、`staff_accounts`……）：它们的写操作要经过已有 Service 里的业务规则（[modules.md](modules.md) 的"依赖规则"）。
     这类页面手写，在已有 Service 上加 `adminapi/`，见 [modules.md](modules.md)、[http.md](http.md)。
   - 已有模块里加第二张表、同时开放到后台和前台、跨表引用：第一版不支持，手写。
   - 以动作为主、不是增删改查形状的页面。
