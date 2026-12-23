@@ -6,15 +6,18 @@ import (
 	"slices"
 
 	"app.local/tools/internal/specmap"
+	"app.local/tools/modinfo"
 )
 
 // ownershipDrift 列出项目相对基线改过的 starter 操作、它们引用的 schema 和 starter tag 的定义（含描述里的场景）。
 func ownershipDrift(root, base string) ([]string, error) {
 	current := repository{root: root}
-	tags, err := starterTags(current)
+	// 基线是 starter 的提交，里面的模块都是 starter 模块。
+	baseFiles, err := repository{root: root, target: base}.Files()
 	if err != nil {
 		return nil, err
 	}
+	tags := starterTags(current, modinfo.List(baseFiles))
 	unlinked, err := removedTags(root, base)
 	if err != nil {
 		return nil, err

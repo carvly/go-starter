@@ -465,8 +465,8 @@ postgres 18 起官方镜像的 `PGDATA` 是 `/var/lib/postgresql/<大版本>/doc
 新增带后台页面的模块时，把它加进触发路径。
 
 `.github/workflows/generator.yml`：生成器的夹具 CI（见 [generator.md](generator.md) 的“夹具与 CI”），
-在仓库的临时副本里用 `tools/gen/testdata/` 的每份夹具和两份示例生成代码，再跑检查；按编号分成 7 片
-并行，每片上限 25 分钟。
+在仓库的临时副本里用 `tools/gen/testdata/` 的每份夹具和两份示例生成代码，再跑检查；按编号分片
+并行（`GEN_FIXTURE_SHARD=i/n`，片数以工作流的 `matrix` 为准），每片上限 25 分钟。
 `tools/gen/**`、`tools/internal/**`（生成器从代码推导模块信息的共享包）、提供前台登录检查的 `internal/modules/user/module.go`、生成代码依赖的公共包和前端零件（`internal/platform/postgres/`、
 `internal/platform/httpserver/`、`web/admin/src/lib/`、`web/admin/src/components/` 等，以工作流里的
 `paths` 为准）、两份 spec、`.golangci.yml` 变化时运行，另外每周一定时跑一次。各分片共用 `warm-cache`

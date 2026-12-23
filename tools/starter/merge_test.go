@@ -185,7 +185,8 @@ func TestStarterFileDriftIgnoresFilesMatchingTarget(t *testing.T) {
 		}
 	}
 	g("init", "-q")
-	write("starter-owned.txt", "synced.txt\ncustom.txt\n")
+	write("starter-shared.txt", "shared.txt\n")
+	write("shared.txt", "old\n")
 	write("synced.txt", "old\n")
 	write("custom.txt", "old\n")
 	g("add", "-A")
@@ -231,7 +232,8 @@ func TestStarterFileDriftAcceptsRemovalOfModuleNewInTarget(t *testing.T) {
 		}
 	}
 	g("init", "-q")
-	write("starter-owned.txt", "internal/modules/alpha/\n")
+	write("starter-shared.txt", "internal/app/modules.go\napi/openapi.yaml\n")
+	write("api/openapi.yaml", "openapi: 3.2.0\npaths: {}\n")
 	write("internal/app/modules.go", "package app\nfunc build() {\n\talphaM := alpha.New()\n}\n")
 	write("internal/modules/alpha/module.go", "package alpha\n")
 	write("internal/modules/alpha/module.yaml", "web_paths: []\n")
@@ -239,7 +241,6 @@ func TestStarterFileDriftAcceptsRemovalOfModuleNewInTarget(t *testing.T) {
 	g("commit", "-qm", "base")
 	g("tag", "v0.1.0")
 	g("checkout", "-q", "-b", "starter")
-	write("starter-owned.txt", "internal/modules/alpha/\ninternal/modules/beta/\n")
 	write("internal/app/modules.go", "package app\nfunc build() {\n\talphaM := alpha.New()\n\tbetaM := beta.New(alphaM)\n}\n")
 	write("internal/modules/beta/module.go", "package beta\n")
 	write("internal/modules/beta/module.yaml", "web_paths: []\n")
@@ -257,5 +258,108 @@ func TestStarterFileDriftAcceptsRemovalOfModuleNewInTarget(t *testing.T) {
 	}
 	if len(drift) != 0 {
 		t.Fatalf("drift = %v, want none", drift)
+	}
+}
+
+// 共享清单取目标版本的：基线没有这份清单（从旧的登记方式升级上来）也能算；项目改过的共享文件不算漂移，三方合并。
+func TestStarterFileDriftUsesTargetSharedList(t *testing.T) {
+	root := t.TempDir()
+	g := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	g("init", "-q")
+	writeFiles(t, root, map[string]string{"go.mod": "module app.local\n", "deploy/render.sh": "old\n"})
+	g("add", "-A")
+	g("commit", "-qm", "base")
+	g("tag", "v0.1.0")
+	g("checkout", "-q", "-b", "starter")
+	writeFiles(t, root, map[string]string{"starter-shared.txt": "go.mod\n", "deploy/render.sh": "new\n"})
+	g("add", "-A")
+	g("commit", "-qm", "starter")
+	g("tag", "v0.2.0")
+	g("checkout", "-q", "-")
+	writeFiles(t, root, map[string]string{"go.mod": "module app.local\n\nrequire example.com/x v1.0.0\n", "deploy/render.sh": "project\n"})
+	g("commit", "-qam", "project")
+
+	drift, err := starterFileDrift(upgradeOptions{version: "v0.2.0", projectRoot: root, targetRoot: root}, "v0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(drift, ",") != "deploy/render.sh" {
+		t.Fatalf("drift = %v, want [deploy/render.sh]（go.mod 在目标版本的共享清单里，三方合并）", drift)
+	}
+}
+
+// 目标版本新增的 starter 文件，项目已经有一份不同内容的同路径文件时，合并会用 starter 版本覆盖它：要在漂移阶段停下，
+// 不能静默覆盖。内容和目标版本相同的不算。
+func TestStarterFileDriftReportsProjectFileCollidingWithNewStarterFile(t *testing.T) {
+	root := t.TempDir()
+	g := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	g("init", "-q")
+	writeFiles(t, root, map[string]string{"starter-shared.txt": "go.mod\n", "go.mod": "module app.local\n"})
+	g("add", "-A")
+	g("commit", "-qm", "base")
+	g("tag", "v0.1.0")
+	g("checkout", "-q", "-b", "starter")
+	writeFiles(t, root, map[string]string{"internal/platform/feature/flag.go": "package feature\n", "internal/platform/same/x.go": "package same\n"})
+	g("add", "-A")
+	g("commit", "-qm", "starter adds files")
+	g("tag", "v0.2.0")
+	g("checkout", "-q", "-")
+	writeFiles(t, root, map[string]string{"internal/platform/feature/flag.go": "package feature // project\n", "internal/platform/same/x.go": "package same\n"})
+	g("add", "-A")
+	g("commit", "-qm", "project adds files")
+
+	drift, err := starterFileDrift(upgradeOptions{version: "v0.2.0", projectRoot: root, targetRoot: root}, "v0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(drift, ",") != "internal/platform/feature/flag.go" {
+		t.Fatalf("drift = %v, want [internal/platform/feature/flag.go]", drift)
+	}
+}
+
+// 项目把 starter 文件改名（改名后内容略有变化，git 默认会识别成改名）、改了中文路径的 starter 文件，都要按原路径报出。
+func TestStarterFileDriftReportsRenamedAndNonASCIIPaths(t *testing.T) {
+	root := t.TempDir()
+	g := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	body := strings.Repeat("line\n", 20)
+	g("init", "-q")
+	writeFiles(t, root, map[string]string{"starter-shared.txt": "go.mod\n", "go.mod": "module app.local\n", "docs/old.md": body, "docs/说明.md": "old\n"})
+	g("add", "-A")
+	g("commit", "-qm", "base")
+	g("tag", "v0.1.0")
+	g("checkout", "-q", "-b", "starter")
+	writeFiles(t, root, map[string]string{"docs/说明.md": "upstream\n"})
+	g("commit", "-qam", "starter")
+	g("tag", "v0.2.0")
+	g("checkout", "-q", "-")
+	g("mv", "docs/old.md", "docs/new.md")
+	writeFiles(t, root, map[string]string{"docs/new.md": body + "project\n", "docs/说明.md": "project\n"})
+	g("add", "-A")
+	g("commit", "-qm", "project")
+
+	drift, err := starterFileDrift(upgradeOptions{version: "v0.2.0", projectRoot: root, targetRoot: root}, "v0.1.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(drift, ","); got != "docs/old.md,docs/说明.md" {
+		t.Fatalf("drift = %v, want [docs/old.md docs/说明.md]", drift)
 	}
 }

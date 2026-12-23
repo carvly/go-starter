@@ -65,7 +65,8 @@ go run ./tools/gen check|plan|apply <描述文件> # 新增一个资源（新模
    不互相 import，`platform` 不认识模块，模块只读写自己登记的表。完整规则见
    [`docs/agents/modules.md`](docs/agents/modules.md) 的"依赖规则"，报错里写明改法。
 3. **新增/删除模块时组合根只改 `internal/app/modules.go`、`migrate.go`、
-   `module_configs.go`**（外加跨模块适配器 `adapters_*.go`；spec、migration、模块目录和后台页面随模块增删），不改 `cmd/*/main.go`。
+   `module_configs.go`**（外加只属于这个模块的 `adapters_*.go`、`capabilities_*.go`，文件名里要有模块名这一段；spec、
+   migration、模块目录和后台页面随模块增删），不改 `cmd/*/main.go`。
    每个模块在 `modules.go` 里只占固定的几行，变量名是 `<m>M`。完整步骤见
    [`docs/agents/modules.md`](docs/agents/modules.md)。
 4. **spec-first**：接口先改 `api/openapi.yaml`（后台改 `api/admin.yaml`，每个操作还要写
@@ -96,7 +97,7 @@ go run ./tools/gen check|plan|apply <描述文件> # 新增一个资源（新模
 其它约定，各在一处写全：
 
 - 项目特有的规则、模块清单与链路写在 `AGENTS.project.md`、`docs/PROJECT.md`，不写进 starter 的通用文件；
-  业务项目不改 `starter-owned.txt` 列出的 starter 文件，临时补丁登记 `project/starter-patches.md`——见
+  业务项目只改 `starter-shared.txt` 列出的共享文件，不改其余 starter 文件，临时补丁登记 `project/starter-patches.md`——见
   [`docs/agents/project.md`](docs/agents/project.md)；
 - 发现的债务当次处理不了，先记下来：starter 的记进 [`docs/agents/known-friction.md`](docs/agents/known-friction.md)，
   业务项目自己的记进 [`project/known-friction.md`](project/known-friction.md)（`docs/agents/` 归 starter，升级时会被覆盖）；

@@ -279,7 +279,7 @@ func (r *OrderRepository) HasPaid(ctx context.Context, userID string) (bool, err
 }
 
 func (r *OrderRepository) PageByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Order, string, error) {
-	limit = pageLimit(limit)
+	limit = platformpg.CursorLimit(limit, domain.DefaultListLimit, domain.MaxListLimit)
 	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)
 	if err != nil {
 		return nil, "", domain.ErrInvalidCursor
@@ -300,9 +300,6 @@ func (r *OrderRepository) PageByUser(ctx context.Context, userID, cursor string,
 	if err != nil {
 		return nil, "", fmt.Errorf("postgres: page orders: %w", err)
 	}
-	if len(items) <= limit {
-		return items, "", nil
-	}
-	last := items[limit-1]
-	return items[:limit], platformpg.EncodeCursor(last.CreatedAt, last.ID), nil
+	page, next := platformpg.CursorPage(items, limit, func(v *domain.Order) (time.Time, string) { return v.CreatedAt, v.ID })
+	return page, next, nil
 }

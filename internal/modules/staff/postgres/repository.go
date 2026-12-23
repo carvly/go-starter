@@ -92,9 +92,7 @@ func collectAccount(rows pgx.Rows, err error) (*staff.Account, error) {
 
 // ListAccounts 多取一行判断是否还有下一页。
 func (r *Repository) ListAccounts(ctx context.Context, cursor string, limit int) ([]*staff.Account, string, error) {
-	if limit <= 0 {
-		limit = staff.DefaultListLimit
-	}
+	limit = platformpg.CursorLimit(limit, staff.DefaultListLimit, staff.MaxListLimit)
 	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)
 	if err != nil {
 		return nil, "", staff.ErrInvalidCursor
@@ -115,13 +113,8 @@ func (r *Repository) ListAccounts(ctx context.Context, cursor string, limit int)
 	if err != nil {
 		return nil, "", fmt.Errorf("postgres: list staff accounts: %w", err)
 	}
-	next := ""
-	if len(items) > limit {
-		last := items[limit-1]
-		next = platformpg.EncodeCursor(last.CreatedAt, last.ID)
-		items = items[:limit]
-	}
-	return items, next, nil
+	page, next := platformpg.CursorPage(items, limit, func(a *staff.Account) (time.Time, string) { return a.CreatedAt, a.ID })
+	return page, next, nil
 }
 
 func (r *Repository) execAccount(ctx context.Context, what, sql string, args ...any) error {
@@ -473,9 +466,7 @@ func (r *Repository) RecordAudit(ctx context.Context, e *staff.AuditEntry) error
 
 // QueryAudit 的筛选条件为零值时不生效（$n IS NULL）。
 func (r *Repository) QueryAudit(ctx context.Context, f staff.AuditFilter) ([]*staff.AuditEntry, string, error) {
-	if f.Limit <= 0 {
-		f.Limit = staff.DefaultListLimit
-	}
+	f.Limit = platformpg.CursorLimit(f.Limit, staff.DefaultListLimit, staff.MaxListLimit)
 	createdAt, id, hasCursor, err := platformpg.DecodeCursor(f.Cursor)
 	if err != nil {
 		return nil, "", staff.ErrInvalidCursor
@@ -514,13 +505,8 @@ func (r *Repository) QueryAudit(ctx context.Context, f staff.AuditFilter) ([]*st
 	if err != nil {
 		return nil, "", fmt.Errorf("postgres: query staff audit: %w", err)
 	}
-	next := ""
-	if len(items) > f.Limit {
-		last := items[f.Limit-1]
-		next = platformpg.EncodeCursor(last.CreatedAt, last.ID)
-		items = items[:f.Limit]
-	}
-	return items, next, nil
+	page, next := platformpg.CursorPage(items, f.Limit, func(e *staff.AuditEntry) (time.Time, string) { return e.CreatedAt, e.ID })
+	return page, next, nil
 }
 
 // LoginFailures 的两部分都走 idx_staff_audit_logs_login_key_ip_action_created_at。

@@ -170,7 +170,7 @@ func upgrade(options upgradeOptions) error {
 			}
 			// starter 所有的文件一律取目标版本，不论合并时是否冲突：项目对它们的改动是否保留不能取决于碰巧冲突与否。
 			// 已删除模块的文件也先取回，由 replay 按目标版本重新删除。
-			paths, err := starterOwnedPaths(options.targetRoot, options.version, nil)
+			paths, err := starterOwnedPaths(options.targetRoot, options.version, options.version, nil)
 			if err != nil {
 				return err
 			}
@@ -370,43 +370,85 @@ func upgradeBase(root, target string) (version, commit string, err error) {
 	return commit, commit, nil
 }
 
-// starterFileDrift 列出项目相对基线改过、且和目标版本也不一样的 starter 文件：合并时它们会被 starter 版本覆盖，
-// 项目的改动会丢。内容已经和目标版本相同的（例如提前同步了上游的修复）合并不会丢任何东西，不算漂移。
+// starterFileDrift 列出合并时会被 starter 版本覆盖、项目的内容会丢的文件：基线里的 starter 文件被项目改过，以及目标版本
+// 新增的 starter 文件和项目已有的同路径文件冲突。内容已经和目标版本相同的（例如提前同步了上游的修复）合并不会丢任何
+// 东西，不算漂移。
 func starterFileDrift(options upgradeOptions, base string) ([]string, error) {
 	removed, err := removedModules(options.projectRoot)
 	if err != nil {
 		return nil, err
 	}
-	// 漂移在基线上算。基线还没有的模块（目标版本新增、项目在升级前就声明不要的）在基线没有文件，谈不上漂移，不参与
-	// 基线的删除闭包；目标版本里也不存在的模块照旧由重放报错。
 	baseFiles, err := repository{root: options.targetRoot, target: base}.Files()
 	if err != nil {
 		return nil, err
 	}
-	baseModules := modinfo.List(baseFiles)
-	removed = slices.DeleteFunc(removed, func(m string) bool { return !slices.Contains(baseModules, m) })
-	paths, err := starterOwnedPaths(options.targetRoot, base, removed)
+	targetFiles, err := repository{root: options.targetRoot, target: options.version}.Files()
 	if err != nil {
 		return nil, err
 	}
+	// 每个版本只用它自己有的模块算删除闭包：基线还没有的模块（目标版本新增、项目在升级前就声明不要的）谈不上漂移；
+	// 目标版本里也不存在的模块照旧由重放报错。
+	existing := func(files []string) []string {
+		modules := modinfo.List(files)
+		return slices.DeleteFunc(slices.Clone(removed), func(m string) bool { return !slices.Contains(modules, m) })
+	}
+	basePaths, err := starterOwnedPaths(options.targetRoot, base, options.version, existing(baseFiles))
+	if err != nil {
+		return nil, err
+	}
+	targetPaths, err := starterOwnedPaths(options.targetRoot, options.version, options.version, existing(targetFiles))
+	if err != nil {
+		return nil, err
+	}
+	changedSinceBase, err := changedPaths(options.projectRoot, base, "")
+	if err != nil {
+		return nil, err
+	}
+	differsFromTarget, err := changedPaths(options.projectRoot, options.version, "")
+	if err != nil {
+		return nil, err
+	}
+	// 只算两边都有、内容不同的（M、T）：项目里没有的新文件合并时直接加入，不会丢东西。
+	collidesWithTarget, err := changedPaths(options.projectRoot, options.version, "MT")
+	if err != nil {
+		return nil, err
+	}
+	inBase := make(map[string]bool, len(baseFiles))
+	for _, file := range baseFiles {
+		inBase[file] = true
+	}
 	var out []string
-	for _, path := range paths {
-		changed, err := gitOutput(options.projectRoot, "diff", "--name-only", base, "--", path)
-		if err != nil {
-			return nil, err
+	for _, path := range basePaths {
+		if changedSinceBase[path] && differsFromTarget[path] {
+			out = append(out, path)
 		}
-		if changed == "" {
-			continue
-		}
-		differsFromTarget, err := gitOutput(options.projectRoot, "diff", "--name-only", options.version, "--", path)
-		if err != nil {
-			return nil, err
-		}
-		if differsFromTarget != "" {
-			out = append(out, changed)
+	}
+	for _, path := range targetPaths {
+		if !inBase[path] && collidesWithTarget[path] {
+			out = append(out, path)
 		}
 	}
 	return out, nil
+}
+
+// changedPaths 是项目工作区（已跟踪的文件）相对 rev 有差异的路径，filter 非空时按 git diff --diff-filter 过滤。关掉
+// 改名检测：改名的两端都要按各自的路径出现；-z 让非 ASCII 路径原样输出，不被转义。
+func changedPaths(root, rev, filter string) (map[string]bool, error) {
+	args := []string{"diff", "--name-only", "--no-renames", "-z"}
+	if filter != "" {
+		args = append(args, "--diff-filter="+filter)
+	}
+	out, err := gitOutput(root, append(args, rev, "--")...)
+	if err != nil {
+		return nil, err
+	}
+	paths := map[string]bool{}
+	for path := range strings.SplitSeq(out, "\x00") {
+		if path != "" {
+			paths[path] = true
+		}
+	}
+	return paths, nil
 }
 
 func loadUpgradeState(path string) (upgradeState, error) {

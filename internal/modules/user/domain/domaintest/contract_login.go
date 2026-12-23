@@ -129,6 +129,12 @@ func RunIdentityRepositoryContract(t *testing.T, newRepo func(t *testing.T) doma
 		if _, _, err := repo.PageByUser(ctx, userID, "not-a-valid-cursor!!", 2); !errors.Is(err, domain.ErrInvalidCursor) {
 			t.Errorf("非法 cursor error = %v, want ErrInvalidCursor", err)
 		}
+		// limit 不合法时按默认条数，不越界。
+		for _, limit := range []int{0, -1, domain.MaxListLimit + 1} {
+			if items, _, err := repo.PageByUser(ctx, userID, "", limit); err != nil || len(items) != len(want) {
+				t.Errorf("PageByUser(limit=%d) = %d 条, err=%v, want %d 条", limit, len(items), err, len(want))
+			}
+		}
 	})
 }
 
@@ -486,6 +492,12 @@ func RunSessionRepositoryContract(t *testing.T, newRepo func(t *testing.T) (doma
 		}
 		if _, _, err := repo.PageByUser(ctx, userID, "not-a-valid-cursor!!", 2); !errors.Is(err, domain.ErrInvalidCursor) {
 			t.Errorf("非法 cursor error = %v, want ErrInvalidCursor", err)
+		}
+		// limit 不合法时按默认条数，不越界。
+		for _, limit := range []int{0, -1, domain.MaxListLimit + 1} {
+			if items, _, err := repo.PageByUser(ctx, userID, "", limit); err != nil || len(items) != len(want) {
+				t.Errorf("PageByUser(limit=%d) = %d 条, err=%v, want %d 条", limit, len(items), err, len(want))
+			}
 		}
 	})
 

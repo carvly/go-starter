@@ -8,23 +8,20 @@ import (
 	"app.local/tools/modinfo"
 )
 
-// starterOwnedPaths 是 target 版本里 starter 所有的文件：starter-owned.txt 的每一行按 modinfo.Owns 匹配，模块目录行
-// 再并入该模块 module.yaml 的 web_paths。清单和文件都取自同一个版本。removed 里的模块（及其依赖闭包）
-// 已被项目删除，它们的路径不算。派生文件和锁文件不算（见 docs/agents/project.md 的"所有权"）。
-func starterOwnedPaths(root, target string, removed []string) ([]string, error) {
-	repo := repository{root: root, target: target}
-	owned, err := repo.Read("starter-owned.txt")
+// sharedList 是 starter 仓库里允许业务项目修改的文件：升级时三方合并，不按目标版本覆盖。
+const sharedList = "starter-shared.txt"
+
+// starterOwnedPaths 是 filesRev 版本里 starter 所有的文件：starter 仓库里的文件默认都归 starter，除了 rulesRev 版本的
+// starter-shared.txt 列出的共享文件（按 modinfo.Owns 匹配）、派生文件和锁文件（见 docs/agents/project.md 的"所有权"）。
+// 共享清单一律取目标版本的：漂移和合并按同一套规则，基线还没有这份清单时也能算。removed 里的模块（及其依赖闭包）已被
+// 项目删除，它们的路径不算。
+func starterOwnedPaths(root, filesRev, rulesRev string, removed []string) ([]string, error) {
+	list, err := repository{root: root, target: rulesRev}.Read(sharedList)
 	if err != nil {
 		return nil, err
 	}
-	prefixes := ownedPrefixes(owned)
-	for _, module := range ownedModules(owned) {
-		manifest, err := modinfo.ReadManifest(repo, module)
-		if err != nil {
-			return nil, err
-		}
-		prefixes = append(prefixes, manifest.WebPaths...)
-	}
+	shared := listedPaths(list)
+	repo := repository{root: root, target: filesRev}
 	files, err := repo.Files()
 	if err != nil {
 		return nil, err
@@ -39,7 +36,7 @@ func starterOwnedPaths(root, target string, removed []string) ([]string, error) 
 	}
 	var out []string
 	for _, file := range files {
-		if !ownedByAny(file, prefixes) || derivedOrLock(file) || ownedByAny(file, excluded) {
+		if ownedByAny(file, shared) || derivedOrLock(file) || ownedByAny(file, excluded) {
 			continue
 		}
 		out = append(out, file)
@@ -48,9 +45,9 @@ func starterOwnedPaths(root, target string, removed []string) ([]string, error) 
 	return out, nil
 }
 
-func ownedPrefixes(owned string) []string {
+func listedPaths(list string) []string {
 	var out []string
-	for line := range strings.SplitSeq(owned, "\n") {
+	for line := range strings.SplitSeq(list, "\n") {
 		if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, "#") {
 			out = append(out, line)
 		}

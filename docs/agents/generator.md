@@ -454,11 +454,8 @@ web/admin/src/routes/_authed/categories/
 - 加上 `GEN_FIXTURE_INTEGRATION=1` 再跑 Postgres 上的契约测试。
 - 每份描述文件要跑几分钟。`GEN_FIXTURE_SHARD=i/n` 只跑编号对 n 取余等于 i 的那些；本地只想验证
   某一份时用它，或者用 `-run 'TestFixtures/<文件名>'`。
-- CI（`.github/workflows/generator.yml`）在生成器、公共包、前端零件和配置、两份 spec、
-  `.golangci.yml` 变化时运行，另外每周一定时跑一次；完整的触发路径以这个文件的 `paths` 为准。它分成
-  7 片并行（`GEN_FIXTURE_SHARD=0/7` … `6/7`），总耗时约等于最慢的一份；新增描述文件不用改工作流。
-  分片共享的构建缓存见 [deploy-ci.md](deploy-ci.md) 的"CI"。
-  本地改了其中任何路径，提交前也跑一次。
+- CI（`.github/workflows/generator.yml`）按 `GEN_FIXTURE_SHARD` 分片并行跑全部夹具，新增描述文件不用改工作流；触发路径、
+  定时、分片和缓存见 [deploy-ci.md](deploy-ci.md) 的"CI"。本地改了它的触发路径里的文件，提交前也跑一次。
 - 生成器自己的单元测试（`go test ./tools/gen/...`）检查：
   - 每个规则编号至少被一个用例触发，报错带位置、改法和文档链接；
   - 每个规则编号在 [generator-rules.md](generator-rules.md) 有同名小节；

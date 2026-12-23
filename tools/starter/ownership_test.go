@@ -11,7 +11,7 @@ import (
 func TestOwnershipDriftDetectsPermissionChange(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{
-		"starter-owned.txt": "internal/modules/user/\n",
+		"internal/modules/user/module.go":                 "package user\n",
 		"internal/modules/user/adminapi/oapi/config.yaml": "include-tags: [users]\n",
 		"internal/modules/user/httpapi/oapi/config.yaml":  "include-tags: [user]\n",
 		"api/admin.yaml": `openapi: 3.2.0
@@ -62,41 +62,41 @@ components:
 	}
 }
 
-func TestStarterOwnedPathsIncludesModuleWebPaths(t *testing.T) {
+// starter 仓库里的文件默认都归 starter：没登记过的新文件（这里的 deploy/render.sh、file 模块）同样归 starter，升级时取目标
+// 版本；只有共享清单里的、派生文件、锁文件和项目自己的工作流不算。
+func TestStarterOwnedPathsDefaultsToStarterExceptShared(t *testing.T) {
 	root := t.TempDir()
-	files := map[string]string{
-		"starter-owned.txt":                            "internal/modules/crew/\nMakefile\n",
-		"Makefile":                                     "",
-		"internal/modules/crew/module.go":              "package crew\n",
-		"internal/modules/crew/module.yaml":            "web_paths:\n  - web/admin/src/features/crew\n",
-		"web/admin/src/features/crew/page.tsx":         "",
-		"web/admin/src/features/crew/meta.gen.ts":      "",
-		"web/admin/src/features/project-only/page.tsx": "",
-		"web/admin/src/features/crew-extra/page.tsx":   "",
-	}
-	for name, content := range files {
-		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got, err := starterOwnedPaths(root, "", nil)
+	writeFiles(t, root, map[string]string{
+		"starter-shared.txt":                      "# 注释\napi/openapi.yaml\nproject/\ninternal/app/modules.go\n",
+		"Makefile":                                "",
+		"api/openapi.yaml":                        "",
+		"project/ci/env":                          "",
+		"internal/app/modules.go":                 "",
+		"internal/app/adapters_file_user.go":      "",
+		"internal/modules/file/module.go":         "package file\n",
+		"internal/modules/file/module.yaml":       "web_paths:\n  - web/admin/src/features/file\n",
+		"web/admin/src/features/file/upload.ts":   "",
+		"web/admin/src/features/file/meta.gen.ts": "",
+		"web/admin/pnpm-lock.yaml":                "",
+		"go.sum":                                  "",
+		"deploy/render.sh":                        "",
+		".github/workflows/project-smoke.yml":     "",
+	})
+	got, err := starterOwnedPaths(root, "", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"Makefile", "internal/modules/crew/module.go", "internal/modules/crew/module.yaml", "web/admin/src/features/crew/page.tsx"}
+	want := []string{"Makefile", "deploy/render.sh", "internal/app/adapters_file_user.go", "internal/modules/file/module.go",
+		"internal/modules/file/module.yaml", "starter-shared.txt", "web/admin/src/features/file/upload.ts"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("starterOwnedPaths = %v, want %v（模块的 web_paths 按路径段计入，派生文件、项目自己的页面和同名前缀的目录不计入）", got, want)
+		t.Fatalf("starterOwnedPaths = %v, want %v", got, want)
 	}
 }
 
 func TestStarterOwnedPathsExcludesRemovedModules(t *testing.T) {
 	root := t.TempDir()
 	writeFiles(t, root, map[string]string{
-		"starter-owned.txt":                    "internal/modules/crew/\ninternal/modules/ship/\n",
+		"starter-shared.txt":                   "internal/app/modules.go\napi/openapi.yaml\n",
 		"internal/app/modules.go":              "package app\nfunc build() {\n\tcrewM := crew.New()\n\tshipM := ship.New()\n}\n",
 		"api/openapi.yaml":                     "openapi: 3.2.0\npaths: {}\n",
 		"internal/modules/crew/module.go":      "package crew\n",
@@ -106,11 +106,11 @@ func TestStarterOwnedPathsExcludesRemovedModules(t *testing.T) {
 		"internal/modules/ship/module.go":      "package ship\n",
 		"internal/modules/ship/module.yaml":    "web_paths: []\n",
 	})
-	got, err := starterOwnedPaths(root, "", []string{"crew"})
+	got, err := starterOwnedPaths(root, "", "", []string{"crew"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"internal/modules/ship/module.go", "internal/modules/ship/module.yaml"}
+	want := []string{"internal/modules/ship/module.go", "internal/modules/ship/module.yaml", "starter-shared.txt"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("starterOwnedPaths = %v, want %v（已删除模块的目录和页面不算 starter 文件）", got, want)
 	}
@@ -140,7 +140,8 @@ paths: {}
 			t.Fatal(err)
 		}
 	}
-	write("starter-owned.txt", "internal/modules/user/\ninternal/modules/billing/\n")
+	write("internal/modules/user/module.go", "package user\n")
+	write("internal/modules/billing/module.go", "package billing\n")
 	write("internal/modules/user/httpapi/oapi/config.yaml", "include-tags: [user]\n")
 	write("internal/modules/billing/httpapi/oapi/config.yaml", "include-tags: [billing]\n")
 	write("api/openapi.yaml", base)
@@ -222,7 +223,9 @@ components:
 			t.Fatal(err)
 		}
 	}
-	write("starter-owned.txt", "internal/modules/user/\ninternal/modules/billing/\ninternal/modules/audit/\n")
+	write("internal/modules/user/module.go", "package user\n")
+	write("internal/modules/billing/module.go", "package billing\n")
+	write("internal/modules/audit/module.go", "package audit\n")
 	write("internal/modules/user/httpapi/oapi/config.yaml", "include-tags: [user]\n")
 	write("internal/modules/billing/httpapi/oapi/config.yaml", "include-tags: [billing]\n")
 	write("internal/modules/audit/httpapi/oapi/config.yaml", "include-tags: [audit]\n")
@@ -276,7 +279,7 @@ paths:
       x-permission: role:read
 `
 	writeFiles(t, root, map[string]string{
-		"starter-owned.txt": "internal/modules/user/\n",
+		"internal/modules/user/module.go":                 "package user\n",
 		"internal/modules/user/adminapi/oapi/config.yaml": "include-tags: [users, users-roles]\n",
 		"api/admin.yaml":   spec,
 		"api/openapi.yaml": "openapi: 3.2.0\npaths: {}\n",

@@ -59,18 +59,10 @@ river 不做逐任务的心跳续租：`Work` 的 ctx 在任务超时后取消�
 - 在消费模块的 `RegisterJobs` 里 `queue.AddWorker`，并把模块加进
   `internal/app/modules.go` 的 `jobRegistrars`。`internal/app` 的测试会检查每个
   `events` 包里的 `Kind()` 都有 worker。
-- **一个事件牵动多个模块的写操作**（如 `user_deleted` 要各模块清理自己的数据）：
-  发布方在 `events/` 里定义事件并在业务事务里入队；**worker 放在发布方的 `jobs/`
-  包、经它的 `RegisterJobs` 注册**（删除演练要求 worker 随发布方模块一起消失），
-  但它是编排角色——被调用的模块实现 `user.DataCleaner`，在全部模块构造完成后
-  由组合根用一行 `userM.AddDataCleaner(memberM.UserDataCleaner())` 登记，不把编排塞进
-  发布方的 domain。登记行不是构造依赖；业务模块的每日清扫经适配器调用 user 时才形成
-  真实依赖。worker 逐个调用，任一失败整体重试，每个实现必须幂等。每个持有用户数据的
-  模块还必须有每日清扫，补偿滚动部署和重试耗尽造成的遗漏。
-- **一个事件有多个模块关心**时同样由发布方编排：river 一个 kind 只能注册一个 worker，各模块不能各自注册。
-  billing 的 `billing_membership_changed`（`events.MembershipChanged`，会员级别变化）由 billing 的
-  `jobs.MembershipChangedWorker` 消费，逐个调用组合根用 `billingM.AddMembershipListener(...)` 登记的监听方，任一失败整体重试；
-  没有登记监听方时任务直接完成。
+- **一个事件有多个模块要处理**（`user_deleted` 要各模块清理自己的数据，`billing_membership_changed` 有多个监听方）：river 一个
+  kind 只能注册一个 worker，所以 worker 放在发布方的 `jobs/`、经它的 `RegisterJobs` 注册（删除演练要求 worker 随发布方一起
+  消失），逐个调用组合根登记的实现，任一失败整体重试，每个实现必须幂等。登记方式、每日清扫和选哪种协作见
+  [modules.md](modules.md) 的"跨模块协作"。
 
 ## 定时任务
 

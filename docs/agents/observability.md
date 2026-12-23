@@ -203,20 +203,12 @@ http_client_request_duration_seconds{peer, operation, status, error_type}
   `Deps.HTTPClientMetrics`、`Infra.LLM`）；新接外部服务时同样从依赖拿它，不要自己注册；
 - 观测值带 `trace_id` exemplar，规则同 HTTP 指标（`metrics.ObserveWithTrace`）。
 
-### 订阅对齐指标
+### 模块自己的指标
 
-billing 在 `ApplyStoreState` 的统一出口记录：
-
-```
-billing_subscription_sync_duration_seconds{channel, status, error_type, sandbox}
-billing_subscription_sync_failures
-```
-
-- 直方图测的是**订阅状态入库事务**，不含事务外 Apple HTTP；外部 API 延迟和错误仍看出站 HTTP 指标。`status` 只有
-  `success` / `error`，`error_type` 是成功的空串或 `invalid`、`ownership_conflict`、`product_unmapped`、`unavailable`、
-  `timeout`、`canceled`、`internal`，`sandbox` 区分 Sandbox 与生产；标签不含用户、订阅或交易号。
-- `billing_subscription_sync_failures` 是当前 `sync_error` 非空且未注销的订阅数，抓取时查数据库，不是进程重启会清零的
-  累计计数。多实例都报告同一个数据库的全局值，聚合用 `max`，不要用 `sum`；抓取时数据库不可用会使本次样本无效。
+模块和平台组件的业务指标写在各自的文档里，命名照本篇的约定：billing 的订阅对齐（`billing_subscription_sync_*`，见
+`internal/modules/billing/docs/billing.md` 的"补漏、注销与配置"）、file 的对象存储前置条件（`file_storage_precondition_ok`，
+见 `internal/modules/file/docs/file.md` 的"配置"）、大模型的 token 用量（`llm_tokens_total`，见 [llm.md](llm.md) 的"指标"）。
+新增模块指标时在这里补一句指向。
 
 ### 路径一律用路由模板
 

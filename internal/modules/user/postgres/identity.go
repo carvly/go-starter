@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -72,6 +73,7 @@ func (r *IdentityRepository) ListByUser(ctx context.Context, userID string) ([]*
 }
 
 func (r *IdentityRepository) PageByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Identity, string, error) {
+	limit = platformpg.CursorLimit(limit, domain.DefaultListLimit, domain.MaxListLimit)
 	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)
 	if err != nil {
 		return nil, "", domain.ErrInvalidCursor
@@ -96,11 +98,8 @@ func (r *IdentityRepository) PageByUser(ctx context.Context, userID, cursor stri
 	if err != nil {
 		return nil, "", fmt.Errorf("postgres: page identities: %w", err)
 	}
-	if len(items) <= limit {
-		return items, "", nil
-	}
-	last := items[limit-1]
-	return items[:limit], platformpg.EncodeCursor(last.CreatedAt, last.ID), nil
+	page, next := platformpg.CursorPage(items, limit, func(v *domain.Identity) (time.Time, string) { return v.CreatedAt, v.ID })
+	return page, next, nil
 }
 
 // Create 插入登录方式；(provider, subject) 已经属于别的行时返回 domain.ErrAlreadyBound。

@@ -12,8 +12,8 @@ import (
 	"app.local/internal/platform/queue"
 )
 
-// 新增或删除一个模块改组合根的 modules.go（本文件）、migrate.go、module_configs.go 三个文件（跨模块调用
-// 另加 adapters_*.go）。约定：每个模块只占 import 一行、Modules 字段一行、buildModules 里构造一行（变量名
+// 新增或删除一个模块改组合根的 modules.go（本文件）、migrate.go、module_configs.go 三个文件（跨模块调用另加
+// adapters_*.go、业务能力清单另加 capabilities_*.go，文件名里带模块名，删除工具按名字找到它们）。约定：每个模块只占 import 一行、Modules 字段一行、buildModules 里构造一行（变量名
 // 固定为 <模块>M，构造参数里引用了谁就依赖谁）、返回值一行、注册切片里各一行。tools/starter 的删除执行器
 // （modules_go.go）按这个约定逐行删除，internal/app 的测试检查每个模块目录都在这里注册过。
 //

@@ -75,6 +75,9 @@ func (f *Repository) GetAccountByUsername(_ context.Context, username string) (*
 func (f *Repository) ListAccounts(_ context.Context, cursor string, limit int) ([]*domain.Account, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if limit <= 0 || limit > domain.MaxListLimit {
+		limit = domain.DefaultListLimit
+	}
 	start := 0
 	if cursor != "" {
 		i := slices.Index(f.accountOrder, cursor)
@@ -397,6 +400,9 @@ func (f *Repository) Audit() []domain.AuditEntry {
 func (f *Repository) QueryAudit(_ context.Context, flt domain.AuditFilter) ([]*domain.AuditEntry, string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if flt.Limit <= 0 || flt.Limit > domain.MaxListLimit {
+		flt.Limit = domain.DefaultListLimit
+	}
 	var matched []*domain.AuditEntry
 	for _, e := range slices.Backward(f.audit) {
 		if (flt.StaffID == "" || e.StaffID == flt.StaffID) &&

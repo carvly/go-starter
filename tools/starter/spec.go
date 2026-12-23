@@ -2,7 +2,6 @@ package main
 
 import (
 	"regexp"
-	"strings"
 
 	"app.local/tools/internal/specmap"
 )
@@ -53,14 +52,11 @@ func schemaClosure(initial []string, definitions map[string]string) map[string]b
 	return seen
 }
 
-// starterTags 是 starter 所有的模块（starter-owned.txt 里的 internal/modules/<m>/ 行）在两份 spec 里的 tag。
-func starterTags(repo repository) (map[string]bool, error) {
-	owned, err := repo.Read("starter-owned.txt")
-	if err != nil {
-		return nil, err
-	}
+// starterTags 是 starter 模块在两份 spec 里的 tag：modules 是某个 starter 版本里的模块，tag 从 repo 的 oapi 配置读，
+// 项目已经删掉的模块在 repo 里没有配置，不算。
+func starterTags(repo repository, modules []string) map[string]bool {
 	tags := map[string]bool{}
-	for _, module := range ownedModules(owned) {
+	for _, module := range modules {
 		for _, api := range []string{"httpapi", "adminapi"} {
 			content, err := repo.Read("internal/modules/" + module + "/" + api + "/oapi/config.yaml")
 			if err != nil {
@@ -71,18 +67,5 @@ func starterTags(repo repository) (map[string]bool, error) {
 			}
 		}
 	}
-	return tags, nil
-}
-
-// ownedModules 是所有权清单里以模块目录出现的模块名。
-func ownedModules(owned string) []string {
-	var out []string
-	for line := range strings.SplitSeq(owned, "\n") {
-		line = strings.TrimSpace(line)
-		parts := strings.Split(strings.TrimSuffix(line, "/"), "/")
-		if strings.HasSuffix(line, "/") && len(parts) == 3 && parts[0] == "internal" && parts[1] == "modules" {
-			out = append(out, parts[2])
-		}
-	}
-	return out
+	return tags
 }

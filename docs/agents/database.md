@@ -302,8 +302,9 @@
   不复用为扣减或收回准备的 `FOR UPDATE` 查询；另设不加锁的读取方法，并在 Repository 契约里验证事务外可用、持锁时不被挡住。参考
   `internal/modules/user/postgres/repository.go` 的 `List`，生成器生成的 Repository 也是这样；
 - 其余列表分页用 cursor（`created_at + id`，`internal/platform/postgres/pagination.go`），
-  不用 offset；多取一行判断是否有下一页；`limit` 在 Repository 里再兜底一次，cursor
-  解析失败返回模块自己的 `ErrInvalidCursor`（4xx）。cursor 里的 id 也是外部输入，
+  不用 offset；`LIMIT` 多取一行，Repository 先用 `platformpg.CursorLimit` 给 limit 兜底（Service 规范过也要再兜一次），
+  查完用 `platformpg.CursorPage` 切出一页、生成下一页的 cursor，不自己写下标（参考
+  `internal/modules/user/postgres/identity.go` 的 `PageByUser`）；cursor 解析失败返回模块自己的 `ErrInvalidCursor`（4xx）。cursor 里的 id 也是外部输入，
   `DecodeCursor` 会校验它是合法 UUID，否则伪造的 cursor 会在数据库报 `22P02` 变成 500。
 - 找不到返回模块的 `ErrNotFound`，其它错误用 `fmt.Errorf("postgres: ...: %w", err)` 包装。
 

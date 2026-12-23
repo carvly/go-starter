@@ -125,7 +125,7 @@ postgres 的未导出内容、不能循环 import），`internal/archtest` 只�
    用独立一行 `userM.AddDataCleaner(memberM.UserDataCleaner())` 登记。登记本身不是
    构造依赖，删除任一模块时登记行随之删除；
 4. 持有用户数据的模块每天分批清扫：经组合根适配器调用 `GetPublicProfiles`，删除已注销
-   或已不存在用户的数据。清扫与即时清理共用同一个幂等实现。细节见 [queue.md](queue.md)。
+   或已不存在用户的数据。清扫与即时清理共用同一个幂等实现。worker 怎么写见 [queue.md](queue.md) 的"消费"。
 
 **注销前要提醒用户的事**（如未用完的付费会员时长）：user 定义 `domain.DeletionGuard`（只读，返回可确认或不可确认的事项），
 组合根在 `internal/app/adapters_user_<模块>.go` 里用该模块的 Service 实现它，并在 `modules.go` 用独立一行

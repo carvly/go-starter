@@ -10,12 +10,6 @@
 
 ## 条目
 
-- **cursor 分页的代码有四份，limit 兜底不一致**（2026-11-28，信号：文档和代码对不上）。billing 的订单、订阅和 user 的
-  身份、会话各自写了一遍"解析 cursor → 多取一行 → 生成下一页 cursor"；`database.md` 要求 Repository 里再兜底一次 limit，
-  billing 两处已补（`internal/modules/billing/postgres/page.go` 的 `pageLimit`），user 的两处还没有，limit 为 0 时会越界 panic。
-  影响：新增 cursor 分页时照着抄，兜底又会漏。建议的反哺去向：在 `internal/platform/postgres/pagination.go` 提供一个
-  cursor 分页的通用函数（含 limit 兜底），四处改用它，同时改 `database.md` 的写法；涉及 user 模块，单独做一次改动。
-
 - **多个项目共用观测后端时 `service_name` 相同**（2026-11-23，信号：文档和代码对不上的潜在风险）。`process.New` 的服务名固定是
   `api`/`worker`，tracing 有意不读 `OTEL_SERVICE_NAME`/`OTEL_RESOURCE_ATTRIBUTES`。裸机的同机多项目靠 Alloy 给指标和日志加
   `project` 标签、`INSTANCE_ID` 带项目名区分，但 trace 的资源属性里没有项目维度，Tempo 里不同项目的 api 会混在同一个

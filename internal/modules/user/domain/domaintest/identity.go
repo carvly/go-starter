@@ -90,6 +90,9 @@ func (f *IdentityRepository) PageByUser(_ context.Context, userID, cursor string
 
 // pageDesc 是两个 fake 共用的倒序分页：cursor 是上一页最后一条的 ID。
 func pageDesc[T any](all []T, cursor string, limit int, key func(T) (time.Time, string)) ([]T, string, error) {
+	if limit <= 0 || limit > domain.MaxListLimit {
+		limit = domain.DefaultListLimit
+	}
 	slices.SortFunc(all, func(a, b T) int {
 		ta, ia := key(a)
 		tb, ib := key(b)

@@ -68,12 +68,9 @@
     识别的是同一个定义）：`HTTP_PUBLIC_BASE_URL` 是 https 或本机地址时名字是 `__Host-session`，明文 origin 是 `session`；
     httpOnly、SameSite=Strict、Path=/，Max-Age 到会话的绝对过期时间。前台 server 识别凭据时 `Authorization` 优先，没有才取
     会话 cookie（`httpserver.RequestCredential`）；同名非空 cookie 多于一个按 `invalid_token` 处理，不猜取哪个；
-  - **CSRF**：凭据来自 cookie 的写请求（GET、HEAD、OPTIONS 之外），Origin 必须在 `HTTP_SESSION_COOKIE_ORIGINS` 里，且
-    `Sec-Fetch-Site` 为空、`same-origin` 或 `same-site`，否则 403 `cross_site_request`（`authn.ErrCrossSiteRequest`）。
-    SameSite=Strict 代替不了它：同站的其它子域名发出的请求也算 same-site。检查在 `RequestCredential` 里，任何取用 cookie
-    凭据的地方都绕不过，不取凭据的操作（支付回调、表单回调）不受影响；
-  - **失效清 cookie**：识别结果是 `invalid_token` 或 `session_replaced` 且凭据来自 cookie 时，前台 server 在这次响应里下发
-    清除 cookie 的 Set-Cookie（httpOnly cookie 前端删不掉），浏览器的下一个请求就是匿名请求；
+  - **cookie 凭据的跨站检查（403 `cross_site_request`）和失效时清 cookie** 在 platform 的 `httpserver.RequestCredential`，
+    规则见 `docs/agents/auth.md` 的"前台鉴权：按需识别"；SameSite=Strict 代替不了跨站检查：同站其它子域名发出的请求也算
+    same-site；
   - **登出**（`POST /v1/auth/session/logout`，不带请求体，`security: []`）：经 `RequestCredential` 取令牌（cookie 凭据同样
     做 CSRF 检查，跨站请求不能把用户强制登出），`Service.Logout` 按摘要吊销；幂等，令牌缺失、格式不对、查不到或会话已
     失效都返回 204；凭据不来自 `Authorization` 时响应同时清除会话 cookie（来自 `Authorization` 时吊销的不是 cookie 里的
@@ -128,12 +125,10 @@
   吊销全部会话、删除全部登录方式和 openid，并发布 `user_deleted` 事件
   （worker 在 user 的 `jobs/` 里，清理器在组合根通过 `userM.AddDataCleaner(...)` 登记，
   见 `docs/agents/queue.md`）。注销前先跑其它模块登记的前置检查（`domain.DeletionGuard`，组合根用
-  `userM.AddDeletionGuard(...)` 登记，如 billing 的未用完的付费会员时长，可确认事项 `billing_membership_remaining`）：
+  `userM.AddDeletionGuard(...)` 登记；billing 登记的事项见 billing.md 的"注销前确认放弃会员时长"和"补漏、注销与配置"）：
   `GET /v1/me/deletion-blockers` 列出事项，
   `acknowledgeable` 的由用户确认后放进 `DELETE /v1/me?acknowledged=<code>`，否则要先处理掉；有没确认或不能确认的事项时
-  返回 409 `deletion_blocked`，什么也不改。检查在注销事务之外，只是提醒。billing 还会向 Apple 复核本人付费订阅：自动续费中
-  返回 `billing_active_subscription`，状态不可确认返回 `billing_subscription_status_unknown`，家庭共享不阻塞；清理时保留
-  订阅 tombstone 和财务事实，迟到交易不重建会员。`users.last_login_at` 在每次登录时更新，`users.signup_client`
+  返回 409 `deletion_blocked`，什么也不改。检查在注销事务之外运行，可以复核外部状态（如向 Apple 查订阅），网络调用不进注销事务。`users.last_login_at` 在每次登录时更新，`users.signup_client`
   记录建号时的客户端；后台列表可以按最近登录时间排序和筛选。
 - **过期行清理**：`user_cleanup` 定时任务（user 的 `PeriodicJobs()`，每小时 +
   启动时一次）删除 `oauth_states`、`verification_codes`、`verification_counters` 的过期行，`user_sessions` 过期行和

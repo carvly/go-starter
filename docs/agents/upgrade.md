@@ -39,7 +39,8 @@ make starter-upgrade VERSION=v0.1.0 CONTINUE=1
 
 1. `precheck`：打印升级说明，有"合并前"事项时停下；
 2. `drift`：检查 starter 文件和 spec 漂移，有漂移时停下；
-3. `merge`：merge 目标版本，然后把**全部** starter 文件取为目标版本（不论是否冲突）；会重新生成的文件冲突时
+3. `merge`：merge 目标版本，然后把**全部** starter 文件（不在目标版本 `starter-shared.txt` 里的 starter 文件，见
+   [project.md](project.md) 的"所有权"）取为目标版本（不论是否冲突）；会重新生成的文件冲突时
    自动处理：派生文件（`*.gen.*`、`schema.d.ts`）取目标版本，`go.sum` 取两边的并集（之后 `go mod tidy` 收口）；
    共享或项目文件还有冲突时停下；
 4. `replay`：重放已删除模块，`go generate`，后台前端 `gen:api`、`gen:routes`；
@@ -62,7 +63,8 @@ make starter-upgrade VERSION=v0.1.0 CONTINUE=1
 
 停点有五个：升级说明的"合并前""合并后迁移前""迁移后"，项目改过 starter 文件（漂移），以及合并冲突。漂移只算
 "相对基线提交改过、且和目标版本也不一样"的文件——合并后它们会恢复为目标版本；已经和目标版本内容相同的（例如提前同步了
-上游修复）不会丢东西，不算漂移。共享 spec 里被项目改过的 starter 操作、schema 和 tag 定义（含描述里的场景指南）也会
+上游修复）不会丢东西，不算漂移；项目改名、删除的 starter 文件按原路径算；目标版本新增的 starter 文件和项目已有的同路径文件内容不同时，同样算漂移（合并会用 starter 版本覆盖它）。
+漂移和合并都按目标版本的共享清单判断哪些文件归 starter。共享 spec 里被项目改过的 starter 操作、schema 和 tag 定义（含描述里的场景指南）也会
 列出，但 spec 是共享文件，保留三方合并结果、不会恢复，需要合并后人工与目标版本对齐。删除模块时其他描述里指向它的链接
 退化为纯文字（见 [http.md](http.md) 的"场景指南"），比较前基线和当前两份 spec 全文都按 `starter-removed.yaml` 做同样的退化（被删的 tag 按所在的 spec 分开，
 操作、schema 和 tag 定义的描述都覆盖），不算改动；但 starter 改了同一段落时，退化过的行会在合并时冲突：冲突处取目标版本，重放阶段会再次退化。停下时状态里记下 `pending`，`CONTINUE=1` 只确认这一个点，下一个有内容的确认点照样
@@ -107,7 +109,9 @@ make 入口。只想要某个修复时可以 `git cherry-pick`。
 （`TestUpgradeStopsForCodeFixBeforeBuild`）；spec 漂移提示不说会恢复（`TestUpgradeDriftMessageKeepsSpecMergeResult`）；
 派生文件和 `go.sum` 冲突不拦住升级（`TestUpgradeResolvesRegeneratedConflicts`）；目标工具发生变化；starter 文件与 spec 漂移；merge 非冲突失败；共享 spec
 冲突解决后续跑；删除 user/staff 后重放；升级前预先删除目标版本新增的模块
-（`TestStarterFileDriftAcceptsRemovalOfModuleNewInTarget`）；不同目标拒绝续跑；副本权限和可执行脚本正确。测试必须区分
+（`TestStarterFileDriftAcceptsRemovalOfModuleNewInTarget`）；没登记的 starter 文件默认归 starter
+（`TestStarterOwnedPathsDefaultsToStarterExceptShared`）；共享清单取目标版本（`TestStarterFileDriftUsesTargetSharedList`）；
+目标版本新增的 starter 文件不静默覆盖项目的同路径文件（`TestStarterFileDriftReportsProjectFileCollidingWithNewStarterFile`）；项目改名或改了中文路径的 starter 文件按原路径报出（`TestStarterFileDriftReportsRenamedAndNonASCIIPaths`）；不同目标拒绝续跑；副本权限和可执行脚本正确。测试必须区分
 “发现漂移”和“工具故障”，不能只验证正常路径。
 
 ## 部署后

@@ -84,6 +84,12 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) domain.Repos
 		if _, _, err := repo.ListAccounts(ctx, "not-a-cursor", 2); !errors.Is(err, domain.ErrInvalidCursor) {
 			t.Errorf("非法 cursor error = %v", err)
 		}
+		// limit 不合法时按默认条数，不越界。
+		for _, limit := range []int{0, -1, domain.MaxListLimit + 1} {
+			if items, _, err := repo.ListAccounts(ctx, "", limit); err != nil || len(items) != len(ids) {
+				t.Errorf("ListAccounts(limit=%d) = %d 条, err=%v, want %d 条", limit, len(items), err, len(ids))
+			}
+		}
 	})
 
 	t.Run("账号：改密码、状态、超级管理员标记", func(t *testing.T) {
@@ -355,6 +361,12 @@ func RunRepositoryContract(t *testing.T, newRepo func(t *testing.T) domain.Repos
 		}
 		if _, _, err := repo.QueryAudit(ctx, domain.AuditFilter{Limit: 4, Cursor: "bad"}); !errors.Is(err, domain.ErrInvalidCursor) {
 			t.Errorf("非法 cursor error = %v", err)
+		}
+		// limit 不合法时按默认条数，不越界。
+		for _, limit := range []int{0, -1, domain.MaxListLimit + 1} {
+			if items, _, err := repo.QueryAudit(ctx, domain.AuditFilter{Limit: limit}); err != nil || len(items) != len(all) {
+				t.Errorf("QueryAudit(limit=%d) = %d 条, err=%v, want %d 条", limit, len(items), err, len(all))
+			}
 		}
 
 		deleted, err := repo.PurgeAudit(ctx, base.Add(3*time.Minute+30*time.Second))

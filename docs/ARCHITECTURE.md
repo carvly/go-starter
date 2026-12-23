@@ -125,7 +125,7 @@ cmd ──> app ──> modules/*/module.go ──> modules/*/{httpapi,postgres,
 ```
 cmd/api, cmd/worker        进程入口：加载配置 → 进程身份与根 logger → app.RunAPI / app.RunWorker
 internal/
-  app/                     组合根：infra.go、modules.go、migrate.go、module_configs.go、api.go、worker.go（跨模块调用时另有 adapters_*.go）
+  app/                     组合根：infra.go、modules.go、migrate.go、module_configs.go、api.go、worker.go（跨模块调用时另有 adapters_*.go，业务能力清单 capabilities_*.go）
   kit/                     只依赖标准库的通用件
     errs/                  带 Kind 的业务错误，Kind 决定 HTTP 状态码
     authn/                 前台鉴权的错误契约（会话识别器和网关识别器共用）

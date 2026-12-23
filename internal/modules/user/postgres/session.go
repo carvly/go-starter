@@ -239,6 +239,7 @@ func (r *SessionRepository) ListByUser(ctx context.Context, userID string) ([]*d
 }
 
 func (r *SessionRepository) PageByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Session, string, error) {
+	limit = platformpg.CursorLimit(limit, domain.DefaultListLimit, domain.MaxListLimit)
 	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)
 	if err != nil {
 		return nil, "", domain.ErrInvalidCursor
@@ -263,11 +264,8 @@ func (r *SessionRepository) PageByUser(ctx context.Context, userID, cursor strin
 	if err != nil {
 		return nil, "", fmt.Errorf("postgres: page sessions: %w", err)
 	}
-	if len(items) <= limit {
-		return items, "", nil
-	}
-	last := items[limit-1]
-	return items[:limit], platformpg.EncodeCursor(last.CreatedAt, last.ID), nil
+	page, next := platformpg.CursorPage(items, limit, func(v *domain.Session) (time.Time, string) { return v.CreatedAt, v.ID })
+	return page, next, nil
 }
 
 // PurgeExpired 物理删除已过期、以及吊销超过 revokedGrace 的行，返回删除数量。

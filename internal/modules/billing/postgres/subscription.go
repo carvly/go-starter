@@ -130,7 +130,7 @@ func (r *SubscriptionRepository) SaveSubscription(ctx context.Context, v *domain
 }
 
 func (r *SubscriptionRepository) PageSubscriptionsByUser(ctx context.Context, userID, cursor string, limit int) ([]*domain.Subscription, string, error) {
-	limit = pageLimit(limit)
+	limit = platformpg.CursorLimit(limit, domain.DefaultListLimit, domain.MaxListLimit)
 	createdAt, id, hasCursor, err := platformpg.DecodeCursor(cursor)
 	if err != nil {
 		return nil, "", domain.ErrInvalidCursor
@@ -151,11 +151,8 @@ func (r *SubscriptionRepository) PageSubscriptionsByUser(ctx context.Context, us
 	if err != nil {
 		return nil, "", fmt.Errorf("postgres: page subscriptions: %w", err)
 	}
-	if len(items) <= limit {
-		return items, "", nil
-	}
-	last := items[limit-1]
-	return items[:limit], platformpg.EncodeCursor(last.CreatedAt, last.ID), nil
+	page, next := platformpg.CursorPage(items, limit, func(v *domain.Subscription) (time.Time, string) { return v.CreatedAt, v.ID })
+	return page, next, nil
 }
 
 func (r *SubscriptionRepository) SubscriptionsByUser(ctx context.Context, userID string) ([]*domain.Subscription, error) {

@@ -454,7 +454,7 @@ Apple 报告的金额和币种（`amount_known` 规则见"Apple 自动续费订�
 
 会员分几级、叫什么，以及免费试用、优惠能选的资格规则，只有写代码的开发知道，所以由开发写在**业务能力清单**
 `internal/app/capabilities_billing.go`（`registerBillingCapabilities`，`modules.go` 在 billing 构造之后调用它）里，写上给运营看的
-名称。这个文件属于业务项目（不在 `starter-owned.txt` 里），starter 预置了两级会员（基础版、专业版）和三条资格规则（见"条件"），
+名称。这个文件属于业务项目（在 `starter-shared.txt` 里，升级时三方合并），starter 预置了一份示例（几级会员和几条资格规则，以文件本身为准），
 后台搭好就能建商品、试用和优惠，业务项目按产品修改。实现在 `internal/modules/billing/domain/definitions.go`。
 
 文件名符合模块删除工具的规则（`*_billing.go`），删除 billing 时随之删除。登记之后：
@@ -484,8 +484,8 @@ Apple 报告的金额和币种（`amount_known` 规则见"Apple 自动续费订�
   运营看得懂的"谁能用"。规则不在 billing 的事务里调用（`eligible` 在事务里被调用时直接报错）：其它模块的 Repository 经
   `handle.Resolve(ctx)` 会悄悄加入 billing 的事务，拆分后就没有这个保证，所以调用方在开事务之前判断。billing 只提供自己的事实
   （`Service.HasPaid`：有没有付款成功过的订单，退款了也算；`Level`），其它模块的事实由它们的公开方法提供（如 user 的
-  `SignedUpAt`），口径写在清单里。清单预置了三条，业务可以改口径、删掉或换成自己的：`never_paid`（从没付过款，首单优惠、只给
-  没付过费的人试用）、`lapsed_member`（付过款、现在没有会员，老用户召回）、`new_user`（注册 7 天内）。
+  `SignedUpAt`），口径写在清单里。清单预置的几条（如首单优惠用的"从没付过款"）只是示例，每条的口径写在它的 `Description` 里，业务可以
+  改口径、删掉或换成自己的。
 
 每处用途只允许其中一部分，保存时拒绝不允许的项（`ConditionFields`）：上架项的可见范围只有客户端（商品列表要逐条判断，不能
 每条都调规则）；免费试用只有规则；优惠都能写。
@@ -715,8 +715,20 @@ Status、History、通知）和 `storejws`（x5c 证书链、ES256、签名时�
 保留 tombstone 和财务记录、删除会员数据；迟到交易只补订单 / 退款事实，绝不重建会员。
 
 `APPLE_IAP_*` 全部不配时渠道只登记不启用，后台仍可配置上架项；只配一部分、密钥或根证书格式不对时拒绝启动。变量、私钥和根
-证书格式见 `configs/.env.example`，开通步骤和发布顺序见 [channels-setup.md](channels-setup.md) 的"Apple 自动续费订阅"。对齐结果 / 耗时和当前同步失败数见
-`docs/agents/observability.md`；真实 App Store Connect / TestFlight 验收不能用自签 JWS 测试替代。
+证书格式见 `configs/.env.example`，开通步骤和发布顺序见 [channels-setup.md](channels-setup.md) 的"Apple 自动续费订阅"。对齐结果 / 耗时和当前同步失败数见下面的指标；真实 App Store Connect / TestFlight 验收不能用自签 JWS 测试替代。
+
+**指标**：在 `ApplyStoreState` 的统一出口记录：
+
+```
+billing_subscription_sync_duration_seconds{channel, status, error_type, sandbox}
+billing_subscription_sync_failures
+```
+
+- 直方图测的是**订阅状态入库事务**，不含事务外 Apple HTTP；外部 API 延迟和错误仍看出站 HTTP 指标。`status` 只有
+  `success` / `error`，`error_type` 是成功的空串或 `invalid`、`ownership_conflict`、`product_unmapped`、`unavailable`、
+  `timeout`、`canceled`、`internal`，`sandbox` 区分 Sandbox 与生产；标签不含用户、订阅或交易号。
+- `billing_subscription_sync_failures` 是当前 `sync_error` 非空且未注销的订阅数，抓取时查数据库，不是进程重启会清零的
+  累计计数。多实例都报告同一个数据库的全局值，聚合用 `max`，不要用 `sum`；抓取时数据库不可用会使本次样本无效。
 
 ## 注销前确认放弃会员时长
 

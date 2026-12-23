@@ -1,6 +1,6 @@
 # 业务项目：创建、开发与修改 starter
 
-事实来源：`starter-owned.txt`、`tools/starter/`、`scripts/starter-upgrade-entry.sh`、`project/`
+事实来源：`starter-shared.txt`、`tools/starter/`、`scripts/starter-upgrade-entry.sh`、`project/`
 
 ## 开启新项目
 
@@ -23,9 +23,8 @@
    项目规则不要写进 starter 的 `AGENTS.md` 或 `docs/ARCHITECTURE.md`。
 4. 照 `configs/.env.example` 写 `.env`，只填保留模块的必需配置。执行 `make setup`、
    `go run ./cmd/api migrate up`；保留 staff 时执行 `api staff create -username <名字>`。
-5. 保留 billing 时，按产品修改业务能力清单 `internal/app/capabilities_billing.go`（项目所有）：starter 预置了两级会员
-   （基础版、专业版）和三条资格条件（从没付过款、付过款但现在不是会员、注册 7 天内），后台搭好就能建商品、试用和
-   优惠；会员分几级（1 到 3 级）、叫什么、条件的口径照产品改，不需要的删掉。之后每加一个免费试用、优惠要用的资格条件，
+5. 保留 billing 时，按产品修改业务能力清单 `internal/app/capabilities_billing.go`（项目所有）：starter 预置了一份示例
+   （几级会员和几条常用的资格条件，以文件本身为准），后台搭好就能建商品、试用和优惠；会员分几级（1 到 3 级）、叫什么、条件的口径照产品改，不需要的删掉。之后每加一个免费试用、优惠要用的资格条件，
    都在这里加一行，运营才能在后台选到它。功能按会员级别判断写在业务代码里（`Level`），billing 不认识功能。写法见文件注释和
    [billing.md](../../internal/modules/billing/docs/billing.md) 的"业务登记的名字"。项目币种用 `BILLING_CURRENCY` 配置（默认 `CNY`）。
 6. 项目模块的 CI 配置放 `project/ci/env`，业务冒烟放 `project/ci/smoke.sh`，E2E 放
@@ -56,14 +55,18 @@
 
 ## 所有权
 
-starter 所有的文件由两处推出，不再另列：`starter-owned.txt` 的每一行按路径匹配（以 `/` 结尾的是目录前缀，其余按路径段）；其中的模块目录行
-（`internal/modules/<m>/`）再并入该模块 `module.yaml` 的 `web_paths`。所以 starter 模块的后台页面只写在
-`module.yaml` 里。以下文件即使匹配也不算 starter 所有，升级时不按 starter 版本覆盖：派生文件（`*.gen.*`、
-`schema.d.ts`）、锁文件（`go.sum`、`pnpm-lock.yaml`），以及项目自己的 CI 工作流——业务项目新增的工作流
-命名为 `.github/workflows/project-*.yml`。
+starter 仓库里的文件默认都归 starter，升级时取目标版本；只有 `starter-shared.txt` 列出的共享文件（每行按路径匹配，以 `/`
+结尾的是目录前缀，其余按路径段）三方合并，项目可以改。派生文件（`*.gen.*`、`schema.d.ts`）、锁文件（`go.sum`、
+`pnpm-lock.yaml`）和项目自己的 CI 工作流（业务项目新增的工作流命名为 `.github/workflows/project-*.yml`）也不按 starter
+版本覆盖。项目自己新增的文件不在 starter 仓库里，升级不会碰它们；starter 新加的文件不用登记就归 starter。共享清单以目标
+版本为准（`tools/starter/ownership_paths.go` 的 `starterOwnedPaths`）。
+
+starter 新增一个文件时，只要问一句"业务项目会不会改它"：会改的（加依赖、加配置、加构建步骤、组合根里加行）写进
+`starter-shared.txt`，否则什么都不用做。合并前的漂移检查会列出项目改过的 starter 文件，以及和目标版本新增的 starter 文件
+同路径的项目文件，确认后才合并，不会静默覆盖。
 
 项目身份文件（`README.md`、`AGENTS.project.md`、`docs/PROJECT.md`、`docs/diagrams/`）归项目所有，starter 仓库里也各有一份，
-描述的是 starter 自己。升级时它们和项目代码一样三方合并（不取目标版本），所以两边的改动按内容来源分开：
+描述的是 starter 自己。它们在共享清单里，升级时三方合并（不取目标版本），所以两边的改动按内容来源分开：
 
 - 描述 starter 模块的内容（模块清单和链路里的 starter 模块、架构图里的 starter 模块和它们之间的连线）先在 starter 改、
   提交、发版，业务项目经 `make starter-upgrade` 合并进来，急需时 `git cherry-pick` 那个提交；不在项目里另写一份，
@@ -78,7 +81,7 @@ starter 所有的文件由两处推出，不再另列：`starter-owned.txt` 的�
 ## 需要改 starter 时
 
 按“配置 → 扩展点 → 业务模块 → 向 starter 提改动 → 临时本地补丁”的顺序处理。
-业务项目默认不改 `starter-owned.txt` 中的文件。临时补丁必须同时向 starter 提改动，并在
+业务项目默认不改 starter 所有的文件（不在 `starter-shared.txt` 里的 starter 文件）。临时补丁必须同时向 starter 提改动，并在
 `project/starter-patches.md` 记录文件、原因和上游 PR/issue；升级预检会列出这些漂移，合并后它们恢复为
 starter 版本，仍需要的补丁在升级完成后重新应用。
 只需某个修复时优先 `git cherry-pick`，后续正常升级会自然合并它。

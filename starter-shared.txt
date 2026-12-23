@@ -1,0 +1,36 @@
+# starter 仓库里允许业务项目修改的文件：升级时三方合并，不按目标版本覆盖。不在这里的 starter 文件都归 starter，升级时取
+# 目标版本，项目改过会在漂移阶段停下（见 docs/agents/project.md 的"所有权"）。派生文件、锁文件和项目自己的工作流
+# （.github/workflows/project-*）不用列。每行按路径匹配：以 / 结尾的是目录前缀，其余按路径段。
+
+# 项目身份与项目自己的文件：starter 里的这几份描述 starter 自己，项目改写成自己的
+README.md
+LICENSE
+AGENTS.project.md
+docs/PROJECT.md
+docs/diagrams/
+project/
+
+# 组合根里每个模块占几行的文件，和项目所有的业务能力清单
+internal/app/modules.go
+internal/app/migrate.go
+internal/app/module_configs.go
+internal/app/capabilities_billing.go
+internal/app/capabilities_billing_test.go
+
+# 两份 spec：starter 模块的操作、schema 和 tag 由漂移检查单独核对
+api/openapi.yaml
+api/admin.yaml
+
+# 依赖、配置与部署：项目会加自己的依赖、配置项和构建步骤
+go.mod
+configs/.env.example
+deploy/docker-compose.yml
+deploy/Dockerfile
+web/admin/package.json
+web/admin/ui.lock.json
+web/admin/src/index.css
+
+# 仓库级的忽略与工具配置
+.gitignore
+.gitleaksignore
+.git-blame-ignore-revs

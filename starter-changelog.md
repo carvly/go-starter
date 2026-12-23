@@ -7,7 +7,8 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
 
 后台在明文 HTTP 上能正常使用：只在 HTTPS 和 localhost 下才有的浏览器接口（`crypto.randomUUID`、`navigator.clipboard`）改经
 `src/lib/` 的封装，并用 lint 禁止直接使用。已经用完的会员时长不再被收回：退款、收回授予、作废兑换码都不再留下没有效果的变动记录，
-后台授予记录标出是否用完。项目文件不用改。
+后台授予记录标出是否用完。升级时 starter 文件的归属改为"默认都归 starter，只有 `starter-shared.txt` 列出的共享"，原来漏登记
+的 starter 文件（file 模块、几个组合根适配器、`deploy/baremetal/`、后台前端的入口和配置等）这次起按目标版本覆盖。
 
 ### 修复
 
@@ -20,6 +21,18 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
   仍记为收回（批次进度照常），时长用完的不再留下变动。
 - 授予：`BillingAward` 加 `used_up`（没收回、时长已经用完）；后台收回已经用完的授予返回 409 `award_used_up`。
 - 后台用户的「会员」页签：授予记录的"收回"列改为"状态"（未用完 / 已用完 / 已收回），只给未用完的显示"收回授予"。
+- user 的身份、会话和 staff 的员工列表在 `limit` 为 0 或负数时下标越界 panic：cursor 分页改用 `platformpg.CursorLimit` 兜底、
+  `platformpg.CursorPage` 切页，六处 Repository（含 staff 操作日志）不再各写一遍；测试替身同样兜底。
+
+### 变更
+
+- 升级时 starter 文件的归属反过来算：`starter-owned.txt` 删除，改为 `starter-shared.txt` 只列允许项目修改的共享文件，
+  其余 starter 文件都归 starter。原来漏登记的文件（`internal/modules/file/`、`internal/app/adapters_user_file.go`、
+  `adapters_file_user.go`、`adapters_user_billing.go` 和几个组合层测试、`api/*_test.go`、`deploy/baremetal/`、
+  `web/admin` 的 `embed.go`、`src/routes/__root.tsx`、`_authed.tsx`、lint 和构建配置等）以前三方合并，这次起按目标版本覆盖。
+- 漂移检查多报一种情况：目标版本新增的 starter 文件和项目已有的同路径文件内容不同。共享清单一律取目标版本的。改名的
+  starter 文件按原路径报出；整份差异一次算出，不再逐个文件调 git。项目改过
+  原来漏登记的那些文件时，升级会停在漂移阶段列出它们，按 `docs/agents/project.md` 的"需要改 starter 时"处理。
 
 ## v0.18.2 — 2026-12-17
 
