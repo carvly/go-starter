@@ -3,7 +3,7 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
-## v0.18.3 — 未发布
+## v0.18.3 — 2026-12-24
 
 后台在明文 HTTP 上能正常使用：只在 HTTPS 和 localhost 下才有的浏览器接口（`crypto.randomUUID`、`navigator.clipboard`）改经
 `src/lib/` 的封装，并用 lint 禁止直接使用。已经用完的会员时长不再被收回：退款、收回授予、作废兑换码都不再留下没有效果的变动记录，
