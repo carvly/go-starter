@@ -274,7 +274,7 @@ func (r *CounterRepository) add(ctx context.Context, key string, size, maxUpload
 	err := r.handle.Resolve(ctx).QueryRow(ctx, `
 		INSERT INTO file_upload_counters AS c (key, day, uploads, bytes) VALUES ($1, (now() AT TIME ZONE 'UTC')::date, 1, $2)
 		ON CONFLICT (key, day) DO UPDATE SET uploads = c.uploads + 1, bytes = c.bytes + $2, updated_at = now()
-		WHERE ($3 = 0 OR c.uploads + 1 <= $3) AND ($4 = 0 OR c.bytes + $2 <= $4)
+		WHERE ($3::bigint = 0 OR c.uploads + 1 <= $3) AND ($4::bigint = 0 OR c.bytes + $2 <= $4)
 		RETURNING uploads`, key, size, maxUploads, maxBytes).Scan(&n)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil

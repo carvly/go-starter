@@ -194,7 +194,7 @@ deploy/baremetal/render.sh --name myshop --api-port 8080 --admin-port 8081 --wor
 | `alloy/project.alloy` | `<项目>.alloy` | 抓本项目 3 个端口的指标、按 `SYSLOG_IDENTIFIER` 读 journald，打 `project` 标签 |
 | `rollout.sh` | `/data/<项目>/bin/rollout.sh` | 发布、回滚、零排队重启 |
 | `app-cmd` | `/data/<项目>/bin/app-cmd` | 以服务的用户和环境执行子命令 |
-| `app.env.example` | `/data/<项目>/app.env` | 配置骨架，地址与 socket 一致 |
+| `app.env.example` | `/data/<项目>/app.env` | 配置骨架，地址与 socket 一致；项目自己的配置项也加在这里（共享文件，升级时三方合并） |
 | `install.sh`（不是模板，原样复制） | 输出目录的 `install.sh` | 在目标机器上安装、首次启动，读同目录的 `deploy.env`，见下文"发布脚本" |
 
 网关每个项目只有 `<项目>.conf` 和（开了网关鉴权时的）`<项目>_auth.lua`，加上整机一份的 `openresty/00-default.conf`。

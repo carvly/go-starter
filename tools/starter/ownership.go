@@ -9,8 +9,9 @@ import (
 	"app.local/tools/modinfo"
 )
 
-// ownershipDrift 列出项目相对基线改过的 starter 操作、它们引用的 schema 和 starter tag 的定义（含描述里的场景）。
-func ownershipDrift(root, base string) ([]string, error) {
+// ownershipDrift 列出项目相对基线改过、且和目标版本也不一样的 starter 操作、它们引用的 schema 和 starter tag 的定义（含
+// 描述里的场景）。已经和目标版本相同的（例如提前同步了上游的改动）合并后不需要对齐，不算漂移，和 starterFileDrift 一致。
+func ownershipDrift(root, base, target string) ([]string, error) {
 	current := repository{root: root}
 	// 基线是 starter 的提交，里面的模块都是 starter 模块。
 	baseFiles, err := repository{root: root, target: base}.Files()
@@ -19,6 +20,10 @@ func ownershipDrift(root, base string) ([]string, error) {
 	}
 	tags := starterTags(current, modinfo.List(baseFiles))
 	unlinked, err := removedTags(root, base)
+	if err != nil {
+		return nil, err
+	}
+	unlinkedTarget, err := removedTags(root, target)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +39,11 @@ func ownershipDrift(root, base string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		beforeOps, afterOps := taggedOperations(before, tags), taggedOperations(after, tags)
+		goal, err := parseAt(repository{root: root, target: target}, name, unlinkedTarget[name])
+		if err != nil {
+			return nil, err
+		}
+		beforeOps, afterOps, goalOps := taggedOperations(before, tags), taggedOperations(after, tags), taggedOperations(goal, tags)
 		keys := map[string]bool{}
 		for key := range beforeOps {
 			keys[key] = true
@@ -43,11 +52,11 @@ func ownershipDrift(root, base string) ([]string, error) {
 			keys[key] = true
 		}
 		for _, key := range slices.Sorted(maps.Keys(keys)) {
-			if beforeOps[key] != afterOps[key] {
+			if beforeOps[key] != afterOps[key] && afterOps[key] != goalOps[key] {
 				problems = append(problems, fmt.Sprintf("%s: starter operation changed: %s", name, key))
 			}
 		}
-		beforeSchemas, afterSchemas := schemaTexts(before), schemaTexts(after)
+		beforeSchemas, afterSchemas, goalSchemas := schemaTexts(before), schemaTexts(after), schemaTexts(goal)
 		var roots []string
 		for _, block := range slices.Concat(slices.Collect(maps.Values(beforeOps)), slices.Collect(maps.Values(afterOps))) {
 			for _, match := range referenced(block) {
@@ -57,7 +66,7 @@ func ownershipDrift(root, base string) ([]string, error) {
 		all := schemaClosure(roots, beforeSchemas)
 		maps.Copy(all, schemaClosure(roots, afterSchemas))
 		for _, schemaName := range slices.Sorted(maps.Keys(all)) {
-			if beforeSchemas[schemaName] != afterSchemas[schemaName] {
+			if beforeSchemas[schemaName] != afterSchemas[schemaName] && afterSchemas[schemaName] != goalSchemas[schemaName] {
 				problems = append(problems, fmt.Sprintf("%s: starter schema changed: %s", name, schemaName))
 			}
 		}
@@ -67,7 +76,10 @@ func ownershipDrift(root, base string) ([]string, error) {
 			if !inBefore && !inAfter {
 				continue
 			}
-			if inBefore != inAfter || before.Text(beforeDef) != after.Text(afterDef) {
+			goalDef, inGoal := goal.TagDefs[tag]
+			changed := inBefore != inAfter || inBefore && before.Text(beforeDef) != after.Text(afterDef)
+			matchesGoal := inAfter == inGoal && (!inAfter || after.Text(afterDef) == goal.Text(goalDef))
+			if changed && !matchesGoal {
 				problems = append(problems, fmt.Sprintf("%s: starter tag changed: %s", name, tag))
 			}
 		}
@@ -75,7 +87,7 @@ func ownershipDrift(root, base string) ([]string, error) {
 	return problems, nil
 }
 
-// removedTags 是 starter-removed.yaml 里的模块在基线版本中的 tag，按所在的 spec 分开：链接只在同一份 spec 内解析。
+// removedTags 是 starter-removed.yaml 里的模块在 base 版本中的 tag，按所在的 spec 分开：链接只在同一份 spec 内解析。
 func removedTags(root, base string) (map[string][]string, error) {
 	modules, err := removedModules(root)
 	if err != nil {

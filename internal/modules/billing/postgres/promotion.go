@@ -155,7 +155,7 @@ func (r *PromotionRepository) ReservePromotion(ctx context.Context, v *domain.Re
 	q := r.handle.Resolve(ctx)
 	// 名额判断写在条件更新里：并发预占时行锁让后来的看到前一个加上的次数。
 	tag, err := q.Exec(ctx, `
-		UPDATE promotions SET used = used + 1, updated_at = now() WHERE id = $1 AND ($2 = 0 OR used < $2)`, v.PromotionID, totalLimit)
+		UPDATE promotions SET used = used + 1, updated_at = now() WHERE id = $1 AND ($2::bigint = 0 OR used < $2)`, v.PromotionID, totalLimit)
 	if err != nil {
 		return fmt.Errorf("postgres: reserve promotion: %w", err)
 	}

@@ -24,6 +24,7 @@ api/admin.yaml
 # 依赖、配置与部署：项目会加自己的依赖、配置项和构建步骤
 go.mod
 configs/.env.example
+deploy/baremetal/app.env.example
 deploy/docker-compose.yml
 deploy/Dockerfile
 web/admin/package.json

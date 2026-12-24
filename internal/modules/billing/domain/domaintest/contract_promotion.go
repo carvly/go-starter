@@ -98,6 +98,12 @@ func promotionContract(t *testing.T, s Stores) {
 	check(t, reserve(o2, 1))
 	other := &domain.Redemption{OrderID: o3, PromotionID: p.ID, UserID: id(), Status: domain.RedemptionReserved}
 	wantErr(t, s.UoW.Run(ctx, func(ctx context.Context) error { return s.Promotions.ReservePromotion(ctx, other, 1) }), domain.ErrPromotionExhausted)
+	// 总次数超出 int32 范围（列是 BIGINT）也能预占。
+	o4 := id()
+	run(func(ctx context.Context) error {
+		return s.Promotions.ReservePromotion(ctx, &domain.Redemption{OrderID: o4, PromotionID: p.ID, UserID: id(), Status: domain.RedemptionReserved}, 1<<31+1)
+	})
+	run(func(ctx context.Context) error { return s.Promotions.ReleaseRedemption(ctx, o4) })
 
 	var got2 *domain.Redemption
 	consume := func(order string) bool {

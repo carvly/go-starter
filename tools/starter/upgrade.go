@@ -154,7 +154,7 @@ func upgrade(options upgradeOptions) error {
 			if err != nil {
 				return err
 			}
-			specDrift, err := ownershipDrift(options.projectRoot, state.BaseCommit)
+			specDrift, err := ownershipDrift(options.projectRoot, state.BaseCommit, options.version)
 			if err != nil {
 				return err
 			}

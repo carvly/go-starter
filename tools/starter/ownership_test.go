@@ -53,12 +53,72 @@ components:
 	if err := os.WriteFile(filepath.Join(root, "api/admin.yaml"), []byte(strings.Replace(files["api/admin.yaml"], "user:read", "user:write", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	problems, err := ownershipDrift(root, "HEAD")
+	problems, err := ownershipDrift(root, "HEAD", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(problems) == 0 {
 		t.Fatal("expected permission drift")
+	}
+}
+
+// 项目提前同步了目标版本对 starter 操作和 schema 的改动（如移植上游修复），合并后不需要对齐，不算漂移；和目标版本
+// 不同的改动照样报出。
+func TestOwnershipDriftIgnoresItemsMatchingTarget(t *testing.T) {
+	root := t.TempDir()
+	spec := `openapi: 3.2.0
+paths:
+  /users:
+    get:
+      operationId: listUsers
+      tags: [users]
+      x-permission: user:read
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+components:
+  schemas:
+    User:
+      type: object
+`
+	upstream := strings.Replace(strings.Replace(spec, "user:read", "user:list", 1), "type: object", "type: object\n      description: 上游", 1)
+	g := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	writeFiles(t, root, map[string]string{
+		"internal/modules/user/module.go":                 "package user\n",
+		"internal/modules/user/adminapi/oapi/config.yaml": "include-tags: [users]\n",
+		"api/admin.yaml":   spec,
+		"api/openapi.yaml": "openapi: 3.2.0\npaths: {}\n",
+	})
+	g("init", "-q")
+	g("add", "-A")
+	g("commit", "-qm", "base")
+	g("tag", "v0.1.0")
+	g("checkout", "-q", "-b", "starter")
+	writeFiles(t, root, map[string]string{"api/admin.yaml": upstream})
+	g("commit", "-qam", "starter")
+	g("tag", "v0.2.0")
+	g("checkout", "-q", "-")
+
+	writeFiles(t, root, map[string]string{"api/admin.yaml": upstream})
+	if problems, err := ownershipDrift(root, "v0.1.0", "v0.2.0"); err != nil || len(problems) != 0 {
+		t.Fatalf("已和目标版本相同的不算漂移，实际 problems=%v err=%v", problems, err)
+	}
+	writeFiles(t, root, map[string]string{"api/admin.yaml": strings.Replace(upstream, "user:list", "user:write", 1)})
+	problems, err := ownershipDrift(root, "v0.1.0", "v0.2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(problems, ",") != "api/admin.yaml: starter operation changed: GET /users" {
+		t.Fatalf("和目标版本不同的改动应报出，实际 %v", problems)
 	}
 }
 
@@ -164,7 +224,7 @@ paths: {}
 		t.Fatal(err)
 	}
 	write("api/openapi.yaml", removed)
-	problems, err := ownershipDrift(root, "HEAD")
+	problems, err := ownershipDrift(root, "HEAD", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +233,7 @@ paths: {}
 	}
 
 	write("api/openapi.yaml", strings.Replace(removed, "## 下单", "## 下单与支付", 1))
-	problems, err = ownershipDrift(root, "HEAD")
+	problems, err = ownershipDrift(root, "HEAD", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +243,7 @@ paths: {}
 
 	// 操作和 schema 的描述里指向被删模块的链接同样会退化，不算改动。
 	write("api/openapi.yaml", strings.Replace(removed, "#/user/微信小程序登录", "#/user/改过", 1))
-	if problems, err = ownershipDrift(root, "HEAD"); err != nil || len(problems) != 0 {
+	if problems, err = ownershipDrift(root, "HEAD", "HEAD"); err != nil || len(problems) != 0 {
 		t.Fatalf("退化后的链接目标不参与比较，实际 problems=%v err=%v", problems, err)
 	}
 }
@@ -248,7 +308,7 @@ components:
 		t.Fatal(err)
 	}
 	write("api/openapi.yaml", removed)
-	problems, err := ownershipDrift(root, "HEAD")
+	problems, err := ownershipDrift(root, "HEAD", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +317,7 @@ components:
 	}
 
 	write("api/openapi.yaml", strings.Replace(removed, "#/user/nativelogin", "#/user/logout", 1))
-	problems, err = ownershipDrift(root, "HEAD")
+	problems, err = ownershipDrift(root, "HEAD", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +352,7 @@ paths:
 		}
 	}
 	writeFiles(t, root, map[string]string{"api/admin.yaml": strings.Replace(spec, "role:read", "role:write", 1)})
-	problems, err := ownershipDrift(root, "HEAD")
+	problems, err := ownershipDrift(root, "HEAD", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}

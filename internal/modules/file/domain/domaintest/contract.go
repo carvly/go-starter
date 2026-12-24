@@ -372,6 +372,17 @@ func RunCounterContract(t *testing.T, newRepo func(t *testing.T) (domain.Counter
 			t.Fatal(err)
 		}
 	})
+
+	t.Run("限额超出 int32 范围", func(t *testing.T) {
+		repo, tx := newRepo(t)
+		r := txCounters{repo, tx}
+		owner := domain.Owner{Kind: domain.OwnerUser, ID: uuid.NewV7().String()}
+		const big = 1<<31 + 1
+		q := domain.Quota{OwnerDailyUploads: big, OwnerDailyBytes: big, DailyBytesBudget: 20 << 30}
+		if err := r.Consume(t.Context(), owner, 1<<20, q); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 type txCounters struct {

@@ -3,6 +3,24 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.18.4 — 2026-12-24
+
+上传和优惠在大额度下不再出错：文件上传计数、优惠预占的条件更新里 `$n = 0` 让 Postgres 把限额参数推成 int4，全站字节预算
+（默认 20 GiB）超出范围，开了预算时每次申请上传都返回 500；优惠总次数超过 int32 时预占失败。升级的 spec 漂移检查不再误报
+已经和目标版本相同的 starter 操作、schema 和 tag 定义。
+
+### 修复
+
+- `internal/modules/file/postgres/repository.go`：上传计数的限额参数显式转成 `bigint`，计数契约补上限额超出 int32 的用例。
+- `internal/modules/billing/postgres/promotion.go`：`ReservePromotion` 的总次数参数显式转成 `bigint`，优惠契约补上对应用例。
+- `tools/starter`：共享 spec 的漂移只报"相对基线改过、且和目标版本也不一样"的 starter 操作、schema 和 tag 定义，和文件漂移
+  一致；提前移植了上游改动的项目不再停在漂移阶段。
+
+### 变更
+
+- `starter-shared.txt` 加上 `deploy/baremetal/app.env.example`：裸机部署的配置骨架和 `configs/.env.example` 一样，项目要加
+  自己的配置项，升级时三方合并。
+
 ## v0.18.3 — 2026-12-24
 
 后台在明文 HTTP 上能正常使用：只在 HTTPS 和 localhost 下才有的浏览器接口（`crypto.randomUUID`、`navigator.clipboard`）改经
