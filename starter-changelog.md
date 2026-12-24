@@ -3,6 +3,17 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.18.5 — 未发布
+
+请求里的 NUL 不再变成 500：Postgres 的 text 存不了 NUL、也不接受非法 UTF-8，请求体、路径和查询参数里带这样的字符串时在入口
+按 400 拒绝，不再走到数据库报 22021。
+
+### 修复
+
+- `internal/platform/httpserver/text.go`：`c.Bind` 换成绑定后逐层检查字符串的 `storableBinder`，全局链加 URL 文本检查
+  （限流之后、Timeout 之前），都返回 400 `invalid_request`。原来 `PATCH /v1/me` 的昵称带 `\u0000` 返回 500，其它模块的文本
+  字段和查询参数同理。
+
 ## v0.18.4 — 2026-12-24
 
 上传和优惠在大额度下不再出错：文件上传计数、优惠预占的条件更新里 `$n = 0` 让 Postgres 把限额参数推成 int4，全站字节预算

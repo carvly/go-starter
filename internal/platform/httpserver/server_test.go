@@ -51,6 +51,16 @@ func testRoutes(g *echo.Group) {
 	g.GET("/widgets/panic", func(*echo.Context) error {
 		panic("boom: secret at /srv/app/internal/x.go:42")
 	})
+	g.POST("/notes", func(c *echo.Context) error {
+		var req noteRequest
+		if err := c.Bind(&req); err != nil {
+			return err
+		}
+		return c.NoContent(http.StatusNoContent)
+	})
+	g.GET("/notes/:id", func(c *echo.Context) error {
+		return c.String(http.StatusOK, c.Param("id")+c.QueryParam("q"))
+	})
 	g.POST("/widgets", func(c *echo.Context) error {
 		var req widgetRequest
 		if err := c.Bind(&req); err != nil {
@@ -66,6 +76,16 @@ func testRoutes(g *echo.Group) {
 type widgetRequest struct {
 	ProductID string `json:"product_id" validate:"required,uuid"`
 	Quantity  int64  `json:"quantity" validate:"gt=0"`
+}
+
+type noteRequest struct {
+	Title *string           `json:"title"`
+	Tags  []string          `json:"tags"`
+	Meta  map[string]string `json:"meta"`
+	Items []struct {
+		Text string `json:"text"`
+	} `json:"items"`
+	Extra any `json:"extra"`
 }
 
 func newTestServer(t *testing.T, logger *slog.Logger, apiDocs bool, pingers ...httpserver.Pinger) *echo.Echo {
@@ -316,4 +336,41 @@ func declared(deps httpserver.Deps) httpserver.Deps {
 		}
 	}
 	return deps
+}
+
+// Postgres 的 text 存不了 NUL，也不接受非法 UTF-8（22021）：请求里这样的字符串在入口就按 400 拒绝，不能到数据库变成 500。
+// 请求体的每一层（指针、切片、map 的键和值、嵌套结构体、任意 JSON）和 URL 的路径、查询参数都要覆盖。
+func TestServer_RejectsTextPostgresCannotStore(t *testing.T) {
+	e := newTestServer(t, discardLogger(), false)
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/notes", strings.NewReader(body))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := post(`{"title":"a\\u0000","tags":["x"],"meta":{"k":"v"},"items":[{"text":"ok"}],"extra":{"a":["b"]}}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("正常文本（含转义的反斜杠）status = %d, want 204: %s", rec.Code, rec.Body)
+	}
+	for name, body := range map[string]string{
+		"指针":      `{"title":"a\u0000b"}`,
+		"切片":      `{"tags":["ok","\u0000"]}`,
+		"map 的值":  `{"meta":{"k":"\u0000"}}`,
+		"map 的键":  `{"meta":{"\u0000":"v"}}`,
+		"嵌套结构体":   `{"items":[{"text":"x\u0000"}]}`,
+		"任意 JSON": `{"extra":{"a":["\u0000"]}}`,
+	} {
+		rec := post(body)
+		if rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != "invalid_request" {
+			t.Errorf("%s：status = %d, body = %s, want 400 invalid_request", name, rec.Code, rec.Body)
+		}
+	}
+	for _, path := range []string{"/v1/notes/a%00b", "/v1/notes/1?q=%00", "/v1/notes/1?q=%FF", "/v1/notes/%FF"} {
+		if rec := get(e, path); rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != "invalid_request" {
+			t.Errorf("GET %s：status = %d, body = %s, want 400 invalid_request", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := get(e, "/v1/notes/1?q=%E4%BD%A0"); rec.Code != http.StatusOK {
+		t.Errorf("正常的查询参数 status = %d", rec.Code)
+	}
 }

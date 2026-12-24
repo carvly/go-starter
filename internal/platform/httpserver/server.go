@@ -168,7 +168,7 @@ type common struct {
 }
 
 // newServer 构造 Echo 并注册共用的中间件链：请求入口 → 指标 → Recover → BodyLimit →
-// [CORS] → Secure → 全局限流 → Timeout。返回的 Registry 供 /metrics 使用。
+// [CORS] → Secure → 全局限流 → URL 文本检查 → Timeout。返回的 Registry 供 /metrics 使用。
 func newServer(d common) (*echo.Echo, *prometheus.Registry, error) {
 	// 调用方传入的 logger 不一定来自 logger.New，包一层才能保证请求日志带上关联字段。
 	log := logger.Ensure(d.Logger)
@@ -178,6 +178,7 @@ func newServer(d common) (*echo.Echo, *prometheus.Registry, error) {
 	}
 	e.Logger = log
 	e.Validator = newRequestValidator()
+	e.Binder = &storableBinder{}
 	e.HTTPErrorHandler = newHTTPErrorHandler()
 
 	// IPExtractor 必须匹配真实部署拓扑，否则按 IP 的限流可以被伪造 header 绕过。
@@ -233,6 +234,8 @@ func newServer(d common) (*echo.Echo, *prometheus.Registry, error) {
 			return healthEndpointSkipper(c) || (d.SkipRateLimit != nil && d.SkipRateLimit(c))
 		},
 	}))
+
+	e.Use(storableURL)
 
 	// Timeout 只让客户端提前拿到超时响应；释放服务端资源要靠 ctx 一路透传。
 	timeoutMw, err := (middleware.ContextTimeoutConfig{

@@ -159,7 +159,7 @@ internal/
     objectstore/           对象存储的公共约定（Client 接口、哨兵错误）与各服务商的协议实现（出站经 httpclient），只做协议、不认识文件和
                            用途（aliyunoss：阿里云 OSS 的 V4 签名；s3：S3 兼容服务的 SigV4；都实现 PostObject 表单、HEAD、带条件的
                            Range GET 与 CopyObject、删除、查询版本控制；aliyunosstest 是假服务器，s3test 在集成测试里起 MinIO）
-    httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、错误渲染、前台用户的按需识别与网关识别器、spec 声明的门槛检查、HTTP 指标、健康检查、API 文档、排空与关停
+    httpserver/            Echo 构造（前台、后台、api 内部端口）、请求入口（span、X-Trace-Id、客户端请求头）、中间件链、请求文本检查（存不进 Postgres 的字符）、错误渲染、前台用户的按需识别与网关识别器、spec 声明的门槛检查、HTTP 指标、健康检查、API 文档、排空与关停
     apispec/               解析 api/*.yaml 的接入声明（前台操作的门槛、后台操作的权限码），只依赖 yaml，server、组合根、删除工具共用
     systemd/               socket activation（继承 systemd 绑定的监听 socket）与就绪通知 sd_notify，只用标准库
     logger/                slog 构造：根 Handler 从 ctx 补关联字段和 trace_id、span_id

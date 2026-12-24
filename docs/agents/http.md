@@ -110,6 +110,10 @@ Echo 类型带进 domain；两者的选择见 [auth.md](auth.md) 的"前台鉴�
 - 请求字段校验失败（`c.Validate()`）是 400，code 为 `invalid_request`，message 只列出
   JSON 字段路径和没通过的规则（`invalid request: product_id: uuid; quantity: gt=0`），
   不带 Go 结构体名和字段名（`internal/platform/httpserver/validator.go`）。
+- 请求里存不进 Postgres 的文本（含 NUL、非法 UTF-8，数据库会报 22021 变成 500）在入口统一按 400 `invalid_request` 拒绝：
+  `c.Bind` 绑定后逐层检查结果里的每个字符串（`storableBinder`），路径和查询参数由全局链里的 URL 文本检查拦下
+  （`internal/platform/httpserver/text.go`）。handler 照常 `c.Bind`，不要自己解码请求体绕过它；其它控制字符要不要拒绝是
+  模块自己的业务规则。
 - `*echo.HTTPError` 和带 `StatusCode()` 的 Echo 内置错误按自身状态码返回，code 为
   `http_error`，**message 原样返回给客户端**：`c.Bind` 失败（handler 原样返回它的错误：JSON
   解码失败 400、请求体超过上限 413、Content-Type 不对 415，不要再包成 400，否则 413 会变成 400）、
@@ -171,7 +175,7 @@ Echo 类型带进 domain；两者的选择见 [auth.md](auth.md) 的"前台鉴�
 ## 中间件顺序
 
 全局链固定为：请求入口 → 指标 → Recover → BodyLimit → CORS → Secure → 全局限流 →
-Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
+URL 文本检查 → Timeout（`internal/platform/httpserver/server.go` 的 `newServer`，前台、
 后台和 api 的内部端口共用；后台、内部端口没有 CORS，三者的限流各自计数）。必须登录是操作级中间件，由模块挂载；user 还给自己的操作挂了按 IP
 的限流和只接受 JSON 请求体的中间件，见 [user.md](../../internal/modules/user/docs/user.md) "职责与规则"里的"登录接口的防护"一条。spec 声明的门槛
 （最近验证、会员）不是中间件：前台 server 在注册路由时把检查包在 handler 外面，在全部操作级中间件之后、请求体绑定之前
