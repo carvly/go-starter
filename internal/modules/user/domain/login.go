@@ -44,7 +44,7 @@ func (s *Service) resolveLogin(ctx context.Context, ext ExternalIdentity, lc Log
 	now := time.Now()
 	user := &User{
 		ID:           uuid.NewV7().String(),
-		DisplayName:  normalizeDisplayName(ext.Name),
+		DisplayName:  s.signupDisplayName(ext.Name),
 		AvatarUrl:    normalizeAvatarURL(ext.AvatarURL),
 		Status:       UserStatusActive,
 		LastLoginAt:  now,

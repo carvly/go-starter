@@ -641,7 +641,7 @@ type UpdateMeRequest struct {
 	// Examples: https://example.com/avatar.png
 	AvatarUrl *string `json:"avatar_url,omitempty" validate:"omitempty,max=1024,url"`
 
-	// DisplayName 昵称，去掉首尾空白后为空时改为默认昵称"用户"。
+	// DisplayName 昵称，去掉首尾空白后不能为空，否则返回 400 `display_name_empty`；可以重名。
 	//
 	// Examples: 张三
 	DisplayName *string `json:"display_name,omitempty" validate:"omitempty,min=1,max=64"`

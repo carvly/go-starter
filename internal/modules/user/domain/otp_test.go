@@ -256,7 +256,7 @@ func TestLoginWithCode_CreatesAndReturnsToSameAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if user.DisplayName != "用户" || user.SignupClient != domain.ClientWeb {
+	if !defaultNamePattern.MatchString(user.DisplayName) || user.SignupClient != domain.ClientWeb {
 		t.Errorf("user = %+v", user)
 	}
 	idns, err := env.fakes.Identities.ListByUser(t.Context(), user.ID)

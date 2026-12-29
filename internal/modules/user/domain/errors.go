@@ -30,6 +30,7 @@ var (
 	ErrLastIdentity       = errs.New(errs.KindConflict, "last_identity", "不能解绑唯一的登录方式")
 	ErrReauthWrongAccount = errs.New(errs.KindUnauthorized, "reauth_wrong_account", "重新验证失败：该登录方式不属于当前账号")
 	ErrNothingToUpdate    = errs.New(errs.KindInvalid, "invalid_request", "没有要修改的字段")
+	ErrDisplayNameEmpty   = errs.New(errs.KindInvalid, "display_name_empty", "昵称不能为空")
 	// 上传头像。没有登记文件能力（服务没有启用上传）时返回 ErrAvatarUploadUnavailable。
 	ErrAvatarFileInvalid       = errs.New(errs.KindInvalid, "avatar_file_invalid", "头像文件不可用，请重新上传")
 	ErrAvatarUploadUnavailable = errs.New(errs.KindInvalid, "avatar_upload_unavailable", "暂不支持上传头像")

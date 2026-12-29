@@ -1107,7 +1107,7 @@ paths:
       operationId: updateMe
       tags: [user-account]
       summary: 修改昵称和头像
-      description: 只改传了的字段；一个字段都没传时返回 400 `invalid_request`。
+      description: 只改传了的字段；一个字段都没传时返回 400 `invalid_request`，昵称去掉首尾空白后为空时返回 400 `display_name_empty`。
       requestBody:
         required: true
         content:
@@ -2230,7 +2230,7 @@ components:
           type: string
           minLength: 1
           maxLength: 64
-          description: 昵称，去掉首尾空白后为空时改为默认昵称"用户"。
+          description: 昵称，去掉首尾空白后不能为空，否则返回 400 `display_name_empty`；可以重名。
           x-oapi-codegen-extra-tags:
             validate: "omitempty,min=1,max=64"
         avatar_url:
