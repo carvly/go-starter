@@ -13,6 +13,8 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
   原来 `ls-tree` 和 `ls-files` 按空白切分、输出受 `core.quotePath` 转义，漂移检查对不上 `diff -z` 的原样路径而漏报，
   `copyWorktree` 跳过这些文件；`main` 上 CI 的 `TestStarterFileDriftReportsRenamedAndNonASCIIPaths` 因此失败（本机配了
   `core.quotePath=false` 时复现不了，测试现在在仓库里固定 `true`）。
+- `internal/platform/objectstore/s3/s3test`：MinIO 容器改为重试 `mc alias set` 直到成功再开始测试。原来只等
+  `/minio/health/live`，健康接口通过时 IAM 可能还没初始化完，集成测试偶尔报 `Server not initialized yet`。
 
 ## v0.18.5 — 2026-12-24
 
