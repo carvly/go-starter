@@ -111,7 +111,7 @@ make 入口。只想要某个修复时可以 `git cherry-pick`。
 冲突解决后续跑；删除 user/staff 后重放；升级前预先删除目标版本新增的模块
 （`TestStarterFileDriftAcceptsRemovalOfModuleNewInTarget`）；没登记的 starter 文件默认归 starter
 （`TestStarterOwnedPathsDefaultsToStarterExceptShared`）；共享清单取目标版本（`TestStarterFileDriftUsesTargetSharedList`）；
-目标版本新增的 starter 文件不静默覆盖项目的同路径文件（`TestStarterFileDriftReportsProjectFileCollidingWithNewStarterFile`）；项目改名或改了中文路径的 starter 文件按原路径报出（`TestStarterFileDriftReportsRenamedAndNonASCIIPaths`）；不同目标拒绝续跑；副本权限和可执行脚本正确。测试必须区分
+目标版本新增的 starter 文件不静默覆盖项目的同路径文件（`TestStarterFileDriftReportsProjectFileCollidingWithNewStarterFile`）；项目改名或改了中文、带空格路径的 starter 文件按原路径报出（`TestStarterFileDriftReportsRenamedAndNonASCIIPaths`）；不同目标拒绝续跑；副本权限、可执行脚本和中文、带空格的路径正确（`TestCopyWorktreeCopiesNonASCIIAndSpacedPaths`）。工具读 git 列出的路径一律经 `gitPaths`（`-z`），不受 `core.quotePath` 影响，这两个测试在仓库里固定 `core.quotePath=true`。测试必须区分
 “发现漂移”和“工具故障”，不能只验证正常路径。
 
 ## 部署后

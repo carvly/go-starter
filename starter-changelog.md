@@ -3,6 +3,19 @@
 starter 自身的发版说明，升级工具从目标版本读取这份文件的"升级说明"（格式见 `docs/agents/upgrade.md`）。
 根目录的 `CHANGELOG.md` 留给业务项目记录自己的变更，starter 不提供、不覆盖。
 
+## v0.18.6 — 未发布
+
+升级工具正确处理中文和带空格的路径：git 默认 `core.quotePath=true` 时，漂移检查会漏报这类 starter 文件，复制工作区会漏掉这类文件。
+
+### 修复
+
+- `tools/starter`：读 git 列出的路径（`ls-tree`、`ls-files`、`diff --name-only`）一律带 `-z` 按 NUL 切分（`gitPaths`）。
+  原来 `ls-tree` 和 `ls-files` 按空白切分、输出受 `core.quotePath` 转义，漂移检查对不上 `diff -z` 的原样路径而漏报，
+  `copyWorktree` 跳过这些文件；`main` 上 CI 的 `TestStarterFileDriftReportsRenamedAndNonASCIIPaths` 因此失败（本机配了
+  `core.quotePath=false` 时复现不了，测试现在在仓库里固定 `true`）。
+- `internal/platform/objectstore/s3/s3test`：MinIO 容器改为重试 `mc alias set` 直到成功再开始测试。原来只等
+  `/minio/health/live`，健康接口通过时 IAM 可能还没初始化完，集成测试偶尔报 `Server not initialized yet`。
+
 ## v0.18.5 — 2026-12-24
 
 请求里的 NUL 不再变成 500：Postgres 的 text 存不了 NUL、也不接受非法 UTF-8，请求体、路径和查询参数里带这样的字符串时在入口

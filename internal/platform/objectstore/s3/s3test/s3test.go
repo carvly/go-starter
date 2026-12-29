@@ -83,7 +83,8 @@ func start(ctx context.Context) (*server, error) {
 		testcontainers.WithCmd("server", "/data"),
 		testcontainers.WithEnv(map[string]string{"MINIO_ROOT_USER": AccessKeyID, "MINIO_ROOT_PASSWORD": SecretAccessKey}),
 		testcontainers.WithExposedPorts("9000/tcp"),
-		testcontainers.WithWaitStrategy(wait.ForHTTP("/minio/health/live").WithPort("9000/tcp")),
+		// health 接口通过时 IAM 可能还没初始化完（mc 报 Server not initialized yet），直接重试到 mc alias set 成功为止。
+		testcontainers.WithWaitStrategy(wait.ForExec([]string{"mc", "alias", "set", "local", "http://127.0.0.1:9000", AccessKeyID, SecretAccessKey})),
 	)
 	if err != nil {
 		return nil, err
@@ -91,14 +92,6 @@ func start(ctx context.Context) (*server, error) {
 	endpoint, err := c.PortEndpoint(ctx, "9000/tcp", "http")
 	if err != nil {
 		return nil, err
-	}
-	code, out, err := c.Exec(ctx, []string{"mc", "alias", "set", "local", "http://127.0.0.1:9000", AccessKeyID, SecretAccessKey})
-	if err != nil || code != 0 {
-		b := []byte{}
-		if out != nil {
-			b, _ = io.ReadAll(out)
-		}
-		return nil, fmt.Errorf("mc alias set: exit %d %v %s", code, err, b)
 	}
 	return &server{c: c, endpoint: endpoint}, nil
 }

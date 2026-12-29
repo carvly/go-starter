@@ -250,10 +250,9 @@ func copyWorktree(root, destination string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command("git", "-C", root, "ls-files", "-co", "--exclude-standard")
-	out, err := cmd.CombinedOutput()
+	names, err := gitPaths(root, "ls-files", "-co", "--exclude-standard")
 	if err != nil {
-		return fmt.Errorf("git ls-files: %w\n%s", err, out)
+		return err
 	}
 	if info, err := os.Stat(filepath.Join(root, "web/admin/node_modules")); err == nil && info.IsDir() {
 		if err := os.MkdirAll(filepath.Join(destination, "web/admin"), 0o755); err != nil {
@@ -263,7 +262,7 @@ func copyWorktree(root, destination string) error {
 			return err
 		}
 	}
-	for _, name := range strings.Fields(string(out)) {
+	for _, name := range names {
 		info, err := os.Lstat(filepath.Join(root, name))
 		if os.IsNotExist(err) {
 			continue
