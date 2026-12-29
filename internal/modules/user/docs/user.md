@@ -147,8 +147,10 @@
   （`ErrReauthWrongAccount`）。第三方的重新验证强度弱（已授权过的会自动同意），只作为没有手机号的账号的兜底：账号有手机号
   时第三方重新验证返回 403 `reauth_method_unavailable`（浏览器回调跳回同名 result）。以后加密码、邮箱时扩展
   `checkReauthStrength` 的强凭据判断。
-- **建号时的昵称和头像**：取第三方的昵称，为空时（手机号、小程序入口）用"用户"；昵称按字符截到 64，
-  头像超过 1024 不存；原始值照常进 `profile`。
+- **建号时的昵称和头像**：取第三方的昵称，为空时（手机号、小程序入口）用默认昵称：前缀加"·"和 4 位十六进制随机串，
+  默认是"用户·3F2A"这样，让没改过昵称的人互相分得开（`domain.SuffixedDisplayName`，不保证唯一，昵称允许重名）。业务要换
+  前缀或换生成方式，在组合根用 `userM.SetDefaultDisplayName(...)` 登记一次（重复登记 panic）。昵称按字符截到 64，头像超过
+  1024 不存；原始值照常进 `profile`。`PATCH /v1/me` 不允许把昵称改成空白（400 `display_name_empty`），账号总有昵称。
 - **跳回的前端（`/auth/complete`）**：回调跳到发起流程的网页的 `<origin>/auth/complete`（`httpapi/flow.go` 的
   `completeURL`），不用相对路径：前端和 API 可以在同站的不同子域名，相对路径会落到 API 域名。origin 在发起时确定并存进
   state（`OAuthState.WebOrigin`）：登录是整页跳转、不带 `Origin` 头，取查询参数 `origin`；绑定和重新验证由前端 fetch 发起，

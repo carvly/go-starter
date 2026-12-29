@@ -82,8 +82,8 @@ func TestResolveLogin_FallbackNickname(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if user.DisplayName != "用户" {
-		t.Errorf("display_name = %q, want 兜底昵称", user.DisplayName)
+	if !defaultNamePattern.MatchString(user.DisplayName) {
+		t.Errorf("display_name = %q, want 用户·XXXX", user.DisplayName)
 	}
 }
 

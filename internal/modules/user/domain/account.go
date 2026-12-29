@@ -12,18 +12,12 @@ import (
 	"app.local/internal/modules/user/events"
 )
 
-// fallbackDisplayName 是建号时的兜底昵称：登录方式没有昵称（手机号、小程序入口）或昵称为空时使用
-// （见 internal/modules/user/docs/user.md）。
-const fallbackDisplayName = "用户"
-
 // ProviderWeChat 是 user_identities.provider 的取值（微信，含四个入口）。
 const ProviderWeChat = "wechat"
 
+// normalizeDisplayName 去掉首尾空白并按字符截到 64；结果可能是空串，由调用方决定空昵称怎么处理。
 func normalizeDisplayName(name string) string {
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return fallbackDisplayName
-	}
 	if utf8.RuneCountInString(name) > 64 {
 		r := []rune(name)
 		name = string(r[:64])
@@ -133,6 +127,9 @@ func (s *Service) UpdateMe(ctx context.Context, id string, displayName, avatarUR
 	var u ProfileUpdate
 	if displayName != nil {
 		v := normalizeDisplayName(*displayName)
+		if v == "" {
+			return nil, fmt.Errorf("update me: %w", ErrDisplayNameEmpty)
+		}
 		u.DisplayName = &v
 	}
 	if avatarURL != nil {

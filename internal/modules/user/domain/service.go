@@ -27,6 +27,10 @@ type Service struct {
 	files AvatarFiles
 	// signupSources 是业务模块登记的注册来源；启动时登记完，之后只读。
 	signupSources SignupSources
+	// defaultDisplayName 生成建号时的默认昵称，默认是 SuffixedDisplayName("用户")；defaultDisplayNameSet 报告组合根
+	// 是否已用 SetDefaultDisplayName 替换过。启动时登记完，之后只读。
+	defaultDisplayName    func() string
+	defaultDisplayNameSet bool
 }
 
 // AddSignupSources 登记 module 声明的注册来源，只在启动时调用；规则见 SignupSources.Add。
@@ -51,6 +55,8 @@ func NewService(d Deps) *Service {
 		logger:     d.Logger,
 		cfg:        d.Config,
 		policy:     d.SessionPolicy,
+
+		defaultDisplayName: SuffixedDisplayName("用户"),
 	}
 }
 

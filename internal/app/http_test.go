@@ -82,6 +82,16 @@ func TestAPI_BusinessErrorHasNoCallChain(t *testing.T) {
 	}
 }
 
+func TestAPI_UpdateMe_EmptyDisplayNameRejectedWithOneCode(t *testing.T) {
+	e := newPipelineTestAPI(t)
+	for _, name := range []string{"", "   ", " \t "} {
+		status, resp := doPipelineJSON(t, e, http.MethodPatch, "/v1/me", map[string]any{"display_name": name})
+		if status != http.StatusBadRequest || resp["code"] != "display_name_empty" {
+			t.Errorf("display_name = %q: status = %d, body = %v, want 400 display_name_empty", name, status, resp)
+		}
+	}
+}
+
 // ContentLength = -1 模拟 chunked 请求，强制 BodyLimit 走边读边计数的路径。
 func TestAPI_BodyTooLargeReturns413(t *testing.T) {
 	e := newPipelineTestAPI(t)

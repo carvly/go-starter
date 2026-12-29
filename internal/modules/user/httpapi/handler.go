@@ -245,6 +245,10 @@ func (h *Handler) UpdateMe(c *echo.Context) error {
 	if err := c.Bind(&body); err != nil {
 		return err
 	}
+	if body.DisplayName != nil {
+		v := strings.TrimSpace(*body.DisplayName)
+		body.DisplayName = &v
+	}
 	if err := c.Validate(&body); err != nil {
 		return err
 	}

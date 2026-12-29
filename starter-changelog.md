@@ -5,12 +5,16 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
 
 ## v0.18.6 — 未发布
 
-审核从整体看需求：提案要写清用户数据存在哪一端、跟账号还是跟设备走；审核对照需求问每项能力由哪一端承载；改变已确认需求的
-审核意见实施前要有结论并入库。另外升级工具正确处理中文和带空格的路径：git 默认 `core.quotePath=true` 时，漂移检查会漏报
-这类 starter 文件，复制工作区会漏掉这类文件。项目文件不用改。
+没改过昵称的人互相分得开：建号时登录方式没给昵称（手机号、小程序入口），默认昵称从固定的"用户"改成"用户·3F2A"这样带
+4 位随机串的昵称；业务可以换前缀或生成方式。`PATCH /v1/me` 不再允许把昵称改成空白。另外审核从整体看需求（提案写清用户数据
+归属、审核问每项能力由哪一端承载），升级工具正确处理中文和带空格的路径。
 
 ### 变更
 
+- `internal/modules/user`：新增 `SetDefaultDisplayName(func() string)` 和 `SuffixedDisplayName(prefix)`，组合根登记一行即可
+  换默认昵称，如 `userM.SetDefaultDisplayName(user.SuffixedDisplayName("某某用户"))`；不登记时用 `SuffixedDisplayName("用户")`。
+  随机串不保证唯一，昵称允许重名。见 `internal/modules/user/docs/user.md` 的"建号时的昵称和头像"。
+- `PATCH /v1/me`：昵称去掉首尾空白后为空时返回 400 `display_name_empty`，原来是改成"用户"。
 - `docs/agents/workflow.md`"提案的写法与审核"：阻塞项典型情况加"需求里的能力没有落到任何一端"；新增"审核看完整的用户路径，
   不只看本端接口""改变已确认需求的意见，实施前必须有结论"；作者自查加"面向用户的功能，写清每份用户数据的归属"（换设备、
   重装、清缓存、切换账号、退出登录、注销）。
@@ -23,6 +27,13 @@ starter 自身的发版说明，升级工具从目标版本读取这份文件的
   `core.quotePath=false` 时复现不了，测试现在在仓库里固定 `true`）。
 - `internal/platform/objectstore/s3/s3test`：MinIO 容器改为重试 `mc alias set` 直到成功再开始测试。原来只等
   `/minio/health/live`，健康接口通过时 IAM 可能还没初始化完，集成测试偶尔报 `Server not initialized yet`。
+
+### 升级说明
+
+#### 合并后迁移前
+
+- 客户端如果靠"传空白昵称恢复默认"，改为不传或提示用户填写。已经叫"用户"的存量账号不会自动改名，需要的项目自己写一次性
+  SQL 补后缀。
 
 ## v0.18.5 — 2026-12-24
 
