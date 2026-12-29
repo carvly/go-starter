@@ -43,11 +43,7 @@ func (r repository) Read(name string) (string, error) {
 
 func (r repository) Files() ([]string, error) {
 	if r.target != "" {
-		out, err := r.git("ls-tree", "-r", "--name-only", r.target)
-		if err != nil {
-			return nil, err
-		}
-		return strings.Fields(out), nil
+		return gitPaths(r.root, "ls-tree", "-r", "--name-only", r.target)
 	}
 	var files []string
 	err := filepath.WalkDir(r.root, func(path string, d fs.DirEntry, err error) error {

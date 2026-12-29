@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -329,7 +330,8 @@ func TestStarterFileDriftReportsProjectFileCollidingWithNewStarterFile(t *testin
 	}
 }
 
-// 项目把 starter 文件改名（改名后内容略有变化，git 默认会识别成改名）、改了中文路径的 starter 文件，都要按原路径报出。
+// 项目把 starter 文件改名（改名后内容略有变化，git 默认会识别成改名）、改了中文或带空格路径的 starter 文件，都要按原路径
+// 报出；仓库用 git 默认的 core.quotePath=true，不受本机配置影响。
 func TestStarterFileDriftReportsRenamedAndNonASCIIPaths(t *testing.T) {
 	root := t.TempDir()
 	g := func(args ...string) {
@@ -341,17 +343,18 @@ func TestStarterFileDriftReportsRenamedAndNonASCIIPaths(t *testing.T) {
 	}
 	body := strings.Repeat("line\n", 20)
 	g("init", "-q")
-	writeFiles(t, root, map[string]string{"starter-shared.txt": "go.mod\n", "go.mod": "module app.local\n", "docs/old.md": body, "docs/说明.md": "old\n"})
+	g("config", "core.quotePath", "true")
+	writeFiles(t, root, map[string]string{"starter-shared.txt": "go.mod\n", "go.mod": "module app.local\n", "docs/old.md": body, "docs/说明.md": "old\n", "docs/my notes.md": "old\n"})
 	g("add", "-A")
 	g("commit", "-qm", "base")
 	g("tag", "v0.1.0")
 	g("checkout", "-q", "-b", "starter")
-	writeFiles(t, root, map[string]string{"docs/说明.md": "upstream\n"})
+	writeFiles(t, root, map[string]string{"docs/说明.md": "upstream\n", "docs/my notes.md": "upstream\n"})
 	g("commit", "-qam", "starter")
 	g("tag", "v0.2.0")
 	g("checkout", "-q", "-")
 	g("mv", "docs/old.md", "docs/new.md")
-	writeFiles(t, root, map[string]string{"docs/new.md": body + "project\n", "docs/说明.md": "project\n"})
+	writeFiles(t, root, map[string]string{"docs/new.md": body + "project\n", "docs/说明.md": "project\n", "docs/my notes.md": "project\n"})
 	g("add", "-A")
 	g("commit", "-qm", "project")
 
@@ -359,7 +362,8 @@ func TestStarterFileDriftReportsRenamedAndNonASCIIPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(drift, ","); got != "docs/old.md,docs/说明.md" {
-		t.Fatalf("drift = %v, want [docs/old.md docs/说明.md]", drift)
+	slices.Sort(drift)
+	if got := strings.Join(drift, ","); got != "docs/my notes.md,docs/old.md,docs/说明.md" {
+		t.Fatalf("drift = %q, want [docs/my notes.md docs/old.md docs/说明.md]", drift)
 	}
 }

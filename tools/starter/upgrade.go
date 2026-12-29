@@ -299,11 +299,11 @@ func driftMessage(files, spec []string) string {
 // resolveRegeneratedConflicts 解决之后会重新生成的文件的冲突，不让它们拦住升级：派生文件取目标版本，由 replay
 // 重新生成；go.sum 取两边的并集，由 build 阶段的 go mod tidy 收口。
 func resolveRegeneratedConflicts(root, version string) error {
-	conflicted, err := gitOutput(root, "diff", "--name-only", "--diff-filter=U")
-	if err != nil || conflicted == "" {
+	conflicted, err := gitPaths(root, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
 		return err
 	}
-	for _, file := range strings.Split(conflicted, "\n") {
+	for _, file := range conflicted {
 		switch {
 		case regenerated(file):
 			if exec.Command("git", "-C", root, "cat-file", "-e", version+":"+file).Run() == nil {
@@ -432,21 +432,19 @@ func starterFileDrift(options upgradeOptions, base string) ([]string, error) {
 }
 
 // changedPaths 是项目工作区（已跟踪的文件）相对 rev 有差异的路径，filter 非空时按 git diff --diff-filter 过滤。关掉
-// 改名检测：改名的两端都要按各自的路径出现；-z 让非 ASCII 路径原样输出，不被转义。
+// 改名检测：改名的两端都要按各自的路径出现。
 func changedPaths(root, rev, filter string) (map[string]bool, error) {
-	args := []string{"diff", "--name-only", "--no-renames", "-z"}
+	args := []string{"diff", "--name-only", "--no-renames"}
 	if filter != "" {
 		args = append(args, "--diff-filter="+filter)
 	}
-	out, err := gitOutput(root, append(args, rev, "--")...)
+	list, err := gitPaths(root, append(args, rev, "--")...)
 	if err != nil {
 		return nil, err
 	}
-	paths := map[string]bool{}
-	for path := range strings.SplitSeq(out, "\x00") {
-		if path != "" {
-			paths[path] = true
-		}
+	paths := make(map[string]bool, len(list))
+	for _, path := range list {
+		paths[path] = true
 	}
 	return paths, nil
 }
@@ -489,6 +487,23 @@ func gitPath(root, name string) (string, error) {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// gitPaths 运行列出路径的 git 子命令（args[0]），在子命令后加 -z 并按 NUL 切分：不受 core.quotePath 影响，非 ASCII、
+// 带空格的路径原样返回。
+func gitPaths(root string, args ...string) ([]string, error) {
+	full := append([]string{"-C", root, args[0], "-z"}, args[1:]...)
+	out, err := exec.Command("git", full...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	var paths []string
+	for path := range strings.SplitSeq(string(out), "\x00") {
+		if path != "" {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
 }
 
 func gitOutput(root string, args ...string) (string, error) {
